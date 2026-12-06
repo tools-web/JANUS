@@ -368,7 +368,7 @@ export const SECURITY_MCP_LINKS = [
 
 /** Work · 电子取证推荐 MCP（带官方源码/文档链接） */
 export const FORENSICS_MCP_LINKS = [
-    { name: 'forensics', label: 'Solo 内置取证引擎 MCP（内置）', builtin: true, desc: '提供本机磁盘/内存/流量/检材检索库与只读分析接口，数据不出本机', url: 'https://modelcontextprotocol.io/docs/getting-started/intro' },
+    { name: 'forensics', label: 'JANUS 内置取证引擎 MCP（内置）', builtin: true, desc: '提供本机磁盘/内存/流量/检材检索库与只读分析接口，数据不出本机', url: 'https://modelcontextprotocol.io/docs/getting-started/intro' },
     { name: 'sqlite', label: 'SQLite 只读证据库 MCP（内置）', builtin: true, desc: '零修改风险只读查询微信/浏览器/手机备份/案件 SQLite 证据数据库', url: 'https://www.sqlite.org/docs.html' },
     { name: 'winforensics-mcp', label: 'Winforensics MCP（Windows 工件分析）', builtin: false, desc: '自然语言直接解析 EVTX、注册表 Hive、$MFT、Prefetch 与 Amcache 工件', url: 'https://github.com/x746b/winforensics-mcp' },
     { name: 'velociraptor-mcp', label: 'Velociraptor MCP（终端实时狩猎）', builtin: false, desc: '通过自然语言驱动 VQL 工件采集、终端状态核查与 IOC 全网碰撞', url: 'https://github.com/Velocidex/velociraptor' },
@@ -421,7 +421,7 @@ export const SECURITY_ECOSYSTEM_LINKS = [
 
 /** Work · 应急响应（IR / SOC）推荐 MCP */
 export const IR_MCP_LINKS = [
-    { name: 'forensics', label: 'Solo 内置取证与检索 MCP（内置）', builtin: true, desc: '本地零外传执行检材 FTS5 全文检索、跨案 IOC 碰撞与磁盘/内存/流量只读查询', url: 'https://modelcontextprotocol.io/docs/getting-started/intro' },
+    { name: 'forensics', label: 'JANUS 内置取证与检索 MCP（内置）', builtin: true, desc: '本地零外传执行检材 FTS5 全文检索、跨案 IOC 碰撞与磁盘/内存/流量只读查询', url: 'https://modelcontextprotocol.io/docs/getting-started/intro' },
     { name: 'sqlite', label: 'SQLite 只读证据库 MCP（内置）', builtin: true, desc: '只读排查导出的告警库、历史记录与本地应急证据数据库', url: 'https://www.sqlite.org/docs.html' },
     { name: 'time', label: '标准 UTC / 时区基准 MCP（内置）', builtin: true, desc: '应急时间线跨主机/跨日志时区归一化必备基准时钟', url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat' },
     { name: 'markitdown', label: 'MarkItDown 告警与报告文档 MCP', builtin: false, desc: '将 PDF / Word / Outlook 钓鱼邮件与告警附件直接转为 Markdown 供快速分诊', url: 'https://github.com/microsoft/markitdown' },

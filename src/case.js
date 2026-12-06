@@ -360,7 +360,7 @@ export class CaseStore {
     handoff() {
         const { qs, pending, ev } = this.counts();
         const lines = [`# Handoff — ${this.name}`, `- 时间: ${nowIso()}`, `- 案件目录: ${this.root}`, `- 题目: ${qs.length} 总 / ${qs.length - pending.length} 已答 / ${pending.length} 待答`, `- 待答: ${pending.map(q => q.id).join(', ') || '(none)'}`, `- 证据: ${ev.length} 条（\`fcase evidence verify\` 校验）`, `- 下一步: ${this.meta.next?.goal || '(未设置)'}`, '',
-            '## 续接', '在 Solo 里：Case(action "open", case 上面的目录) → Case(action "status") → 只执行 next 的单步命令。', '用 fcase：', '```bash', `fcase --case ${this.root} status`, `fcase --case ${this.root} next show`, '```', '不要重新通读全部状态文件；errors.md 里的方案禁止重试；容器 ID、IP、端口、挂载点先重新确认。'];
+            '## 续接', '在 JANUS 里：Case(action "open", case 上面的目录) → Case(action "status") → 只执行 next 的单步命令。', '用 fcase：', '```bash', `fcase --case ${this.root} status`, `fcase --case ${this.root} next show`, '```', '不要重新通读全部状态文件；errors.md 里的方案禁止重试；容器 ID、IP、端口、挂载点先重新确认。'];
         const text = `${lines.join('\n')}\n`;
         fs.writeFileSync(this.file('handoff.md'), text, 'utf8');
         return text;

@@ -187,7 +187,7 @@ class StdioTransport {
                 this.buf.push(start ? d.slice(start) : d);
                 this.pending += d.length - start;
                 if (this.pending > MCP_STDIO_MAX_LINE) {
-                    this.stderr = (this.stderr + `\n[solo] stdout 一行超过 ${MCP_STDIO_MAX_LINE / 1048576} MB 还没换行，已丢弃`).slice(-2000);
+                    this.stderr = (this.stderr + `\n[JANUS] stdout 一行超过 ${MCP_STDIO_MAX_LINE / 1048576} MB 还没换行，已丢弃`).slice(-2000);
                     this.buf = [];
                     this.pending = 0;
                 }
@@ -1058,7 +1058,7 @@ export const BUILTIN_MCP = [
     {
         name: 'time', label: '时间与时区', defaultOn: false,
         description: '读取本机系统时间，或将带日期与 UTC 偏移的绝对时间转换到指定时区。使用本机 Intl 时区数据，不联网校时。',
-        source: 'Solo 独立实现（JavaScript Intl，无外部依赖）',
+        source: 'JANUS 独立实现（JavaScript Intl，无外部依赖）',
     },
     {
         name: 'context7', label: '库文档查询', defaultOn: true,
@@ -1078,7 +1078,7 @@ export const BUILTIN_MCP = [
     },
     {
         name: 'forensics', label: '镜像取证', defaultOn: true,
-        description: '在本机直接解析磁盘镜像（E01/raw/dd/VMDK/VHD/VHDX/QCOW2）和内存镜像：看分区和文件、搜索文件名和内容、导出文件、解析注册表 / 事件日志 / 浏览器记录等，恢复已删除文件，内存镜像用 Volatility 3。镜像不用挂载，也不上传服务器。第一次使用时 solo 会把依赖装到 ~/.solo/forensics（需要本机有 Python 3.10+）。',
+        description: '在本机直接解析磁盘镜像（E01/raw/dd/VMDK/VHD/VHDX/QCOW2）和内存镜像：看分区和文件、搜索文件名和内容、导出文件、解析注册表 / 事件日志 / 浏览器记录等，恢复已删除文件，内存镜像用 Volatility 3。镜像不用挂载，也不上传服务器。第一次使用时 JANUS 会把依赖装到 ~/.solo/forensics（需要本机有 Python 3.10+）。',
         source: 'fox-it/dissect（Apache-2.0/AGPL-3.0）、volatilityfoundation/volatility3、sleuthkit/sleuthkit',
     },
     {

@@ -234,7 +234,7 @@ export function createMitmController() {
         return {
             running: Boolean(server?.listening), state: server?.listening ? 'running' : 'stopped', config: toMitmUiConfig(config), listenPort: actualPort,
             capturedCount: traffic.total, flows: traffic.total, activeConnections: sockets.size,
-            certificate: { state: 'not-configured', exportInstructions: 'HTTPS CONNECT 会建立加密隧道并记录主机、端口和字节数；Solo 当前未生成或信任本地 CA，因此不会读取 TLS 正文。需要解密时请使用授权环境中的外部 replaydUrl 与其 CA 导入说明。' },
+            certificate: { state: 'not-configured', exportInstructions: 'HTTPS CONNECT 会建立加密隧道并记录主机、端口和字节数；JANUS 当前未生成或信任本地 CA，因此不会读取 TLS 正文。需要解密时请使用授权环境中的外部 replaydUrl 与其 CA 导入说明。' },
             replaydConfigured: Boolean(config.replaydUrl),
         };
     };
@@ -268,7 +268,7 @@ export function createMitmController() {
                         if (!owner || server !== owner || !owner.listening) return;
                         try { recordTraffic({ mode: 'transparent', projectId, method: request.method, url: url.href, status: response.statusCode,
                             request: { headers: request.getHeaders() }, response: { headers: response.headers },
-                            durationMs: Date.now() - since, note: 'Solo 进程 HTTP 元数据' }); }
+                            durationMs: Date.now() - since, note: 'JANUS 进程 HTTP 元数据' }); }
                         catch (error) { console.warn('HTTP 审计写入失败', error.code || 'IO'); }
                     });
                 });

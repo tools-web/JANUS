@@ -674,6 +674,9 @@ a { color: var(--accent-ink); }
 .bd-st.ok { background: color-mix(in srgb, #24a148 20%, transparent); color: #3ad06a; }
 .bd-st.warn { background: color-mix(in srgb, #e8a33d 22%, transparent); color: #e8a33d; }
 .bd-st.run { background: var(--accent-soft); color: var(--accent-ink); }
+/* 2.6.66：只有思路（没拿到 flag / 结果）的题用紫色，和已解的绿、候选的琥珀区分开 */
+.bd-row.idea { border-color: color-mix(in srgb, #7b68ee 38%, var(--line)); }
+.bd-st.idea { background: color-mix(in srgb, #7b68ee 18%, transparent); color: #7b68ee; }
 .bd-cat { flex: none; font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); }
 .bd-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .bd-p { flex: none; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -1751,6 +1754,9 @@ a { color: var(--accent-ink); }
 .ev-title { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ev-n { font-size: 11px; color: var(--faint); white-space: nowrap; }
 .ev-badge { font-size: 10.5px; font-weight: 600; color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+.ev-badge.idea { color: #7b68ee; background: color-mix(in srgb, #7b68ee 16%, transparent); }
+.ev-block.approach { border-color: color-mix(in srgb, #7b68ee 35%, var(--line)); }
+.ev-block.approach .ev-ic { background: color-mix(in srgb, #7b68ee 16%, transparent); color: #7b68ee; }
 .ev-body { padding: 0 12px 11px 40px; }
 .ev-sec { margin-top: 8px; }
 .ev-sec h6 { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
@@ -1763,6 +1769,9 @@ a { color: var(--accent-ink); }
 .ev-st { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: var(--hover); color: var(--muted); white-space: nowrap; flex: none; }
 .ev-st.ok { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-ink); }
 .ev-st.out { background: color-mix(in srgb, var(--red) 16%, transparent); color: var(--red); }
+.ev-ans.idea { border-color: color-mix(in srgb, #7b68ee 40%, transparent); background: color-mix(in srgb, #7b68ee 7%, transparent); }
+.ev-ans.idea .ev-ans-txt { color: var(--ink); font-weight: 450; }
+.ev-st.idea { background: color-mix(in srgb, #7b68ee 18%, transparent); color: #7b68ee; }
 .ev-item { display: flex; gap: 8px; padding: 4px 0; }
 .ev-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); margin-top: 7px; flex: none; }
 .ev-c { min-width: 0; flex: 1; }

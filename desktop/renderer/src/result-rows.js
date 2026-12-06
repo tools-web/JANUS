@@ -74,6 +74,26 @@ export function projectResultRows(state, resolveTopic = s => s) {
 }
 export { literal as displayFlagLiteral };
 
+// 2.6.66：「已解」只认真拿到的结果。答案写的是「未解出 / 没拿到 flag」，或在要交 flag 的场景里答案里根本没有 flag，
+// 都只算「思路」（做到哪一步了），不计入已解。普通问答（取证题的 IP、路径等）不受影响。
+const UNSOLVED = /未(?:能)?解出|没(?:能)?解出|未解开|没解开|未做出|没做出|(?:未|没)(?:能)?(?:拿到|找到|得到|获取到?|获得)\s*flag|(?:拿不到|找不到|得不到|无法(?:拿到|找到|得到|获取|获得))\s*flag|(?:无|没有)\s*flag(?![\w{])|\bunsolved\b|\bnot\s+(?:yet\s+)?solved\b|\bno\s+flag\b/iu;
+const FLAG_IN_TEXT = /(?<![\p{L}\p{N}_])[A-Za-z][A-Za-z0-9_-]{1,31}\{[^{}\s]{4,}\}/u;
+const hasRealFlag = (text) => Boolean(literal(text)) || (typeof text === 'string' && text.length <= 8192 && FLAG_IN_TEXT.test(text) && [...text.matchAll(new RegExp(FLAG_IN_TEXT, 'gu'))].some(m => literal(m[0])));
+/** 这条会话是不是「要交 flag」的场景：比赛 / CTF、AWDP 工作流，或已经出现过真 flag（占位示例不算） */
+export function isFlagContext(state, ctfWorkflow = false) {
+    if (ctfWorkflow || state?.competition) return true;
+    if (Array.isArray(state?.flags) && state.flags.some(f => f && literal(f.value))) return true;
+    return (Array.isArray(state?.notes?.items) ? state.notes.items : []).some(n => n && !n.arch && (n.kind === 'flag' || n.kind === 'answer') && n.status !== 'ruled_out' && hasRealFlag(n.text));
+}
+/** 一条答案 / flag 记录算什么：solved（已解）· candidate（候选，待确认）· approach（只是思路）· wrong（已排除） */
+export function answerOutcome(note, flagContext = false) {
+    if (!note || note.status === 'ruled_out') return 'wrong';
+    const text = typeof note.text === 'string' ? note.text : '';
+    if (!literal(text) && UNSOLVED.test(text)) return 'approach';
+    if ((note.kind === 'flag' || flagContext) && !hasRealFlag(text)) return 'approach';
+    return note.status === 'confirmed' ? 'solved' : 'candidate';
+}
+
 const NO_TOPIC = /^(?:未归档|未关联|未归类|未分类|未指定题目|题目未关联|未命名题目|待认领|待归类)$/u;
 const recordTopic = s => { const t=clean(s);return NO_TOPIC.test(t) ? '' : t; };
 function referenceOf(r) {

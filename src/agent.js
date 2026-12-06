@@ -1532,7 +1532,7 @@ export class Agent {
         try {
             const rels = await snaps.changed(hash);
             if (rels.length > 300) {
-                this.ui.warn(`这一轮的命令改动了 ${rels.length} 个文件，太多了：撤销 / 回滚只覆盖 solo 直接编辑的文件`);
+                this.ui.warn(`这一轮的命令改动了 ${rels.length} 个文件，太多了：撤销 / 回滚只覆盖 JANUS 直接编辑的文件`);
                 return;
             }
             let bytes = 0;
@@ -1642,7 +1642,7 @@ export class Agent {
         const { unsafe } = await this.restoreSafety(cps);
         if (unsafe.length) {
             const list = unsafe.slice(0, 8).map(u => `${u.path}（${u.reason}）`).join('、');
-            const err = new Error(`这些文件在 solo 改完之后又被改动过，直接还原会覆盖那些修改：${list}${unsafe.length > 8 ? ` 等 ${unsafe.length} 个` : ''}。为安全起见没有还原任何文件、也没有回滚对话；可以只回滚对话（不还原文件），或先处理这些文件。`);
+            const err = new Error(`这些文件在 JANUS 改完之后又被改动过，直接还原会覆盖那些修改：${list}${unsafe.length > 8 ? ` 等 ${unsafe.length} 个` : ''}。为安全起见没有还原任何文件、也没有回滚对话；可以只回滚对话（不还原文件），或先处理这些文件。`);
             err.unsafeFiles = unsafe;
             throw err;
         }
@@ -1877,7 +1877,7 @@ export class Agent {
             this.errNotes++;
             const ro = this.tools.some(t => t.name === 'Notes') ? ruledOut(this.notesState()) : [];
             out.push(streakReminder(this.errStreak, this.errRecent) + (ro.length ? `\nYou have already ruled these out — don't retry them:\n${ro.map(x => `- ${x.text}${x.reason ? ` (${x.reason})` : ''}`).join('\n')}` : ''));
-            this.ui.info(`连续 ${this.errStreak} 次调用失败，已提醒 solo 先找原因、换个思路`);
+            this.ui.info(`连续 ${this.errStreak} 次调用失败，已提醒 JANUS 先找原因、换个思路`);
             this.errStreak = 0;
         }
         const hasTodoTool = this.tools.some(t => t.name === 'TodoWrite');
@@ -1918,7 +1918,7 @@ export class Agent {
             && this.behavior('delegateMore') && this.o.subagentsOff?.() !== true && this.tools.some(t => t.name === 'Task')) {
             this.delegateNudged = true;
             out.push(delegateNudgeText(this.turnExplore));
-            this.ui.info(`这一轮 solo 已自己查了 ${this.turnExplore} 步，已提醒它把剩下的调研派给子 Agent 并行做`);
+            this.ui.info(`这一轮 JANUS 已自己查了 ${this.turnExplore} 步，已提醒它把剩下的调研派给子 Agent 并行做`);
         }
         // 本地模型的上下文节奏（参考 Hermes：按实际加载窗口算、到线先把状态外置）：快到自动压缩线时，
         // 提醒先把已确认的东西写进案件 / 笔记、只收尾当前最小闭环——压缩后靠磁盘上的状态接着做，不靠模型复述
@@ -1929,7 +1929,7 @@ export class Agent {
                 const pct = Math.round(this.lastContext / Math.max(1, this.provider.r.contextWindow) * 100);
                 const hasCase = Boolean(this.root.caseDir) && this.tools.some(t => t.name === 'Case');
                 out.push(`Context is at about ${pct}% of the local model's window and will be compacted soon. Before that, record what you have confirmed — ${hasCase ? 'evidence_add / find_add / answer_set / error_add, and next_set the single next step with the Case tool' : 'facts, evidence, ruled-out approaches and answers with Notes'}. Finish only the current small loop: do not open a new branch or start another question now. After compaction you continue from ${hasCase ? 'the case status' : 'your notes'}, not from memory.`);
-                this.ui.info(`本地模型上下文约 ${pct}%，已提醒 solo 先把进度写进${hasCase ? '案件' : '笔记'}再收尾当前这一步`);
+                this.ui.info(`本地模型上下文约 ${pct}%，已提醒 JANUS 先把进度写进${hasCase ? '案件' : '笔记'}再收尾当前这一步`);
             }
         }
         const bs = this.budgetState;
@@ -1937,7 +1937,7 @@ export class Agent {
             this.budgetWarned = true;
             const limit = bs.usd ? `$${bs.usd}` : `${fmtTokens(bs.tokens)} tokens`;
             out.push(`You have used about ${Math.round(bs.frac * 100)}% of this session's budget (${limit}). Start wrapping up: finish and verify the single most important result now, stop starting new large explorations or spawning more subagents, and if you will run out, say clearly in your reply what is done and what remains.`);
-            this.ui.info(`已用掉约 ${Math.round(bs.frac * 100)}% 的会话预算，已提醒 solo 收尾`);
+            this.ui.info(`已用掉约 ${Math.round(bs.frac * 100)}% 的会话预算，已提醒 JANUS 收尾`);
         }
         // 交互会话提醒（0.18）：压缩后模型容易忘记还开着哪些会话，每轮把存活的会话 id 重新贴回来
         if (this.tools.some(t => t.name === 'Interactive')) {
@@ -2380,10 +2380,10 @@ export class Agent {
                     });
                     this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `<system-reminder>\n${reminder}\n</system-reminder>` }] });
                     this.ui.info(claimedPass
-                        ? '检测到未获实跑通过背书的“测试/构建通过”结论，已要求 solo 补充真实运行核验'
+                        ? '检测到未获实跑通过背书的“测试/构建通过”结论，已要求 JANUS 补充真实运行核验'
                         : this.lastVerifyFailure
-                            ? '最近一次验证命令尚未跑通，已提醒 solo 修复并重新验证后再收尾'
-                            : '改了代码还没运行验证，已提醒 solo 收尾前先检查一下');
+                            ? '最近一次验证命令尚未跑通，已提醒 JANUS 修复并重新验证后再收尾'
+                            : '改了代码还没运行验证，已提醒 JANUS 收尾前先检查一下');
                     continue;
                 }
                 // 0.99.14 多派子 Agent：这一轮改了 2 个以上代码文件、还没让审查员看过 → 收尾前提醒一次派 reviewer（新上下文、不自己验自己）
@@ -2398,7 +2398,7 @@ export class Agent {
                     && this.behavior('delegateMore') && this.o.subagentsOff?.() !== true && this.hasSubagentType('reviewer')) {
                     this.reviewNudged = true;
                     this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `<system-reminder>\n${reviewNudgeText(this.turnEdited)}\n</system-reminder>` }] });
-                    this.ui.info(`这一轮改了 ${this.turnEdited.size} 个代码文件，已提醒 solo 收尾前派审查员子 Agent 看一遍`);
+                    this.ui.info(`这一轮改了 ${this.turnEdited.size} 个代码文件，已提醒 JANUS 收尾前派审查员子 Agent 看一遍`);
                     continue;
                 }
                 // 见过 flag 但没有一个核验过就要收尾：结束前提醒一次确认 flag 是不是真的（0.17）
@@ -2408,7 +2408,7 @@ export class Agent {
                         this.flagNudged = true;
                         const unobs = unobservedFlags(this.messages, fl.filter(f => f.status !== 'wrong').map(f => f.value));
                         this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `<system-reminder>\n${flagReminder(fl, this.tainted ? this.taintReason : '', unobs)}\n</system-reminder>` }] });
-                        this.ui.info('检测到 flag 还没核验，已提醒 solo 收尾前先确认一下');
+                        this.ui.info('检测到 flag 还没核验，已提醒 JANUS 收尾前先确认一下');
                         continue;
                     }
                 }
@@ -2419,7 +2419,7 @@ export class Agent {
                     if (live.length) {
                         this.traceNudged = true;
                         this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `<system-reminder>\n${traceCleanupReminder(live)}\n</system-reminder>` }] });
-                        this.ui.info(`靶机上还有 ${live.length} 处投放痕迹没处理，已提醒 solo 收尾前清理并在台账标记（clean/keep/fail）`);
+                        this.ui.info(`靶机上还有 ${live.length} 处投放痕迹没处理，已提醒 JANUS 收尾前清理并在台账标记（clean/keep/fail）`);
                         continue;
                     }
                 }
@@ -2434,7 +2434,7 @@ export class Agent {
                     if (closeNote) {
                         this.sentinelCloseNudged = true;
                         this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `<system-reminder>\n${closeNote}\n</system-reminder>` }] });
-                        this.ui.info('回复里提到了漏洞结论，但这一轮漏洞中枢没有新增记录，已提醒 solo 收口前先沉淀一键复现并上报（未复现的标未验证）');
+                        this.ui.info('回复里提到了漏洞结论，但这一轮漏洞中枢没有新增记录，已提醒 JANUS 收口前先沉淀一键复现并上报（未复现的标未验证）');
                         continue;
                     }
                 }
@@ -2902,7 +2902,7 @@ export class Agent {
                     }
                     this.blockedReport = { ...report, ts: Date.now() };
                     this.stopRequested = true;
-                    this.ui.warn(`solo 已如实宣告做不下去，交回给你：${report.reason}${report.needs ? `（需要：${report.needs}）` : ''}`);
+                    this.ui.warn(`JANUS 已如实宣告做不下去，交回给你：${report.reason}${report.needs ? `（需要：${report.needs}）` : ''}`);
                     return { stopped: true };
                 },
             };

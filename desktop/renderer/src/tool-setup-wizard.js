@@ -196,7 +196,7 @@ export async function openToolSetupWizard({ domain = 'all', onComplete } = {}) {
                     type: 'button',
                     class: 'btn',
                     onclick: async () => {
-                        const dir = await call('forensics.pickDir', '选择 Solo 工具安装文件夹').catch(errorToast);
+                        const dir = await call('forensics.pickDir', '选择 JANUS 工具安装文件夹').catch(errorToast);
                         if (dir) {
                             installRoot = dir;
                             render();

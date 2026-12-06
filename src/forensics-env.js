@@ -31,7 +31,7 @@ export const FORENSICS_TOOLS = [
         downloadUrl: 'https://github.com/LovelyTeams/LovelyCarve/releases',
         downloadLabel: 'LovelyCarve Releases',
         hint: '指定 lovelycarve-cli.exe（非 GUI），用于将 E01/DD/VMDK/VHDX/RAW 镜像挂为只读盘符',
-        installHint: '需配合 Dokan 驱动使用；无此工具时也可直接用 Solo 内置 Disk 工具免挂载读取镜像',
+        installHint: '需配合 Dokan 驱动使用；无此工具时也可直接用 JANUS 内置 Disk 工具免挂载读取镜像',
     },
     {
         id: 'starmem',
@@ -90,7 +90,7 @@ export const FORENSICS_TOOLS = [
         cmd: 'sqlite3',
         downloadUrl: 'https://www.sqlite.org/download.html',
         downloadLabel: 'SQLite 官网',
-        hint: '命令行只读查询（Solo 同时内置 node:sqlite 原生只读引擎）',
+        hint: '命令行只读查询（JANUS 同时内置 node:sqlite 原生只读引擎）',
         installHint: '下载 sqlite-tools 压缩包解压，或由弘连 WebMatrix / Python 环境自动识别',
     },
     {
@@ -3289,7 +3289,7 @@ export function detectForensicsEcosystem(cfgOverride) {
                 lovelyCarveTool?.found ? 'LovelyCarve CLI 就绪' : '未配置 lovelycarve-cli.exe',
                 `当前活跃盘符挂载 ${activeMounts.length} 个`,
             ].join(' · '),
-            guide: '同时满足「安装 Dokan 驱动」+「在下方配置 lovelycarve-cli.exe」即可一键把 E01/DD/VMDK/VHDX 挂为只读盘符；未配置时仍可直接使用 Solo 内置 Disk 工具免挂载读取。',
+            guide: '同时满足「安装 Dokan 驱动」+「在下方配置 lovelycarve-cli.exe」即可一键把 E01/DD/VMDK/VHDX 挂为只读盘符；未配置时仍可直接使用 JANUS 内置 Disk 工具免挂载读取。',
             downloadUrl: dokan.ready ? ECOSYSTEM_DOWNLOADS.lovelycarve.url : ECOSYSTEM_DOWNLOADS.dokan.url,
             downloadLabel: dokan.ready ? ECOSYSTEM_DOWNLOADS.lovelycarve.label : ECOSYSTEM_DOWNLOADS.dokan.label,
         },
@@ -3322,7 +3322,7 @@ export function detectForensicsEcosystem(cfgOverride) {
                 : xingrui.installed
                     ? `已检测到 WorkBuddy 配置（共 ${xingrui.totalConnectors} 个连接器，已启用 ${xingrui.enabledConnectors} 个，其中取证连接器 0 个）`
                     : '未检测到 ~/.workbuddy MCP 配置（如不使用星睿/WorkBuddy 可忽略）',
-            guide: '需在 WorkBuddy 中启用星睿/取证类 MCP 连接器（或在 ~/.workbuddy/.mcp.json 配置 xingrui/qzos/forensic 服务），Solo 会自动识别。',
+            guide: '需在 WorkBuddy 中启用星睿/取证类 MCP 连接器（或在 ~/.workbuddy/.mcp.json 配置 xingrui/qzos/forensic 服务），JANUS 会自动识别。',
             downloadUrl: ECOSYSTEM_DOWNLOADS.workbuddy.url,
             downloadLabel: ECOSYSTEM_DOWNLOADS.workbuddy.label,
         },

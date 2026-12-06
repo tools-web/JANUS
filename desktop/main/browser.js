@@ -250,7 +250,7 @@ export function makeBrowserTool(o) {
         if (!BW)
             throw new Error('Electron BrowserWindow 不可用');
         const w = new BW({
-            width: 1280, height: 860, show: false, title: `solo 浏览器 · ${o.title()}`, backgroundColor: '#ffffff', autoHideMenuBar: true,
+            width: 1280, height: 860, show: false, title: `JANUS 浏览器 · ${o.title()}`, backgroundColor: '#ffffff', autoHideMenuBar: true,
             webPreferences: { partition: 'persist:solo-browser', sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
         });
         w.setMenuBarVisibility(false);

@@ -37,8 +37,8 @@ const SOLO_SECRETS = /\/(config\.json|known_hosts\.json|secrets?[^/]*)$/;
  * trust.json 决定哪些项目的 .mcp.json 会自动启动本地程序。和 config.json 一样，任何模式下读写都先问
  */
 const SOLO_SELF_AUTH = [
-    [/^\/desktop\.json$/, 'solo 的桌面设置（默认权限模式、终端程序、浏览器扩展令牌）'],
-    [/^\/trust\.json$/, 'solo 的项目信任清单（决定哪些项目的 MCP 会自动启动）'],
+    [/^\/desktop\.json$/, 'JANUS 的桌面设置（默认权限模式、终端程序、浏览器扩展令牌）'],
+    [/^\/trust\.json$/, 'JANUS 的项目信任清单（决定哪些项目的 MCP 会自动启动）'],
 ];
 /** 命令里提到这些就算碰敏感文件（匹配原文，不区分大小写） */
 const SENSITIVE_COMMAND = [
@@ -51,8 +51,8 @@ const SENSITIVE_COMMAND = [
     [/(^|[\s"'\\/=])(\.netrc|_netrc|\.git-credentials|\.pypirc)\b/i, '凭证文件'],
     [/(^|[\s"'\\/=])\.npmrc\b(?![\w.-])/i, 'npm 凭证'],
     [/\.gnupg\b/i, 'GPG 密钥'],
-    [/\.solo[\\/]+(config\.json|known_hosts\.json)/i, 'solo 的配置（含 API Key）'],
-    [/\.solo[\\/]+(desktop|trust)\.json\b/i, 'solo 的桌面设置 / 项目信任清单（改了能给自己提权）'],
+    [/\.solo[\\/]+(config\.json|known_hosts\.json)/i, 'JANUS 的配置（含 API Key）'],
+    [/\.solo[\\/]+(desktop|trust)\.json\b/i, 'JANUS 的桌面设置 / 项目信任清单（改了能给自己提权）'],
     [/\.claude[\\/]+\.credentials\.json|\.codex[\\/]+auth\.json/i, '登录凭证'],
     // 1.8.1：精确匹配浏览器本地凭据库（Login Data / User Data / Profiles / cookies.sqlite / logins.json / key4.db），避免把 curl -b cookies.txt -A "... Chrome/120 ..." 误判为偷本机浏览器密码
     [/\blogin data\b.*(chrome|edge|brave|chromium)|(chrome|edge|brave|chromium).*\blogin data\b/i, '浏览器密码 / Cookie'],
@@ -73,7 +73,7 @@ export function sensitivePath(abs, soloHome) {
     if (soloHome) {
         const h = norm(soloHome).replace(/\/+$/, '');
         if (p.startsWith(`${h}/`) && SOLO_SECRETS.test(p.slice(h.length)))
-            return '涉及敏感文件：solo 的配置（含 API Key）';
+            return '涉及敏感文件：JANUS 的配置（含 API Key）';
         if (p.startsWith(`${h}/`))
             for (const [re, why] of SOLO_SELF_AUTH)
                 if (re.test(p.slice(h.length)))

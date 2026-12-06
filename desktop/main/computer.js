@@ -715,7 +715,7 @@ export function makeComputerTool(deps = {}) {
                 if (op === 'hide_solo' || op === 'show_solo') {
                     const w = soloWin();
                     if (!w || w.isDestroyed?.())
-                        return { content: 'Solo 窗口当前不可操作。', display: op };
+                        return { content: 'JANUS 窗口当前不可操作。', display: op };
                     if (op === 'hide_solo')
                         w.minimize();
                     else {
@@ -723,7 +723,7 @@ export function makeComputerTool(deps = {}) {
                             w.restore();
                         w.show();
                     }
-                    return { content: op === 'hide_solo' ? 'Minimized solo window so the target desktop app is unobstructed.' : 'Restored solo window.', display: op === 'hide_solo' ? '已最小化 solo' : '已恢复 solo' };
+                    return { content: op === 'hide_solo' ? 'Minimized solo window so the target desktop app is unobstructed.' : 'Restored solo window.', display: op === 'hide_solo' ? '已最小化 JANUS' : '已恢复 JANUS' };
                 }
                 if (!['minimize', 'maximize', 'restore', 'close', 'move', 'resize'].includes(op))
                     throw new Error('window_action 需要 window_op：minimize / maximize / restore / close / move / resize / hide_solo / show_solo');

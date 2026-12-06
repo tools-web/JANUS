@@ -123,7 +123,7 @@ export function buildItems(archived, messages, tools, cwd) {
                 continue;
             }
             if (m.kind === 'task') {
-                items.push({ kind: 'notice', id: id(), level: 'info', text: '后台任务的结果到了，solo 接着处理' });
+                items.push({ kind: 'notice', id: id(), level: 'info', text: '后台任务的结果到了，JANUS 接着处理' });
                 continue;
             }
             if (m.kind === 'goal') {
@@ -136,7 +136,7 @@ export function buildItems(archived, messages, tools, cwd) {
                 continue;
             }
             if (m.kind === 'nudge') {
-                items.push({ kind: 'notice', id: id(), level: 'info', text: '改了代码还没运行验证，已提醒 solo 收尾前先检查一下' });
+                items.push({ kind: 'notice', id: id(), level: 'info', text: '改了代码还没运行验证，已提醒 JANUS 收尾前先检查一下' });
                 continue;
             }
             if (m.kind === 'hook') {
