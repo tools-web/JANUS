@@ -1,0 +1,12 @@
+[package]
+name = "solo-accel"
+version = "3.1.0"
+edition = "2021"
+description = "Zero-dependency Rust native acceleration sidecar for Solo Desktop (parallel RepoMap, binary/forensics magic & entropy scanner, multi-core SHA-256 hashing, IOC/secret extraction, DFIR file timeline, XOR crib analysis, and O(1)-rewind 1-7B CRC32 preimage solver)"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

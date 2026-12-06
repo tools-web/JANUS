@@ -1,0 +1,13 @@
+{
+  "name": "solo",
+  "private": true,
+  "scripts": { "start": "electron .", "test": "node --test test/*.test.mjs" },
+  "productName": "JANUS",
+  "version": "2.6.63",
+  "type": "module",
+  "main": "desktop/main/bootstrap.js",
+  "license": "SEE LICENSE IN LICENSE",
+  "dependencies": {
+    "@nut-tree-fork/nut-js": "^4.2.6"
+  }
+}

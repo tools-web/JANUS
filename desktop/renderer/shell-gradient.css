@@ -1,0 +1,51 @@
+/* 0.66 · One workbench theme. Native title controls use --side endpoints via main.chrome(). */
+:root { --home-wash: #edf2f8; }
+@media (prefers-color-scheme: dark) { :root:not([data-dark="0"]) { --home-wash: #242d3d; } }
+:root[data-dark="1"] { --home-wash: #242d3d; }
+:is(.sidebar, .topbar, .statusbar, .panel-rail, .panel-head) { color: var(--ink); color-scheme: inherit; background-color: var(--side); background-image: none; }
+.sidebar { border-right-color: var(--line); }
+.side-top { padding-inline: 16px 10px; }
+.side-nav { padding: 4px 12px 12px; gap: 3px; }
+.side-scroll { padding-inline: 12px; }
+.nav-item { height: 35px; }
+.nav-search { height: 34px; color: var(--muted); background: var(--surface); border-color: var(--line); }
+.sgroup-h { background: var(--side); color: var(--muted); padding-left: 8px; }
+.srow { height: 33px; }
+.sidebar .srow.active { background: var(--active); box-shadow: none; }
+.sidebar .srow.active .title { font-weight: 550; }
+.side-foot { padding: 10px; background: transparent; }
+.topbar, .panel-head { border-bottom: 1px solid var(--line-soft); }
+.statusbar { height: 25px; background: var(--bg); border-bottom-color: var(--line-soft); gap: 12px; }
+:is(.sidebar, .topbar, .statusbar, .panel-rail, .panel-head, .workbench-nav) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.panel { background: var(--bg); }
+.panel > * { min-width: 0; }
+.panel-head .panel-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.panel-body { min-width: 0; }
+.panel-rail { width: 64px; gap: 7px; border-left-color: var(--line); }
+.panel-rail .rail-top { background: var(--side); }
+.rail-btn { width: 52px; height: 52px; display: flex; flex-direction: column; justify-content: center; gap: 4px; color: var(--muted); }
+.rail-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 1.2; }
+.rail-badge { right: 1px; top: 1px; max-width: 38px; overflow: hidden; text-overflow: ellipsis; }
+.rail-btn[hidden] { display: none; }
+.layout.panel-open .panel-rail { display: none; }
+.workbench-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--bg); overflow: visible; }
+.workbench-nav .tab { min-width: 0; width: 100%; height: 34px; padding: 0 7px; justify-content: center; border-radius: 8px; gap: 4px; }
+.workbench-nav .tab .i { display: inline-flex; width: 14px; height: 14px; flex: none; }
+.workbench-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workbench-nav .count { min-width: 0; max-width: 30px; overflow: hidden; text-overflow: ellipsis; }
+.workbench-nav .tab.on { color: var(--accent-ink); background: var(--accent-soft); }
+.workbench-nav .tab[hidden] { display: none; }
+.exploration-host { min-width: 0; }
+/* Home's actual scroll container and gutter follow the content theme. */
+.scroller:has(> .home) { background-color: var(--bg); color-scheme: inherit; scrollbar-color: var(--faint) var(--bg); scrollbar-width: auto; }
+.scroller:has(> .home)::-webkit-scrollbar { width: 12px; height: 12px; }
+.scroller:has(> .home)::-webkit-scrollbar-track,
+.scroller:has(> .home)::-webkit-scrollbar-corner { background: var(--bg); }
+.scroller:has(> .home)::-webkit-scrollbar-thumb { background-color: var(--faint); border: 4px solid var(--bg); border-radius: 12px; background-clip: padding-box; }
+.scroller:has(> .home)::-webkit-scrollbar-thumb:hover { background-color: var(--muted) !important; }
+/* Narrow workbench overlays instead of crushing the conversation composer. */
+@media (max-width: 900px) {
+ .layout.panel-open .panel { position: absolute; z-index: 20; top: var(--topbar); right: 0; width: min(400px, 100vw); height: calc(100dvh - var(--topbar)); box-shadow: var(--shadow-lg); }
+ .win .layout.panel-open .panel-head, .linux .layout.panel-open .panel-head { padding-right: 10px; }
+ .win .layout.panel-open .topbar, .linux .layout.panel-open .topbar { padding-right: 148px; }
+}

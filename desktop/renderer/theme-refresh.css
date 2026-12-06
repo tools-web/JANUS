@@ -1,0 +1,157 @@
+/* 0.91.0 UI Redesign · 现代精致工作台：炭灰石板深色 + 温润浅灰白（只改令牌与局部比例，原生标题栏按钮色同步 main.js chrome()） */
+
+/* ---------- 令牌：浅色（温润浅灰白） ---------- */
+:root {
+  --bg: #fbfbfa;
+  --side: #f4f3f1;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --sunken: #efeeec;
+  --hover: rgba(25, 26, 29, 0.04);
+  --active: rgba(25, 26, 29, 0.075);
+  --bubble: #f1f0ed;
+  --ink: #191a1d;
+  --ink-2: #3a3d45;
+  --muted: #535762;
+  --faint: #575b66;
+  --line: rgba(25, 26, 29, 0.08);
+  --line-strong: rgba(25, 26, 29, 0.145);
+  --line-soft: rgba(25, 26, 29, 0.05);
+  --side-ink: #3e4149;
+  --glass: rgba(255, 255, 255, 0.92);
+  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --accent: #1d7a5a;
+  --accent-ink: #166348;
+  --accent-soft: rgba(29, 122, 90, 0.10);
+  --on-accent: #ffffff;
+  --primary: #191a1d;
+  --on-primary: #fbfbfa;
+  --code-bg: #f5f4f1;
+  --home-wash: #fbfbfa;
+  --splash-ink: #3f424a;
+  --splash-max: 0.09;
+  --shadow-sm: 0 1px 2px rgba(20, 20, 18, 0.04);
+  --shadow: 0 1px 2px rgba(20, 20, 18, 0.04), 0 6px 20px rgba(20, 20, 18, 0.06);
+  --shadow-input: 0 1px 2px rgba(20, 20, 18, 0.04), 0 8px 26px rgba(20, 20, 18, 0.06);
+  --sidebar-w: 252px;
+  --radius: 10px;
+}
+
+/* ---------- 令牌：深色（炭灰石板色，柔和层次） ---------- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-dark="0"]) {
+    --bg: #131417; --side: #0f1013; --surface: #191b1f; --raised: #202228; --sunken: #101114;
+    --hover: rgba(255, 255, 255, 0.045); --active: rgba(255, 255, 255, 0.08); --bubble: #1e2026;
+    --ink: #eceef2; --ink-2: #cfd3dc; --muted: #a6acb9; --faint: #a1a7b5;
+    --line: rgba(255, 255, 255, 0.075); --line-strong: rgba(255, 255, 255, 0.135); --line-soft: rgba(255, 255, 255, 0.048);
+    --side-ink: #bfc4cf; --glass: rgba(25, 27, 31, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    --accent: #3cb88a; --accent-ink: #62d4a7; --accent-soft: rgba(60, 184, 138, 0.12); --on-accent: #061912;
+    --primary: #eceef2; --on-primary: #111215;
+    --amber-soft: rgba(227, 165, 74, 0.14); --red-soft: rgba(239, 122, 102, 0.14);
+    --code-bg: #101216; --home-wash: #131417; --splash-ink: #d5dae4; --splash-max: 0.11;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --shadow-input: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 32px rgba(0, 0, 0, 0.36);
+    --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07);
+    --scrim: rgba(0, 0, 0, 0.62); --sel: rgba(60, 184, 138, 0.28); --hl-com: #7a8190;
+  }
+}
+:root[data-dark="1"] {
+  --bg: #131417; --side: #0f1013; --surface: #191b1f; --raised: #202228; --sunken: #101114;
+  --hover: rgba(255, 255, 255, 0.045); --active: rgba(255, 255, 255, 0.08); --bubble: #1e2026;
+  --ink: #eceef2; --ink-2: #cfd3dc; --muted: #a6acb9; --faint: #a1a7b5;
+  --line: rgba(255, 255, 255, 0.075); --line-strong: rgba(255, 255, 255, 0.135); --line-soft: rgba(255, 255, 255, 0.048);
+  --side-ink: #bfc4cf; --glass: rgba(25, 27, 31, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --accent: #3cb88a; --accent-ink: #62d4a7; --accent-soft: rgba(60, 184, 138, 0.12); --on-accent: #061912;
+  --primary: #eceef2; --on-primary: #111215;
+  --amber-soft: rgba(227, 165, 74, 0.14); --red-soft: rgba(239, 122, 102, 0.14);
+  --code-bg: #101216; --home-wash: #131417; --splash-ink: #d5dae4; --splash-max: 0.11;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-input: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 32px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --scrim: rgba(0, 0, 0, 0.62); --sel: rgba(60, 184, 138, 0.28); --hl-com: #7a8190;
+}
+
+/* ---------- 侧栏：更窄、更密 ---------- */
+.side-top { padding-inline: 14px 8px; }
+.brand-name { font-weight: 600; letter-spacing: -0.01em; }
+.side-nav { padding: 2px 8px 8px; gap: 1px; }
+.side-scroll { padding-inline: 8px; }
+.nav-search { height: 30px; margin-bottom: 5px; border-radius: 8px; font-size: 12.8px; background: var(--sunken); border-color: var(--line); }
+.nav-item { height: 30px; border-radius: 7px; font-size: 13px; color: var(--side-ink); }
+.nav-item:hover { color: var(--ink); }
+.nav-search .kbd, .nav-item .kbd { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+.sgroup-h { height: 26px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; color: var(--faint); background: var(--side); }
+.srow { height: 30px; border-radius: 7px; }
+.srow .title { font-size: 12.8px; }
+.srow .age { font-family: var(--mono); font-size: 10px; color: var(--faint); }
+.sidebar .srow.active { background: var(--active); box-shadow: inset 2px 0 0 var(--accent); }
+.sidebar .srow.active .title { font-weight: 550; color: var(--ink); }
+.side-foot { padding: 6px 8px 8px; border-top: 1px solid var(--line-soft); }
+.side-foot .me { border-radius: 8px; }
+
+/* ---------- 顶栏 / 状态条 ---------- */
+.topbar, .panel-head { border-bottom: 1px solid var(--line); }
+.topbar .ttl { font-size: 13.5px; font-weight: 600; }
+.statusbar { height: 24px; font-family: var(--mono); font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line-soft); gap: 14px; }
+
+/* ---------- 右侧图标栏：只留图标，44px ---------- */
+.panel-rail { width: 44px; gap: 2px; border-left: 1px solid var(--line); }
+.rail-btn { width: 34px; height: 34px; border-radius: 8px; gap: 0; }
+.rail-btn .i { width: 17px; height: 17px; }
+.rail-label { display: none; }
+.rail-btn:hover { color: var(--ink); background: var(--hover); }
+.rail-btn.on, .rail-btn[aria-pressed="true"], .rail-btn.active { color: var(--accent-ink); background: var(--accent-soft); }
+.rail-badge { right: -2px; top: -2px; font-family: var(--mono); }
+.workbench-nav { padding: 6px 8px; gap: 2px; }
+.workbench-nav .tab { height: 28px; border-radius: 7px; font-size: 12.5px; }
+
+/* ---------- 对话流 ---------- */
+.msg.user .bubble { background: var(--bubble); border: 1px solid var(--line); border-radius: 12px; padding: 8px 13px; }
+.act-row { border-radius: 7px; }
+.act-line { font-size: 12.8px; }
+.md table { border-collapse: collapse; font-size: 0.93em; }
+.md th { font-size: 0.86em; font-weight: 600; letter-spacing: 0.03em; color: var(--muted); border-bottom: 1px solid var(--line-strong); }
+.md td { border-bottom: 1px solid var(--line-soft); }
+.md code { border-radius: 5px; }
+.codeblock { border-radius: 8px; border: 1px solid var(--line); background: var(--code-bg); }
+.codeblock .head { font-family: var(--mono); font-size: 11px; letter-spacing: 0.03em; color: var(--faint); background: transparent; border-bottom: 1px solid var(--line-soft); }
+
+/* ---------- 输入框 ---------- */
+.composer { border-radius: 14px; border: 1px solid var(--line-strong); background: var(--surface); box-shadow: var(--shadow-input); transition: border-color var(--t), box-shadow var(--t); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); box-shadow: var(--shadow-input), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.cpill { border-radius: 7px; font-size: 12.5px; }
+.cpill.model, .cpill.ring { font-family: var(--mono); font-size: 11.5px; }
+.composer .send { border-radius: 9px; }
+.dock .hint, .home-row .hint { color: var(--faint); font-size: 11px; }
+
+/* ---------- 首页 ---------- */
+.home::before { background-image: none; }
+.home h1 { font-size: clamp(22px, 2.6cqw, 27px); font-weight: 600; letter-spacing: -0.02em; margin-bottom: 20px; gap: 12px; }
+.home h1 .brand-mark { width: 30px; height: 30px; border-radius: 8px; }
+.home .suggest:not(.wf-quick) button, .home .wspick { height: 30px; border-radius: 8px; font-size: 12.5px; background: transparent; border-color: var(--line); }
+.home .suggest.wf-quick button { font-size: 12px; }
+.home-recent { margin-top: 26px; }
+.home-recent .h { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; }
+.home-recent .r { border-radius: 7px; padding: 6px 10px; font-size: 13px; }
+.home-recent .r .w { font-family: var(--mono); font-size: 10.5px; }
+
+/* ---------- 通用控件与浮层 ---------- */
+.btn { height: 30px; border-radius: 7px; font-size: 12.8px; }
+.btn.sm { height: 26px; }
+.menu, .dialog, .settings { border-color: var(--line-strong); }
+.badge { border-radius: 5px; }
+
+/* ---------- 页面视图（工作流 / 项目 / 扩展）：标题与正文同一套无衬线、高密度 ---------- */
+.page-view h1 { font-family: var(--font); font-size: 20px; font-weight: 600; letter-spacing: -0.015em; margin-bottom: 6px; }
+.page-view .lead { font-size: 13px; line-height: 1.6; color: var(--muted); max-width: 720px; }
+.wf-grid { align-items: start; gap: 10px; }
+.wf-card { border-radius: 10px; border: 1px solid var(--line); background: var(--surface); transition: border-color var(--t-fast); }
+.wf-card:hover { border-color: var(--line-strong); }
+
+/* ---------- 工作流：本机 / 在线两种运行方式 ---------- */
+.workflow-mode-note { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 9px 12px; max-width: 720px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.workflow-mode-note .i { width: 15px; height: 15px; margin-top: 2px; flex: none; color: var(--accent-ink); }
+.workflow-run-model { width: min(380px, 100%); }
+.workflow-run-model-hint { margin-top: 6px; line-height: 1.6; }

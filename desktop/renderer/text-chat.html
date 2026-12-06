@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>JANUS · 模型直聊</title>
+  <link rel="stylesheet" href="text-chat.css">
+</head>
+<body>
+  <nav class="skip-nav" aria-label="对话快捷导航">
+    <a href="#prompt">跳到消息输入</a>
+    <a href="#output">跳到当前回复</a>
+  </nav>
+  <main>
+    <header><span class="brand">JANUS / TEXT</span><h1>模型直聊</h1>
+      <p>连续提问并实时阅读回复。只发送本对话已完成的问答，不运行工具；关闭窗口后清空。</p></header>
+    <form id="form" autocomplete="off">
+      <section aria-label="模型配置">
+        <div id="selection-banner" hidden>
+          <p role="status" id="selection-info"></p>
+          <button type="button" id="apply-selection">使用传入模型</button>
+          <button type="button" id="dismiss-selection">保留当前配置</button>
+        </div>
+        <details id="connection-settings" open>
+        <summary>连接设置 <span id="connection-state"></span></summary>
+        <div id="saved-settings" hidden><label for="saved-profile">已配置的服务</label>
+          <select id="saved-profile"></select><button id="import-profile" type="button">使用此配置（不导入密钥）</button></div>
+        <div class="grid">
+          <label>模型服务<select id="provider"><option value="openai">OpenAI Chat Completions / 兼容服务</option><option value="responses">OpenAI Responses</option><option value="xai">xAI Grok · Responses</option><option value="deepseek">DeepSeek</option><option value="dashscope-beijing">阿里云百炼 DashScope · 北京</option><option value="dashscope-singapore">阿里云百炼 DashScope · 新加坡</option><option value="openrouter">OpenRouter</option><option value="huggingface">Hugging Face · Inference Providers</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini Developer API</option><option value="cohere">Cohere 原生 Chat V2</option><option value="mistral">Mistral Chat</option><option value="nvidia">NVIDIA API Catalog · NIM</option><option value="groq">Groq Chat</option><option value="ollama">Ollama</option><option value="lmstudio">LM Studio 本地模型</option></select></label>
+          <div class="model-field"><label for="model">模型 ID</label><input id="model" required spellcheck="false" maxlength="512">
+            <button type="button" id="edit-model" aria-controls="manual-model-switch" aria-expanded="false" hidden>更改模型 ID</button></div>
+          <label>接口基址<input id="endpoint" type="url" required spellcheck="false" maxlength="2048"></label>
+          <label>API Key<input id="key" type="password" autocomplete="off" maxlength="8192" placeholder="本地服务通常可留空" aria-describedby="key-hint"></label>
+        </div>
+        <div id="manual-model-switch" role="group" aria-labelledby="manual-switch-title" hidden>
+          <strong id="manual-switch-title">更改当前模型</strong>
+          <label for="candidate-model">候选模型 ID</label><input id="candidate-model" spellcheck="false" maxlength="512" aria-describedby="manual-switch-note">
+          <label id="hf-route-row" hidden>修改候选的路由后缀
+            <select id="hf-route-select" aria-controls="candidate-model">
+              <option value="">保留填写的 ID</option><option value="default">使用默认路由（移除后缀）</option><option value="fastest">优先速度（:fastest）</option><option value="cheapest">优先价格（:cheapest）</option>
+              <optgroup id="hf-live-providers" label="目录上次列为可用的服务商" hidden></optgroup>
+            </select>
+          </label>
+          <p id="manual-switch-note">确认后清空当前上下文、回复、请求指标和输出上限，普通草稿保留，取回的草稿单独隔离。取消不会更改当前模型。</p>
+          <div class="actions"><button id="keep-manual-model" type="button">保留当前模型</button><button id="apply-manual-model" type="button" disabled>切换并清空当前上下文</button></div>
+        </div>
+        <p id="key-hint">只向这里填写的接口发送密钥。修改地址会清空密钥；关闭窗口不保存配置。</p>
+        <p id="region-hint" hidden></p>
+        <p id="huggingface-hint" hidden>先查询目录或手填模型 ID，发送前填写有推理权限的 Hugging Face Token。可在 ID 后加 :fastest、:cheapest 或具体服务商后缀（如 :novita）。查询后，选择模型并点「更改模型 ID」，可从目录快照挑选该模型的服务商（最多展示 64 家，仍可手填）；列出不代表账号有权调用或实时可用。不加后缀时由路由服务选择；JANUS 不会改写后缀，也不保证速度或费用。</p>
+        <p id="nvidia-hint" hidden>NVIDIA 托管服务：公开目录可先不填密钥查询，也可手填聊天模型 ID。发送消息前请填写 NVIDIA API Key。目录也可能包含嵌入等专用模型；列出不代表能够对话或当前账号有调用权限。</p>
+        <p id="lmstudio-hint" hidden>先在 LM Studio 启动本地服务。查询只列出语言模型：优先使用已加载的实例 ID，没有实例时显示模型 key。看到 key 不代表模型已加载；也可手动填写模型 ID。</p>
+        <div id="model-capability-check" hidden>
+          <button type="button" id="check-capabilities" aria-describedby="capability-status">检查模型能力</button>
+          <p id="capability-status" role="status">按需读取 Ollama 的模型能力声明，不发送对话。</p>
+        </div>
+        <div id="model-residency-check" hidden>
+          <button type="button" id="check-residency" aria-describedby="residency-status">查看模型加载状态</button>
+          <p id="residency-status" role="status">只读取当前 Ollama 服务的一次运行快照，不加载模型或发送对话。</p>
+        </div>
+        <div id="catalog" hidden>
+          <button type="button" id="list-models">查询模型</button>
+          <label>筛选已返回的模型<input type="search" id="catalog-filter" maxlength="160" spellcheck="false" placeholder="厂商或模型 ID；空格分隔关键词" aria-controls="catalog-model" aria-describedby="catalog-count" disabled></label>
+          <p id="catalog-count" role="status"></p>
+          <div id="catalog-pages" role="group" aria-label="模型目录分页" hidden>
+            <button type="button" id="catalog-prev-page" aria-controls="catalog-model" disabled>上一页</button>
+            <button type="button" id="catalog-next-page" aria-controls="catalog-model" disabled>下一页</button>
+          </div>
+          <label>从返回的模型中选择<select id="catalog-model" disabled><option value="">手动填写或查询后选择</option></select></label>
+          <p id="catalog-status" role="status">点击查询才会联系当前接口，不会自动更改模型。</p>
+          <p id="catalog-tool-training" role="status" hidden></p>
+          <div id="catalog-switch-confirm" role="group" aria-labelledby="catalog-switch-target" hidden>
+            <p id="catalog-switch-target"></p>
+            <div class="actions"><button id="keep-current-model" type="button">保留当前模型</button>
+              <button id="apply-model-switch" type="button">切换并清空当前上下文</button></div>
+          </div>
+        </div>
+        </details>
+        <details id="advanced-settings">
+          <summary>生成选项 <span id="advanced-state">默认</span></summary>
+          <div class="grid">
+            <label>单次输出上限（token）<input id="output-token-limit" inputmode="numeric" spellcheck="false" placeholder="可留空" aria-describedby="limit-hint router-limit-hint limit-error"></label>
+            <div id="chat-limit-choice" hidden><label>兼容接口的上限字段<select id="chat-limit-field"><option value="max_completion_tokens">max_completion_tokens</option><option value="max_tokens">max_tokens（旧接口）</option></select></label></div>
+          </div>
+          <p id="limit-hint">留空沿用协议默认行为。可填写 1–65,536 的整数；实际支持范围与计费由服务商决定。</p>
+          <p id="router-limit-hint" role="status" hidden></p>
+          <p id="limit-error" role="status" hidden>上限无效。请输入 1 到 65,536 之间的整数，或清空此项后发送。</p>
+          <div id="ollama-residency-option" hidden>
+            <label><input id="ollama-unload-after" type="checkbox" aria-describedby="ollama-residency-hint"> 回答后释放模型内存</label>
+            <p id="ollama-residency-hint">勾选不会立即卸载。发送时才会要求 Ollama 在回答结束后卸载模型；下次使用可能需要重新加载。若中途取消或还有其他请求，不保证立即释放。</p>
+          </div>
+          <label id="usage-option" hidden><input type="checkbox" id="request-usage"> 请求流式用量（可选；部分兼容端点不支持）</label>
+        </details>
+      </section>
+      <section aria-labelledby="history-title"><div class="reply"><h2 id="history-title">对话上下文</h2>
+        <button type="button" id="new-chat" aria-controls="new-chat-confirm" aria-expanded="false">新对话</button></div>
+        <div id="new-chat-confirm" role="group" aria-labelledby="reset-question" hidden>
+          <p id="reset-question">清空当前对话？当前服务的草稿（含隔离草稿）、回复和上下文将被移除，未完成的请求将停止。保留连接设置和生成选项。</p>
+          <div class="actions"><button type="button" id="keep-chat">保留当前对话</button>
+            <button type="button" id="confirm-new-chat">清空并新建</button></div>
+        </div>
+        <label><input type="checkbox" id="long-history" autocomplete="off" aria-describedby="long-history-hint"> 长文追问（仅当前连接）</label>
+        <p id="long-history-hint"><small>发送长文前开启，后续会把更多完整问答发给当前服务。关闭或切换连接时，超出普通额度的旧轮次将移除，重新开启也不会补回。新对话默认关闭。</small></p>
+        <p id="history-count" role="status">0 轮</p>
+        <ol id="history" aria-label="当前对话保留的完整问答"></ol>
+        <div class="actions"><button type="button" id="exclude-last-turn" aria-controls="history" hidden>排除最后一轮</button>
+          <button type="button" id="restore-last-turn" aria-controls="history" hidden>撤销排除</button></div>
+        <span id="context-edit-status" role="status"></span>
+      </section>
+      <section aria-labelledby="message-title"><h2 id="message-title"><label for="prompt">消息</label></h2>
+        <div id="omitted-turn" hidden>
+          <p id="omitted-note" role="status"></p>
+          <div class="actions">
+            <button type="button" id="recover-question" aria-controls="prompt omitted-source">取回原问题</button>
+            <button type="button" id="dismiss-omitted">清除超长提示和原文副本</button>
+          </div>
+          <textarea id="omitted-source" readonly hidden rows="4" autocomplete="off" spellcheck="false" aria-label="暂存的原问题，可选取复制。当前草稿未更改。"></textarea>
+        </div>
+        <div id="held-drafts" hidden>
+          <p id="held-note" role="status"></p>
+          <div class="actions">
+            <select id="held-index" aria-label="选择隔离草稿"></select>
+            <button type="button" id="review-held" aria-controls="held-review" aria-expanded="false">查看隔离草稿</button>
+          </div>
+          <div id="held-review" hidden>
+            <textarea id="held-source" readonly rows="4" autocomplete="off" spellcheck="false" aria-label="隔离草稿，只读，不随请求发送"></textarea>
+            <small>请先核对当前连接。输入框为空时才能放回；放回不会发送。</small>
+            <div class="actions">
+              <button type="button" id="restore-held">放回当前输入框</button>
+              <button type="button" id="discard-held">删除这份隔离草稿</button>
+            </div>
+          </div>
+        </div>
+        <textarea id="prompt" autocomplete="off" required data-max-chars="262144" rows="4" aria-describedby="send-shortcut prompt-count prompt-limit-status prompt-paste-status omitted-note held-note" placeholder="输入一条消息…"></textarea>
+        <p><small id="prompt-count">0 / 262144（UTF-16 码元，不是 token）</small>
+          <strong id="prompt-limit-status" role="status"></strong></p>
+        <p id="prompt-paste-status" role="status"></p>
+        <button id="keep-original" type="button" hidden>继续使用未粘贴前的草稿</button>
+        <p id="history-warning" role="status"></p>
+        <label><input type="checkbox" id="single-turn" aria-describedby="single-turn-hint"> 仅发送本条，不带入对话上下文</label>
+        <p id="single-turn-hint">这次不发送已有问答，也不把本次问答加入后续对话。原上下文保留；消息仍会发给当前模型服务。</p>
+        <div class="actions"><button id="send" type="button">发送</button><button id="stop" type="button" disabled>停止</button><span id="send-shortcut">Ctrl / ⌘ + Enter 发送</span></div>
+        <button id="preview-send" type="button" aria-controls="send-preview" aria-expanded="false">预览将发送的消息</button>
+        <div id="send-preview" role="region" aria-label="本地发送预览" hidden>
+          <p>这是本地预览，尚未发送。可在上方「对话上下文」查看保留的问答。</p>
+          <p id="preview-scope"></p>
+          <p>按 UTF-16 码元计，不是 token。未核实模型可用窗口，服务端可能拒绝或截短输入。</p>
+          <p>服务名是连接预设；实际接收地址请核对连接设置。</p>
+          <dl><dt>服务预设</dt><dd id="preview-service"></dd><dt>模型 ID</dt><dd id="preview-model"></dd>
+            <dt>将发送的历史轮数</dt><dd id="preview-turns"></dd></dl>
+          <p>本次消息全文</p><pre id="preview-message"></pre>
+          <button id="preview-close" type="button">关闭预览</button>
+        </div>
+      </section>
+    </form>
+    <section id="reply-panel" aria-labelledby="reply-title"><div class="reply"><h2 id="reply-title">回复</h2>
+      <div class="actions"><button type="button" id="reading-toggle" aria-controls="reply-panel" disabled>专注阅读</button>
+        <button type="button" id="reading-stop" hidden>停止生成</button></div>
+      <button type="button" id="jump-latest" aria-controls="output" hidden>跳到最新</button><span id="status" role="status">就绪</span></div>
+      <pre id="output" tabindex="0" aria-labelledby="reply-title"></pre>
+      <button type="button" id="reply-find-open" aria-expanded="false" aria-controls="reply-find-panel" disabled>在回复中查找</button>
+      <div id="reply-find-panel" role="search" aria-label="在回复中查找" hidden>
+        <label>查找文字（区分大小写）<input id="reply-find-input" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="reply-find-help"></label>
+        <small id="reply-find-help">Enter：下一个；Shift + Enter：上一个；Esc：关闭。按字面查找，不匹配重叠位置。请求失败时，仍可查找已收到的文字；这轮问答不会加入对话上下文。</small>
+        <div class="actions"><button id="reply-find-prev" type="button">上一个</button><button id="reply-find-next" type="button">下一个</button>
+          <span id="reply-find-status" role="status"></span><button id="reply-find-close" type="button">关闭查找</button></div>
+      </div>
+      <p id="reading-handoff" role="status" hidden>有新的模型配置待确认。返回对话后可查看；当前连接未更改。</p>
+      <p id="wait-notice" role="status"></p>
+      <dl id="run-metrics" aria-describedby="usage-note" aria-label="本次请求指标，Token 数仅取自服务商报告">
+        <div><dt>交付方式</dt><dd id="delivery">未确认</dd></div>
+        <div><dt>首段显示</dt><dd id="first-text-ms">—</dd></div><div><dt>总耗时</dt><dd id="elapsed-ms">—</dd></div>
+        <div><dt>输入 Token</dt><dd id="input-tokens">未报告</dd></div><div><dt>输出 Token</dt><dd id="output-tokens">未报告</dd></div>
+      </dl>
+      <p id="usage-note" hidden><small></small></p>
+      <section id="server-performance" hidden aria-label="服务端性能">
+        <dl aria-describedby="performance-note">
+          <div hidden><dt>服务端生成速度</dt><dd id="server-rate"></dd></div>
+          <div hidden><dt>模型加载耗时</dt><dd id="server-load"></dd></div>
+        </dl>
+        <small id="performance-note">按服务报告的耗时计算。生成速度不含排队、网络传输和界面显示时间，不是计费指标。</small>
+      </section>
+      <div class="actions"><button type="button" id="copy-reply" aria-describedby="copy-status" disabled>复制当前回复</button>
+        <button type="button" id="select-reply" hidden>选中回复文字</button><span id="copy-status" role="status"></span></div>
+      <details id="code-tools" hidden><summary id="code-summary">复制代码块</summary>
+        <label for="code-block">选择代码块</label><select id="code-block"></select>
+        <div class="actions"><button type="button" id="copy-code">复制所选代码</button>
+          <button type="button" id="select-code" hidden>在回复中选中代码</button><span id="code-copy-status" role="status"></span></div>
+        <p>仅识别回复前 256 Ki 个 UTF-16 码元内闭合的前 32 个非空围栏代码块；不运行代码。</p>
+      </details>
+    </section>
+  </main>
+  <script type="module" src="src/text-chat.js"></script>
+</body>
+</html>

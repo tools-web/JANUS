@@ -1,0 +1,20 @@
+.ocr-section { min-width: 0; }
+.ocr-hint { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.ocr-records { display: grid; gap: 10px; }
+.ocr-record { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.ocr-record-label { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.ocr-record-label strong { overflow-wrap: anywhere; font-size: 13px; }
+.ocr-record-label small { color: var(--muted); }
+.ocr-record > button { flex: none; }
+.dialog.ocr-dialog { width: min(900px, calc(100vw - 32px)); max-height: calc(100dvh - 80px); overflow: auto; }
+.ocr-dialog h3 { overflow-wrap: anywhere; }
+.ocr-page-select { width: auto; max-width: 100%; }
+.ocr-edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.ocr-text { width: 100%; min-height: 180px; resize: vertical; line-height: 1.65; font-family: var(--font); }
+.ocr-text[readonly] { color: var(--muted); background: var(--sunken); }
+.ocr-raw { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--sunken); border-radius: 8px; font: 12px/1.6 var(--mono); }
+.ocr-origin code { display: block; overflow-wrap: anywhere; margin: 8px 0; font-size: 11px; }
+.ocr-save-status { min-height: 22px; overflow-wrap: anywhere; color: var(--ink); font-size: 13px; }
+.ocr-dialog summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.ocr-dialog :is(button, select, textarea, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 640px) { .ocr-edit-grid { grid-template-columns: minmax(0, 1fr); } .dialog.ocr-dialog { padding: 18px; } .ocr-text { min-height: 140px; } }
