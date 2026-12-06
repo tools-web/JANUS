@@ -6,6 +6,8 @@ export const S = {
     screen: 'home',
     /** 没有选中会话时，首屏用的项目位置（loc） */
     homeCwd: '',
+    /** 2.6.65：首屏草稿期暂存的选项（切模型 / 思考力度 / 权限模式 / 联网时不提前建会话、不丢失草稿与附件） */
+    homeOptions: {},
     views: new Map(),
     config: null,
     panelTab: 'tasks',

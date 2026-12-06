@@ -903,7 +903,7 @@ export class Transcript {
                         expand.textContent = open ? '展开全部' : '收起';
                     } }, '展开全部') : null;
                 const tag = it.steer ? h('div', { class: 'steer-tag', title: '运行中发送的消息：JANUS 在下一步（这批工具跑完后）就会看到，不用等这一轮结束' }, icon('zap'), '运行中发送') : null;
-                const el = h('div', { class: `msg user${it.steer ? ' steered' : ''}`, 'data-ts': it.ts ?? '' }, bubble, expand, tag, actions);
+                const el = h('div', { class: `msg user${it.steer ? ' steered' : ''}`, 'data-id': it.id ?? '', 'data-ts': it.ts ?? '' }, bubble, expand, tag, actions);
                 return el;
             }
             case 'assistant':
@@ -1320,7 +1320,7 @@ export class Transcript {
         return h('div', { class: `sub ${it.status}`, 'data-id': it.id }, st, h('b', null, toolName(it.name)), h('span', { class: 'label', title: it.label }, relPaths(it.label, this.a.cwd?.())), it.display ? h('span', null, it.display) : null);
     }
     /** 0.32：从活动面板跳回对话——展开所在的工具组 / 子 Agent 卡片，滚到这一行并闪一下。找不到返回 false */
-    reveal(id) {
+    reveal(id, opts = {}) {
         const it = this.items.get(id);
         if (!it)
             return false;
@@ -1349,7 +1349,7 @@ export class Transcript {
         }
         if (!el)
             return false;
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.scrollIntoView({ block: opts.block ?? 'center', behavior: 'smooth' });
         el.classList.remove('flash');
         void el.offsetWidth;
         el.classList.add('flash');
