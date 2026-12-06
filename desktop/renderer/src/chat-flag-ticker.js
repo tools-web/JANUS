@@ -247,6 +247,8 @@ export class ChatFlagTicker {
     bands;
     copyBtn;
     drawerBtn;
+    prevBtn;
+    nextBtn;
     pauseBtn;
     miniTextEl;
     hooks;
@@ -286,6 +288,18 @@ export class ChatFlagTicker {
             'aria-expanded': 'false',
             onclick: () => this.toggleDrawer(),
         }, h('span', null, '清单'));
+        this.prevBtn = h('button', {
+            type: 'button',
+            class: 'cft-btn icon-only',
+            title: '向左翻看上一条 Flag',
+            onclick: () => this.step(-1),
+        }, '‹');
+        this.nextBtn = h('button', {
+            type: 'button',
+            class: 'cft-btn icon-only',
+            title: '向右翻看下一条 Flag',
+            onclick: () => this.step(1),
+        }, '›');
         this.pauseBtn = h('button', {
             type: 'button',
             class: 'cft-btn icon-only',
@@ -316,7 +330,7 @@ export class ChatFlagTicker {
                 h('span', { class: 'cft-title' }, 'FLAG 实时播报'),
                 this.badgeCountEl),
             this.windowEl,
-            h('div', { class: 'cft-actions' }, this.copyBtn, this.drawerBtn, this.pauseBtn, collapseBtn));
+            h('div', { class: 'cft-actions' }, this.copyBtn, this.drawerBtn, this.prevBtn, this.nextBtn, this.pauseBtn, collapseBtn));
 
         if (typeof ResizeObserver !== 'undefined') {
             this.resizeObserver = new ResizeObserver(() => this.syncMotion());
@@ -348,6 +362,19 @@ export class ChatFlagTicker {
         this.pauseBtn.textContent = this.paused ? '慢滚' : '暂停';
     }
 
+    /** 2.6.72：左右步进查看多条 Flag（自动切入暂停态并平滑横移） */
+    step(dir = 1) {
+        if (!this.windowEl)
+            return;
+        if (!this.staticMode && !this.paused)
+            this.setPaused(true);
+        const delta = (dir >= 0 ? 1 : -1) * 240;
+        if (typeof this.windowEl.scrollBy === 'function')
+            this.windowEl.scrollBy({ left: delta, behavior: 'smooth' });
+        else
+            this.windowEl.scrollLeft = Math.max(0, (this.windowEl.scrollLeft || 0) + delta);
+    }
+
     /** 2.6.71：内容单条或宽度装得下时保持静止清晰展示，仅在超出视口时以约 26px/s 的极缓节奏平滑滚动 */
     syncMotion() {
         if (!this.entries.length)
@@ -357,6 +384,8 @@ export class ChatFlagTicker {
         const fits = this.entries.length <= 1 || (winW > 0 && bandW > 0 && bandW <= winW - 8);
         this.staticMode = fits;
         this.el.classList.toggle('static', fits);
+        this.prevBtn.hidden = fits;
+        this.nextBtn.hidden = fits;
         this.pauseBtn.hidden = fits;
         const duration = computeTickerDuration(this.entries, fits ? 0 : bandW);
         this.el.style?.setProperty?.('--cft-time', `${duration}s`);

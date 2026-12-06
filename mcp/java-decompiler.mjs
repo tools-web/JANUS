@@ -13,7 +13,7 @@ import {
 serve({
     name: 'janus-java-decompiler',
     version: '1.0.0',
-    instructions: 'Direct headless JAR/WAR/EAR/CLASS Java decompiler & code auditor. Always prefer these tools over launching jadx/jadx-gui when reading JAR/WAR/CLASS code: call jar_inspect -> jar_audit_sinks / jar_search -> jar_decompile & jar_read_resource.',
+    instructions: 'Direct headless JAR/WAR/EAR/CLASS/APK/DEX Java & Android decompiler & code auditor. Always prefer these tools over launching jadx/jadx-gui when reading JAR/WAR/CLASS/APK/DEX code: call jar_inspect -> jar_audit_sinks / jar_search -> jar_decompile & jar_read_resource.',
     tools: [
         {
             name: 'jar_inspect',
@@ -88,7 +88,7 @@ serve({
         },
         {
             name: 'jar_decompile',
-            description: 'Read-only decompilation of a class inside a .jar/.war or a standalone .class file directly to readable Java source / annotated JVM bytecode. Automatically uses CFR / Vineflower / Procyon / javap when available and falls back to the built-in pure-JS JVM decompiler (never opens jadx-gui).',
+            description: 'Read-only decompilation of a class inside a .jar/.war/.apk or a standalone .class/.dex file directly to readable Java source / annotated JVM or Dalvik bytecode (highlights JNI native methods in APKs). Never opens jadx-gui.',
             inputSchema: {
                 type: 'object',
                 properties: {

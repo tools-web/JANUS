@@ -160,6 +160,15 @@ export function collectUserTurnIds(items = []) {
         .filter(it => it?.kind === 'user' && it.id && !it.hidden && !it.parentId)
         .map(it => it.id);
 }
+/** 2.6.72：把 AI 回复（或框选片段）格式化为 Markdown 引用块，方便针对局部结论继续追问 */
+export function formatReplyQuote(fullText, selectedText = '') {
+    const raw = String(selectedText || fullText || '').trim();
+    if (!raw)
+        return '';
+    const clipped = raw.length > 320 ? `${raw.slice(0, 320).trimEnd()}…` : raw;
+    const quoted = clipped.split(/\r?\n/).slice(0, 8).map(l => `> ${l}`).join('\n');
+    return `${quoted}\n\n`;
+}
 export class Transcript {
     el = h('div', { class: 'transcript' });
     status = h('div', { class: 'status-line', hidden: true });
@@ -236,6 +245,14 @@ export class Transcript {
                 const code = cb?.querySelector('code')?.textContent ?? '';
                 const lang = cb?.getAttribute('data-lang') || '';
                 this.a.saveCode?.(code, lang);
+                return;
+            }
+            const termBtn = e.target.closest('[data-send-term]');
+            if (termBtn) {
+                const cb = termBtn.closest('.codeblock');
+                const code = cb?.querySelector('code')?.textContent ?? '';
+                const lang = cb?.getAttribute('data-lang') || '';
+                this.a.sendToTerminal?.(code, lang);
                 return;
             }
             const foldBtn = e.target.closest('[data-fold]');
@@ -943,7 +960,12 @@ export class Transcript {
                 return el;
             }
             case 'assistant':
-                return h('div', { class: 'msg ai' }, h('div', { class: 'md', html: markdown(it.text) }), h('div', { class: 'msg-actions' }, iconBtn('copy', '复制', () => void copyText(it.text), 'sm'), Object.assign(iconBtn('refresh', '重新生成这一轮', () => !this.a.isRunning() && this.a.retry(), 'sm regen'), { hidden: !this.idle })));
+                return h('div', { class: 'msg ai' }, h('div', { class: 'md', html: markdown(it.text) }), h('div', { class: 'msg-actions' }, iconBtn('copy', '复制', () => void copyText(it.text), 'sm'), this.a.quoteReply ? iconBtn('at', '引用这段回复继续追问（支持先框选局部文字）', () => {
+                    let sel = '';
+                    try { sel = String(globalThis.getSelection?.()?.toString?.() ?? '').trim(); } catch { }
+                    const q = formatReplyQuote(it.text, sel && String(it.text ?? '').includes(sel) ? sel : '');
+                    if (q) this.a.quoteReply(q);
+                }, 'sm') : null, Object.assign(iconBtn('refresh', '重新生成这一轮', () => !this.a.isRunning() && this.a.retry(), 'sm regen'), { hidden: !this.idle })));
             case 'notice':
                 return h('div', { class: `notice ${it.level}` }, icon(it.level === 'info' ? 'info' : 'alert'), h('span', null, it.text), it.level === 'error' ? h('button', { class: 'btn sm retry-btn', hidden: true, onclick: () => !this.a.isRunning() && this.a.retry() }, icon('refresh'), '重试') : null);
             case 'workflow':

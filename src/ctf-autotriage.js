@@ -7,7 +7,7 @@ import { PATHS } from './config.js';
 import { analyzeStegoMedia, carvePolyglot } from './stego-media.js';
 import { triageBinaryBuffer, isLikelyBeamBuffer, isLikelyEvtx, isLikelyLnk, isLikelyLuaBytecode, isLikelyPickleBuffer, isLikelyPrefetch, isLikelyRegf, isLikelySafeTensors } from './binary-triage.js';
 import { inspectImageIntegrity } from './image-fit.js';
-import { auditJarSinks, inspectJar } from '../mcp/java-decompiler-lib.mjs';
+import { auditJarSinks, inspectJar, isDexBuffer } from '../mcp/java-decompiler-lib.mjs';
 
 export const CTF_SUBAGENT_TYPES = new Set([
     'recon', 'forensics', 'exploit', 'crypto', 'web', 'pwn', 'reverse',
@@ -475,6 +475,20 @@ export function autoTriageFile(filePath) {
     const isDsStore = head.length >= 36 && head.readUInt32BE(0) === 1 && head.subarray(4, 8).toString('ascii') === 'Bud1';
     const isNbt = ext === '.nbt' || ext === '.schematic' || (ext === '.dat' && !isLikelyRegf(head) && ((head[0] === 0x1f && head[1] === 0x8b) || head[0] === 0x0a));
 
+    // 2.6.72：独立 Android Dalvik .dex 字节码文件首轮自动分诊（引导内置 java-decompiler MCP，禁止开 jadx-gui）
+    if (isDexBuffer(head) && totalSize <= 64 * 1024 * 1024) {
+        try {
+            const info = inspectJar(filePath, { limit: 10 });
+            const audit = auditJarSinks(filePath, { limit: 8 });
+            const bits = [`${info.appClassCount} app classes`];
+            if (info.nativeMethodCount) bits.push(`${info.nativeMethodCount} JNI native methods`);
+            const flagHit = audit.flagsAndSecrets?.find(x => x.kind === 'flag-pattern');
+            if (flagHit) bits.push(`**FLAG PATTERN=${flagHit.value}**`);
+            return `${base} [${info.dexVersion} · ${bits.join(' | ')}, ${(totalSize / 1024).toFixed(1)}KB]: **use built-in \`java-decompiler\` MCP FIRST** (\`jar_audit_sinks\` / \`jar_search\` / \`jar_decompile\` on \`"${filePath}"\`) — do NOT launch \`jadx\` / \`jadx-gui\`!`;
+        }
+        catch { }
+    }
+
     // 2.6.71：Java JAR / WAR / EAR 归档自动首轮分诊（引导直调内置 java-decompiler MCP，禁止开 jadx-gui）
     if (isZip && (ext === '.jar' || ext === '.war' || ext === '.ear') && totalSize <= 80 * 1024 * 1024) {
         try {
@@ -695,7 +709,7 @@ export function autoTriageFile(filePath) {
                 const pack = rep.packerHints?.length ? ` **PACKED (${rep.packerHints[0]}) → run \`upx -d\`**;` : '';
                 const bndl = rep.bundleHints?.length ? ` **${rep.bundleHints[0]}**;` : '';
                 const dotnet = rep.dotnetAssembly ? ` **.NET CLR Assembly (${rep.dotnetMetadata?.userStrings?.length ?? 0} #US strings) → call \`BinaryTriage(path="${filePath}")\` immediately**;` : '';
-                const apkHit = rep.apkInsights ? ` **APK in-memory DEX/AXML (${rep.apkInsights.appClasses?.length ?? 0} app classes${rep.apkInsights.flagHits?.length ? `, flag=${rep.apkInsights.flagHits[0]}` : ''}) → call \`BinaryTriage(path="${filePath}")\` & \`mcp__java-decompiler__jar_search\` FIRST (NEVER open jadx-gui)**;` : '';
+                const apkHit = rep.apkInsights ? ` **APK in-memory DEX/AXML (${rep.apkInsights.appClasses?.length ?? 0} app classes${rep.apkInsights.flagHits?.length ? `, flag=${rep.apkInsights.flagHits[0]}` : ''}) → call \`BinaryTriage(path="${filePath}")\` & \`mcp__java-decompiler__jar_audit_sinks\`/\`jar_decompile\` FIRST (NEVER open jadx-gui)**;` : '';
                 const elfSyms = rep.userSymbols?.length ? ` **ELF symbols (${rep.userSymbols.slice(0, 4).map(s => `${s.name}@${s.address}`).join(', ')})**;` : '';
                 const libcNote = rep.libcInsights?.glibcVersion ? ` **GLIBC ${rep.libcInsights.glibcVersion} (${rep.libcInsights.allocatorProfile?.split('(')[0]?.trim() || 'libc'})**;` : '';
                 const bpfNote = rep.seccompBpf ? ` **Seccomp BPF (${rep.seccompBpf.instructionCount} insns, default=${rep.seccompBpf.defaultAction})**;` : '';
@@ -931,6 +945,50 @@ export function matchCtfKbScripts({ prompt = '', fileNames = [], bullets = [] } 
     return scored.slice(0, 3);
 }
 
+/** 2.6.72：Pwn 多附件联动识别——同目录同时存在目标 ELF 可执行文件与配套 libc / ld-linux 时给出 patchelf 与偏移工具指引 */
+export function correlateChallengeFiles(filePaths = []) {
+    const list = Array.isArray(filePaths) ? filePaths : [];
+    if (list.length < 2)
+        return '';
+    let libcFile = '';
+    let ldFile = '';
+    const elfTargets = [];
+    for (const f of list) {
+        const b = path.basename(f);
+        if (/^libc(?:[-_.][0-9a-z.]+)?\.so(?:\.\d+)?$/i.test(b)) {
+            libcFile ||= f;
+            continue;
+        }
+        if (/^ld(?:[-_.][0-9a-z_-]+)?\.so(?:\.\d+)?$/i.test(b)) {
+            ldFile ||= f;
+            continue;
+        }
+        if (/\.so(?:\.\d+)*$/i.test(b))
+            continue;
+        try {
+            const fd = fs.openSync(f, 'r');
+            const hdr = Buffer.alloc(20);
+            const n = fs.readSync(fd, hdr, 0, 20, 0);
+            fs.closeSync(fd);
+            if (n >= 18 && hdr[0] === 0x7f && hdr[1] === 0x45 && hdr[2] === 0x4c && hdr[3] === 0x46) {
+                const eType = hdr.readUInt16LE(16);
+                if (eType === 2 || eType === 3) // ET_EXEC or ET_DYN PIE binary
+                    elfTargets.push(f);
+            }
+        }
+        catch { }
+    }
+    if (!libcFile || !elfTargets.length)
+        return '';
+    const bin = path.basename(elfTargets[0]);
+    const libc = path.basename(libcFile);
+    const ld = ldFile ? path.basename(ldFile) : '';
+    const patchCmd = ld
+        ? `patchelf --set-interpreter ./${ld} --replace-needed libc.so.6 ./${libc} ./${bin}`
+        : `patchelf --replace-needed libc.so.6 ./${libc} ./${bin}`;
+    return `**Pwn ELF + Bundled Libc Pair Detected** (\`${bin}\` + \`${libc}\`${ld ? ` + \`${ld}\`` : ''}) → align local runtime via \`${patchCmd}\` (on a copy!) and extract exact symbols/gadgets with \`BinaryTriage(path="${libcFile}")\` / \`one_gadget\` / \`ROPgadget\`!`;
+}
+
 /**
  * 在派出 CTF / 安全 / 取证子 Agent 前，提取任务描述中的文件/目录并生成紧凑的零开销预侦察简报。
  */
@@ -998,6 +1056,9 @@ export function autoTriageForTask({ prompt = '', cwd = '', agentType = '', isLoc
         if (line)
             bullets.push(`- ${line}`);
     }
+    const pairHint = correlateChallengeFiles(uniqFiles);
+    if (pairHint)
+        bullets.push(`- ${pairHint}`);
     const kbHits = matchCtfKbScripts({
         prompt,
         fileNames: uniqFiles.map(f => path.basename(f)),
@@ -1084,6 +1145,9 @@ export function autoTriageAfterShell({ command = '', cwd = '', seenPaths = new S
         if (BORING_SOURCE_EXT.has(ext) && !/\*\*|PRNG|RSA|Coordinates|Esoteric/.test(line)) continue;
         bullets.push(`- ${line}`);
     }
+    const pairAfter = correlateChallengeFiles(candidates.slice(0, 8));
+    if (pairAfter)
+        bullets.push(`- ${pairAfter}`);
     if (!bullets.length)
         return '';
     return `<auto-triage>\n[Post-Extract Native Auto-Triage — newly downloaded/extracted challenge files detected; run the matching Solo built-in engine FIRST:]\n${bullets.join('\n')}\n</auto-triage>`;

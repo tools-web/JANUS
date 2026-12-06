@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.71（2026-12-06）'),
+        ...section('本版更新 · 2.6.72（2026-12-06）'),
+        group(
+            row('CTF 自动化：反编译 MCP 原生直读 Android APK / Dalvik DEX + Pwn ELF/Libc 自动配对分诊', 'java-decompiler MCP 现已内置纯 Node Dalvik .dex 解析与指令级反编译（支持多 DEX APK、lib/*.so 清单、JNI native 方法高亮标注、常量池/调用点秒搜与 Sink 审计），连 APK 和 .dex 也不用再乱开 jadx-gui；首轮自动分诊新增 Pwn 同目录 ELF + libc + ld-linux 自动识别并生成 patchelf 与偏移提取命令。'),
+            row('本地模型与网关兼容：工具参数支持 JS 裸键名与注释修复 + Anthropic 协议非流式 JSON 兜底', 'toolparse 宽松修复链新增剥离 // 与 /* */ 注释、自动为 {file_path: "..."} 裸键名补双引号，并新增 <|tool_call_start|> 与 ```tool_call 围栏解析；Anthropic 协议驱动新增 readJsonMessage，兼容忽略 stream:true 返回整包 application/json 的中转网关或本机代理。'),
+            row('编程工作流：对话中命令代码块一键「填入底部终端」', 'bash / sh / powershell / cmd 代码块右上角新增「填入底部终端」按钮，自动剥离 $ / PS> / ❯ 提示符与续行符并展开终端填入输入框（不自动回车执行，安全可控）。'),
+            row('界面效率：AI 回复一键「引用追问」+ 顶栏 Flag 播报左右步进翻看', 'AI 回复底部新增「引用追问」（支持先框选局部句子再点击引用）；多条 Flag 超出顶栏视口时新增 ‹ / › 左右步进按钮，随时平滑翻看。'),
+        ),
+        ...section('2.6.71（2026-12-06）'),
         group(
             row('CTF 自动化：内置「JAR / Java 反编译」MCP（默认启用，彻底告别瞎开 jadx-gui）', '内置免 GUI 的 java-decompiler MCP（jar_inspect / jar_audit_sinks / jar_search / jar_decompile / jar_read_resource / jar_setup_decompiler）：支持 Spring Boot BOOT-INF/classes，一键扫路由与 RCE/反序列化/JNDI/SpEL/SSTI/XXE/SQLi 漏洞热点、全局搜常量与调用点、直读反编译源码（自动级联 CFR / Vineflower / Procyon / 多版本 JDK javap，无 JDK 时自带纯 JS JVM 字节码反编译兜底），并在首轮自动分诊中直导 Agent 使用 MCP 禁止乱开 jadx-gui。'),
             row('界面体验：Flag 实时播报大幅放慢且单条/适宽自动静止，彻底清晰可读', '顶栏 Flag 播报单条或宽度装得下时自动保持静止清晰展示、不再转圈；多条超出视口时按约 26 px/s 极缓匀速滚动（取消旧版 48s 高速封顶，速度放慢 3–4 倍），悬停整条即暂停并支持滚轮横向翻看；比赛看板播报同步放慢并支持悬停暂停。'),
