@@ -1110,14 +1110,22 @@ export class Manager {
             ...(Number(o.runBudgetTokens) > 0 ? { runBudgetTokens: Math.round(Number(o.runBudgetTokens)) } : {}),
         };
         if (data.serviceTier === 'priority') {
-            const name = activeProviderName(this.cfg);
-            const r = resolveProfile(this.cfg, name);
+            const name = o.provider || activeProviderName(this.cfg);
+            const r = resolveProfile(this.cfg, name, o.model || undefined);
             if (!serviceTierInfo(r).fastSupported)
                 throw new Error('当前服务或模型未声明支持 Fast；请先确认服务能力与费用。');
             data.serviceTierScope = paidTierScope(name, r);
         }
         const live = new Live(id, cwd, host, data);
         await this.runtimeFor(live, o.provider, o.model, o.mode ?? this.cfg.permissionMode ?? this.hooks.defaultMode());
+        if (o.effort !== undefined)
+            live.agent.effort = o.effort ?? undefined;
+        if (o.showThinking !== undefined)
+            live.agent.showThinking = Boolean(o.showThinking);
+        if (o.web !== undefined) {
+            live.agent.web = Boolean(o.web);
+            live.data.web = Boolean(o.web);
+        }
         this.live.set(id, live);
         this.hooks.emit({ type: 'sessions' });
         // 0.99.14：本地模型新会话趁你打字时预热提示前缀（引擎空闲才做，失败无声），第一条消息首字从 ~8 s 降到 <1 s

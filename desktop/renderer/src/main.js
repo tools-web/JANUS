@@ -28,6 +28,9 @@ import { Rail } from './rail.js';
 import { createTypingTracker, focusedPermAnswer, permKeyAllowed } from './perm-keys.js';
 import { createSentinelHubView } from './sentinel-panel.js';
 import { ChatFlagTicker } from './chat-flag-ticker.js';
+import { TurnNavigator } from './turn-navigator.js';
+import { mergeHomeOptions, pendingSessionOptions } from './home-options.js';
+import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
 // ───────── 布局 ─────────
@@ -42,6 +45,9 @@ const wsBtn = h('button', { class: 'ws no-drag' });
 const crumbSep = h('span', { class: 'top-crumb-sep no-drag', hidden: true, 'aria-hidden': 'true' }, '/');
 // 0.80 UI：点步骤胶囊弹出整份执行计划（参考 Agent UI 的 Plan 卡），不用先开工作台
 const stepsPill = h('button', { class: 'steps-pill no-drag', hidden: true, onclick: () => planMenu() });
+// 2.6.65：赛题投放与平台自动爬题入口（会话顶栏常驻，支持中途加新题与盯新题徽标）
+const challengeBadge = h('span', { class: 'chal-badge', hidden: true });
+const challengeBtn = h('button', { class: 'pillbtn chal-btn no-drag', hidden: true, title: '投放新题到当前会话，或登录 CTF 平台自动爬题做题（/ctf）', onclick: () => openChallengeHub(challengeHubHooks) }, icon('target'), h('span', { class: 'lbl' }, '加题/爬题'), challengeBadge);
 // 0.80 UI：运行状态（参考 Agent UI 的 Run 状态区）——在做什么 · 跑了多久；需要你处理时变琥珀色
 const runPill = h('button', { class: 'run-pill no-drag', hidden: true });
 const shareBtn = h('button', { class: 'icon-btn sm top-icon no-drag', hidden: true, title: '分享 / 导出会话', 'aria-label': '分享或导出会话' }, icon('share'));
@@ -62,7 +68,7 @@ const topDock = h('div', { class: 'top-dock no-drag', hidden: true }, shareBtn, 
 // 顶部状态条（只在顶栏保留独有的项目/案件上下文，和输入框重复的字段隐藏）
 const EFFORT_LABEL = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
 const statusBar = h('div', { class: 'statusbar no-drag', hidden: true });
-const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), stepsPill, viewBtn, topSep, topDock);
+const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), challengeBtn, stepsPill, viewBtn, topSep, topDock);
 const scroller = h('div', { class: 'scroller' });
 const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
 const queueEl = h('div', { class: 'queue', hidden: true });
@@ -189,14 +195,22 @@ const composer = new Composer({
     pruneTools: () => void pruneTools(),
     continueNew: () => { if (S.current) void continueNew(S.current); },
     setOptions: async (o) => {
-        const id = await ensureSession();
-        await call('chat.options', id, o);
+        const v = currentView();
+        if (!v) {
+            // 2.6.65：首页尚未创建会话时仅暂存模型/力度/权限/联网等选项，不新建空会话，完整保留已写提示词与附件
+            S.homeOptions = mergeHomeOptions(S.homeOptions, o, S.config);
+            composer.sync();
+            composer.scheduleWfHint();
+            return;
+        }
+        await call('chat.options', v.sid, o);
     },
     openSettings: page => openSettings(page),
     // 0.99.9：润色草稿（首页还没开会话时 sid 为空，用默认模型、不带上下文）
     enhance: text => call('chat.enhance', S.screen === 'session' ? currentView()?.sid ?? null : null, text, currentLoc()),
     enhanceCancel: () => call('chat.enhanceCancel', S.screen === 'session' ? currentView()?.sid ?? null : null, currentLoc()),
     openWorkflowPicker: () => void openWorkflowPicker(),
+    challengeHub: tab => openChallengeHub(challengeHubHooks, tab),
     // 0.99.12：目标 / 探索从首页输入框上方挪进「+」菜单，首页和会话里位置一致
     goal: () => goalDialog(currentView()?.state.goal, goalHooks),
     canExplore: () => currentWorkspaceMode() !== 'chat',
@@ -523,7 +537,44 @@ function applySidebarWidth(width, save = false) {
     if (save)
         void call('prefs.set', { sidebarWidth: w });
 }
-panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+const challengeHubHooks = {
+    dispatchToCurrent: async (prompt, atts = []) => {
+        await send(prompt, atts);
+    },
+    dispatchToNewSession: async (prompt, atts = [], title = '') => {
+        const loc = currentLoc();
+        if (!loc)
+            throw new Error('先选择一个项目文件夹');
+        const cur = currentView()?.state;
+        const inheritOpts = cur
+            ? { provider: cur.provider || undefined, model: cur.model || undefined, mode: cur.mode || undefined, effort: cur.effort, web: cur.web, showThinking: cur.showThinking }
+            : pendingSessionOptions(S.homeOptions) || undefined;
+        const id = await createSessionAt(loc, inheritOpts);
+        if (title)
+            await call('session.rename', id, title).catch(() => { });
+        S.prefs = { ...S.prefs, recentProjects: [loc, ...S.prefs.recentProjects.filter(x => x !== loc)] };
+        await openSession(id);
+        void refreshSessions();
+        toBottom();
+        await call('chat.send', id, prompt, atts);
+    },
+};
+function syncChallengeBtn() {
+    const st = getChallengeHubStatus();
+    const n = st.newCount || st.queuedCount;
+    challengeBtn.classList.toggle('watching', st.watchEnabled);
+    challengeBtn.classList.toggle('has-new', st.newCount > 0);
+    challengeBadge.hidden = !n;
+    if (n)
+        challengeBadge.textContent = st.newCount > 0 ? `+${st.newCount}` : String(n);
+    challengeBtn.title = st.newCount > 0
+        ? `发现 ${st.newCount} 道平台新题！点击查看并投入解题（/ctf）`
+        : st.watchEnabled
+            ? '比赛自动盯新题运行中 · 点击投放新题或查看题单（/ctf）'
+            : '投放新题到当前会话，或登录 CTF 平台自动爬题做题（/ctf）';
+}
+onChallengeHubStatus(syncChallengeBtn);
 const terminal = new Terminal(() => currentLoc(), () => toggleTerminal(false), {
     sendToChat: text => {
         composer.insert(text);
@@ -533,7 +584,18 @@ const terminal = new Terminal(() => currentLoc(), () => toggleTerminal(false), {
 });
 const chatFlagTicker = new ChatFlagTicker({ reveal: id => transcript.reveal(id) });
 const refreshChatFlagTickerSoon = debounce(() => chatFlagTicker.update(currentView(), S.screen === 'session'), 90);
-const main = h('div', { class: 'main' }, topbar, chatFlagTicker.el, scroller, dock, terminal.el);
+const turnNav = new TurnNavigator({
+    getScroller: () => scroller,
+    getTurnElement: id => transcript.els.get(id) ?? null,
+    onJump: id => {
+        stopReturn();
+        pinned = false;
+        followedTop = null;
+        syncToBottom();
+        transcript.reveal(id, { block: 'start' });
+    },
+});
+const main = h('div', { class: 'main' }, topbar, chatFlagTicker.el, scroller, turnNav.el, dock, terminal.el);
 async function act(fn) {
     try {
         await fn();
@@ -588,16 +650,19 @@ function go(screen, filter) {
     tasksRefresh = null;
     if (screen === 'home') {
         chatFlagTicker.hide();
+        turnNav.hide();
         renderHome();
     }
     else if (screen === 'session')
         renderSession(currentView());
     else if (screen === 'automation') {
         chatFlagTicker.hide();
+        turnNav.hide();
         renderAutomation();
     }
     else {
         chatFlagTicker.hide();
+        turnNav.hide();
         renderTopForPage('');
         dock.hidden = true;
         const holder = h('div');
@@ -681,6 +746,8 @@ const DOMAIN_SUBS = {
 // ───────── 首屏（0.92.0 极简旗舰命令工作台） ─────────
 function renderHome() {
     S.screen = 'home';
+    chatFlagTicker.hide();
+    turnNav.hide();
     renderTopForPage('');
     dock.hidden = true;
     const loc = S.homeCwd;
@@ -771,6 +838,11 @@ function renderHome() {
                 h('span', null, h('kbd', null, '/'), ' 斜杠指令'),
                 h('span', null, h('kbd', null, '@'), ' 引用文件')),
         h('span', { class: 'grow' }),
+        !isChat
+            ? h('button', { type: 'button', class: 'home-wf-link', title: '批量投放新题或登录 CTF 平台自动爬题做题（/ctf）', onclick: () => openChallengeHub(challengeHubHooks) },
+                icon('target'),
+                h('span', null, '赛题投放 / 爬题'))
+            : null,
         h('button', { type: 'button', class: 'home-wf-link', onclick: () => go('workflows', isChat ? 'chat' : (wdom === 'auto' ? 'work' : wdom)) },
             h('span', null, isChat ? '全部日常工作流' : (wdom === 'auto' ? '浏览全部工作流' : `${wdomMeta.label}工作流`)),
             icon('right')));
@@ -823,7 +895,7 @@ function renderTopForPage(title) {
     titleBtn.onclick = null;
     wsBtn.hidden = true;
     crumbSep.hidden = true;
-    for (const el of [domainPill, stepsPill, viewBtn, shareBtn, runPill, topSep, termBtn, panelBtn, topDock])
+    for (const el of [domainPill, challengeBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, termBtn, panelBtn, topDock])
         el.hidden = true;
     if (panel.isOpen) {
         panel.hide({ silent: true });
@@ -1035,6 +1107,9 @@ function renderTop(v) {
     wsBtn.title = `${locLabel(st.cwd)}${st.remote ? `\n${st.remote.label} · ${st.remote.connected ? '已连接' : '未连接'}` : ''}`;
     clear(wsBtn, st.remote ? h('span', { class: `st ${st.remote.connected ? 'on' : ''}` }) : null, icon(st.remote ? 'server' : 'folder'), h('span', null, st.remote ? `${st.remote.name}:${locName(st.cwd)}` : locName(st.cwd)), st.branch ? h('span', { class: 'br' }, icon('branch'), st.branch) : null);
     wsBtn.onclick = () => wsMenu(st);
+    // 2.6.65：Work 模式会话顶栏常驻「加题/爬题」入口，方便中途加新题与平台爬题
+    challengeBtn.hidden = currentWorkspaceMode() === 'chat';
+    syncChallengeBtn();
     // 进度：使用和菜单相同的来源，不再让暂停快照盖住会话的新计划。
     const progress = sessionProgress(st, v.items);
     refreshPlanMenu(v, progress);
@@ -1438,6 +1513,7 @@ function renderSession(v) {
     renderTop(v);
     chatFlagTicker.update(v, true);
     transcript.reset(v.items, !busy(v) && !v.perms.length && !v.questions.length && !v.connecting);
+    turnNav.update(v, true);
     syncStatus(v);
     transcript.setActions(!busy(v), Boolean(v.state.failed));
     scroller.replaceChildren(transcript.el);
@@ -1694,13 +1770,22 @@ async function newSession(loc) {
     sidebar.render();
     void composer.refreshCommands();
 }
-async function ensureSession() {
+async function ensureSession(opts = {}) {
     const v = currentView();
     if (v)
         return v.sid;
     if (!S.homeCwd)
         throw new Error('先选择一个项目文件夹');
-    const id = await createSessionAt(S.homeCwd);
+    const pending = pendingSessionOptions(S.homeOptions);
+    const id = await createSessionAt(S.homeCwd, pending || undefined);
+    if (pending)
+        S.homeOptions = {};
+    // 2.6.65：若由首页其他入口（如 /goal）触发建会话且输入框里尚有未发草稿/附件，连同带入新会话，不丢回首页
+    const carryHome = draftKey === 'home' && !opts.dropHomeDraft ? composer.takeDraft() : null;
+    if (carryHome) {
+        drafts.set(id, carryHome);
+        drafts.delete('home');
+    }
     S.prefs = { ...S.prefs, recentProjects: [S.homeCwd, ...S.prefs.recentProjects.filter(x => x !== S.homeCwd)] };
     await openSession(id);
     void refreshSessions();
@@ -1710,9 +1795,9 @@ async function ensureSession() {
  * 0.99.11：最近项目的文件夹不在了（被移走、改名或删掉；日志里有过 Downloads\didctf 这样的）。
  * 以前只弹一句“目录不存在”，现在问一下：就地新建，还是换一个文件夹。取消就照旧不发，草稿留着。
  */
-async function createSessionAt(loc) {
+async function createSessionAt(loc, createOpts) {
     try {
-        return await call('session.create', loc);
+        return await call('session.create', loc, createOpts);
     }
     catch (e) {
         if (isRemote(loc) || !/^目录不存在/.test(String(e?.message ?? '')))
@@ -1728,7 +1813,7 @@ async function createSessionAt(loc) {
         });
         if (pick === 'create') {
             await call('project.mkdir', loc);
-            return await call('session.create', loc);
+            return await call('session.create', loc, createOpts);
         }
         if (pick === 'pick') {
             const dir = await call('project.pick');
@@ -1736,7 +1821,7 @@ async function createSessionAt(loc) {
                 await call('project.forget', loc).catch(() => { });
                 S.prefs.recentProjects = [dir, ...S.prefs.recentProjects.filter(x => x !== dir && x !== loc)];
                 S.homeCwd = dir;
-                return await call('session.create', dir);
+                return await call('session.create', dir, createOpts);
             }
         }
         throw new Error(`没有发送：项目文件夹不存在（${loc}）`);
@@ -1768,7 +1853,7 @@ async function newWorktree(loc, branchArg) {
         await newSession(dir);
     });
 }
-const BUILTIN_LOCAL = new Set(['prune', 'compact', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
+const BUILTIN_LOCAL = new Set(['prune', 'compact', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'ctf', 'addchal', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
 /** 运行中 Enter 把消息放进消息队列，这一轮结束后自动按顺序发送（参考 Codex）；若其实已空闲就直接发 */
 async function enqueue(text, atts) {
     const owner = inputOwner();
@@ -1947,12 +2032,16 @@ async function send(text, atts) {
                 return void openSecurityScopeDialog();
             return void setSecurityScope(arg);
         }
+        if (cmd[1] === 'ctf' || cmd[1] === 'addchal') {
+            const tab = /^(?:crawl|platform|login|爬题|平台)/i.test(arg) ? 'crawl' : 'drop';
+            return void openChallengeHub(challengeHubHooks, tab);
+        }
         if (cmd[1] === 'tries') {
             const mm = arg.match(/^(\d+)?\s*([\s\S]*)$/);
             const n = Math.min(Math.max(Number(mm?.[1]) || 3, 2), 8);
             const task = (mm?.[2] || '').trim() || '当前这道题（见上文）';
             // 0.91：当前用本地模型（且没设置把子 Agent 交给云端）时不开子 Agent，改成自己一条一条试
-            const tryProfile = S.config?.profiles?.find(p => p.name === (currentView()?.state.provider ?? S.config?.provider));
+            const tryProfile = S.config?.profiles?.find(p => p.name === (currentView()?.state.provider ?? S.homeOptions?.provider ?? S.config?.provider));
             if (isLocalProfile(tryProfile) && subagentsStayLocal(S.config))
                 text = `请对下面的任务试 ${n} 条不同的路，再核验结果，不要只走一条路（现在用的是本地模型，不开子 Agent，你自己一条一条试）：\n1. 先想出 ${n} 种互不相同的思路（不同的切入点、工具或假设），一句话各写一条。\n2. 按顺序一条一条试：每条做到有结论（确认 / 推测 / 走不通）就记进 Notes 再换下一条；某条已经确认拿到答案，剩下的就不必都做完。\n3. 挑出最像答案的结果，换个角度自己独立核验——只找证据和反例；flag 必须能从原始数据重新得出或被校验器接受。\n4. 把已确认的结论和证据记进 Notes 笔记本，然后把最终答案告诉我；核验没过就说明卡在哪、下一步怎么办。\n任务：${task}`;
             else
@@ -1977,7 +2066,8 @@ async function send(text, atts) {
     // Strata 保留图片语义；最终发送前由主进程校验能力并恢复被拒绝的输入。
     if (atts.some(a => a.image)) {
         const st = currentView()?.state;
-        const prof = S.config?.profiles.find(p => p.name === (st?.provider ?? S.config?.provider));
+        const effProv = st?.provider ?? S.homeOptions?.provider ?? S.config?.provider;
+        const prof = S.config?.profiles.find(p => p.name === effProv);
         if (prof?.integration === 'strata') {
             if (prof.vision === false)
                 toast('当前 Strata 模型被设为不支持图片；图片不会替换成文字。发送被拒绝时会保留草稿和附件，请换模型或开启视觉。');
@@ -1985,7 +2075,7 @@ async function send(text, atts) {
                 toast('Strata 图片能力尚未确认，将保留图片原样尝试；服务拒绝时会显示错误，不会静默删图。');
         }
         else if (prof && !prof.vision)
-            toast(`当前模型（${st?.model ?? prof.model}）不能看图，图片会换成文字说明。需要看图可以换模型，或在 MCP 插件里添加「智谱视觉理解」`);
+            toast(`当前模型（${st?.model ?? S.homeOptions?.model ?? prof.model}）不能看图，图片会换成文字说明。需要看图可以换模型，或在 MCP 插件里添加「智谱视觉理解」`);
     }
     try {
         const id = await ensureSession();
@@ -2577,6 +2667,7 @@ function paletteCommands() {
         { label: currentWorkspaceMode() === 'chat' ? '切换到 Work 工作台模式' : '切换到 Chat 日常助手模式', icon: 'layers', run: () => void setWorkspaceMode(currentWorkspaceMode() === 'chat' ? 'work' : 'chat') },
         ...WORK_DOMAIN_MODES.map(m => ({ label: `Work 领域模式：${m.tag}`, icon: m.icon, hint: `/mode ${m.id}`, run: () => void setWorkDomain(m.id) })),
         { label: '设置攻防授权靶标范围（RoE Scope）…', icon: 'shield', hint: S.prefs?.securityScope || '/scope', run: () => void openSecurityScopeDialog() },
+        { label: '赛题投放 / CTF 平台自动爬题…', icon: 'target', hint: '/ctf · 加新题 / 自动登录做题', run: () => openChallengeHub(challengeHubHooks) },
         { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
         { label: '显示/隐藏侧边栏', icon: 'sidebar', keys: 'Ctrl+B', run: () => setSidebar(!sidebarShown()) },
         { label: '深度探索…', icon: 'map', hint: '目标、步骤与证据', run: () => (S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration()) },
@@ -2882,6 +2973,8 @@ function toBottom() {
     pinned = true;
     followEnd();
     syncToBottom();
+    if (typeof turnNav !== 'undefined')
+        turnNav.scheduleSyncActive();
 }
 function syncToBottom() {
     const show = S.screen === 'session' && !pinned && !atBottom();
@@ -2916,6 +3009,8 @@ scroller.addEventListener('scroll', () => {
     }
     topbar.classList.toggle('scrolled', scroller.scrollTop > 4);
     syncToBottom();
+    if (typeof turnNav !== 'undefined')
+        turnNav.scheduleSyncActive();
 });
 function interruptReturn() {
     if (!returnFrame) return;
@@ -3026,6 +3121,8 @@ function applyEvent(ev) {
                     transcript.patch(ev.item.id, ev.item);
                     if (typeof chatFlagTicker !== 'undefined')
                         chatFlagTicker.update(v, true);
+                    if (ev.item.kind === 'user' && typeof turnNav !== 'undefined')
+                        turnNav.update(v, true);
                 }
             }
             else {
@@ -3035,6 +3132,8 @@ function applyEvent(ev) {
                     transcript.add(ev.item);
                     if (typeof chatFlagTicker !== 'undefined')
                         chatFlagTicker.update(v, true);
+                    if (ev.item.kind === 'user' && typeof turnNav !== 'undefined')
+                        turnNav.update(v, true);
                 }
             }
             break;

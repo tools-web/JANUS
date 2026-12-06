@@ -2,6 +2,7 @@ import { call, pathForFile } from './api.js';
 import { attachmentLabel, attachmentOpenPath, pathAttachment } from './attachment-display.js';
 import { imageFromDataUrl } from './attachment-image.js';
 import { S, emit } from './state.js';
+import { effectiveHomeOptions } from './home-options.js';
 import { clear, fmtTokens, h, icon, imgSrc, modelLabel } from './dom.js';
 import { confirmDialog, errorToast, promptDialog, skillPreviewDialog, showMenu, closeMenu, toast } from './ui.js';
 /** 权限模式，按自主程度从低到高排（参考 Smashing Magazine 的「Autonomy Dial」：信任是一个刻度，不是开关） */
@@ -435,7 +436,8 @@ export class Composer {
     }
     currentModelIsLocal() {
         const st = this.hk.state();
-        const pname = st?.provider || S.config?.provider;
+        const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
+        const pname = st?.provider || ho?.provider || S.config?.provider;
         const p = S.config?.profiles?.find(x => x.name === pname);
         if (!p)
             return false;
@@ -808,10 +810,11 @@ export class Composer {
         }
     }
     /** 状态变化时更新工具栏 */
-    /** 联网：没有会话时按设置里「新会话默认联网」显示，点了会建会话并打开 / 关闭 */
+    /** 联网：没有会话时按首屏暂存选项或设置里「新会话默认联网」显示，点了只更新当前选项（不丢草稿） */
     async toggleWeb() {
         const st = this.hk.state();
-        const on = st ? Boolean(st.web) : Boolean(S.prefs.web);
+        const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
+        const on = st ? Boolean(st.web) : Boolean(ho.web);
         try {
             await this.hk.setOptions({ web: !on });
         }
@@ -834,19 +837,21 @@ export class Composer {
     syncSig = '';
     sync() {
         const st = this.hk.state();
+        const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
         const running = Boolean(st?.running);
-        const mode = MODES.find(m => m.id === (st?.mode ?? S.config?.permissionMode ?? S.prefs.defaultMode)) ?? MODES[0];
+        const mode = MODES.find(m => m.id === (st?.mode ?? ho?.mode ?? S.config?.permissionMode ?? S.prefs.defaultMode)) ?? MODES[0];
         const def = S.config?.profiles.find(p => p.name === S.config?.provider)?.model;
-        const eff = EFFORTS.find(e => e.id === (st?.effort ?? S.config?.effort ?? null)) ?? EFFORTS[0];
+        const eff = EFFORTS.find(e => e.id === (st ? (st.effort ?? null) : (ho?.effort ?? null))) ?? EFFORTS[0];
         // 0.80 UI：默认 Standard 档不再占位显示，只有 Fast 才单独标出（详情仍在悬停提示和模型菜单里）
-        const fast = (st?.serviceTier ?? S.config?.serviceTier) === 'priority';
-        const webOn = st ? Boolean(st.web) : Boolean(S.prefs.web);
+        const fast = (st ? st.serviceTier : ho?.serviceTier) === 'priority';
+        const webOn = st ? Boolean(st.web) : Boolean(ho?.web);
         const compOn = S.boot.platform === 'win32' ? Boolean(S.prefs.computer) : false;
         const dom = S.prefs?.workDomain || 'auto';
         const wmode = S.prefs?.workspaceMode || 'work';
-        const model = st?.model ?? def ?? '';
+        const model = st?.model ?? ho?.model ?? def ?? '';
+        const provKey = st?.provider ?? ho?.provider ?? '';
         const busyNow = this.running();
-        const sig = `${running ? 1 : 0}|${busyNow ? 1 : 0}|${mode.id}|${model}|${eff.id ?? ''}|${fast ? 1 : 0}|${webOn ? 1 : 0}|${compOn ? 1 : 0}|${dom}|${wmode}|${st ? 1 : 0}`;
+        const sig = `${running ? 1 : 0}|${busyNow ? 1 : 0}|${mode.id}|${provKey}|${model}|${eff.id ?? ''}|${fast ? 1 : 0}|${webOn ? 1 : 0}|${compOn ? 1 : 0}|${dom}|${wmode}|${st ? 1 : 0}`;
         if (sig !== this.syncSig) {
             this.syncSig = sig;
             this.modeBtn.className = `cpill mode mode-${mode.id}`;
@@ -1033,8 +1038,10 @@ export class Composer {
         if (e.key === 'Tab' && e.shiftKey) {
             e.preventDefault();
             const st = this.hk.state();
-            if (st && !st.running) {
-                const i = MODES.findIndex(m => m.id === st.mode);
+            if (!st?.running) {
+                const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
+                const curMode = st?.mode ?? ho?.mode ?? S.config?.permissionMode ?? S.prefs?.defaultMode ?? 'ask';
+                const i = Math.max(0, MODES.findIndex(m => m.id === curMode));
                 void this.setMode(MODES[(i + 1) % MODES.length].id);
             }
             return;
@@ -1047,7 +1054,8 @@ export class Composer {
         if ((e.ctrlKey || e.metaKey) && (e.key === 't' || e.key === 'T') && !e.isComposing) {
             e.preventDefault();
             const st = this.hk.state();
-            const cur = st ? st.effort ?? null : S.config?.effort ?? null;
+            const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
+            const cur = st ? st.effort ?? null : ho?.effort ?? null;
             const pool = EFFORTS.filter(x => x.id);
             const i = pool.findIndex(x => x.id === cur);
             const next = pool[(i + 1) % pool.length].id;
@@ -1146,7 +1154,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────
@@ -1303,7 +1311,8 @@ export class Composer {
     }
     modeMenu() {
         const st = this.hk.state();
-        const cur = st?.mode ?? S.config?.permissionMode ?? 'ask';
+        const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
+        const cur = st?.mode ?? ho?.mode ?? S.config?.permissionMode ?? 'ask';
         // 自主程度刻度：从上到下越来越放手，每一档右边的格子表示放手的程度
         const dial = h('div', { class: 'dial' }, MODES.map(m => h('button', { class: `dial-row${m.id === cur ? ' on' : ''} lv-${m.level}`, onclick: () => {
                 closeMenu();
@@ -1348,6 +1357,7 @@ export class Composer {
                     this.updatePopup();
                 } },
             { label: '运行工作流…', icon: 'flow', desc: '/wf', onClick: () => this.hk.openWorkflowPicker?.() },
+            { label: '投放新题 / 平台爬题…', icon: 'target', desc: '/ctf', onClick: () => this.hk.challengeHub?.() },
             { label: '设定目标…', icon: 'target', desc: '/goal', onClick: () => this.hk.goal?.() },
             ...(this.hk.canExplore?.() ? [{ label: '深度探索…', icon: 'map', onClick: () => this.hk.explore?.() }] : []),
             { sep: true },
@@ -1409,7 +1419,8 @@ export class Composer {
         const sp = st?.speed;
         if (sp && (sp.decodeTps || sp.prefillTps || sp.reused !== undefined))
             top.push(h('div', { class: 'ctx-kv', title: '最近一次请求：生成速度 / 读新提示的速度 / 直接复用的前缀（复用越多，首字越快）' }, h('span', { class: 'l' }, '本机速度'), h('b', null, speedLabel(sp))));
-        const activeProfName = st?.provider ?? S.config?.provider;
+        const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
+        const activeProfName = st?.provider ?? ho?.provider ?? S.config?.provider;
         const activeProf = (S.config?.profiles ?? []).find(p => p.name === activeProfName);
         if (activeProf) {
             const isLoc = activeProf.integration === 'strata' || Boolean(activeProf.authOptional && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(activeProf.baseURL ?? '')));
@@ -1420,7 +1431,7 @@ export class Composer {
             top.push(h('div', { class: 'ctx-kv' }, h('span', { class: 'l' }, '子 Agent 并发策略'), h('b', null, policyText)));
         }
         const card = h('div', { class: 'uqcard' }, ...top, ...quotaRows(st?.rateLimit), ...usageRows(days, st));
-        let effort = st ? st.effort ?? null : S.config?.effort ?? null;
+        let effort = st ? st.effort ?? null : ho?.effort ?? null;
         const picker = modePicker(() => effort, async (m) => {
             effort = m.effort;
             slider._set(m.effort);
@@ -1453,9 +1464,10 @@ export class Composer {
     }
     modelMenu() {
         const st = this.hk.state();
+        const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
         const running = Boolean(st?.running);
         const profiles = S.config?.profiles ?? [];
-        let effort = st ? st.effort ?? null : S.config?.effort ?? null;
+        let effort = st ? st.effort ?? null : ho?.effort ?? null;
         const items = [
             { node: effortSlider(effort, id => {
                     effort = id;
@@ -1464,8 +1476,10 @@ export class Composer {
             { sep: true },
             { header: '模型' },
         ];
-        const textProfile = profiles.find(p => p.name === (st?.provider || S.config?.provider));
-        const textModel = st?.model || textProfile?.model;
+        const curProv = st ? st.provider : (ho?.provider || S.config?.provider);
+        const textProfile = profiles.find(p => p.name === curProv);
+        const curModel = st ? st.model : (ho?.model || textProfile?.model);
+        const textModel = curModel;
         items.push({
             label: '用当前模型打开纯文本对话', desc: '打开独立空白对话，不带入历史或工具权限',
             disabled: !textProfile?.name || !textModel,
@@ -1481,8 +1495,6 @@ export class Composer {
                 continue;
             }
             const same = [p.name, ...profiles.filter(q => q.dupOf === p.name).map(q => q.name)];
-            const curProv = st ? st.provider : S.config?.provider;
-            const curModel = st ? st.model : profiles.find(q => q.name === curProv)?.model;
             // 多个模型时，先用一行小标题标出这是哪个服务 / key
             if (shown.length > 1 || models.length > 1)
                 items.push({ header: same.length > 1 ? `${p.name}（含 ${same.slice(1).join('、')}）` : p.name });
@@ -1493,19 +1505,19 @@ export class Composer {
             }
         }
         items.push({ label: '使用其他模型…', icon: 'edit', disabled: running, onClick: async () => {
-                const service = st?.provider || S.config?.provider;
+                const service = curProv;
                 const active = profiles.find(p => p.name === service);
                 const example = active?.model || active?.models?.[0];
                 const message = `请输入${service ? `「${service}」` : '当前服务'}使用的完整模型 ID。`
                     + (example ? `此服务的配置示例：${example}` : '以服务商控制台或本地模型列表中的 ID 为准。');
-                const m = await promptDialog({ title: '使用其他模型', message, value: st?.model });
+                const m = await promptDialog({ title: '使用其他模型', message, value: curModel });
                 if (m?.trim())
                     await this.hk.setOptions({ model: m.trim() }).catch(errorToast);
             } });
         items.push({ sep: true });
-        const profile = profiles.find(p => p.name === (st?.provider ?? S.config?.provider));
-        const tierInfo = st?.serviceTierInfo ?? profile?.serviceTierInfo;
-        const tier = st?.serviceTier ?? S.config?.serviceTier ?? 'default';
+        const profile = profiles.find(p => p.name === curProv);
+        const tierInfo = st?.serviceTierInfo ?? ho?.serviceTierInfo ?? profile?.serviceTierInfo;
+        const tier = st?.serviceTier ?? ho?.serviceTier ?? S.config?.serviceTier ?? 'default';
         const observed = st?.lastServiceTier;
         const actual = observed?.actual === 'priority' ? 'Fast' : observed?.actual === 'default' ? 'Standard' : observed?.actual ?? '未报告';
         items.push({ header: '请求处理档位（独立于思考力度）' });
@@ -1519,7 +1531,8 @@ export class Composer {
         } });
         items.push({ node: h('div', { class: 'field-hint', style: 'padding:8px 12px;white-space:normal' }, observed ? `上次请求实际：${actual}${observed.fallback ? '（Fast 回落）' : ''} · ${observed.model}` : '实际处理档位尚未报告；支持参数不代表账户具备资格。') });
         items.push({ sep: true });
-        items.push({ label: '显示思考过程', icon: 'think', checked: st?.showThinking, onClick: () => void this.hk.setOptions({ showThinking: !st?.showThinking }).catch(errorToast) });
+        const showThinking = st ? Boolean(st.showThinking) : Boolean(ho?.showThinking);
+        items.push({ label: '显示思考过程', icon: 'think', checked: showThinking, onClick: () => void this.hk.setOptions({ showThinking: !showThinking }).catch(errorToast) });
         items.push({ label: '刷新模型列表', icon: 'refresh', desc: '从服务商重新拉取每个 Key 能用的模型', onClick: () => void call('models.refresh').then(c => {
                 if (c) {
                     S.config = c;

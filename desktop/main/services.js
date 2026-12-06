@@ -1124,6 +1124,7 @@ const BUILTIN_COMMANDS = [
     { name: 'progress', description: '刷新持久化进度账本 PROGRESS.md（跨会话续接）', builtin: true },
     { name: 'mode', description: '切换 Work 领域模式：/mode auto | coding | security | forensics | ir', builtin: true },
     { name: 'scope', description: '设置攻防授权靶标范围（RoE）：/scope 10.10.0.0/16, *.ctf.local', builtin: true },
+    { name: 'ctf', description: '打开赛题投放与平台自动爬题中心（支持中途加新题与自动登录爬题）', builtin: true },
     { name: 'clear', description: '开始新会话', builtin: true },
     { name: 'plan', description: '切换到计划模式', builtin: true },
     { name: 'goal', description: '设定目标：每轮结束检查，没达成就自动接着做', builtin: true },

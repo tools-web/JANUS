@@ -69,7 +69,8 @@ import { BUILTIN_MCP } from '../../src/mcp.js';
 import { restoreWindowBounds } from './window-bounds.js';
 import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, strataDetect, strataStatus, startStrata, stopStrata } from './services.js';
 import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-provider.js';
-const VERSION = '2.6.64';
+import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
+const VERSION = '2.6.65';
 const previewProfile = process.env.SOLO_PREVIEW_PROFILE === '1';
 const auditHandoff = createAuditHandoff(async () => {
     const r = await dialog.showSaveDialog(win, {
@@ -81,6 +82,8 @@ const auditHandoff = createAuditHandoff(async () => {
 });
 const queryAuditLedgerAsync = createAuditQuery();
 const activeInstallJobs = new Map();
+const ctfCrawlAuthCache = new Map();
+let ctfLoginWin = null;
 const sentinelApi = createSentinelApi({ testProfile });
 const here = path.dirname(fileURLToPath(import.meta.url)); // <app>/desktop/main
 const appRoot = path.resolve(here, '..', '..');
@@ -794,8 +797,8 @@ async function start() {
             return dir;
         },
         'session.list': () => listAll(),
-        'session.create': async (loc) => {
-            const id = await manager.create(loc);
+        'session.create': async (loc, opts) => {
+            const id = await manager.create(loc, opts && typeof opts === 'object' ? opts : undefined);
             setPrefs(rememberProject(prefs, loc));
             return id;
         },
@@ -1362,6 +1365,98 @@ async function start() {
         'forensics.cocVerify': (caseDir) => verifyCocLedger(caseDir || ''),
         'mcp.securityAudit': () => auditMcpConfig(manager.cfg?.mcpServers || {}),
         'ir.mapD3fend': (query) => mapAttackToD3fend(query || ''),
+        'ctf.openBrowserLogin': async (rawUrl) => {
+            const target = normalizePlatformUrl(rawUrl).toString();
+            if (ctfLoginWin && !ctfLoginWin.isDestroyed()) {
+                ctfLoginWin.show();
+                ctfLoginWin.focus();
+                await ctfLoginWin.loadURL(target);
+                return { ok: true, url: target };
+            }
+            ctfLoginWin = new BrowserWindow({
+                width: 1120,
+                height: 760,
+                title: 'JANUS · CTF 平台登录（登录态自动与内置浏览器共享）',
+                icon: iconPath,
+                webPreferences: {
+                    partition: 'persist:solo-browser',
+                    contextIsolation: true,
+                    nodeIntegration: false,
+                    sandbox: true,
+                },
+            });
+            ctfLoginWin.on('closed', () => { ctfLoginWin = null; });
+            await ctfLoginWin.loadURL(target);
+            return { ok: true, url: target };
+        },
+        'ctf.crawl': async (opts = {}) => {
+            const target = normalizePlatformUrl(opts.url);
+            const authMode = String(opts.authMode || 'credentials').toLowerCase();
+            let cookies = opts.cookies;
+            if (authMode === 'browser') {
+                const ses = esession.fromPartition('persist:solo-browser');
+                cookies = await ses.cookies.get({ url: target.origin });
+            }
+            const res = await crawlCtfPlatform({ ...opts, url: target.toString(), authMode, cookies }, { fetch: makeDesktopFetch() });
+            const authId = crypto.randomBytes(8).toString('hex');
+            if (res?.ok) {
+                ctfCrawlAuthCache.set(authId, {
+                    cookieHeader: res.cookieHeader || '',
+                    authHeaders: res.authHeaders || {},
+                    token: opts.token || '',
+                    origin: res.origin || target.origin,
+                    at: Date.now(),
+                });
+                if (ctfCrawlAuthCache.size > 16)
+                    ctfCrawlAuthCache.delete(ctfCrawlAuthCache.keys().next().value);
+            }
+            return {
+                ok: Boolean(res?.ok),
+                platform: res?.platform || 'generic',
+                origin: res?.origin || target.origin,
+                authId: res?.ok ? authId : '',
+                challenges: Array.isArray(res?.challenges) ? res.challenges : [],
+                captchaRequired: Boolean(res?.captchaRequired),
+                authFailed: Boolean(res?.authFailed),
+                spaHint: Boolean(res?.spaHint),
+                message: res?.message || '',
+            };
+        },
+        'ctf.download': async (loc, challenges, authId) => {
+            if (!loc || isRemoteLoc(loc) || !path.isAbsolute(loc))
+                throw new Error('请先选择一个本机工作区目录再下载题目附件');
+            const cached = authId ? ctfCrawlAuthCache.get(String(authId)) : null;
+            return await downloadChallengeAttachments(challenges, loc, cached || {}, { fetch: makeDesktopFetch() });
+        },
+        'ctf.buildDispatch': (challenges, opts = {}) => ({
+            prompt: buildChallengeDispatchPrompt(challenges, opts),
+        }),
+        'ctf.prepareAutonomous': (opts = {}) => {
+            const target = normalizePlatformUrl(opts.url);
+            let credFilePath = '';
+            const hasSecret = Boolean(String(opts.username || '').trim() || String(opts.password || '') || String(opts.cookie || '').trim() || String(opts.token || '').trim());
+            if (hasSecret && opts.authMode !== 'browser') {
+                credFilePath = writeTempPlatformCredentials({
+                    url: target.toString(),
+                    platform: opts.platform || 'auto',
+                    username: opts.username,
+                    password: opts.password,
+                    cookie: opts.cookie,
+                    token: opts.token,
+                });
+            }
+            const prompt = buildAutonomousPlatformPrompt({
+                url: target.toString(),
+                platform: opts.platform || 'auto',
+                credFilePath,
+                useBrowserSession: opts.authMode === 'browser',
+                onlyUnsolved: opts.onlyUnsolved !== false,
+                autoSubmit: Boolean(opts.autoSubmit),
+                extraNote: String(opts.extraNote || '').trim(),
+                midSession: Boolean(opts.midSession),
+            });
+            return { prompt, credFilePath };
+        },
         'crs.status': (loc) => {
             const dir = loc && !isRemoteLoc(loc) && fs.existsSync(loc)
                 ? loc

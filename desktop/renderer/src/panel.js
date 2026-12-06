@@ -1611,6 +1611,7 @@ export class Panel {
                 campaign.pendingSubmissions ? h('span', null, `${campaign.pendingSubmissions} 条提交待核对`) : null,
                 campaign.activeEnvironments.length ? h('span', null, `${campaign.activeEnvironments.length} 个实例待回收`) : null,
                 h('span', { class: 'grow' }),
+                this.hooks?.openChallengeHub ? h('button', { class: 'btn sm', title: '投放新题或同步 CTF 平台新题', onclick: () => this.hooks.openChallengeHub('drop') }, icon('plus'), '加题 / 爬题') : null,
                 h('button', { class: 'btn sm ghost', title: '需要联网；不要粘贴账号口令或私钥', onclick: () => void call('shell.external', 'https://gchq.github.io/CyberChef/') }, icon('external'), 'CyberChef'));
             const pending = campaign.next.map(item => {
                 const [label, cls] = campaignStatuses.get(item.status) || boardStatuses.unknown;
@@ -1624,14 +1625,14 @@ export class Panel {
             return;
         }
         if (!groups.length) {
-            page.content.replaceChildren(h('div', { class: 'empty' }, '还没有带题名的题目进度。这里不根据本地结果条数推断平台得分。'));
+            page.content.replaceChildren(h('div', { class: 'empty' }, '还没有带题名的题目进度。这里不根据本地结果条数推断平台得分。'), this.hooks?.openChallengeHub ? h('div', { style: 'display:flex;justify-content:center;gap:8px;margin-top:8px' }, h('button', { class: 'btn sm primary', onclick: () => this.hooks.openChallengeHub('drop') }, icon('plus'), '投放新题'), h('button', { class: 'btn sm', onclick: () => this.hooks.openChallengeHub('crawl') }, icon('globe'), '平台自动爬题')) : null);
             return;
         }
         const solved = rows.filter(r => r.status === 'solved');
         const pts = solved.reduce((s, r) => s + (r.pts || 0), 0);
         const rank = { solving: 0, working: 0, candidate: 1, pausedPlan: 2, hypothesis: 2, evidence: 2, planned: 2, donePlan: 2, unknown: 2, solved: 3 };
         rows.sort((a, b) => (rank[a.status] - rank[b.status]) || ((b.pts || 0) - (a.pts || 0)));
-        const head = h('div', { class: 'bd-head' }, h('b', {title:'按本地已确认答案计数，不是平台回执'}, `本地已解 ${solved.length} / ${rows.length}`), pts ? h('span', { class: 'bd-pts' }, `${pts} 分`) : null);
+        const head = h('div', { class: 'bd-head' }, h('b', {title:'按本地已确认答案计数，不是平台回执'}, `本地已解 ${solved.length} / ${rows.length}`), pts ? h('span', { class: 'bd-pts' }, `${pts} 分`) : null, h('span', { class: 'grow' }), this.hooks?.openChallengeHub ? h('button', { class: 'btn sm', title: '中途来了新题？点此直接投入当前会话或从平台爬取新题', onclick: () => this.hooks.openChallengeHub('drop') }, icon('plus'), '加题 / 爬题') : null);
         const notice = unlinked ? h('small', {class:'bd-head bd-note'}, '会话在运行，但当前活动未关联到具体未解题。') : null;
         const rowEl = (r) => {
             const [stxt, scls] = boardStatuses[r.status];
