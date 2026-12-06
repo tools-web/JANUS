@@ -170,9 +170,16 @@ const copyBtn=byId('copy-reply'), selectReply=byId('select-reply'), copyStatus=b
 let copyEpoch=0, manualSnapshot=null;
 function clearCopyStatus() { ++copyEpoch; manualSnapshot=null; copyStatus.textContent=''; selectReply.hidden=true; }
 function updateCopyControl() {
-    const label=run?'复制当前快照':'复制当前回复';
+    const previous=!disposed && draft().previousReply && !!output.firstChild?.length;
+    const title=previous?'上一条回复':'回复';
+    const heading=byId('reply-title');
+    const note=byId('previous-reply-note');
+    note.hidden=!previous;
+    if(heading.textContent!==title) heading.textContent=title;
+    const label=previous?'复制上一条回复':run?'复制当前快照':'复制当前回复';
     if (copyBtn.textContent!==label) copyBtn.textContent=label;
-    const disabled=!output.firstChild?.length;
+    // Between the first new chunk and its paint, don't accidentally copy the old answer.
+    const disabled=!output.firstChild?.length || !!(run && !run.first && !run.presented && run.buffer.isWellFormed());
     if (copyBtn.disabled!==disabled) copyBtn.disabled=disabled;
 }
 const codeTools=byId('code-tools'), codeBlock=byId('code-block'), codeStatus=byId('code-copy-status'), selectCode=byId('select-code');
@@ -194,7 +201,7 @@ function closeFind(focus=false){
     if(focus && !findOpen.disabled) findOpen.focus();
 }
 function findReady(){
-    return !disposed && !run && draft().findReady && output.firstChild?.length && provider.value===selected && !changedIdentity();
+    return !disposed && !run?.presented && draft().findReady && output.firstChild?.length && provider.value===selected && !changedIdentity();
 }
 function paintFind(){
     if(!findReady() || findNode!==output.firstChild){closeFind();return;}
@@ -287,7 +294,7 @@ function showCodeTools(ranges) {
     byId('code-summary').textContent='复制代码块'+(ranges?.length?'（'+ranges.length+'）':'');
 }
 function currentCode() {
-    if(disposed || run || changedIdentity() || selected!==provider.value || codeTools.hidden ||
+    if(disposed || run?.presented || changedIdentity() || selected!==provider.value || codeTools.hidden ||
         !codeNode || codeNode!==output.firstChild) return null;
     const range=draft().codeRanges?.[codeBlock.selectedIndex];
     return range && range.end<=codeNode.length ? range : null;
@@ -370,6 +377,7 @@ function capabilityScoped() {
 }
 const CATALOG_LIMIT=1024, CATALOG_VIEW=80;
 const residencyOption=byId('ollama-residency-option'), unloadAfter=byId('ollama-unload-after');
+const bufferedOption=byId('buffered-option'), bufferedReply=byId('buffered-reply');
 const usageOption=byId('usage-option'), requestUsage=byId('request-usage');
 const budget=byId('output-token-limit'), limitChoice=byId('chat-limit-choice'), limitField=byId('chat-limit-field');
 const advanced=byId('advanced-settings'), advancedState=byId('advanced-state'), limitError=byId('limit-error');
@@ -622,7 +630,7 @@ function resetContext(msg) {
     clearContextEdit();
     draft().codeRanges=null; showCodeTools(null);
     clearCopyStatus();
-    draft().metrics=null; paintMetrics();
+    draft().previousReply=false; draft().metrics=null; paintMetrics();
     draft().history=[]; draft().reply=''; draft().replyScrollTop=null; output.replaceChildren(); syncReplyScroll(true); showHistory(); setStatus(msg);
 }
 // Always keep a contiguous suffix of whole exchanges. Never split a message or a surrogate pair.
@@ -694,10 +702,13 @@ function controls() {
     budget.setAttribute('aria-invalid', String(invalid));
     limitChoice.hidden=selected!=='openai' || n===null || invalid;
     limitField.disabled=busy || limitChoice.hidden;
-    usageOption.hidden=presets[selected][0]!=='openai'; requestUsage.disabled=busy || usageOption.hidden;
+    bufferedOption.hidden=!['openai','openrouter','lmstudio','ollama'].includes(presets[selected][0]);
+    bufferedReply.disabled=busy || bufferedOption.hidden;
+    usageOption.hidden=presets[selected][0]!=='openai' || bufferedReply.checked; requestUsage.disabled=busy || usageOption.hidden;
     residencyOption.hidden=selected!=='ollama';
     unloadAfter.disabled=busy || residencyOption.hidden;
     const activeOptions=[];
+    if (!bufferedOption.hidden && bufferedReply.checked) activeOptions.push('整包 JSON');
     if(!residencyOption.hidden && unloadAfter.checked) activeOptions.push('回答后释放内存');
     if(invalid) activeOptions.push('上限无效');
     else if(n!==null) {
@@ -767,7 +778,7 @@ function save() {
     if (endpoint.value!==d.baseURL) requestUsage.checked=false;
     if (catalog && (endpoint.value!==d.baseURL || key.value!==d.key)) resetCatalog();
     if (endpoint.value !== d.baseURL) key.value = '';
-    if (changedIdentity()) { singleTurn.checked=longHistory.checked=false; d.removed=0; unloadAfter.checked=false; budget.value=''; limitField.value=modernLimit; }
+    if (changedIdentity()) { bufferedReply.checked=false; singleTurn.checked=longHistory.checked=false; d.removed=0; unloadAfter.checked=false; budget.value=''; limitField.value=modernLimit; }
     if (changedIdentity() && (run || d.history.length || d.reply || d.metrics || d.omitted)) {
         cancel(); resetContext('连接设置已变化，之前的上下文已清空。');
     }
@@ -784,7 +795,7 @@ function restore() {
     resetCapability(); resetResidency();
     hideReset();
     clearCopyStatus();
-    unloadAfter.checked=false; requestUsage.checked=false; paintMetrics();
+    bufferedReply.checked=false; unloadAfter.checked=false; requestUsage.checked=false; paintMetrics();
     const d = draft();
     endpoint.value=d.baseURL; model.value=d.model; key.value=d.key; prompt.value=d.prompt;
     showPasteNotice(d.pasteNotice);
@@ -870,17 +881,36 @@ function queuePaint(owner) {
     function onFrame() {
         if (run!==owner) return;
         frame=0;
-        if (draft().reply.length>=LONG_REPLY_CHARS && performance.now()-owner.lastVisibleAt<LONG_REPLY_PAINT_MS) {
+        if (owner.presented && draft().reply.length>=LONG_REPLY_CHARS && performance.now()-owner.lastVisibleAt<LONG_REPLY_PAINT_MS) {
             frame=requestAnimationFrame(onFrame); return;
         }
         flush();
     }
     frame=requestAnimationFrame(onFrame);
 }
+// The existing node owns the selection, find highlights, code ranges and scroll
+// position. Keep it until actual replacement text is painted. Never copy that
+// reply into the pending request, especially after a one-turn private exchange.
+function beginReply() {
+    run.presented=true;
+    const d=draft();
+    d.previousReply=false; d.findReady=false; d.replyScrollTop=null; d.codeRanges=null;
+    closeFind(); findOpen.disabled=true;
+    clearCopyStatus(); showCodeTools(null);
+    d.reply='';
+    output.replaceChildren();
+    syncReplyScroll(true);
+}
 function flush() {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    if (!run || !run.buffer) return;
+    if (!run || !run.buffer || run.first) return;
+    if (!run.presented) {
+        // A surrogate pair can span chunks. Don't replace a usable answer with
+        // an incomplete first fragment; a terminal malformed reply is handled below.
+        if (!run.buffer.isWellFormed()) return;
+        beginReply();
+    }
     // Read the real position before writing: a wheel/key scroll can precede its scroll event.
     syncReplyScroll(); const follow=following;
     const text = run.buffer; run.buffer = ''; draft().reply += text;
@@ -897,8 +927,9 @@ function flush() {
 }
 function cancel(msg='本窗口已停止接收；已显示的文字保留。') {
     if (!run) return;
-    const id = run.id; flush(); finishMetrics(); run = null; singleTurn.checked=false;
-    draft().findReady=true;
+    const {id,singleTurn:isolated}=run; flush(); finishMetrics();
+    if(run.presented) draft().findReady=true;
+    run = null; singleTurn.checked=isolated;
     // Invalidate locally before IPC; chunks already in transit no longer own the view.
     setStatus(msg); controls();
     const owner=draft(), revision=statusRevision;
@@ -922,6 +953,7 @@ onPrompt('input', () => { clearPasteNotice(); if (run) run.promptEdited = true; 
 for (const field of [model,key]) field.addEventListener('input', () => { save(); controls(); });
 budget.addEventListener('input',()=>{ save(); controls(); });
 requestUsage.addEventListener('change', controls);
+bufferedReply.addEventListener('change',()=>{ closePreview(); controls(); });
 unloadAfter.addEventListener('change', controls);
 advanced.addEventListener('toggle',()=>{ if(!advanced.open && Number.isNaN(outputBudget())) advanced.open=true; });
 limitField.addEventListener('change',()=>{ save(); controls(); });
@@ -1040,31 +1072,35 @@ form.addEventListener('submit', async e => {
     const budgetOptions=n===null ? {} : { outputTokenLimit:n,
         ...(selected==='openai' ? {chatLimitField:limitField.value===legacyLimit?legacyLimit:modernLimit} :
             ['deepseek','dashscope-beijing','dashscope-singapore'].includes(selected) ? {chatLimitField:legacyLimit} : {}) };
-    clearCopyStatus();
     const id = crypto.randomUUID();
-    draft().findReady=false; draft().replyScrollTop=null;
+    // Ignore late clipboard promises from the preceding request. Completed
+    // selection fallbacks still point at the visible node and remain useful.
+    ++copyEpoch; ++codeEpoch;
+    draft().previousReply=!!draft().reply;
     clearContextEdit(); // Only a submitted request consumes the undo; typing a draft does not.
-    draft().codeRanges=null; showCodeTools(null);
     const startedAt=performance.now();
     const scope=sendScope();
-    run = { id, singleTurn:scope.singleTurn, buffer:'', size:0, first:true, question:scope.text, startedAt, lastVisibleAt:startedAt, usageTimer:0, waitTimer:0 };
+    run = { id, singleTurn:scope.singleTurn, buffer:'', size:0, first:true, presented:false, question:scope.text, startedAt, lastVisibleAt:startedAt, usageTimer:0, waitTimer:0 };
     singleTurn.checked=false;
     waitNotice.textContent=''; armWait(run);
     draft().metrics={}; paintMetrics();
-    output.replaceChildren(); syncReplyScroll(true); draft().reply=''; setStatus('等待首段回复…'); controls();
+    setStatus(bufferedReply.checked ? '等待完整回复（非流式）…' : '等待首段回复…'); controls();
     try {
         await bridge.start({ id, provider:presets[selected][0], baseURL:endpoint.value.trim(),
             apiKey:key.value.trim(), model:model.value.trim(), text:run.question,
             ...budgetOptions,
             ...(selected==='ollama' && unloadAfter.checked ? {ollamaUnloadAfter:true} : {}),
-            ...(presets[selected][0]==='openai' && requestUsage.checked ? {requestUsage:true} : {}),
+            ...(!bufferedOption.hidden && bufferedReply.checked ? {bufferedReply:true} : {}),
+            ...(presets[selected][0]==='openai' && !bufferedReply.checked && requestUsage.checked ? {requestUsage:true} : {}),
             ...(scope.longHistory ? {longHistory:true} : {}),
             history:scope.pairs.flat().map(({role,content})=>({role,content})) });
     } catch {
         if (run?.id === id) {
-            flush(); finishMetrics(); run=null; singleTurn.checked=false;
-            draft().findReady=draft().reply.length>0;
-            setStatus(draft().findReady ? '请求中断，已收到的文字保留；本轮不计入上下文。' : '无法开始或继续请求。请检查连接设置后重新发送。');
+            flush(); finishMetrics();
+            const partial=run.presented;
+            if(partial) draft().findReady=true;
+            run=null; singleTurn.checked=scope.singleTurn;
+            setStatus(partial ? '请求中断，已收到的文字保留；本轮不计入上下文。' : '无法开始或继续请求。请检查连接设置后重新发送。');
             controls();
         }
     }
@@ -1095,21 +1131,30 @@ const off = bridge?.onEvent(event => {
     if (event.type === 'delta' && typeof event.text === 'string' && event.text) {
         if ((run.size += event.text.length) > 1024 * 1024) { cancel('回复达到本窗口显示上限，已停止接收。'); return; }
         run.buffer += event.text;
-        if (run.first) { run.first=false; setStatus('正在接收…'); }
+        // Leading whitespace is part of the answer, but alone is not an answer.
+        if (run.first) {
+            if (!event.text.trim()) return;
+            run.first=false; updateCopyControl(); setStatus('正在接收…');
+        }
         queuePaint(run);
     } else if (event.type === 'done' || event.type === 'error' || event.type === 'accepted') {
         flush();
         // A transport error freezes the visible partial reply; finding text does not commit it to history.
-        draft().findReady=event.type!=='accepted' && draft().reply.length>0;
-        if(event.type==='done' && draft().reply.trim() && run.performance) draft().metrics.serverPerformance=run.performance;
-        finishMetrics(event.type!=='done'); const {question,promptEdited,singleTurn:standalone}=run; run=null; singleTurn.checked=false;
+        const received=run.presented;
+        const malformed=event.type==='done' && !(received ? draft().reply : run.buffer).isWellFormed();
+        if(received) draft().findReady=event.type!=='accepted';
+        if(event.type==='done' && received && !malformed && run.performance) draft().metrics.serverPerformance=run.performance;
+        finishMetrics(event.type!=='done'); const {question,promptEdited,singleTurn:standalone}=run; run=null;
+        // A failed or stopped isolated turn must not expose earlier messages on retry.
+        // Consume isolation only when a usable answer arrives.
+        singleTurn.checked=standalone;
         // A malformed provider reply is not a completed exchange. Keep the
         // current editor (possibly already changed) and the isolation choice for retry.
-        if (event.type === 'done' && !draft().reply.isWellFormed()) {
-            singleTurn.checked=standalone;
+        if (malformed) {
             showHistoryCount();
             setStatus('回复含不完整的 Unicode 字符，本轮未加入历史。输入框已保留，请检查后重试。');
-        } else if (event.type === 'done' && draft().reply.trim()) {
+        } else if (event.type === 'done' && received) {
+            singleTurn.checked=false;
             const note=standalone ? '本轮未带入或加入对话上下文；原问答保留。' : remember(question,draft().reply);
             draft().codeRanges=fencedCodeRanges(draft().reply); showCodeTools(draft().codeRanges);
             if (!promptEdited && !composingPrompt && prompt.value===question) {
@@ -1122,7 +1167,7 @@ const off = bridge?.onEvent(event => {
             setStatus('NVIDIA 已接受请求，但尚未返回回答。本窗口不会自动查询或重试；本轮不计入上下文。');
         } else {
             setStatus(event.type==='done' ? '服务没有返回文本；本轮不计入上下文。' :
-                ((draft().reply ? '请求失败，回复未完成；已收到的文字保留，本轮不计入上下文。' : '请求失败，未收到回复，可重新发送。') +
+                ((received ? '请求失败，回复未完成；已收到的文字保留，本轮不计入上下文。' : '请求失败，未收到回复，可重新发送。') +
                     (typeof event.text === 'string' ? ' ' + event.text.slice(0,200) : '')));
         }
         controls();
@@ -1167,7 +1212,7 @@ function applyMetadata(p) {
     // target editor (including a different provider's hand-written draft).
     const destination=draft();
     if(destination.prompt) destination.held.unshift({text:destination.prompt,pasteNotice:destination.pasteNotice});
-    Object.assign(destination, {recovered:false,baseURL:p.baseURL, model:p.model, key:'', prompt:'', pasteNotice:'', reply:'', replyScrollTop:null, codeRanges:null, history:[], removed:0, omitted:null, metrics:null, limitText:'', limitParam:modernLimit, status:'配置已载入；未读取密钥。'});
+    Object.assign(destination, {recovered:false,baseURL:p.baseURL, model:p.model, key:'', prompt:'', pasteNotice:'', reply:'', previousReply:false, replyScrollTop:null, codeRanges:null, history:[], removed:0, omitted:null, metrics:null, limitText:'', limitParam:modernLimit, status:'配置已载入；未读取密钥。'});
     restore();
 }
 function stageSelection(p) {

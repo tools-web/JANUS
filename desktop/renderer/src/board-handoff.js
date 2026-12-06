@@ -1,0 +1,94 @@
+// Presentation-only handoff. No transcripts, raw clues, answers, usernames or service calls.
+// Per-snapshot row numbers are intentionally not session/challenge identifiers.
+const LIMIT = 12;
+const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
+const displayCount = n => count(n) ?? '未知';
+const localGroups = ['本地已解', '候选待核对', '有思路 / 有记录', '待处理'];
+const platformStates = new Map([['working','标记在做'], ['candidate','候选待核对'], ['blocked','受阻'], ['todo','待做']]);
+const localStates = new Map([['solved','已确认结果'], ['candidate','候选待核对'], ['solving','在做'], ['working','计划进行中'],
+    ['pausedPlan','上次计划在做'], ['planned','计划待办'], ['donePlan','计划项完成，未确认结果'],
+    ['approach','有思路'], ['hypothesis','假设待验证'], ['evidence','已有记录']]);
+function named(title) {
+    // Free-form titles are opt-in. Do not export links, paths, brace-wrapped
+    // answers, obvious assignments/secrets or control characters even on opt-in.
+    if (typeof title !== 'string' || title.length > 100 || !/^[\p{L}\p{N}\p{M} ._·—–\-()（）【】[\]]+$/u.test(title)) return '';
+    if (/(?:password|passwd|api[_ -]?key|bearer|token|secret|密码|令牌|密钥)\s*[- _.:=]/iu.test(title) || /(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA[A-Z0-9]{12})/u.test(title)) return '';
+    return title.trim();
+}
+function label(row, i, includeTitles, source) {
+    const id = source + String(i + 1).padStart(2, '0');
+    if (!includeTitles) return id;
+    const t = named(row?.title);
+    return t ? id + ' ' + t : id + '（题名已省略）';
+}
+/** Safe renderer input: local is the board's row projection, never the Notes items. */
+export function boardHandoffText(local, campaign, includeTitles = false) {
+    const lines = ['赛况交班摘要', includeTitles === true ? '含题名，请在分享前复核。' : '匿名题号仅用于本次快照，不是平台 ID。'];
+    const localRows = Array.isArray(local) ? local : [];
+    if (campaign) {
+        lines.push('', '【平台快照】', '已解 ' + displayCount(campaign.solved) + ' / 已发现 ' + displayCount(campaign.discovered)
+            + '；剩余 ' + displayCount(campaign.remaining) + '；题单' + (campaign.inventoryComplete === true ? '已核对。' : '待核对。'));
+        const warnings = [];
+        if (count(campaign.pendingSubmissions) > 0) warnings.push(campaign.pendingSubmissions + ' 条提交待核对');
+        if (count(campaign.blockedCount) > 0) warnings.push(campaign.blockedCount + ' 题受阻');
+        if (warnings.length) lines.push('交接提醒：' + warnings.join('；') + '。');
+        const next = Array.isArray(campaign.next) ? campaign.next : [];
+        const shown = Math.min(next.length, LIMIT);
+        if (shown) {
+            lines.push('看板列出的未解题（' + shown + ' 项，不是完整题单）：');
+            for (let i = 0; i < shown; i++) {
+                const row = next[i];
+                lines.push('• ' + label({ title: row?.name }, i, includeTitles === true, 'P') + ' · ' + (platformStates.get(row?.status) || '状态未记录'));
+            }
+        } else if (count(campaign.remaining) !== 0) lines.push('当前快照没有未解题明细；请对照平台记录。');
+    }
+    lines.push('', '【本地题目笔记】');
+    if (!localRows.length) {
+        lines.push('暂无带题名的本地记录。');
+        if (!campaign) lines.push('没有平台快照；不能据此推断赛况或得分。');
+        return lines.join('\n');
+    }
+    const counts = [0, 0, 0, 0], details = [[], [], [], []];
+    localRows.forEach((row, i) => {
+        const s = row?.status;
+        const evidence = count(row?.evidenceCount) ?? 0, hypotheses = count(row?.openCount) ?? 0;
+        const bucket = s === 'solved' ? 0 : s === 'candidate' ? 1
+            : (row?.hasApproach === true || evidence || hypotheses || ['approach','hypothesis','evidence'].includes(s)) ? 2 : 3;
+        counts[bucket]++;
+        if (details[bucket].length === LIMIT) return;
+        const fields = [label(row, i, includeTitles === true, 'L'), localStates.get(s) || '未记录进度'];
+        if (evidence) fields.push('证据 ' + evidence);
+        if (hypotheses) fields.push('待验假设 ' + hypotheses);
+        details[bucket].push('• ' + fields.join(' · '));
+    });
+    lines.push('仅本地状态，不等于平台验收或得分。', localGroups.map((g,i) => g + ' ' + counts[i]).join('；'));
+    // Put work the next teammate can take on before the completed list.
+    for (const i of [1,2,3,0]) {
+        if (!counts[i]) continue;
+        lines.push('', localGroups[i] + '（' + counts[i] + '）', ...details[i]);
+        if (counts[i] > LIMIT) lines.push('另有 ' + (counts[i] - LIMIT) + ' 项未展开。');
+    }
+    return lines.join('\n');
+}
+
+// No automatic clipboard writes, persistence, IPC, model calls or network requests.
+export function boardHandoffControl(h, copy, isCurrent) {
+    let rows = [], campaign = null;
+    const field = h('textarea', { class: 'input', rows: 7, readonly: 'readonly', spellcheck: false,
+        'aria-label': '赛况交班摘要预览', style: 'width:100%;resize:vertical' });
+    const titles = h('input', { type: 'checkbox', onchange: () => refresh() });
+    const btn = h('button', { type: 'button', class: 'btn sm', onclick: () => {
+        if (isCurrent() && el.open) copy(field.value);
+    } }, '复制摘要');
+    const el = h('details', { class: 'panel-section', ontoggle: () => { if (el.open) refresh(); } },
+        h('summary', { style: 'cursor:pointer' }, '赛况交班摘要'),
+        h('div', { class: 'bd-head' }, h('label', null, titles, ' 附上题名'), btn),
+        h('p', { class: 'muted' }, '只取本会话的看板状态与记录数，不复制答案或证据原文。分享题名前请先预览。'), field);
+    function refresh() {
+        if (el.open) {
+            const next = boardHandoffText(rows, campaign, titles.checked);
+            if (field.value !== next) field.value = next;
+        }
+    }
+    return { el, update(local, platform) { rows = local; campaign = platform; refresh(); } };
+}

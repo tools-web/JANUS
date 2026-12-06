@@ -1,5 +1,6 @@
 import { h } from './dom.js';
 import { call } from './api.js';
+import { createDefenseReview } from './defense-review.js';
 import { createTrafficAuditView } from './sentinel-panel.js';
 
 const outcomeNames = { allow: '已执行', blocked: '已拦截', error: '出错' };
@@ -27,7 +28,7 @@ function record(row, focusSession) {
 export function auditReviewPage(el, { sessionId = '', invoke = call, initialTab = 'timeline' } = {}) {
     let disposed = false, epoch = 0, loading = false, exporting = false, goodPage = false;
     let cursor = null, count = 0, skippedCorrupt = 0, scope;
-    let activeTab = initialTab === 'traffic' ? 'traffic' : 'timeline';
+    let activeTab = ['traffic','defense'].includes(initialTab) ? initialTab : 'timeline';
     let timelineLoaded = false;
     let trafficDispose = null;
     const field = (name, type, placeholder) => h('input', { name, type, placeholder, maxlength: 512, class: 'input' });
@@ -142,21 +143,26 @@ export function auditReviewPage(el, { sessionId = '', invoke = call, initialTab 
         type: 'button', role: 'tab', class: 'ar-subtab', 'data-audit-tab': 'traffic',
         onclick: () => switchTab('traffic'),
     }, '流量');
+    const defenseHost = h('div', {class:'ar-pane', 'data-audit-pane':'defense', hidden:true}, createDefenseReview());
+    const tabDefense = h('button', {type:'button',role:'tab',class:'ar-subtab','data-audit-tab':'defense',onclick:() => switchTab('defense')}, '防守验收');
     function switchTab(next) {
-        activeTab = next === 'traffic' ? 'traffic' : 'timeline';
+        activeTab = ['traffic','defense'].includes(next) ? next : 'timeline';
+        const isTimeline = activeTab === 'timeline', isDefense = activeTab === 'defense';
+        tabDefense.classList.toggle('on', isDefense); tabDefense.setAttribute('aria-selected', String(isDefense));
+        defenseHost.hidden = !isDefense;
         const isTraffic = activeTab === 'traffic';
-        tabTimeline.classList.toggle('on', !isTraffic);
-        tabTimeline.setAttribute('aria-selected', String(!isTraffic));
+        tabTimeline.classList.toggle('on', isTimeline);
+        tabTimeline.setAttribute('aria-selected', String(isTimeline));
         tabTraffic.classList.toggle('on', isTraffic);
         tabTraffic.setAttribute('aria-selected', String(isTraffic));
-        timelineHost.hidden = isTraffic;
+        timelineHost.hidden = !isTimeline;
         trafficHost.hidden = !isTraffic;
         if (isTraffic) {
             if (!trafficDispose) {
                 trafficDispose = createTrafficAuditView(trafficHost, { invoke, compact: true });
             }
         }
-        else if (!timelineLoaded) {
+        else if (isTimeline && !timelineLoaded) {
             timelineLoaded = true;
             void load(true);
         }
@@ -164,9 +170,9 @@ export function auditReviewPage(el, { sessionId = '', invoke = call, initialTab 
     el.append(h('section', { class: 'audit-review' },
         h('header', null, h('small', { class: 'ar-kicker' }, 'JANUS  /  EXECUTION & AUDIT'),
             h('h1', null, '行动复核'), h('p', { class: 'lead' }, '按会话定位一次行动、核验账本与导出记录，或在「流量」子视图检索透明捕获的 HTTP 报文。')),
-        h('div', { class: 'ar-subtabs', role: 'tablist', 'aria-label': '执行与审计子视图' }, tabTimeline, tabTraffic),
+        h('div', { class: 'ar-subtabs', role: 'tablist', 'aria-label': '执行与审计子视图' }, tabTimeline, tabTraffic, tabDefense),
         timelineHost,
-        trafficHost));
+        trafficHost, defenseHost));
     switchTab(activeTab);
     return () => {
         disposed = true;

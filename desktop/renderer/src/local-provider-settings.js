@@ -32,7 +32,12 @@ export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities
         launcher.element,
         h('div', { class: 'local-check-heading' }, h('b', null, '② 检查服务与模型'),
             h('span', { class: 'field-hint' }, '只读取此地址的状态和模型信息，不发送会话、文件或测试提示词。')),
-        h('div', { class: 'local-check-actions' }, checkButton, cancelButton, adoptButton), result);
+        h('div', { class: 'local-check-actions' }, checkButton, cancelButton, adoptButton), result,
+        h('details', {class:'field-hint','data-local-tool-diagnostic':'help'},
+            h('summary', null, '工具调用体检：区分模型没有选、服务不接受、回执没读到'),
+            h('p', null, '这是单独的人工测试，不会在检查服务时运行。先确认已在服务端加载模型，再到源码根目录（便携版为 JANUS/resources/app）打开终端，用 Node.js 22+ 运行以下命令，把端口和模型 ID 换成实际值。'),
+            h('code', null, 'node scripts/model-probe/receipt-check.mjs --url http://127.0.0.1:1234/v1/chat/completions --model "已加载模型ID"'),
+            h('p', null, '最多 3 次本机请求，只用固定的虚拟回执，不挂载实际工具、不读取密钥。如果本机服务本身转发云端，它可能按自己的设置计费。')));
 
     const buttons = (running) => {
         checkButton.disabled = running;

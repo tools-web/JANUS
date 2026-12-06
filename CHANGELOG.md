@@ -1,5 +1,13 @@
 # 版本说明
 
+## 2.6.68 · 竞赛交接、专业验收与模型兼容 · 2026-12-06
+
+- 比赛看板：平台判定与本地笔记分栏，匿名预览后手动复制，不导出答案或证据正文。
+- 行动复核：读取本地 AWDP 事务记录，核对基线、候选检查、补丁重建与回滚记录；不执行命令、不验证线上服务。
+- 首页任务简报覆盖 Work 五类、Chat 四类；追加而不覆盖草稿和附件。编程、取证、应急的本轮验收摘要可定位原记录，不把工具完成标成测试通过或事件已恢复。
+- 独立模型直聊可选择非流式 JSON；预检或请求失败保留旧回复。新增环回模型的安全工具调用体检及仅使用枚举状态的防守验收辅读，不更改全局工具权限。
+- 修改不需要迁移模型密钥、用户资料或会话。见[计划及验收](docs/roadmap-2.6.68.md)、[模型工具体检](docs/model-tool-check.md)和[防守验收辅读](docs/defense-model-review.md)。
+
 ## 2.6.67 · 对话中一键导出某个题目 Writeup（WP） · 2026-12-06
 
 - **新增对话中一键导出某个题目 WP（Writeup）功能**（`src/challenge-writeup.js`、`desktop/renderer/src/challenge-writeup-modal.js`、`desktop/main/main.js`、`desktop/main/manager.js`、`desktop/main/services.js`、`desktop/renderer/src/main.js`、`desktop/renderer/src/panel.js`、`desktop/renderer/src/chat-flag-ticker.js`、`desktop/renderer/src/composer.js`、`desktop/renderer/layout-refresh.css`）：

@@ -18,6 +18,7 @@ const routes = {
 const usesResponses = provider => provider === 'responses' || provider === 'xai';
 const maxFrame = 1024 * 1024;
 const usesChatCompletions = provider => ['openai','openrouter','huggingface','mistral','groq','nvidia','lmstudio'].includes(provider);
+const supportsBufferedReply = provider => ['openai','openrouter','lmstudio','ollama'].includes(provider);
 const routerErrorFormat = provider => provider === 'openrouter' || provider === 'huggingface';
 // Render one answer, not the first element of every packet. A non-primary
 // choice can occupy slot zero or arrive in an entirely separate SSE event.
@@ -590,7 +591,9 @@ function performanceReporter(provider, url, callback) {
 // IPC preflights before replacing an active request. Other callers enter
 // through streamText, so enforce the same checks again at the wire boundary.
 export function validateTextRequest({provider, baseURL, apiKey, model, text, history = [], longHistory = false,
-    outputTokenLimit, chatLimitField, ollamaUnloadAfter} = {}) {
+    outputTokenLimit, chatLimitField, ollamaUnloadAfter, bufferedReply} = {}) {
+    if (bufferedReply !== undefined && (!supportsBufferedReply(provider) || typeof bufferedReply !== 'boolean'))
+        throw Error('当前协议不接受此整包 JSON 选项。');
     if (typeof longHistory !== 'boolean') throw Error('长历史选项必须是布尔值。');
     if (typeof model !== 'string' || !model.trim() || model.length > 1024 ||
         typeof text !== 'string') throw Error('模型 ID 或输入文本无效');
@@ -612,17 +615,17 @@ export function validateTextRequest({provider, baseURL, apiKey, model, text, his
 }
 
 export async function* streamText({provider, baseURL, apiKey, model, text, history, longHistory, signal, requestUsage = false,
-    onUsage, onDelivery, onPerformance, outputTokenLimit, chatLimitField, ollamaUnloadAfter} = {}) {
+    onUsage, onDelivery, onPerformance, outputTokenLimit, chatLimitField, ollamaUnloadAfter, bufferedReply} = {}) {
     const {url, messages} = validateTextRequest({provider, baseURL, apiKey, model, text, history, longHistory,
-        outputTokenLimit, chatLimitField, ollamaUnloadAfter});
-    const headers = {'content-type':'application/json', accept: provider === 'ollama' ? 'application/x-ndjson' : 'text/event-stream'};
+        outputTokenLimit, chatLimitField, ollamaUnloadAfter, bufferedReply});
+    const headers = {'content-type':'application/json', accept: bufferedReply === true ? 'application/json' : provider === 'ollama' ? 'application/x-ndjson' : 'text/event-stream'};
     const payload = provider === 'gemini'
         ? {contents:messages.map(m=>({role:m.role === 'assistant' ? 'model' : 'user', parts:[{text:m.content}]}))}
         : usesResponses(provider)
         ? {model:model.trim(), stream:true, input:messages.length === 1 ? text : messages, store:false}
-        : {model:model.trim(), stream:true, messages};
+        : {model:model.trim(), stream:bufferedReply !== true, messages};
     if (ollamaUnloadAfter === true) payload.keep_alive = 0;
-    if ((provider === 'openai' || provider === 'openrouter') && requestUsage === true) payload.stream_options = {include_usage:true};
+    if (!bufferedReply && (provider === 'openai' || provider === 'openrouter') && requestUsage === true) payload.stream_options = {include_usage:true};
     if (outputTokenLimit !== undefined) {
         if (['nvidia','huggingface','mistral','lmstudio'].includes(provider)) payload.max_tokens = outputTokenLimit;
         else if (provider === 'groq') payload.max_completion_tokens = outputTokenLimit;

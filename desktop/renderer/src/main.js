@@ -17,6 +17,7 @@ import { confirmDialog, copyText, errorToast, openDialog, promptDialog, showMenu
 import { goalDialog, parseGoalArg, renderGoalBar } from './goal.js';
 import { WORKBENCH_DOMAINS, mergeDomainDraft } from './workbench-domains.js';
 import { CHAT_HOME_CARDS, WORK_DOMAIN_MODES, normalizeWorkDomain, normalizeWorkspaceMode } from './workspace-mode.js';
+import { openHomeBrief } from './home-brief.js';
 import { mountSplash } from './splash.js';
 import { createDraftSync } from './draft-sync.js';
 import { mountDraftNotice } from './draft-notice.js';
@@ -818,7 +819,13 @@ function renderHome() {
     // 0.99.12：只留项目和领域护栏；工具箱在左边图标栏「扩展」，目标 / 探索在输入框「+」菜单（会话里也一样能用）
     const deckHead = h('div', { class: 'home-deck-head' },
         wsPick,
-        workGuardPill);
+        workGuardPill,
+        h('span', { class: 'grow' }),
+        h('div', { class: 'home-ctx-actions' }, h('button', {
+            type: 'button', class: 'ctx-btn', title: '填写目标、材料和验收标准，只追加到当前草稿',
+            onclick: () => openHomeBrief({ workspaceMode: wmode, workDomain: wdom,
+                getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
+        }, icon('edit'), h('span', null, '任务简报'))));
     // 领域自适应 2×2 聚焦行动卡（零重复、零截断）
     const activeCards = isChat ? CHAT_HOME_CARDS : (wdomMeta.cards ?? WORK_DOMAIN_MODES[0].cards);
     const actionGrid = h('div', { class: `home-actions-grid${isChat ? ' is-chat' : ''}`, 'aria-label': isChat ? '按日常场景开始' : '快速开始' },
