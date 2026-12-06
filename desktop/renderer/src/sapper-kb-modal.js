@@ -77,6 +77,8 @@ export function openSapperKbModal({
     let activeTab = tab === 'blindspot' ? 'blindspot' : tab === 'reasoning' ? 'reasoning' : 'kb';
     let currentQuery = String(query ?? '').trim();
     let activeTag = '';
+    let includeRetracted = false;
+    let addFormOpen = false;
     let selectedId = '';
     let kbItems = [];
     let allTags = [];
@@ -125,12 +127,88 @@ export function openSapperKbModal({
             void runKbSearch();
         },
     }, '重置筛选');
-    const searchRow = h('div', { class: 'skb-search-row' }, searchInput, clearFilterBtn);
+    const retractedToggle = h('input', { type: 'checkbox', onchange: () => {
+        includeRetracted = retractedToggle.checked;
+        void runKbSearch();
+    } });
+    const retractedLbl = h('label', { class: 'skb-toggle', title: '显示因矛盾或来源事实失效而被撤回的用户经验条目' }, retractedToggle, '含已撤回');
+    const toggleAddBtn = h('button', {
+        type: 'button',
+        class: 'btn sm ghost',
+        onclick: () => {
+            addFormOpen = !addFormOpen;
+            addForm.hidden = !addFormOpen;
+            if (addFormOpen) setTimeout(() => addTitle.focus(), 20);
+        },
+    }, '+ 新增经验');
+    const searchRow = h('div', { class: 'skb-search-row' }, searchInput, retractedLbl, toggleAddBtn, clearFilterBtn);
+    const addTitle = h('input', { class: 'skb-search-input', placeholder: '标题（必填，如：Spring Cloud Gateway SpEL 检测）' });
+    const addTags = h('input', { class: 'skb-search-input', placeholder: '标签（逗号分隔，小写字母/数字，如：web, cve, spring）' });
+    const addDesc = h('input', { class: 'skb-search-input', placeholder: '一句话摘要' });
+    const addPre = h('input', { class: 'skb-search-input', placeholder: '适用前提（可选，分号/逗号分隔，如：暴露 /actuator/gateway）' });
+    const addCmds = h('textarea', { class: 'skb-ta mono', rows: 2, placeholder: '现成命令模板（可选，每行一条，切勿填写真实密钥）' });
+    const addDetail = h('textarea', { class: 'skb-ta', rows: 3, placeholder: '详细方法论、绕过条件与注意事项（可选）' });
+    const addSaveBtn = h('button', {
+        type: 'button',
+        class: 'btn sm primary',
+        onclick: async () => {
+            const title = addTitle.value.trim();
+            if (!title) return toast('请填写经验标题');
+            const tags = addTags.value.split(/[,，\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+            const preconditions = addPre.value.split(/[;；,，]+/).map(x => x.trim()).filter(Boolean);
+            const commands = addCmds.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+            addSaveBtn.disabled = true;
+            try {
+                const created = await call('sapper.kbAdd', {
+                    title,
+                    tags,
+                    description: addDesc.value.trim(),
+                    preconditions,
+                    commands,
+                    detail: addDetail.value.trim(),
+                    source: 'desktop-manual',
+                });
+                addTitle.value = '';
+                addTags.value = '';
+                addDesc.value = '';
+                addPre.value = '';
+                addCmds.value = '';
+                addDetail.value = '';
+                addFormOpen = false;
+                addForm.hidden = true;
+                selectedId = created.id;
+                toast(`已保存自定义经验 [${created.id}] 到 ~/.solo/sapper-kb/`, 'info', 2600);
+                void call('sapper.kbTags').then(res => {
+                    if (closed) return;
+                    allTags = Array.isArray(res?.tags) ? res.tags : [];
+                    kbTotal = Number(res?.total) || 0;
+                    kbCountBadge.textContent = String(kbTotal);
+                    renderTags();
+                }).catch(() => { });
+                await runKbSearch();
+                await selectEntry(created.id);
+            }
+            catch (e) {
+                toast(`保存失败：${e?.message || String(e)}`, 'error', 3600);
+            }
+            finally {
+                addSaveBtn.disabled = false;
+            }
+        },
+    }, '保存到离线知识库');
+    const addForm = h('div', { class: 'skb-add-form', hidden: true },
+        h('div', { class: 'skb-add-grid' }, addTitle, addTags, addDesc, addPre),
+        addCmds,
+        addDetail,
+        h('div', { class: 'skb-add-acts' },
+            h('span', { class: 'skb-attr' }, '持久化到 ~/.solo/sapper-kb/entries/（默认标为候选经验，可用下方反馈按钮升级或撤回）'),
+            h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { addFormOpen = false; addForm.hidden = true; } }, '取消'),
+            addSaveBtn));
     const tagRow = h('div', { class: 'skb-tags' });
     const listPane = h('div', { class: 'skb-list' }, h('div', { class: 'skb-empty' }, '正在加载离线知识库…'));
     const detailPane = h('div', { class: 'skb-detail' }, h('div', { class: 'skb-empty' }, '点击左侧条目查看完整排查思路与现成命令'));
     const splitPane = h('div', { class: 'skb-split' }, listPane, detailPane);
-    const kbView = h('div', { class: 'skb-pane', hidden: activeTab !== 'kb' }, searchRow, tagRow, splitPane);
+    const kbView = h('div', { class: 'skb-pane', hidden: activeTab !== 'kb' }, searchRow, addForm, tagRow, splitPane);
 
     // ─── Tab 2: 盲点审计 ───
     const bsSummary = h('div', { class: 'skb-bs-summary' });
@@ -315,8 +393,27 @@ export function openSapperKbModal({
                     : null,
                 entry.description ? h('p', { class: 'skb-detail-desc' }, entry.description) : null,
             );
-            if (entry.origin === 'user' && (entry.preconditions?.length || entry.provenance || entry.retractReason || entry.feedback?.length || (entry.status && entry.status !== 'active'))) {
+            if (entry.origin === 'user') {
                 const km = KB_STATUS_META[entry.status || 'active'] || KB_STATUS_META.active;
+                const sendFb = async (opts, okMsg) => {
+                    try {
+                        await call('sapper.kbFeedback', { id: entry.id, ...opts });
+                        toast(okMsg, 'info', 2000);
+                        await runKbSearch();
+                        if (includeRetracted || !opts.retract) await selectEntry(entry.id);
+                    }
+                    catch (e) {
+                        toast(`更新反馈失败：${e?.message || String(e)}`, 'error', 3000);
+                    }
+                };
+                const fbBar = h('div', { class: 'skb-fb-bar' },
+                    h('span', { class: 'skb-attr' }, '经验反馈：'),
+                    h('button', { type: 'button', class: 'btn sm ghost', onclick: () => void sendFb({ outcome: 'effective' }, `[${entry.id}] 已记为有效`) }, '有效'),
+                    h('button', { type: 'button', class: 'btn sm ghost', onclick: () => void sendFb({ outcome: 'doubtful' }, `[${entry.id}] 已记为存疑（降权）`) }, '存疑'),
+                    h('button', { type: 'button', class: 'btn sm ghost', onclick: () => void sendFb({ outcome: 'contradicted' }, `[${entry.id}] 已记为矛盾`) }, '矛盾'),
+                    entry.status !== 'retracted'
+                        ? h('button', { type: 'button', class: 'btn sm ghost skb-r-bad', onclick: () => void sendFb({ retract: true, retractReason: '桌面端手动撤回' }, `[${entry.id}] 已撤回`) }, '撤回')
+                        : null);
                 const provBox = h('div', { class: 'skb-r-prov' },
                     h('div', { class: 'skb-bs-head' },
                         h('span', { class: `skb-r-kbst ${km.cls}` }, km.label),
@@ -327,7 +424,8 @@ export function openSapperKbModal({
                             ? h('span', { class: 'skb-src-tag' }, `反馈 ${entry.feedback.length} 条`)
                             : null),
                     entry.retractReason ? h('div', { class: 'skb-bs-detail' }, `撤回原因：${entry.retractReason}`) : null,
-                    entry.preconditions?.length ? h('div', { class: 'skb-bs-detail' }, `适用前提：${entry.preconditions.join('；')}`) : null);
+                    entry.preconditions?.length ? h('div', { class: 'skb-bs-detail' }, `适用前提：${entry.preconditions.join('；')}`) : null,
+                    fbBar);
                 detailPane.append(provBox);
             }
             if (entry.commands?.length) {
@@ -378,7 +476,7 @@ export function openSapperKbModal({
         const seq = ++searchSeq;
         clearFilterBtn.hidden = !currentQuery && !activeTag;
         try {
-            const res = await call('sapper.kbSearch', { query: currentQuery, tag: activeTag, limit: 60 });
+            const res = await call('sapper.kbSearch', { query: currentQuery, tag: activeTag, includeRetracted, limit: 60 });
             if (closed || seq !== searchSeq) return;
             kbItems = Array.isArray(res?.items) ? res.items : [];
             if (typeof res?.total === 'number') {

@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.6.74 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.6.75 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **多 API Key 自动轮换池 & WASM/SQLite/EML 分诊 & 终端报错诊断 & 知识库可视化演进（v2.6.75）** | 云端 OpenAI / Responses / Anthropic 协议全面接入共享 `KeyPool`（逗号/换行多 Key 遇 `429/402/5xx` 无感冷却切换、仅输出脱敏指纹，单 Key 与本地模型零重试透传）；Turn-0 自动分诊新增 `.wasm`（LEB128 导出解析）、SQLite 3（`-wal`/已删页）、`.eml` 邮件与 `sapper-kb` 离线实战卡自动命中；底部终端新增「重跑」、非零退出码「诊断报错」高亮与 `Ctrl+R` 历史快搜；顶栏新增「知识库」一键入口（`Ctrl+Shift+K`），弹窗支持「+ 新增经验」与一键反馈/撤回，单题 WP 自动附带独立复核三元组。 |
 | **可修订证据图 & 能力依赖门禁 & 多视角评分 & 独立三元组复核（v2.6.74）** | 纯 Node 零依赖干净室原创实现（设计参考记录见 [agent-integration-sources.md](docs/agent-integration-sources.md)，100% 本地无遥测）：`sapper-kb` MCP 升级至 17 工具，支持事实版本修订与级联 `needsRecheck`（`graph_revise`）、能力注册与 `c001@v1` 版本门禁（`graph_capability`）、`explore`/`bizlogic`/`counter` 三视角探索价值-成本可解释评分（`graph_schedule`）、禁止自证的「基线+证明+负对照」独立复核（`graph_finding` / `graph_verify_finding`）与可撤回经验反馈（`kb_feedback`）；新增 `bizlogic` / 只读 `counter` 子 Agent、`/verify` `/bizlogic` `/counter` 指令与桌面端「推理验证与调度」面板。 |
 | **深度融合 `sapper-v2`：56 条离线知识库 & 三层事实图 & 军团子 Agent & 盲点审计（v2.6.73）** | 融合 [`N1nEmAn/sapper-v2`](https://github.com/N1nEmAn/sapper-v2)（MIT）核心能力：内置 `sapper-kb` MCP（11 工具，56 条可演进离线实战卡 + `.janus-graph/` 三层事实-意图图懒加载与防注入围栏）；新增 `scout`（侦察兵）/ `general`（攻坚将军）/ 只读 `blindspot`（盲点审计员）子 Agent 与 `sapper-commander` 技能；桌面端新增 `/kb`、`/blindspot` 双标签弹窗与 `/scout`、`/legion` 指令，以及全会话 85/90 压缩交接、Progress 分配表与脱敏 API Key 轮换池 `src/key-pool.js`。 |
 | **APK/DEX 原生反编译 MCP & Pwn 自动配对 & 命令一键入终端 & 引用追问（v2.6.72）** | 内置 `java-decompiler` MCP 原生支持 Android `.apk` / `.dex`（多 DEX、JNI `native` 高亮、Dalvik 指令反编译），Pwn 同目录 `ELF + libc + ld` 自动生成 `patchelf` 对齐指引；`toolparse` 兼容裸键名/注释/`<|tool_call_start|>` 且 Anthropic 协议兼容非流式 JSON；Shell 代码块一键填入底部终端，AI 回复支持框选引用追问，Flag 播报支持 `‹/›` 步进翻看。 |

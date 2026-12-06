@@ -8,10 +8,12 @@ import { analyzeStegoMedia, carvePolyglot } from './stego-media.js';
 import { triageBinaryBuffer, isLikelyBeamBuffer, isLikelyEvtx, isLikelyLnk, isLikelyLuaBytecode, isLikelyPickleBuffer, isLikelyPrefetch, isLikelyRegf, isLikelySafeTensors } from './binary-triage.js';
 import { inspectImageIntegrity } from './image-fit.js';
 import { auditJarSinks, inspectJar, isDexBuffer } from '../mcp/java-decompiler-lib.mjs';
+import { searchKb } from '../mcp/sapper-kb-lib.mjs';
 
 export const CTF_SUBAGENT_TYPES = new Set([
     'recon', 'forensics', 'exploit', 'crypto', 'web', 'pwn', 'reverse',
     'blockchain', 'ai', 'misc', 'solver', 'steady', 'aggressive', 'trick', 'lateral',
+    'scout', 'general', 'bizlogic',
 ]);
 
 /** 2.6.60：仅对品类专家子 Agent 做题型纠偏（不动 explore/reviewer/verifier/recon/steady 等通用/策略角色） */
@@ -421,6 +423,103 @@ function detectPcapLinkType(head) {
 /**
  * 对单个本地挑战文件做零子进程毫秒级特征分诊，返回一句精准的发现 + 工具调用建议。
  */
+/** 2.6.75：纯 Node 解析 WebAssembly (.wasm) 头部与导出符号（零外部依赖，安全防截断） */
+export function inspectWasmHeader(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 8) return null;
+    if (buf[0] !== 0x00 || buf[1] !== 0x61 || buf[2] !== 0x73 || buf[3] !== 0x6d) return null;
+    const version = buf.readUInt32LE(4);
+    const readUleb = (pos, end) => {
+        let val = 0, shift = 0, p = pos;
+        while (p < end && shift < 35) {
+            const b = buf[p++];
+            val += (b & 0x7f) * (2 ** shift);
+            if (!(b & 0x80)) return { val, next: p };
+            shift += 7;
+        }
+        return null;
+    };
+    let pos = 8;
+    let imports = 0, funcs = 0, dataSegs = 0;
+    const exports = [];
+    const customSections = [];
+    let guard = 0;
+    while (pos < buf.length && guard++ < 64) {
+        const secId = buf[pos++];
+        const lenR = readUleb(pos, buf.length);
+        if (!lenR || lenR.val < 0) break;
+        const secStart = lenR.next;
+        const secEnd = Math.min(buf.length, secStart + lenR.val);
+        if (secId === 0 && secStart < secEnd) {
+            const nl = readUleb(secStart, secEnd);
+            if (nl && nl.next + nl.val <= secEnd && customSections.length < 6) {
+                const nm = buf.subarray(nl.next, nl.next + nl.val).toString('utf8').replace(/[^\x20-\x7e]/g, '');
+                if (nm) customSections.push(nm);
+            }
+        }
+        else if (secId === 2) {
+            const c = readUleb(secStart, secEnd);
+            if (c) imports = c.val;
+        }
+        else if (secId === 3) {
+            const c = readUleb(secStart, secEnd);
+            if (c) funcs = c.val;
+        }
+        else if (secId === 7) {
+            const c = readUleb(secStart, secEnd);
+            if (c) {
+                let p = c.next;
+                const total = Math.min(c.val, 64);
+                for (let i = 0; i < total && p < secEnd; i++) {
+                    const nl = readUleb(p, secEnd);
+                    if (!nl || nl.next + nl.val + 1 > secEnd) break;
+                    const nm = buf.subarray(nl.next, nl.next + nl.val).toString('utf8').replace(/[^\x20-\x7e]/g, '');
+                    const kind = buf[nl.next + nl.val];
+                    const idxR = readUleb(nl.next + nl.val + 1, secEnd);
+                    if (!idxR) break;
+                    p = idxR.next;
+                    if (nm && exports.length < 8) {
+                        exports.push(kind === 0 ? `${nm}()` : nm);
+                    }
+                }
+            }
+        }
+        else if (secId === 11) {
+            const c = readUleb(secStart, secEnd);
+            if (c) dataSegs = c.val;
+        }
+        if (secStart + lenR.val > buf.length) break;
+        pos = secStart + lenR.val;
+    }
+    return { version, imports, funcs, dataSegs, exports, customSections };
+}
+
+const SAPPER_KB_SIGNAL_RE = /\b(?:cve-\d{4}-\d{4,}|ssti|jinja2|twig|freemarker|thymeleaf|spel|fastjson|log4j|shiro|jackson|hessian|commons-?collections|redis|spring|actuator|kerberos|as-?rep|dcsync|ntlm|smb|ldap|winrm|suid|sudo|polkit|docker|kubernetes|k8s|sqli|sql\s*injection|ssrf|xxe|deserializ\w*|pickle|phar|jwt|oauth|graphql|prototype\s*pollution|lfi|rfi|struts|weblogic|solr|jenkins|gitlab|tomcat|nginx|php|memcached|mongodb|postgres|mysql|ret2libc|tcache|fastbin|house\s+of|format\s*string|shellcode|nosql|crlf|cors|csp|xss|csrf|race\s*condition|idor|bola|zip\s*slip|symlink)\b|提权|不出网|内网|横向|逃逸|反序列化|绕过|注入|内存马|伪造|越权/gi;
+
+/** 2.6.75：零开销匹配内置 sapper-kb 离线实战卡（不消耗 Token / 不联网） */
+export function matchSapperKbHints({ prompt = '', fileNames = [], bullets = [], limit = 3 } = {}) {
+    const corpus = `${prompt}\n${(fileNames || []).join(' ')}\n${(bullets || []).join('\n')}`.slice(0, 6000);
+    const hitsRaw = corpus.match(SAPPER_KB_SIGNAL_RE);
+    if (!hitsRaw || !hitsRaw.length) return [];
+    const signals = [...new Set(hitsRaw.map(s => s.trim().toLowerCase()))].slice(0, 6);
+    if (!signals.length) return [];
+    try {
+        const best = new Map();
+        for (const sig of signals) {
+            for (const row of searchKb(sig, { limit: 2 })) {
+                if ((row.score ?? 0) < 0.85) continue;
+                const prev = best.get(row.id);
+                if (!prev || row.score > prev.score) best.set(row.id, row);
+            }
+        }
+        return [...best.values()]
+            .sort((a, b) => (b.score - a.score) || a.id.localeCompare(b.id))
+            .slice(0, Math.max(1, Math.min(5, limit)));
+    }
+    catch {
+        return [];
+    }
+}
+
 export function autoTriageFile(filePath) {
     let st;
     try {
@@ -474,6 +573,16 @@ export function autoTriageFile(filePath) {
     const isGitIdx = head.length >= 12 && head.subarray(0, 4).toString('ascii') === 'DIRC';
     const isDsStore = head.length >= 36 && head.readUInt32BE(0) === 1 && head.subarray(4, 8).toString('ascii') === 'Bud1';
     const isNbt = ext === '.nbt' || ext === '.schematic' || (ext === '.dat' && !isLikelyRegf(head) && ((head[0] === 0x1f && head[1] === 0x8b) || head[0] === 0x0a));
+
+    // 2.6.75：WebAssembly (.wasm) 零依赖头部与导出符号分诊
+    const wasm = inspectWasmHeader(head);
+    if (wasm) {
+        const bits = [`v${wasm.version}`, `${wasm.funcs} funcs`, `${wasm.imports} imports`];
+        if (wasm.dataSegs) bits.push(`${wasm.dataSegs} data segs`);
+        if (wasm.exports.length) bits.push(`exports: ${wasm.exports.slice(0, 6).join(', ')}`);
+        if (wasm.customSections.length) bits.push(`custom: ${wasm.customSections.slice(0, 3).join(', ')}`);
+        return `${base} [WebAssembly · ${bits.join(' | ')}, ${(totalSize / 1024).toFixed(1)}KB]: **WASM binary detected** → disassemble with \`wasm2wat\` / \`wasm-decompile\` (wabt) or inspect JS glue + data segments for flag verifier logic!`;
+    }
 
     // 2.6.72：独立 Android Dalvik .dex 字节码文件首轮自动分诊（引导内置 java-decompiler MCP，禁止开 jadx-gui）
     if (isDexBuffer(head) && totalSize <= 64 * 1024 * 1024) {
@@ -724,19 +833,35 @@ export function autoTriageFile(filePath) {
         catch { }
     }
 
-    // 5. Disk / Memory / SQLite forensics (with B-tree deleted-row & freelist pre-scan!)
+    // 5. Disk / Memory / SQLite forensics (with B-tree deleted-row, freelist, table DDL & companion -wal pre-scan!)
     if (head.subarray(0, 15).toString('ascii') === 'SQLite format 3') {
+        const extraBits = [];
+        if (head.length >= 100) {
+            const rawPg = head.readUInt16BE(16);
+            const pageSize = rawPg === 1 ? 65536 : rawPg;
+            const freelistPages = head.readUInt32BE(36);
+            const ascii = head.subarray(0, Math.min(head.length, 65536)).toString('latin1');
+            const tables = [...new Set([...ascii.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]{0,40})/gi)].map(m => m[1]))].slice(0, 6);
+            if (pageSize) extraBits.push(`page=${pageSize}B`);
+            if (tables.length) extraBits.push(`tables: ${tables.join(', ')}`);
+            if (freelistPages) extraBits.push(`**${freelistPages} freelist (deleted!) pages**`);
+        }
+        const hasWal = fs.existsSync(`${filePath}-wal`);
+        const hasJournal = fs.existsSync(`${filePath}-journal`);
+        if (hasWal) extraBits.push('**companion -wal present**');
+        if (hasJournal) extraBits.push('companion -journal present');
+        const extraTag = extraBits.length ? ` · ${extraBits.join(' | ')}` : '';
         try {
             const sq = triageBinaryBuffer(head, { totalSize });
             if (sq.deletedFlagHits?.length) {
-                return `${base} [${sq.format}, ${totalSize}B]: **DELETED SQLITE RECORD FLAG RECOVERED (${sq.deletedFlagHits[0]})** → call \`BinaryTriage(path="${filePath}")\` FIRST (normal SELECT misses deleted rows)!`;
+                return `${base} [${sq.format}${extraTag}, ${totalSize}B]: **DELETED SQLITE RECORD FLAG RECOVERED (${sq.deletedFlagHits[0]})** → call \`BinaryTriage(path="${filePath}")\` FIRST (normal SELECT misses deleted rows)!`;
             }
             if (sq.deletedRecords?.length) {
-                return `${base} [${sq.format}, ${totalSize}B]: **${sq.deletedRecords.length} deleted B-tree/freelist fragments detected** → call \`BinaryTriage(path="${filePath}")\` FIRST to carve deleted rows, plus \`sqlite3\` for live tables!`;
+                return `${base} [${sq.format}${extraTag}, ${totalSize}B]: **${sq.deletedRecords.length} deleted B-tree/freelist fragments detected** → call \`BinaryTriage(path="${filePath}")\` FIRST to carve deleted rows, plus \`sqlite3\` for live tables!`;
             }
         }
         catch { }
-        return `${base} [SQLite3 DB, ${totalSize}B]: call \`BinaryTriage(path="${filePath}")\` (carves deleted rows & DDL) and \`sqlite3\` / \`MobileForensics(action="sqlite_query", file_path="${filePath}", sql="...")\`.`;
+        return `${base} [SQLite3 DB${extraTag}, ${totalSize}B]: call \`BinaryTriage(path="${filePath}")\` (carves deleted rows & DDL), built-in \`sqlite\` MCP, or \`sqlite3\` / \`MobileForensics(action="sqlite_query", file_path="${filePath}", sql="...")\`.`;
     }
     if (['.e01', '.ex01', '.vmdk', '.vhd', '.vhdx', '.dd', '.img'].includes(ext) && totalSize > 512 * 1024) {
         return `${base} [Disk Image, ${(totalSize / 1048576).toFixed(1)}MB]: inspect in-place via built-in \`Disk\` tool (\`layout\`/\`list\`/\`cat\`/\`recover\`).`;
@@ -797,6 +922,21 @@ export function autoTriageFile(filePath) {
                 if (/\bunchecked\s*\{/.test(sample)) spots.push('unchecked（整数溢出检查）');
                 if (/\bassembly\s*\{/.test(sample)) spots.push('inline assembly');
                 return `${base} [Solidity Contract, ${totalSize}B]: ${spots.length ? `**audit hotspots: ${spots.slice(0, 5).join(' · ')}** → inspect state invariants & exploit contract via Foundry/Python web3!` : 'Solidity smart contract → inspect `isSolved()` condition, constructor/storage layout & external calls.'}`;
+            }
+            // 2.6.75：邮件取证 (.eml) 自动提取发件人、主题、SPF/DKIM 异常与 MIME 附件数
+            if (ext === '.eml' || (/^From:\s+/im.test(sample.slice(0, 1500)) && /^Subject:\s+/im.test(sample.slice(0, 1500)) && /^(?:MIME-Version|Return-Path|Delivered-To):/im.test(sample.slice(0, 2000)))) {
+                const from = (sample.match(/^From:\s*([^\r\n]{1,100})/im)?.[1] || '').trim();
+                const subj = (sample.match(/^Subject:\s*([^\r\n]{1,100})/im)?.[1] || '').trim();
+                const atts = [...sample.matchAll(/filename\*?=\s*"?([^"\r\n;]{1,80})/gi)].map(m => m[1].trim());
+                const authFail = /\b(?:spf|dkim|dmarc)=(?:fail|softfail|permerror)/gi.test(sample);
+                const hasB64 = /Content-Transfer-Encoding:\s*base64/i.test(sample);
+                const bits = [];
+                if (from) bits.push(`From: ${from.slice(0, 48)}`);
+                if (subj) bits.push(`Subj: ${subj.slice(0, 48)}`);
+                if (atts.length) bits.push(`**${atts.length} attachment(s): ${atts.slice(0, 4).join(', ')}**`);
+                if (authFail) bits.push('**SPF/DKIM/DMARC FAIL**');
+                if (hasB64) bits.push('base64 MIME body');
+                return `${base} [Email .eml · ${bits.join(' | ') || 'RFC 5322'}, ${totalSize}B]: parse headers (\`Received\` hops / auth results) & carve MIME attachments with Python \`email\` stdlib (never execute untrusted attachments)!`;
             }
             // 2.6.70：CTF Web 源码与容器（Dockerfile / docker-compose / app.py / *.php / *.js / *.go）首轮漏洞面分诊
             const webHint = triageWebSourceSample(base, ext, sample, totalSize);
@@ -1066,6 +1206,15 @@ export function autoTriageForTask({ prompt = '', cwd = '', agentType = '', isLoc
     });
     if (kbHits.length) {
         bullets.push(`- **Reusable \`ctf-kb/tools\` match**: ${kbHits.map(h => `\`${h.fullPath}\``).join(', ')} — inspect/adapt if the same trick applies!`);
+    }
+    const sapperHits = matchSapperKbHints({
+        prompt,
+        fileNames: uniqFiles.map(f => path.basename(f)),
+        bullets,
+        limit: 3,
+    });
+    if (sapperHits.length) {
+        bullets.push(`- **Offline \`sapper-kb\` matches** (zero-cost local playbooks): ${sapperHits.map(h => `\`[${h.id}]\` ${h.title.slice(0, 48)}`).join(' · ')} → call \`mcp__sapper-kb__kb_get(id=...)\` before guessing!`);
     }
     if (!bullets.length)
         return '';

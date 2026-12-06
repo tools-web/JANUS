@@ -72,9 +72,9 @@ import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-p
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
 import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
 import { auditNotesBlindspots } from '../../src/notes.js';
-import { auditGraph, getKbEntry, getReasoningOverview, listKbEntries, listKbTags, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
+import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.6.74';
+const VERSION = '2.6.75';
 const CODE_LANG_FILENAME = {
     py: 'snippet.py', python: 'snippet.py', python3: 'snippet.py',
     js: 'snippet.js', javascript: 'snippet.js', mjs: 'snippet.mjs', cjs: 'snippet.cjs',
@@ -1026,6 +1026,22 @@ async function start() {
             const snap = await manager.writeupSnapshot(id);
             const readLocalFile = makeSafeWorkspaceScriptReader(snap);
             const material = collectChallengeMaterial(snap, selector, { readLocalFile });
+            if (snap?.cwd && !snap.remote && !isRemoteLoc(snap.cwd) && fs.existsSync(snap.cwd)) {
+                try {
+                    const normTopic = s => String(s || '').trim().toLowerCase();
+                    const keys = new Set([normTopic(material.meta.topic), normTopic(material.meta.title)].filter(Boolean));
+                    const matchTopic = item => {
+                        const t = normTopic(item?.topic);
+                        if (!t) return material.meta.isSessionFallback;
+                        return keys.has(t) || [...keys].some(k => k.length >= 3 && (t.includes(k) || k.includes(t)));
+                    };
+                    const gf = listGraphFindings(snap.cwd).filter(matchTopic);
+                    const gc = listGraphCapabilities(snap.cwd).filter(matchTopic);
+                    if (gf.length) material.graphFindings = gf;
+                    if (gc.length) material.graphCapabilities = gc;
+                }
+                catch { }
+            }
             const markdown = buildChallengeWriteupMarkdown(material, opts);
             return {
                 title: material.meta.title,
@@ -1837,6 +1853,29 @@ async function start() {
             return { items, total: listKbEntries({ includeRetracted: inc }).length };
         },
         'sapper.kbGet': (id) => getKbEntry(id),
+        'sapper.kbAdd': (payload = {}) => {
+            const p = payload && typeof payload === 'object' ? payload : {};
+            return addKbEntry({
+                title: p.title,
+                description: p.description || '',
+                detail: p.detail || '',
+                commands: Array.isArray(p.commands) ? p.commands : [],
+                tags: Array.isArray(p.tags) ? p.tags : [],
+                source: p.source || 'desktop-ui',
+                preconditions: Array.isArray(p.preconditions) ? p.preconditions : [],
+                provenance: p.verified ? { sourceTask: p.source || 'desktop-ui', verified: true } : { sourceTask: p.source || 'desktop-ui', verified: false },
+            });
+        },
+        'sapper.kbFeedback': (payload = {}) => {
+            const p = payload && typeof payload === 'object' ? payload : {};
+            return recordKbFeedback(p.id, {
+                outcome: p.outcome || '',
+                note: p.note || '',
+                task: p.task || '',
+                retract: Boolean(p.retract),
+                retractReason: p.retractReason || '',
+            });
+        },
         'sapper.reasoning': async ({ sessionId = '', cwd = '' } = {}) => {
             let effectiveCwd = String(cwd || '').trim();
             let remote = false;
