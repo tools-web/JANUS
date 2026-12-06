@@ -22,6 +22,8 @@ export const SHORTCUT_GROUPS = [
             { keys: ['Ctrl', 'J'], label: '展开 / 收起右侧工作台', action: 'panel' },
             { keys: ['Ctrl', 'B'], label: '展开 / 收起左侧会话栏', action: 'sidebar' },
             { keys: ['Ctrl', '`'], label: '打开 / 收起内嵌终端', action: 'terminal' },
+            { keys: ['Ctrl', 'Shift', 'K'], label: '离线知识库 · 盲点审计 · 推理验证台', action: 'sapperKb' },
+            { keys: ['Ctrl', 'R'], label: '终端历史命令反向快搜（终端聚焦）' },
             { keys: ['Ctrl', 'M'], label: '快速切换模型 / 服务商', action: 'model' },
             { keys: ['Ctrl', 'Shift', 'O'], label: '切换或打开项目目录', action: 'project' },
             { keys: ['Ctrl', ','], label: '打开 / 关闭设置', action: 'settings' },

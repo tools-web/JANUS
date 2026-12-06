@@ -68,6 +68,13 @@ const wpBtn = h('button', {
     title: '一键导出当前会话中某个题目的完整 Writeup（/wp；Shift+点击直接保存当前题 .md）',
     onclick: (e) => openOrQuickExportWp('', Boolean(e.shiftKey)),
 }, icon('book'), h('span', { class: 'lbl' }, '导出 WP'));
+// 2.6.75：离线知识库 / 盲点审计 / 推理验证台顶栏一键入口（Ctrl+Shift+K）
+const kbBtn = h('button', {
+    class: 'pillbtn kb-btn no-drag',
+    hidden: true,
+    title: '离线攻防知识库（Ctrl+Shift+K · Shift+点开盲点审计 · Alt+点开推理验证台）',
+    onclick: (e) => openSapperModal(e.altKey ? 'reasoning' : e.shiftKey ? 'blindspot' : 'kb'),
+}, icon('shield'), h('span', { class: 'lbl' }, '知识库'));
 // 0.80 UI：运行状态（参考 Agent UI 的 Run 状态区）——在做什么 · 跑了多久；需要你处理时变琥珀色
 const runPill = h('button', { class: 'run-pill no-drag', hidden: true });
 const shareBtn = h('button', { class: 'icon-btn sm top-icon no-drag', hidden: true, title: '分享 / 导出会话', 'aria-label': '分享或导出会话' }, icon('share'));
@@ -88,7 +95,7 @@ const topDock = h('div', { class: 'top-dock no-drag', hidden: true }, shareBtn, 
 // 顶部状态条（只在顶栏保留独有的项目/案件上下文，和输入框重复的字段隐藏）
 const EFFORT_LABEL = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
 const statusBar = h('div', { class: 'statusbar no-drag', hidden: true });
-const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), challengeBtn, wpBtn, stepsPill, viewBtn, topSep, topDock);
+const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, topSep, topDock);
 const scroller = h('div', { class: 'scroller' });
 const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
 const queueEl = h('div', { class: 'queue', hidden: true });
@@ -936,7 +943,7 @@ function renderTopForPage(title) {
     titleBtn.onclick = null;
     wsBtn.hidden = true;
     crumbSep.hidden = true;
-    for (const el of [domainPill, challengeBtn, wpBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, termBtn, panelBtn, topDock])
+    for (const el of [domainPill, challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, termBtn, panelBtn, topDock])
         el.hidden = true;
     if (panel.isOpen) {
         panel.hide({ silent: true });
@@ -1216,7 +1223,8 @@ function renderTop(v) {
     // 2.6.65：Work 模式会话顶栏常驻「加题/爬题」入口，方便中途加新题与平台爬题
     challengeBtn.hidden = currentWorkspaceMode() === 'chat';
     syncChallengeBtn();
-    // 2.6.67：会话顶栏常驻「导出 WP」入口，对话过程中一键导出指定题目 Writeup
+    // 2.6.67 / 2.6.75：会话顶栏常驻「知识库 / 审计」与「导出 WP」入口
+    kbBtn.hidden = false;
     wpBtn.hidden = false;
     // 进度：使用和菜单相同的来源，不再让暂停快照盖住会话的新计划。
     const progress = sessionProgress(st, v.items);
@@ -3512,6 +3520,10 @@ document.addEventListener('keydown', e => {
         e.preventDefault();
         closeSettings();
         void newSession();
+    }
+    else if (mod && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openSapperModal('kb');
     }
     else if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();

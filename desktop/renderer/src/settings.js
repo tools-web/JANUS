@@ -533,7 +533,7 @@ function profileForm(cfg, p, done) {
     type.value = p?.type ?? 'openai';
     const base = h('input', { class: 'input mono', 'data-k': 'baseURL', value: p?.baseURL ?? '', placeholder: 'https://api.deepseek.com' });
     const model = h('input', { class: 'input mono', 'data-k': 'model', value: p?.model ?? '', placeholder: 'deepseek-v4-pro' });
-    const key = h('input', { class: 'input mono', type: 'password', placeholder: p?.hasKey ? `已设置 ${p.keyHint ?? ''}（留空不修改）` : '粘贴 API Key，也可以写 env:变量名' });
+    const key = h('input', { class: 'input mono', type: 'password', placeholder: p?.hasKey ? `已设置 ${p.keyHint ?? ''}（留空不修改）` : '粘贴 API Key（多把用逗号分隔自动轮换），或写 env:变量名' });
     const keyLink = h('a', { class: 'key-link', hidden: true, onclick: (e) => {
             e.preventDefault();
             const href = e.currentTarget.dataset.href;
@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.74（2026-12-06）'),
+        ...section('本版更新 · 2.6.75（2026-12-06）'),
+        group(
+            row('多 API Key 轮换池正式接入全云端协议（OpenAI / Responses / Anthropic）', '在设置页 API Key 框或 env:变量 中填入多把 Key（逗号/分号/换行分隔），createProvider 自动启用跨轮次与并发子 Agent 共享的冷却池：遇 401/402/403/429/502/503/529 或限流/额度错误时，在尚未输出前无感切换至下一把可用 Key 并仅提示脱敏指纹（sk-***1111 → sk-***2222）；单 Key 与本地模型 100% 透传零重试。'),
+            row('CTF 自动化：WASM / SQLite3 / .eml 邮件首轮分诊 + 离线 sapper-kb 自动命中', 'autoTriageFile 新增纯 Node WebAssembly（LEB128 节与导出函数名解析）、SQLite 3（表名、-wal/-journal 与 freelist 已删页检测）与 RFC 5322 邮件（发件人、主题、SPF/DKIM 失败与 MIME 附件数）；Turn-0 自动匹配内置 sapper-kb 离线实战卡并直出条目 ID。'),
+            row('编程工作流：底部终端「一键重跑」+ 报错智能「诊断报错」+ Ctrl+R 历史快搜', '命令以非零退出码结束时，终端顶栏「问 JANUS」自动高亮为「诊断报错 (exit N)」并在输出末尾插入可点击「让 JANUS 诊断 →」，一键带入失败命令、退出码与末尾输出；新增「重跑上条」与 Ctrl+R 反向增量历史搜索。'),
+            row('界面与 WP 闭环：知识库可视化「+ 新增经验」/ 一键反馈、顶栏入口 & WP 三元组证据', '知识库弹窗支持直接新增自定义经验（~/.solo/sapper-kb/）、切换「含已撤回」、以及对 ukb* 条目一键点「有效 / 存疑 / 矛盾 / 撤回」；会话顶栏新增「知识库」按钮（Ctrl+Shift+K，Shift 开盲点审计，Alt 开推理验证台）；单题 WP 导出自动融入 .janus-graph/ 独立复核三元组与关联能力表。'),
+        ),
+        ...section('2.6.74（2026-12-06）'),
         group(
             row('可修订版本化证据图 + 能力依赖注册表（MCP 17 工具，纯 Node 干净室原创）', '事实节点新增 version / status / context 与 revisionHistory 完整历史；graph_revise 修订或失效事实时，自动向依赖能力、排队意图、安全发现与关联用户经验条目（ukb*）级联标记 needsRecheck / 撤销 / 撤回；graph_capability 支持版本门禁（如 c001@v1），能力失效自动阻塞排队意图。'),
             row('多视角公平调度 + 探索价值 vs 执行成本可解释评分（graph_schedule）', '意图支持 explore / bizlogic / counter 三视角及显式 falsify_condition / stop_condition；graph_schedule 提供逐项加减分拆解、低份额视角均衡补偿与等待防饿死补偿，并严格将启发式调度分与有效业务证据分离。'),

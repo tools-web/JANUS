@@ -1140,9 +1140,41 @@ export function buildChallengeWriteupMarkdown(material, options = {}) {
         lines.push('（暂未获取到最终 Flag / 答案。）', '');
     }
 
-    // 6. 踩坑与已排除方向
+    // 6. 可选：独立复核结论（来自 .janus-graph/findings 与 capabilities）
     const openHyp = hypotheses.filter(h => h.status === 'open');
     let nextSec = secNumFlag + 1;
+    const graphFindings = Array.isArray(material?.graphFindings) ? material.graphFindings : [];
+    const graphCapabilities = Array.isArray(material?.graphCapabilities) ? material.graphCapabilities : [];
+    if (graphFindings.length || graphCapabilities.length) {
+        const stMap = {
+            verified: '已独立验证',
+            draft: '待独立复核',
+            needs_evidence: '需补证/重核',
+            not_reproduced: '未复现',
+            invalidated: '已失效',
+        };
+        lines.push(`## ${nextSec}. 推理图独立复核与能力证据`, '');
+        nextSec++;
+        if (graphFindings.length) {
+            lines.push('| ID | 严重度 | 状态 | 标题 | 基线 / 证明 / 负对照三元组 |', '| --- | --- | --- | --- | --- |');
+            for (const d of graphFindings) {
+                const v = d.verification || {};
+                const triad = [v.baselineFactId || '—', v.proofFactId || '—', v.negativeControlFactId || '—'].join(' / ');
+                const titleClean = String(d.title || '').replace(/\|/g, '/').replace(/\r?\n/g, ' ');
+                lines.push(`| \`${d.id}\` | ${String(d.severity || 'medium').toUpperCase()} | ${stMap[d.status] || d.status} | ${titleClean} | \`${triad}\` |`);
+            }
+            lines.push('');
+        }
+        if (graphCapabilities.length) {
+            lines.push('### 关联能力演进', '');
+            for (const c of graphCapabilities) {
+                lines.push(`- \`${c.id}@v${c.version || 1}\` **${c.name}**（${c.kind || 'auth'}${c.principal ? ` · 主体: ${c.principal}` : ''} · 状态: ${c.status || 'active'}${c.factId ? ` · 依据: ${c.factId}` : ''}）`);
+            }
+            lines.push('');
+        }
+    }
+
+    // 7. 踩坑与已排除方向
     if (includePitfalls && (ruledOut.length || ruledOutFlags.length || openHyp.length)) {
         lines.push(`## ${nextSec}. 踩坑与排查记录`, '');
         nextSec++;

@@ -1,5 +1,22 @@
 # 版本说明
 
+## 2.6.75 · 多 API Key 池实装接入、WASM/SQLite/EML + 知识库首轮命中、终端报错诊断 & Ctrl+R、知识库可视化演进 · 2026-12-06
+
+- **模型稳定性：多 API Key 自动冷却轮换池正式接入全云端 Provider**（`src/providers/index.js`、`desktop/renderer/src/settings.js`）：
+  - 在设置页 API Key 或环境变量中用逗号/分号/换行填入多把 Key 时，`createProvider` 自动为 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 启用跨轮次与并发子 Agent 共享的 `KeyPool`（SHA-256 摘要作键，不存明文 Key）；
+  - 遇 `401/402/403/429/502/503/529` 或限流/额度异常且尚未流式输出内容时自动冷却切换，并在状态提示中仅显示脱敏指纹（`sk-***1111 → sk-***2222`）；单 Key 与本地模型（Ollama / LM Studio / Strata）完全透传，零额外重试。
+- **CTF 自动化：WASM / SQLite 3 / `.eml` 邮件首轮分诊 + `sapper-kb` 离线实战卡自动命中**（`src/ctf-autotriage.js`）：
+  - 新增纯 Node `inspectWasmHeader`（解析 `.wasm` LEB128 节计数、导入/导出函数名与自定义节）、SQLite 3 头分诊（提取表名、伴生 `-wal`/`-journal` 与 `freelist` 已删页计数）以及 `.eml` 邮件取证分诊（发件人/主题/SPF·DKIM·DMARC 失败/MIME 附件）；
+  - 新增 `matchSapperKbHints`：Turn-0 零开销检索内置 `sapper-kb` 离线知识库，命中 SSTI/Fastjson/Log4j/Redis/Shiro/SUID/CVE 等特征时直出条目 ID 提示；`CTF_SUBAGENT_TYPES` 纳入 `scout`、`general`、`bizlogic`。
+- **编程工作流：底部终端「重跑」+ 报错智能「诊断报错」+ `Ctrl+R` 历史快搜**（`desktop/renderer/src/terminal.js`、`desktop/renderer/layout-refresh.css`）：
+  - 命令非零退出时，顶栏「问 JANUS」自动高亮切换为「诊断报错 (exit N)」，并在输出尾部插入行内「让 JANUS 诊断 →」按钮，精准带入失败命令、退出码与末尾 4,000 字符；
+  - 新增「重跑上条」按钮、相邻重复命令去重与 `Ctrl+R` 反向增量历史搜索条（`Enter` 填入、`Ctrl+R` 循环、`Esc` 退出）。
+- **界面效率与 WP 证据闭环**（`desktop/main/main.js`、`desktop/renderer/src/sapper-kb-modal.js`、`desktop/renderer/src/main.js`、`desktop/renderer/src/shortcuts-modal.js`、`src/challenge-writeup.js`）：
+  - 知识库弹窗新增「+ 新增经验」内联表单（`sapper.kbAdd`）、「含已撤回」开关，以及 `ukb*` 条目一键「有效 / 存疑 / 矛盾 / 撤回」反馈栏（`sapper.kbFeedback`）；
+  - 会话顶栏常驻「知识库」入口并新增 **`Ctrl+Shift+K`** 快捷键（点击开知识库、`Shift+点` 开盲点审计、`Alt+点` 开推理验证台）；
+  - 单题 Writeup 导出（`buildChallengeWriteupMarkdown` & `session.wp.build`）在工作区存在匹配的 `.janus-graph/` 发现或能力时，自动追加「推理图独立复核与能力证据」章节（含基线 / 证明 / 负对照三元组表格）。
+- **测试**：新增 `test/janus-2675.test.mjs`，`JANUS-public` 165/165 全部通过。
+
 ## 2.6.74 · 可修订证据图、能力依赖门禁、多视角探索评分、独立三元组复核与首页隐私脱敏 · 2026-12-06
 
 > 架构设计参考了 [`moyunseclab/Gatyusha`](https://github.com/moyunseclab/Gatyusha)（GNU AGPLv3-only）公开 README 的安全推理思想；**为严格遵守许可边界，未读取、未复制其任何源码或提示词，亦未引入其遥测回传接口**，全部为 JANUS 纯 Node 零依赖干净室原创实现（详见 `docs/agent-integration-sources.md`）。
