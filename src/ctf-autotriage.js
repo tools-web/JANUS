@@ -737,6 +737,37 @@ export function autoTriageFile(filePath) {
             if (/\.(?:py|js)$/i.test(base) && /flag-[A-Za-z0-9]{20,}|from\s+secret\s+import\s+flag/i.test(sample)) {
                 return `${base} [Challenge Generator Script, ${totalSize}B]: **placeholder FLAG detected (\`flag-...\`)** — check if an output/ciphertext file exists alongside it; if missing from the archive, check the official challenge GitHub repo (\`ctf_official_repo_flag_grep.py\`)!`;
             }
+            // 2.6.70：对称分组密码（AES ECB/CBC/CTR/GCM）与格密码 / LWE 自动分诊
+            if (/\b(?:AES|Cipher)\.MODE_(?:ECB|CBC|CTR|GCM|CFB|OFB)\b|\b(?:pad|unpad)\s*\(|\bAES\.new\s*\(/i.test(sample)) {
+                const modes = [...new Set((sample.match(/MODE_(?:ECB|CBC|CTR|GCM|CFB|OFB)/g) || []))];
+                const modeNote = modes.length ? modes.join('/') : 'Block Cipher';
+                const hint = modes.includes('MODE_ECB') ? 'check chosen-plaintext byte-at-a-time ECB oracle / block cut-and-paste'
+                    : modes.includes('MODE_CBC') ? 'check padding oracle / IV bit-flipping / key==IV recovery'
+                        : (modes.includes('MODE_CTR') || modes.includes('MODE_GCM')) ? 'check nonce/IV reuse (keystream XOR / forbidden attack)'
+                            : 'inspect IV/key derivation & oracle behavior';
+                return `${base} [Crypto ${modeNote}, ${totalSize}B]: **symmetric cipher challenge detected** → ${hint}; use \`CryptoSolve\` or targeted Python script!`;
+            }
+            if (/\b(?:LLL|BKZ|small_roots|Matrix\s*\(\s*ZZ|Coppersmith|Babai|SVP|CVP)\b|\bLWE\b/i.test(sample)) {
+                return `${base} [Lattice / LWE Crypto, ${totalSize}B]: **lattice/Coppersmith parameters detected** → use \`CryptoSolve(action="lattice", ...)\` / LLL/BKZ reduction (check Sage/fpylll/z3 in WSL)!`;
+            }
+            // 2.6.70：Solidity 智能合约自动审计热点提取
+            if (ext === '.sol' || /pragma\s+solidity\b/i.test(sample)) {
+                const spots = [];
+                if (/\bdelegatecall\s*\(/.test(sample)) spots.push('delegatecall（存储槽冲突/代理接管）');
+                if (/\bselfdestruct\s*\(/.test(sample)) spots.push('selfdestruct（强行转 ETH 破坏余额不变量）');
+                if (/\btx\.origin\b/.test(sample)) spots.push('tx.origin（钓鱼鉴权绕过）');
+                if (/\becrecover\s*\(/.test(sample)) spots.push('ecrecover（签名延展性/零地址/重放）');
+                if (/\.call\s*\{[^}]*value\s*:/.test(sample)) spots.push('external .call{value:}（检查重入攻击 CEI）');
+                if (/\bblock\.(?:timestamp|number|prevrandao|difficulty)\b|\bblockhash\s*\(/.test(sample)) spots.push('链上伪随机数可预测');
+                if (/\babi\.encodePacked\s*\(/.test(sample)) spots.push('abi.encodePacked（哈希碰撞风险）');
+                if (/\bunchecked\s*\{/.test(sample)) spots.push('unchecked（整数溢出检查）');
+                if (/\bassembly\s*\{/.test(sample)) spots.push('inline assembly');
+                return `${base} [Solidity Contract, ${totalSize}B]: ${spots.length ? `**audit hotspots: ${spots.slice(0, 5).join(' · ')}** → inspect state invariants & exploit contract via Foundry/Python web3!` : 'Solidity smart contract → inspect `isSolved()` condition, constructor/storage layout & external calls.'}`;
+            }
+            // 2.6.70：CTF Web 源码与容器（Dockerfile / docker-compose / app.py / *.php / *.js / *.go）首轮漏洞面分诊
+            const webHint = triageWebSourceSample(base, ext, sample, totalSize);
+            if (webHint)
+                return webHint;
         }
     }
 
@@ -751,6 +782,48 @@ export function autoTriageFile(filePath) {
         return `${base} [Binary Blob magic=0x${head.subarray(0, 4).toString('hex')}, ${totalSize}B]: run \`FastScan(action="scan", path="${filePath}")\` and \`FastScan(action="xor", path="${filePath}")\` to check XOR-hidden flags/headers!`;
     }
     return null;
+}
+
+/** 2.6.70：针对 CTF Web 源码与 Dockerfile / docker-compose 的零开销首轮漏洞面扫描 */
+export function triageWebSourceSample(base, ext, sample, totalSize = sample.length) {
+    const lowerBase = String(base || '').toLowerCase();
+    const isDocker = lowerBase === 'dockerfile' || lowerBase.startsWith('dockerfile.') || /^docker-compose.*\.ya?ml$/i.test(lowerBase);
+    if (isDocker) {
+        const notes = [];
+        const flagMatch = sample.match(/(?:\/[a-zA-Z0-9._-]*flag[a-zA-Z0-9._/-]*|\/readflag|FLAG\s*=\s*[^\s\r\n]+)/i);
+        if (flagMatch) notes.push(`flag hint: \`${flagMatch[0].slice(0, 48)}\``);
+        const expose = [...sample.matchAll(/^\s*EXPOSE\s+([0-9/\s]+)/gim)].map(m => m[1].trim()).filter(Boolean);
+        if (expose.length) notes.push(`ports: ${expose.join(', ')}`);
+        const from = sample.match(/^\s*FROM\s+([^\s]+)/im)?.[1];
+        if (from) notes.push(`base=${from}`);
+        if (/suid|chmod\s+[u+]*s|chmod\s+4[0-7]{3}|readflag/i.test(sample)) notes.push('SUID/readflag binary present');
+        return `${base} [CTF Container Spec, ${totalSize}B]: ${notes.length ? `**${notes.join(' · ')}** → check flag location/permissions & runtime version before exploiting!` : 'container config → check base image, entrypoint, env vars & flag mount path.'}`;
+    }
+    const isWebSrc = ['.py', '.php', '.js', '.mjs', '.cjs', '.ts', '.go', '.java', '.rb', '.jsp', '.ejs', '.twig', '.html'].includes(ext);
+    if (!isWebSrc)
+        return null;
+    const sinks = [];
+    if (/\b(?:render_template_string|jinja2\.Template|ejs\.render|pug\.render|twig|Twig_Environment|Smarty|Handlebars\.compile|Velocity)\b/i.test(sample))
+        sinks.push('SSTI（模板注入）');
+    if (/\b(?:pickle\.loads?|cPickle|yaml\.(?:unsafe_)?load\s*\(|unserialize\s*\(|ObjectInputStream|readObject\s*\(|node-serialize|Marshal\.load|phar:\/\/)\b/i.test(sample))
+        sinks.push('Deserialization（反序列化）');
+    if (/\b(?:os\.system|os\.popen|subprocess\.(?:Popen|run|call|check_output)[^\n]*shell\s*=\s*True|child_process\.(?:exec|execSync)|shell_exec|passthru|proc_open|popen|system\s*\(\s*\$|eval\s*\(|exec\s*\(|assert\s*\(\s*\$)/i.test(sample))
+        sinks.push('RCE / Command Injection');
+    if (/(?:f["']\s*(?:SELECT|INSERT|UPDATE|DELETE)\b|["']\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^;\n]*(?:\+\s*\w|%s|\{\w|\$_(?:GET|POST|REQUEST|COOKIE)))/i.test(sample))
+        sinks.push('SQLi（拼接查询）');
+    if (/\b(?:include|include_once|require|require_once)\s*\(?[^\n;]*\$|send_file\s*\(|send_from_directory\s*\(|file_get_contents\s*\([^\n)]*\$|open\s*\([^\n)]*(?:request\.|req\.)/i.test(sample))
+        sinks.push('LFI / 任意文件读取');
+    if (/\b(?:requests\.(?:get|post|request)|urllib\.request\.urlopen|curl_exec|axios\.(?:get|post)|fetch\s*\()[^\n]*(?:url|target|host|req\.|request\.|\$_)/i.test(sample))
+        sinks.push('SSRF');
+    if (/\b(?:__proto__|constructor\.prototype|lodash\.merge|deepmerge|merge\s*\([^)]*req\.body)\b/i.test(sample))
+        sinks.push('Prototype Pollution（原型链污染）');
+    if (/\b(?:jwt\.(?:decode|verify)|SECRET_KEY\s*=\s*['"][^'"]+['"]|verify_signature['"]?\s*:\s*False|algorithms\s*=\s*\[[^\]]*none)/i.test(sample))
+        sinks.push('JWT / 硬编码密钥');
+    if (/\b(?:lxml\.etree|xml\.etree|DOMDocument|LIBXML_NOENT|SimpleXMLElement|DocumentBuilderFactory)\b/i.test(sample))
+        sinks.push('XXE');
+    if (!sinks.length)
+        return null;
+    return `${base} [Web Source Triage, ${totalSize}B]: **candidate sink(s): ${sinks.slice(0, 5).join(' · ')}** → trace untrusted input directly to these sinks before running broad scans!`;
 }
 
 function normalizeCandidatePath(raw, cwd) {

@@ -38,7 +38,7 @@ const PASSBACK = ['deepseek', 'glm', 'kimi'];
 /** 这些家族不认识消息里的 reasoning_content（Gemini 的兼容端点、Mistral 对多余字段会直接 400/422） */
 const NO_REASONING_ECHO = ['openai', 'grok', 'gemini', 'mistral'];
 /** 服务报 400/422 并点名这些参数时，去掉重试并记住（兼容没见过的 OpenAI 兼容服务） */
-const DROPPABLE = ['reasoning_effort', 'thinking', 'enable_thinking', 'tool_stream', 'temperature', 'top_p', 'parallel_tool_calls', 'max_completion_tokens', 'max_tokens', 'prompt_cache_key'];
+const DROPPABLE = ['reasoning_effort', 'thinking', 'enable_thinking', 'tool_stream', 'temperature', 'top_p', 'parallel_tool_calls', 'max_completion_tokens', 'max_tokens', 'prompt_cache_key', 'cache_prompt', 'reasoning_budget_tokens'];
 /** Gemini 3 多轮工具调用要把 thought signature 原样传回：按工具调用 id 记在内存里 */
 const SIGS = new Map();
 function rememberSig(id, extra) {
@@ -608,6 +608,9 @@ export class OpenAIProvider {
             Object.assign(body, requestExtras(this.r, req), this.r.extraBody);
             if (this.r.family === 'openai' && req.cacheKey && !isLocalRuntime(this.r) && body.prompt_cache_key === undefined)
                 body.prompt_cache_key = req.cacheKey;
+            // 2.6.70：本机 llama.cpp / LM Studio / Strata OpenAI 兼容服务启用 KV 前缀缓存复用（大幅降低多轮首字延迟；若严格服务端拒收则由 DROPPABLE 自动摘除重试）
+            if (isLocalRuntime(this.r) && body.cache_prompt === undefined)
+                body.cache_prompt = true;
             // OpenAI 新推理模型只认 max_completion_tokens
             if ((this.useMaxCompletion || oaiReasoner) && body.max_tokens != null) {
                 body.max_completion_tokens = body.max_tokens;
@@ -638,7 +641,11 @@ export class OpenAIProvider {
                 throw err;
             }
             try {
-                await readStream(res);
+                const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
+                if (/application\/(?:[a-z0-9.+-]+\+)?json\b/.test(ct))
+                    await readJsonCompletion(res);
+                else
+                    await readStream(res);
                 throwIfAborted(req.signal);
             }
             catch (e) {
@@ -650,6 +657,64 @@ export class OpenAIProvider {
             // 以前原样重发一遍（模型多半再写错一次），具体的说明也没送到
             if (streamDone && finish === 'stop' && !sent && !reasoning && !text.trim() && !calls.some(c => c && c.name) && !unreadMarkup && !rejectedCalls)
                 throw emptyResponseError(this.r.name || '模型服务');
+        };
+        /** 2.6.70：兼容忽略 stream:true、直接返回整包 application/json 的本机服务或中转网关（含工具调用与思考字段） */
+        const readJsonCompletion = async (res) => {
+            const raw = await res.text();
+            throwIfAborted(req.signal);
+            let d;
+            try {
+                d = JSON.parse(raw);
+            }
+            catch {
+                throw new ApiError('模型服务返回了无效 JSON 响应', res.status || 0, false);
+            }
+            if (d?.error)
+                throw errorFromProvider(d.error, Number(d.error.status ?? res.status ?? 0), { retryable: false });
+            if (typeof d?.service_tier === 'string')
+                actualServiceTier = d.service_tier;
+            if (Array.isArray(d?.strata_rejected_tool_calls) && d.strata_rejected_tool_calls.length)
+                rejectedCalls = d.strata_rejected_tool_calls.filter(x => x && typeof x.name === 'string').slice(0, 8);
+            if (d?.strata_unread_tool_markup && typeof d.strata_unread_tool_markup === 'object')
+                unreadMarkup = d.strata_unread_tool_markup;
+            if (d?.usage) {
+                const cached = d.usage.prompt_tokens_details?.cached_tokens ?? d.usage.prompt_cache_hit_tokens ?? 0;
+                usage.cacheRead = cached;
+                usage.input = Math.max(0, (d.usage.prompt_tokens ?? 0) - cached);
+                usage.output = d.usage.completion_tokens ?? 0;
+            }
+            if (d?.timings && typeof d.timings === 'object')
+                timings = speedOf(d.timings, d.usage);
+            const ch = d?.choices?.[0];
+            const msg = ch?.message;
+            if (msg) {
+                const rText = msg.reasoning_content ?? msg.reasoning;
+                if (typeof rText === 'string' && rText) {
+                    reasoning += rText;
+                    h.onThinking(rText);
+                }
+                const cText = typeof msg.content === 'string'
+                    ? msg.content
+                    : Array.isArray(msg.content) ? msg.content.filter(p => typeof p?.text === 'string').map(p => p.text).join('') : '';
+                if (cText)
+                    takeContent(think.push(cText));
+                takeContent(think.flush());
+                for (const tc of msg.tool_calls ?? []) {
+                    const a = tc?.function?.arguments;
+                    const argsStr = a == null ? '' : (typeof a === 'string' ? a : JSON.stringify(a));
+                    const slot = {
+                        id: tc?.id || '',
+                        name: tc?.function?.name || '',
+                        args: argsStr,
+                        ...(tc?.extra_content ? { extra: tc.extra_content } : {}),
+                    };
+                    calls.push(slot);
+                    if (slot.name)
+                        h.onToolInput?.({ id: slot.id, name: slot.name, json: slot.args });
+                }
+            }
+            finish = FINISH_ALIAS[ch?.finish_reason] ?? (ch?.finish_reason || (calls.length ? 'tool_calls' : 'stop'));
+            streamDone = true;
         };
         const readStream = async (res) => {
             const idleMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 300_000 : 180_000;

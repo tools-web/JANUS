@@ -143,6 +143,17 @@ function thumbs(images) {
     return h('div', { class: 'thumbs' }, images.map(i => h('img', { src: imgSrc(i), alt: '', onclick: () => viewImage(imgSrc(i)) })));
 }
 const io = (title, text, o = {}) => h('div', { class: 'io' }, h('div', { class: 'io-h' }, title), h('pre', { class: `${o.err ? 'err' : ''} ${o.live ? 'live-out' : ''}` }, text));
+export const TRANSCRIPT_FILTERS = [
+    { id: 'all', label: '全部消息', short: '' },
+    { id: 'answers', label: '仅提问与结论', short: '仅结论' },
+    { id: 'code', label: '仅含代码块', short: '仅代码' },
+    { id: 'errors', label: '仅报错与拦截', short: '仅报错' },
+];
+export function collectTranscriptErrors(items = []) {
+    return (Array.isArray(items) ? items : []).filter(it =>
+        (it?.kind === 'notice' && it.level === 'error')
+        || (it?.kind === 'tool' && !goalUnmet(it) && (it.status === 'error' || it.status === 'denied' || it.approval?.denied)));
+}
 export class Transcript {
     el = h('div', { class: 'transcript' });
     status = h('div', { class: 'status-line', hidden: true });
@@ -245,6 +256,8 @@ export class Transcript {
         this.olderBar = null;
         this.actionRev++;
         this.lastActionSig = '';
+        this.errorCursor = -1;
+        this.setFilter('all');
         this.userOpen.clear();
         this.clearScheduledRender();
         this.pendingMd.clear();
@@ -1372,6 +1385,54 @@ export class Transcript {
         el.classList.add('flash');
         setTimeout(() => el.classList.remove('flash'), 1300);
         return true;
+    }
+    errorCursor = -1;
+    filterMode = 'all';
+    setFilter(mode = 'all') {
+        const valid = TRANSCRIPT_FILTERS.some(f => f.id === mode) ? mode : 'all';
+        this.filterMode = valid;
+        if (valid === 'all')
+            delete this.el.dataset.filter;
+        else
+            this.el.dataset.filter = valid;
+        if (valid === 'errors') {
+            for (const g of this.groupList) {
+                const hasErr = g.ids.some(id => {
+                    const it = this.items.get(id);
+                    return it && !goalUnmet(it) && (it.status === 'error' || it.status === 'denied' || it.approval?.denied);
+                });
+                if (hasErr && !g.open)
+                    this.setGroupOpen(g, true);
+            }
+        }
+        return valid;
+    }
+    /** 2.6.70：快速跳转到对话中的下一条 / 上一条报错或被拦截步骤（Alt+E / Alt+Shift+E） */
+    jumpError(dir = 1) {
+        const errs = collectTranscriptErrors(this.itemList);
+        if (!errs.length)
+            return { index: 0, total: 0, found: false };
+        if (this.errorCursor < 0 || this.errorCursor >= errs.length)
+            this.errorCursor = dir >= 0 ? 0 : errs.length - 1;
+        else
+            this.errorCursor = (this.errorCursor + (dir >= 0 ? 1 : -1) + errs.length) % errs.length;
+        const target = errs[this.errorCursor];
+        let found = false;
+        if (target?.id)
+            found = this.reveal(target.id);
+        if (!found) {
+            const domErrs = [...this.el.querySelectorAll('.notice.error, .act-row.error, .act-row.denied, .act-row.blocked')];
+            const el = domErrs[this.errorCursor % Math.max(1, domErrs.length)];
+            if (el) {
+                el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                el.classList.remove('flash');
+                void el.offsetWidth;
+                el.classList.add('flash');
+                setTimeout(() => el.classList.remove('flash'), 1300);
+                found = true;
+            }
+        }
+        return { index: this.errorCursor + 1, total: errs.length, found };
     }
     /** 跳转到对话里的工作流某一步分隔线，未执行过返回 false */
     revealStep(stepIndex) {

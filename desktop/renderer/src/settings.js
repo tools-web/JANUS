@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.69（2026-12-06）'),
+        ...section('本版更新 · 2.6.70（2026-12-06）'),
+        group(
+            row('CTF 自动化：Web 源码 / 容器 / 合约 / 对称与格密码首轮自动分诊', '收到 CTF Web 源码（app.py / *.php / *.js 等）、Dockerfile / docker-compose、Solidity 合约（.sol）、AES ECB/CBC/CTR/GCM 或格密码脚本时，首轮零工具开销直接提取 SSTI / 反序列化 / RCE / SQLi / LFI / SSRF / 原型链污染 / JWT / 重入 / Flag 路径与攻击入口，大幅减少无效摸排轮次。'),
+            row('本地模型加速与兼容：KV 前缀缓存 + 非流式 JSON 主 Agent 兼容 + 思考标签配对', '本机 llama.cpp / LM Studio / Strata 自动发送 cache_prompt: true 复用多轮 KV 前缀缓存（不支持的服务自动摘除重试）；主 Agent 原生兼容忽略 stream:true、直接返回 application/json 的本机服务或中转网关（完整支持工具调用与思考字段）；思考流式拆解新增 <thought> / <reasoning> / <seed:think> 并严格按配对结束标签关闭。'),
+            row('编程工作流：「改动」面板一键复制 Diff、AI 审查、跑测试与 Git 文件筛选', '右侧「改动」面板新增总行数汇总（+A / -D）、「复制全部 Diff」「AI 审查改动 (/review)」「跑项目测试」「刷新」与单文件「复制 Diff」；仓库改动较多时自动显示 Git 文件实时筛选框。'),
+            row('界面效率：快捷键与指令速查（Ctrl+/）、对话聚焦筛选与一键跳报错（Alt+E）', '按 Ctrl+/ 或从视图菜单随时打开可点击直达的快捷键与高频指令速查表；对话顶栏「视图」新增消息聚焦筛选（全部 / 仅提问与结论 / 仅含代码块 / 仅报错与拦截）；按 Alt+E / Alt+Shift+E 秒跳下一条/上一条报错。'),
+        ),
+        ...section('2.6.69（2026-12-06）'),
         group(
             row('新：会话实时「上下文 · KV 缓存 · 轨迹健康」体检面板（/context）', '在输入框右下角上下文圆环菜单、命令面板或输入 /context 一键打开零模型消耗体检浮层，直观查看健康评级、KV 缓存命中率、可裁剪大工具输出、报错循环与高频工具分布，支持一键清理大输出（清理后实时刷新）、压缩上下文、巩固记忆与新会话交接。'),
             row('新：左侧会话栏多关键词实时快搜过滤', '会话数较多时自动在侧边栏展示内联快搜框，支持空格分词多关键词（AND）瞬时筛选会话标题、项目目录、模型与案件，打字不丢焦点，按 Esc 一键清空。'),

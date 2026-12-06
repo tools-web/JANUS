@@ -796,6 +796,18 @@ export function calcPanelDragWidth({ clientX, rightEdge, viewportWidth, minWidth
     const raw = Math.round(edge - clientX);
     return Math.max(minWidth, Math.min(dynamicMax, raw));
 }
+/** 2.6.70：将单条或全部会话改动格式化为标准 Unified Diff 文本，便于一键复制与 Code Review */
+export function formatDiffText(change) {
+    if (!change?.diff) return '';
+    const rel = String(change.rel || change.path || 'file').replace(/\\/g, '/');
+    const aName = change.status === 'added' ? '/dev/null' : `a/${rel}`;
+    const bName = change.status === 'deleted' ? '/dev/null' : `b/${rel}`;
+    const body = (change.diff.lines || []).map(l => (l.t === '…' ? '@@ ... @@' : `${l.t === '+' || l.t === '-' ? l.t : ' '}${l.s ?? ''}`));
+    return [`--- ${aName}`, `+++ ${bName}`, ...body].join('\n');
+}
+export function formatAllChangesDiff(changes = []) {
+    return (Array.isArray(changes) ? changes : []).map(formatDiffText).filter(Boolean).join('\n\n');
+}
 export class Panel {
     el;
     body = h('div', { class: 'panel-body', id: 'workbench-body', role: 'tabpanel' });
@@ -1845,9 +1857,46 @@ export class Panel {
         this.body.replaceChildren(h('div', { class: 'empty' }, h('span', { class: 'spinner' })));
         const [mine, git] = await Promise.all([call('chat.changes', sid), call('git.status', loc).catch(() => ({ isRepo: false, files: [] }))]);
         if (!isCurrent()) return;
-        const sec1 = h('div', { class: 'panel-section' }, h('h4', null, '本会话的修改', h('span', { class: 'grow' }), mine.length ? h('span', { class: 'kbd' }, `${mine.length} 个文件`) : null));
+        const totAdd = mine.reduce((s, c) => s + (c.diff?.added || 0), 0);
+        const totDel = mine.reduce((s, c) => s + (c.diff?.removed || 0), 0);
+        const sec1 = h('div', { class: 'panel-section' },
+            h('h4', null,
+                '本会话的修改',
+                h('span', { class: 'grow' }),
+                mine.length ? h('span', { class: 'dstat chg-tot' }, totAdd ? h('span', { class: 'add' }, `+${totAdd}`) : null, totDel ? h('span', { class: 'del' }, `-${totDel}`) : null) : null,
+                mine.length ? h('span', { class: 'kbd' }, `${mine.length} 文件`) : null,
+                iconBtn('refresh', '刷新改动列表', () => void this.render(), 'sm')));
         if (!mine.length)
             sec1.append(h('div', { class: 'empty' }, 'JANUS 在这条会话里还没改过文件。'));
+        else {
+            const busyNow = Boolean(currentView()?.state?.running);
+            sec1.append(h('div', { class: 'chg-toolbar' },
+                h('button', {
+                    type: 'button',
+                    class: 'btn sm',
+                    title: '复制本会话全部修改的 Unified Diff 补丁文本',
+                    onclick: () => {
+                        const patch = formatAllChangesDiff(mine);
+                        if (!patch) return toast('当前没有可复制的 Diff 内容');
+                        copyText(patch);
+                        toast(`已复制 ${mine.length} 个文件的改动 Diff (+${totAdd} / -${totDel})`);
+                    },
+                }, icon('copy'), '复制全部 Diff'),
+                this.hooks?.sendCommand ? h('button', {
+                    type: 'button',
+                    class: 'btn sm',
+                    disabled: busyNow,
+                    title: '让 Agent 审查本会话当前改动（/review）',
+                    onclick: () => this.hooks.sendCommand('/review'),
+                }, icon('search'), 'AI 审查改动') : null,
+                this.hooks?.sendCommand ? h('button', {
+                    type: 'button',
+                    class: 'btn sm',
+                    disabled: busyNow,
+                    title: '运行项目测试与静态检查以验证当前改动',
+                    onclick: () => this.hooks.sendCommand('请运行当前项目的自动化测试与静态检查以验证最近的改动，并简要汇总通过/失败结果。'),
+                }, icon('shield-check'), '跑项目测试') : null));
+        }
         for (const c of mine)
             sec1.append(this.changeRow(sid, c));
         const sec2 = h('div', { class: 'panel-section' }, h('h4', null, icon('branch'), git.isRepo ? `Git · ${git.branch}` : 'Git', h('span', { class: 'grow' }), git.isRepo && (git.ahead || git.behind) ? h('span', { class: 'kbd' }, `↑${git.ahead} ↓${git.behind}`) : null));
@@ -1858,20 +1907,41 @@ export class Panel {
         else
             sec2.append(this.commitBox(loc));
         const base = isRemote(loc) ? loc.replace(/^ssh:\/\/[^/]+/, '') : loc;
-        for (const f of git.files.slice(0, 300)) {
-            const rel = f.path.startsWith(base) ? f.path.slice(base.length + 1).replace(/\\/g, '/') : f.path;
-            const holder = h('div');
-            const row = h('div', { class: 'frow', title: f.path, onclick: async () => {
-                    if (holder.childElementCount)
-                        return holder.replaceChildren();
-                    try {
-                        holder.replaceChildren(renderDiff(await call('git.diff', loc, f.path), { head: false }));
-                    }
-                    catch (e) {
-                        errorToast(e);
-                    }
-                } }, h('span', { class: `st ${f.status[0] === '?' ? 'U' : f.status[0]}` }, f.status === '??' ? 'U' : f.status[0]), h('span', { class: 'p' }, rel));
-            sec2.append(row, holder);
+        const gitListHost = h('div', { class: 'chg-git-list' });
+        const allGitFiles = git.files.slice(0, 300);
+        const drawGitFiles = (q = '') => {
+            const needle = q.trim().toLowerCase();
+            const shown = needle ? allGitFiles.filter(f => f.path.toLowerCase().includes(needle)) : allGitFiles;
+            if (needle && !shown.length) {
+                gitListHost.replaceChildren(h('div', { class: 'empty' }, `没有匹配「${q.trim()}」的变更文件。`));
+                return;
+            }
+            const nodes = [];
+            for (const f of shown) {
+                const rel = f.path.startsWith(base) ? f.path.slice(base.length + 1).replace(/\\/g, '/') : f.path;
+                const holder = h('div');
+                const row = h('div', { class: 'frow', title: f.path, onclick: async () => {
+                        if (holder.childElementCount)
+                            return holder.replaceChildren();
+                        try {
+                            holder.replaceChildren(renderDiff(await call('git.diff', loc, f.path), { head: false }));
+                        }
+                        catch (e) {
+                            errorToast(e);
+                        }
+                    } }, h('span', { class: `st ${f.status[0] === '?' ? 'U' : f.status[0]}` }, f.status === '??' ? 'U' : f.status[0]), h('span', { class: 'p' }, rel));
+                nodes.push(row, holder);
+            }
+            gitListHost.replaceChildren(...nodes);
+        };
+        if (allGitFiles.length >= 8) {
+            const gitFilter = h('input', { type: 'text', class: 'input chg-git-filter', placeholder: `筛选 ${allGitFiles.length} 个 Git 改动文件…`, spellcheck: false });
+            gitFilter.addEventListener('input', () => drawGitFiles(gitFilter.value));
+            sec2.append(gitFilter);
+        }
+        if (allGitFiles.length) {
+            drawGitFiles('');
+            sec2.append(gitListHost);
         }
         this.body.replaceChildren(sec1, sec2);
     }
@@ -1913,7 +1983,10 @@ export class Panel {
     }
     changeRow(sid, c) {
         const open = this.openFile && (c.rel === this.openFile || c.path.endsWith(this.openFile));
-        const holder = h('div', { hidden: !open, style: 'margin: 4px 0 10px' }, renderDiff(c.diff, { head: false }), h('div', { style: 'display:flex; gap:8px; margin-top:8px' }, h('button', { class: 'btn sm', onclick: async () => {
+        const holder = h('div', { hidden: !open, style: 'margin: 4px 0 10px' }, renderDiff(c.diff, { head: false }), h('div', { style: 'display:flex; gap:6px; flex-wrap:wrap; margin-top:8px' }, h('button', { type: 'button', class: 'btn sm ghost', title: '复制此文件的 Unified Diff', onclick: () => {
+                copyText(formatDiffText(c));
+                toast(`已复制 ${c.rel} 的 Diff`);
+            } }, icon('copy'), '复制 Diff'), h('button', { class: 'btn sm', onclick: async () => {
                 const ok = await confirmDialog({ title: `还原 ${c.rel}？`, message: '这个文件会恢复成本会话修改之前的样子。', ok: '还原', danger: true });
                 if (!ok)
                     return;
