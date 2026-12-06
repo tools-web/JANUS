@@ -1,4 +1,6 @@
 import { answerOutcome, displayFlagLiteral, isFlagContext, projectResultRows } from './result-rows.js';
+import { renderTurnAcceptance } from './turn-acceptance.js';
+import { boardHandoffControl } from './board-handoff.js';
 import { downloadWriteup } from './result-writeup.js';
 import { ResultTitleStore } from './result-title-store.js';
 import { displayTopicResolver } from './result-rows.js';
@@ -1557,7 +1559,9 @@ export class Panel {
         if (!this.boardPage || this.boardPage.sid !== sid) {
             this.boardPage?.ticker?.stopLayout?.();
             const content = h('div', { class: 'bd-content' }), resultHost = h('div', { class: 'bd-live-results' });
-            this.boardPage = { sid, content, resultHost, root: h('div', { class: 'bd-page' }, resultHost, content), paused: false };
+            const handoff = boardHandoffControl(h, copyFlag, () => this.isOpen && this.boardPage?.handoff === handoff &&
+                handoff.el.isConnected && currentView()?.sid === sid && S.panelTab === 'board');
+            this.boardPage = { sid, content, resultHost, handoff, root: h('div', { class: 'bd-page' }, resultHost, handoff.el, content), paused: false };
         }
         const page = this.boardPage;
         if (this.body.firstChild !== page.root) this.body.replaceChildren(page.root);
@@ -1588,7 +1592,7 @@ export class Panel {
             const cand = answers.find(a => outcome.get(a) === 'candidate');
             const approach = answers.find(a => outcome.get(a) === 'approach');
             const pick = confirmed || cand || approach || g.evidence[0];
-            const plan = planStates.get(g.key);
+            const plan = planStates?.get(g.key);
             const activeAgent = activeByGroup.get(g.key) || '';
             const planWorking = plan?.has('in_progress') === true;
             const working = Boolean(activeAgent) || planWorking;
@@ -1604,27 +1608,31 @@ export class Panel {
                 pts: m && m[2] ? Number(m[2]) : null,
                 title: (m && m[3]) || g.key,
                 full: g.key,
+                evidenceCount: g.evidence.length + g.answers.filter(a => a.evidence).length, openCount: g.openCount, hasApproach: Boolean(approach),
                 status, working,
                 by: rawBy ? (agentInfo(rawBy)?.label || rawBy) : '',
             };
         };
-        const rows = campaign ? [] : groups.map(parse);
+        const rows = groups.map(parse);
+        const rank = { solving: 0, working: 0, candidate: 1, approach: 1, pausedPlan: 2, hypothesis: 2, evidence: 2, planned: 2, donePlan: 2, unknown: 2, solved: 3 };
+        if (!campaign) rows.sort((a, b) => (rank[a.status] - rank[b.status]) || ((b.pts || 0) - (a.pts || 0)));
         const unlinked = !campaign && st?.running === true && rows.some(r => r.status !== 'solved') &&
             !rows.some(r => r.status !== 'solved' && r.working);
         const contentKey = JSON.stringify([campaign, rows, unlinked]);
         if (page.contentKey === contentKey) return;
         page.contentKey = contentKey;
+        page.handoff.update(rows, campaign);
         if (campaign) {
             const head = h('div', { class: 'bd-head' },
-                h('b', null, `平台已解 ${campaign.solved} / ${campaign.discovered}`),
-                h('span', null, `范围 ${campaign.scope.length} · 剩余 ${campaign.remaining}`),
+                h('b', null, `平台已解 ${campaign.solved ?? '未知'} / ${campaign.discovered ?? '未知'}`),
+                h('span', null, `范围 ${campaign.scope?.length ?? '未知'} · 剩余 ${campaign.remaining ?? '未知'}`),
                 h('span', null, campaign.inventoryComplete ? '题单已核对' : '题单待核对'),
                 campaign.pendingSubmissions ? h('span', null, `${campaign.pendingSubmissions} 条提交待核对`) : null,
-                campaign.activeEnvironments.length ? h('span', null, `${campaign.activeEnvironments.length} 个实例待回收`) : null,
+                campaign.activeEnvironments?.length ? h('span', null, `${campaign.activeEnvironments.length} 个实例待回收`) : null,
                 h('span', { class: 'grow' }),
                 this.hooks?.openChallengeHub ? h('button', { class: 'btn sm', title: '投放新题或同步 CTF 平台新题', onclick: () => this.hooks.openChallengeHub('drop') }, icon('plus'), '加题 / 爬题') : null,
                 h('button', { class: 'btn sm ghost', title: '需要联网；不要粘贴账号口令或私钥', onclick: () => void call('shell.external', 'https://gchq.github.io/CyberChef/') }, icon('external'), 'CyberChef'));
-            const pending = campaign.next.map(item => {
+            const pending = (Array.isArray(campaign.next) ? campaign.next : []).filter(Boolean).map(item => {
                 const [label, cls] = campaignStatuses.get(item.status) || boardStatuses.unknown;
                 return h('div', { class: 'bd-row' },
                     h('span', { class: `bd-st ${cls}`, title: '题目记录的状态，不代表当前会话正在执行此项。' }, label),
@@ -1641,8 +1649,6 @@ export class Panel {
         }
         const solved = rows.filter(r => r.status === 'solved');
         const pts = solved.reduce((s, r) => s + (r.pts || 0), 0);
-        const rank = { solving: 0, working: 0, candidate: 1, approach: 1, pausedPlan: 2, hypothesis: 2, evidence: 2, planned: 2, donePlan: 2, unknown: 2, solved: 3 };
-        rows.sort((a, b) => (rank[a.status] - rank[b.status]) || ((b.pts || 0) - (a.pts || 0)));
         const head = h('div', { class: 'bd-head' }, h('b', {title:'按本地已确认答案计数，不是平台回执'}, `本地已解 ${solved.length} / ${rows.length}`), pts ? h('span', { class: 'bd-pts' }, `${pts} 分`) : null, h('span', { class: 'grow' }), this.hooks?.openChallengeHub ? h('button', { class: 'btn sm', title: '中途来了新题？点此直接投入当前会话或从平台爬取新题', onclick: () => this.hooks.openChallengeHub('drop') }, icon('plus'), '加题 / 爬题') : null);
         const notice = unlinked ? h('small', {class:'bd-head bd-note'}, '会话在运行，但当前活动未关联到具体未解题。') : null;
         const rowEl = (r) => {
@@ -1802,7 +1808,8 @@ export class Panel {
             this.tasksRest = h('div');
             this.tasksWrap = h('div', { class: 'tasks-wrap' }, this.tasksSub, this.tasksTop, this.tasksWf, this.tasksRest);
         }
-        this.tasksSub.replaceChildren(this.processSubbar('tasks'));
+        const acceptance = renderTurnAcceptance(v, S.prefs, id => this.hooks.reveal?.(id));
+        this.tasksSub.replaceChildren(this.processSubbar('tasks'), ...(acceptance ? [acceptance] : []));
         if (this.body.firstChild !== this.tasksWrap || this.body.childNodes.length !== 1)
             this.body.replaceChildren(this.tasksWrap);
         if (this.tasksResultSid !== v?.sid) {

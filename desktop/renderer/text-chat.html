@@ -89,6 +89,10 @@
             <label><input id="ollama-unload-after" type="checkbox" aria-describedby="ollama-residency-hint"> 回答后释放模型内存</label>
             <p id="ollama-residency-hint">勾选不会立即卸载。发送时才会要求 Ollama 在回答结束后卸载模型；下次使用可能需要重新加载。若中途取消或还有其他请求，不保证立即释放。</p>
           </div>
+          <div id="buffered-option" hidden>
+            <label><input id="buffered-reply" type="checkbox" autocomplete="off" aria-describedby="buffered-hint"> 整包 JSON（非流式）</label>
+            <p id="buffered-hint">适合不支持流式输出的本地模型服务或兼容网关。勾选后，下一次发送只请求一次完整结果；等待期间不会逐字显示，也不会自动重试。</p>
+          </div>
           <label id="usage-option" hidden><input type="checkbox" id="request-usage"> 请求流式用量（可选；部分兼容端点不支持）</label>
         </details>
       </section>
@@ -138,7 +142,7 @@
         <button id="keep-original" type="button" hidden>继续使用未粘贴前的草稿</button>
         <p id="history-warning" role="status"></p>
         <label><input type="checkbox" id="single-turn" aria-describedby="single-turn-hint"> 仅发送本条，不带入对话上下文</label>
-        <p id="single-turn-hint">这次不发送已有问答，也不把本次问答加入后续对话。原上下文保留；消息仍会发给当前模型服务。</p>
+        <p id="single-turn-hint">这次不发送已有问答，也不把本次问答加入后续对话。原上下文保留；消息仍会发给当前模型服务。仅在成功获得新回复后自动关闭。</p>
         <div class="actions"><button id="send" type="button">发送</button><button id="stop" type="button" disabled>停止</button><span id="send-shortcut">Ctrl / ⌘ + Enter 发送</span></div>
         <button id="preview-send" type="button" aria-controls="send-preview" aria-expanded="false">预览将发送的消息</button>
         <div id="send-preview" role="region" aria-label="本地发送预览" hidden>
@@ -157,7 +161,8 @@
       <div class="actions"><button type="button" id="reading-toggle" aria-controls="reply-panel" disabled>专注阅读</button>
         <button type="button" id="reading-stop" hidden>停止生成</button></div>
       <button type="button" id="jump-latest" aria-controls="output" hidden>跳到最新</button><span id="status" role="status">就绪</span></div>
-      <pre id="output" tabindex="0" aria-labelledby="reply-title"></pre>
+      <p id="previous-reply-note" hidden>本次尚无新正文，下面保留上一条回复。计时和用量对应本次请求。</p>
+      <pre id="output" tabindex="0" aria-labelledby="reply-title" aria-describedby="previous-reply-note"></pre>
       <button type="button" id="reply-find-open" aria-expanded="false" aria-controls="reply-find-panel" disabled>在回复中查找</button>
       <div id="reply-find-panel" role="search" aria-label="在回复中查找" hidden>
         <label>查找文字（区分大小写）<input id="reply-find-input" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="reply-find-help"></label>

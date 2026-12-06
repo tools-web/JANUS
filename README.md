@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.6.67 学习交流版 · 作者 <a href="https://github.com/tools-web">N1tols / tools-web</a></p>
+<p align="center">Windows x64 · v2.6.68 源码版 · 作者 <a href="https://github.com/tools-web">N1tols / tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -17,7 +17,7 @@
 >
 > 上述声明在适用法律允许的最大范围内有效，不排除依法不得免除的责任。使用前请阅读 [完整免责声明](DISCLAIMER.md)、[非商业使用许可](LICENSE) 和 [安全指南](SECURITY.md)。
 
-[下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
+[2.6.68 更新计划与验收](docs/roadmap-2.6.68.md) · [检查模型为何不调用工具](docs/model-tool-check.md) · [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 深色主工作台，左侧为会话区，中间可选择编程、攻防、取证和应急任务](docs/images/workbench.png)
 
@@ -27,17 +27,17 @@
 
 ## 下载安装与在线自动更新
 
-### 方式一：Windows 一键安装包（推荐）
+### Windows：区分存量更新和首次安装
 
-前往 [**GitHub Releases 最新版本**](https://github.com/tools-web/JANUS/releases/latest) 下载统一离线全量安装包：
+先读 [GitHub Releases](https://github.com/tools-web/JANUS/releases) 中对应版本的说明。**2.6.68 的 Windows 包是增量更新，不是全量安装器**：它对已安装、与受支持基线匹配的文件应用差异；不携带 Electron、原执行引擎或用户资料，不能装到空目录，也不会补装原基线没有的旧功能。
 
-| 发布文件 | 说明 |
+| 文件 | 用途 |
 | --- | --- |
-| **`JANUS-Setup.exe`** | Windows x64 完整离线安装程序（内置 Electron 运行时、内置技能与 `Uninstall.exe`，无需额外配置 Node.js） |
-| **`JANUS-Setup.exe.sha256`** | 官方 SHA-256 校验文件，安装前可用 `Get-FileHash JANUS-Setup.exe -Algorithm SHA256` 核对 |
-| **`latest.json`** | 供客户端在线更新中心与 API 限流降级直读的发布清单 |
+| `JANUS-Setup.exe` | 更新已有安装。写入前检查基线，遇到不匹配的本机修改会拒绝，不强行覆盖。 |
+| `JANUS-Setup.exe.sha256` | 用 `Get-FileHash JANUS-Setup.exe -Algorithm SHA256` 与发布记录核对。哈希和产品版本校验并不等于 Authenticode 签名。 |
+| `latest.json` | 更新清单；客户端依照配置的来源检查。 |
 
-- **安装与卸载**：双击 `JANUS-Setup.exe` 按向导选择安装目录即可；支持静默部署（`JANUS-Setup.exe --install "D:\JANUS"`）与全量文件完整性自检（`JANUS-Setup.exe --check "D:\JANUS"`）。卸载通过内置 `Uninstall.exe` 完成，**不会删除你的个人配置与会话历史**。
+已有用户可保留原模型、配置与会话。请保存工作后再确认安装。**如要使用旧版卸载器或对旧版进行全量修复，先用同一增量包还原**，否则原卸载器可能将哈希已变化的文件视为用户修改而留下。首次安装者不要把增量包当成完整版。
 
 ### 内置在线自动更新（v2.6.64 起开箱即用）
 

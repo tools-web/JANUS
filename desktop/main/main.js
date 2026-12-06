@@ -71,7 +71,7 @@ import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, s
 import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-provider.js';
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
 import { buildAiWriteupPrompt, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
-const VERSION = '2.6.67';
+const VERSION = '2.6.68';
 const WP_SENSITIVE_FILE_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|id_(?:rsa|ed25519|ecdsa|dsa)|[^\\/]*\.(?:pem|key|p12|pfx|jks|kdbx)|credentials?\.json|secrets?\.ya?ml|netrc)$/i;
 /** 2.6.67：仅在当前本机工作区边界内安全回读求解脚本源码（拒绝越界、符号链接逃逸、敏感凭据与二进制文件） */
 function makeSafeWorkspaceScriptReader(snap) {
