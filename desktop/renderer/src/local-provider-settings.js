@@ -19,29 +19,33 @@ export function canAdoptLocalCapabilities(report) {
 /** A user-triggered, cancellable metadata check. It never sends inference input. */
 export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities, subscribe }) {
     let generation = 0;
+    let probeGeneration = 0;
     let active = null;
     let disposed = false;
     let report = null;
     let reportIdentity = null;
     const result = h('div', { class: 'local-check-result', role: 'status', 'aria-live': 'polite' });
+    const probeResult = h('div', { class: 'local-tool-probe', hidden: true, role: 'status', 'aria-live': 'polite' });
     const launcher = createLaunchControls({ call, getInput, subscribe, afterReady: () => { void check(); } });
-    const checkButton = h('button', { class: 'btn sm', 'data-local-action': 'check' }, icon('pulse'), '检查本地服务');
-    const cancelButton = h('button', { class: 'btn sm ghost', 'data-local-action': 'cancel', hidden: true }, '取消检查');
-    const adoptButton = h('button', { class: 'btn sm', 'data-local-action': 'adopt', hidden: true }, '采用已报告能力');
+    const checkButton = h('button', { type: 'button', class: 'btn sm', 'data-local-action': 'check' }, icon('pulse'), '检查本地服务');
+    const toolProbeButton = h('button', { type: 'button', class: 'btn sm', 'data-local-action': 'tool-probe', title: '向本机环回地址发送 1–3 次无副作用合成工具探测，验证模型是否能自动调用工具并读回结果' }, icon('shield-check'), '测试工具调用');
+    const cancelButton = h('button', { type: 'button', class: 'btn sm ghost', 'data-local-action': 'cancel', hidden: true }, '取消检查');
+    const adoptButton = h('button', { type: 'button', class: 'btn sm', 'data-local-action': 'adopt', hidden: true }, '采用已报告能力');
     const el = h('div', { class: 'local-provider-check', 'data-local-state': 'idle' },
         launcher.element,
         h('div', { class: 'local-check-heading' }, h('b', null, '② 检查服务与模型'),
-            h('span', { class: 'field-hint' }, '只读取此地址的状态和模型信息，不发送会话、文件或测试提示词。')),
-        h('div', { class: 'local-check-actions' }, checkButton, cancelButton, adoptButton), result,
-        h('details', {class:'field-hint','data-local-tool-diagnostic':'help'},
-            h('summary', null, '工具调用体检：区分模型没有选、服务不接受、回执没读到'),
-            h('p', null, '这是单独的人工测试，不会在检查服务时运行。先确认已在服务端加载模型，再到源码根目录（便携版为 JANUS/resources/app）打开终端，用 Node.js 22+ 运行以下命令，把端口和模型 ID 换成实际值。'),
-            h('code', null, 'node scripts/model-probe/receipt-check.mjs --url http://127.0.0.1:1234/v1/chat/completions --model "已加载模型ID"'),
-            h('p', null, '最多 3 次本机请求，只用固定的虚拟回执，不挂载实际工具、不读取密钥。如果本机服务本身转发云端，它可能按自己的设置计费。')));
+            h('span', { class: 'field-hint' }, '「检查本地服务」仅读取状态与模型清单；「测试工具调用」仅对本机环回发 1–3 次无副作用回执探测。')),
+        h('div', { class: 'local-check-actions' }, checkButton, toolProbeButton, cancelButton, adoptButton), result, probeResult);
 
     const buttons = (running) => {
         checkButton.disabled = running;
         cancelButton.hidden = !running;
+    };
+    const clearProbe = () => {
+        probeGeneration++;
+        toolProbeButton.disabled = false;
+        probeResult.hidden = true;
+        clear(probeResult);
     };
     const idle = (message = '尚未检查。可先用上方「本地引擎」在 JANUS 内启动模型，再检查此服务；不会自动安装引擎或下载模型。') => {
         el.setAttribute('data-local-state', 'idle');
@@ -65,6 +69,7 @@ export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities
     const invalidate = () => {
         const request = forget();
         void abort(request);
+        clearProbe();
         if (!disposed) idle('连接或模型设置已改变，请重新检查。原检查结果不会应用到新设置。');
     };
     const cancel = async () => {
@@ -145,7 +150,65 @@ export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities
             clear(result, h('p', { class: 'field-hint' }, '服务检查未完成。请检查地址并重试；没有修改模型或能力设置。'));
         }
     };
+    const probeStageMeta = (stage) => {
+        if (!stage) return ['未执行', ''];
+        const ok = stage.outcome === 'valid_call' || stage.outcome === 'receipt_matched';
+        const warn = stage.outcome === 'text_only' || stage.outcome === 'receipt_unconfirmed';
+        const textMap = {
+            valid_call: '已发起调用',
+            receipt_matched: '已准确读回',
+            text_only: '仅普通文本',
+            receipt_unconfirmed: '未准确回显',
+            http_error: stage.httpStatus ? `HTTP ${stage.httpStatus}` : '接口拒绝',
+            timeout: '超时',
+            transport_error: '无法连接',
+            invalid_call: '调用格式不符',
+            bad_envelope: '响应结构异常',
+            interrupted: '输出截断',
+            invalid_json: '无效 JSON',
+            too_large: '响应超限',
+            redirect_refused: '拒绝重定向',
+        };
+        const label = (textMap[stage.outcome] || stage.outcome) + (Number.isFinite(stage.ms) ? ` · ${stage.ms}ms` : '');
+        return [label, ok ? 'ok' : warn ? 'warn' : 'bad'];
+    };
+    const runToolProbe = async () => {
+        if (disposed) return;
+        const current = ++probeGeneration;
+        const input = getInput();
+        const fingerprint = identity(input);
+        toolProbeButton.disabled = true;
+        probeResult.hidden = false;
+        clear(probeResult, h('p', { class: 'field-hint' }, h('span', { class: 'spinner' }), '正在进行三段式工具调用体检（自动选工具 → 指定工具 → 回执读回）…'));
+        try {
+            const res = await call('config.localToolProbe', { baseURL: input.baseURL, model: input.model });
+            if (disposed || current !== probeGeneration) return;
+            if (fingerprint !== identity(getInput())) { clearProbe(); return; }
+            toolProbeButton.disabled = false;
+            const r = res?.report || {};
+            const stages = [
+                ['① 自动选工具', probeStageMeta(r.auto)],
+                ['② 指定工具', r.named ? probeStageMeta(r.named) : (r.auto?.outcome === 'valid_call' ? ['无需回退', 'ok'] : ['未尝试', ''])],
+                ['③ 回执读回', probeStageMeta(r.readback)],
+            ];
+            clear(probeResult,
+                h('div', { class: 'ltp-head' },
+                    h('span', { class: `dfir-pill ${res?.ok ? 'ok' : 'bad'}` }, res?.ok ? '工具调用链路可用 ✓' : '工具调用未完全通过'),
+                    h('span', { class: 'field-hint mono' }, `${res?.model || ''} · ${r.requests ?? 0} 次本机请求`)),
+                h('div', { class: 'ltp-grid' }, ...stages.map(([name, [txt, tone]]) =>
+                    h('div', { class: `ltp-cell ${tone}` }, h('b', null, name), h('span', null, txt)))),
+                res?.summary ? h('pre', { class: 'ltp-detail' }, res.summary) : null);
+        }
+        catch (err) {
+            if (disposed || current !== probeGeneration) return;
+            toolProbeButton.disabled = false;
+            clear(probeResult,
+                h('div', { class: 'ltp-head' }, h('span', { class: 'dfir-pill bad' }, '未执行体检')),
+                h('p', { class: 'field-hint' }, err?.message || '工具调用体检失败，请检查本机服务地址与已加载模型 ID。'));
+        }
+    };
     checkButton.addEventListener('click', () => { void check(); });
+    toolProbeButton.addEventListener('click', () => { void runToolProbe(); });
     cancelButton.addEventListener('click', () => { void cancel(); });
     adoptButton.addEventListener('click', () => {
         if (disposed || !canAdoptLocalCapabilities(report) || reportIdentity !== identity(getInput())) return;
@@ -160,6 +223,7 @@ export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities
     return { element: el, check, cancel, invalidate, dispose() {
         if (disposed) return;
         disposed = true;
+        probeGeneration++;
         void abort(forget());
         launcher.dispose();
     } };

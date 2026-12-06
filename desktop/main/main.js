@@ -70,7 +70,8 @@ import { restoreWindowBounds } from './window-bounds.js';
 import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, strataDetect, strataStatus, startStrata, stopStrata } from './services.js';
 import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-provider.js';
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
-import { buildAiWriteupPrompt, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
+import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
+import { runLocalToolProbe } from '../../src/local-tool-probe.js';
 const VERSION = '2.6.68';
 const WP_SENSITIVE_FILE_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|id_(?:rsa|ed25519|ecdsa|dsa)|[^\\/]*\.(?:pem|key|p12|pfx|jks|kdbx)|credentials?\.json|secrets?\.ya?ml|netrc)$/i;
 /** 2.6.67：仅在当前本机工作区边界内安全回读求解脚本源码（拒绝越界、符号链接逃逸、敏感凭据与二进制文件） */
@@ -1110,6 +1111,61 @@ async function start() {
             }
             return { path: targetPath, dir: path.dirname(targetPath), sha256, format: ext.slice(1) };
         },
+        'session.wp.batchSave': async (id, opts = {}) => {
+            const snap = await manager.writeupSnapshot(id);
+            const all = discoverSessionChallenges(snap);
+            const scope = opts.scope === 'all' ? 'all' : 'solved';
+            const targets = scope === 'solved' ? all.filter(c => c.status === 'solved') : all;
+            if (!targets.length)
+                throw new Error(scope === 'solved' ? '当前会话暂无已解出的题目可批量导出' : '当前会话暂无可导出的题目');
+            const baseDir = (!snap.remote && snap.cwd && fs.existsSync(snap.cwd))
+                ? snap.cwd
+                : app.getPath('downloads');
+            let outDir = '';
+            if (opts.quickSave) {
+                outDir = path.join(baseDir, 'writeups');
+            }
+            else {
+                const r = await dialog.showOpenDialog(win, {
+                    title: `选择批量导出 Writeup 的目录（共 ${targets.length} 题）`,
+                    defaultPath: baseDir,
+                    properties: ['openDirectory', 'createDirectory'],
+                });
+                if (r.canceled || !r.filePaths?.[0])
+                    return null;
+                outDir = r.filePaths[0];
+            }
+            fs.mkdirSync(outDir, { recursive: true });
+            const readLocalFile = makeSafeWorkspaceScriptReader(snap);
+            const exportedAt = new Date().toISOString();
+            const written = [];
+            for (const ch of targets) {
+                const material = collectChallengeMaterial(snap, ch.id, { readLocalFile, exportedAt });
+                const md = buildChallengeWriteupMarkdown(material, {
+                    includeScripts: opts.includeScripts !== false,
+                    includeCommands: opts.includeCommands !== false,
+                    includePitfalls: opts.includePitfalls !== false,
+                    includeExcerpts: Boolean(opts.includeExcerpts),
+                });
+                const preferred = sanitizeWriteupFilename(material.meta.title, 'md');
+                const filePath = uniqueFilePath(outDir, preferred);
+                fs.writeFileSync(filePath, Buffer.from(md, 'utf8'));
+                written.push({
+                    title: material.meta.title,
+                    category: material.meta.category,
+                    points: material.meta.points,
+                    status: material.meta.status,
+                    statusLabel: material.meta.statusLabel,
+                    flag: material.flags?.[0]?.value || '',
+                    fileName: path.basename(filePath),
+                    path: filePath,
+                });
+            }
+            const indexMd = buildBatchWriteupIndexMarkdown(written, { sessionTitle: snap.title || '', exportedAt });
+            const indexPath = path.join(outDir, 'README.md');
+            fs.writeFileSync(indexPath, Buffer.from(indexMd, 'utf8'));
+            return { dir: outDir, indexPath, count: written.length, files: written };
+        },
         'session.markdown': id => manager.exportMarkdown(id),
         'session.search': q => manager.search(q),
         'chat.send': async (id, text, atts) => {
@@ -1784,7 +1840,7 @@ async function start() {
         },
     };
     ipcMain.handle('solo', async (_e, method, ...args) => {
-        const localCheck = method === 'config.localCheck' || method === 'config.localCheck.cancel';
+        const localCheck = method === 'config.localCheck' || method === 'config.localCheck.cancel' || method === 'config.localToolProbe';
         const sentinelCall = typeof method === 'string' && method.startsWith('sentinel.');
         const updatePrefs = method === 'prefs.set' && ['updateSource', 'autoCheckUpdate'].some(k => Object.hasOwn(args[0] ?? {}, k));
         if (method === 'session.visible' || method === 'app.bootstrap' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
@@ -1793,6 +1849,7 @@ async function start() {
             if (_e.sender !== win?.webContents || _e.senderFrame !== _e.sender.mainFrame || !localDocument)
                 throw new Error('此操作只接受当前主窗口请求。');
             if (method === 'textChat.open') return (await import('./text-chat-window.js')).openTextChat(() => cfgView().profiles, args[0]);
+            if (method === 'config.localToolProbe') return runLocalToolProbe(args[0] || {});
             if (localCheck) return method === 'config.localCheck'
                 ? checkLocalProfile(_e.sender, args[0], args[1])
                 : cancelLocalProfileCheck(_e.sender, args[0]);

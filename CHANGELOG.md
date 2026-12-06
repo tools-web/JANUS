@@ -1,12 +1,19 @@
 # 版本说明
 
-## 2.6.68 · 竞赛交接、专业验收与模型兼容 · 2026-12-06
+## 2.6.68 · 多题 WP 批量导出、应用内工具调用一键体检与工作台全面精修 · 2026-12-06
 
-- 比赛看板：平台判定与本地笔记分栏，匿名预览后手动复制，不导出答案或证据正文。
-- 行动复核：读取本地 AWDP 事务记录，核对基线、候选检查、补丁重建与回滚记录；不执行命令、不验证线上服务。
-- 首页任务简报覆盖 Work 五类、Chat 四类；追加而不覆盖草稿和附件。编程、取证、应急的本轮验收摘要可定位原记录，不把工具完成标成测试通过或事件已恢复。
-- 独立模型直聊可选择非流式 JSON；预检或请求失败保留旧回复。新增环回模型的安全工具调用体检及仅使用枚举状态的防守验收辅读，不更改全局工具权限。
-- 修改不需要迁移模型密钥、用户资料或会话。见[计划及验收](docs/roadmap-2.6.68.md)、[模型工具体检](docs/model-tool-check.md)和[防守验收辅读](docs/defense-model-review.md)。
+- **新增多题 Writeup 一键批量导出 + 赛题总览目录**（`src/challenge-writeup.js`、`desktop/main/main.js`、`desktop/renderer/src/challenge-writeup-modal.js`）：
+  - 在「导出 WP」弹窗内一键将本会话全部已解（或全部）题目批量保存至 `writeups/` 目录，每题生成独立 `WP-<题名>.md` 并自动生成 `README.md` 赛题总览与 Flag 汇总表，全程不打断运行中的 Agent。
+- **新增本地模型应用内一键「测试工具调用」**（`src/local-tool-probe.js`、`desktop/main/main.js`、`desktop/renderer/src/local-provider-settings.js`、`scripts/model-probe/receipt-check.mjs`）：
+  - 在「设置 → 模型服务」直接提供「测试工具调用」按钮，内置三段式无副作用回执探测（自动选工具 → 指定工具 → 随机回执读回），可视化呈现各阶段结果、耗时与排障建议，仅限显式本机环回地址，不读取密钥、不挂载真实工具。
+- **比赛看板、过程面板、行动复核与首页体验精修**（`src/competition.js`、`src/competition-fields.js`、`desktop/renderer/src/panel.js`、`desktop/renderer/src/board-handoff.js`、`desktop/renderer/src/turn-acceptance.js`、`desktop/renderer/src/defense-review.js`、`desktop/renderer/src/home-brief.js`、`desktop/renderer/layout-refresh.css`、`desktop/renderer/audit-review.css`）：
+  - 比赛看板支持未知分值保留 `null`（界面显示 `—` 不伪造 0 分）与平台状态冲突提醒；「赛况交班摘要」移至看板底部并按需自动隐藏（空看板不占位），带题名导出自动拦截 JWT/凭据片段；
+  - 过程面板的编程/取证/应急「本轮摘要」重构为不抢主视觉的折叠胶囊卡，仅在本轮有实际操作记录时展示并按内容缓存防止流式重绘闪烁，同时修复 `hooks` 缺省时的空引用问题；
+  - 行动复核「防守验收」与首页「任务简报」全面升级为卡片/标签化布局，保留附件与原草稿、不自动发送。
+- **取证保管链原子落盘保护 & 模型直聊非流式 JSON 模式**（`src/forensics-coc.js`、`src/tools/forensics-index.js`、`desktop/renderer/src/custody-view.js`、`desktop/renderer/src/settings.js`、`src/text-chat/transport.js`、`desktop/renderer/src/text-chat.js`、`desktop/renderer/text-chat.html`）：
+  - ISO/IEC 27037 保管链账本改用临时文件 + `fsync` + 版本摘要原子写入，账本损坏或不可读时严格拒绝静默覆盖；
+  - 独立模型直聊新增「整包 JSON（非流式）」选项，请求失败或取消时完整保留上一条回复与输入框草稿。
+- **全量离线安装包与自动更新修复**：恢复标准全量离线 Windows x64 安装包（`JANUS-Setup.exe`，支持全新安装、原地静默升级与完整 `Uninstall.exe` 卸载），移除残留的实验性增量脚本与未引用死代码，完整通过 `verify-release.mjs` 与全量回归测试。
 
 ## 2.6.67 · 对话中一键导出某个题目 Writeup（WP） · 2026-12-06
 

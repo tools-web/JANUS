@@ -66,6 +66,7 @@ export function openChallengeWriteupModal(sid, opts = {}) {
         building: false,
         polishing: false,
         saving: false,
+        batchSaving: false,
         buildSeq: 0,
         challenges: [],
         sessionCwd: '',
@@ -401,8 +402,45 @@ export function openChallengeWriteupModal(sid, opts = {}) {
             }, icon('folder'), '打开目录') : null);
     }
 
+    async function batchExport(scope) {
+        if (state.batchSaving || state.saving)
+            return;
+        state.batchSaving = true;
+        renderFooter();
+        try {
+            const res = await call('session.wp.batchSave', sid, {
+                scope,
+                quickSave: true,
+                includeScripts: state.includeScripts,
+                includeCommands: state.includeCommands,
+                includePitfalls: state.includePitfalls,
+                includeExcerpts: state.includeExcerpts,
+            });
+            if (state.disposed)
+                return;
+            if (res?.dir) {
+                state.savedInfo = { path: res.indexPath || res.dir, dir: res.dir };
+                renderSaved();
+                toast(`已批量导出 ${res.count} 题 WP 及总览目录至：${res.dir}`, 'info', 5200);
+            }
+        }
+        catch (err) {
+            if (!state.disposed)
+                errorToast(err);
+        }
+        finally {
+            if (!state.disposed) {
+                state.batchSaving = false;
+                renderFooter();
+            }
+        }
+    }
+
     function renderFooter() {
-        const disabled = state.saving || state.building || state.polishing || !state.markdown.trim();
+        const disabled = state.saving || state.batchSaving || state.building || state.polishing || !state.markdown.trim();
+        const solvedCount = state.challenges.filter(c => c.status === 'solved').length;
+        const batchScope = solvedCount > 0 ? 'solved' : 'all';
+        const batchLabel = solvedCount > 0 ? `批量导出 ${solvedCount} 道已解` : `批量导出全部 (${state.challenges.length})`;
         const saveTargetHint = !state.remote && state.sessionCwd ? `直接保存到当前工作区（${state.sessionCwd}）` : '直接保存到系统下载目录';
         footerWrap.replaceChildren(
             h('div', { class: 'wp-fmt-group', role: 'group', 'aria-label': '导出格式' },
@@ -412,6 +450,13 @@ export function openChallengeWriteupModal(sid, opts = {}) {
                     onclick: () => { state.format = val; renderFooter(); },
                 }, lbl))),
             h('span', { class: 'grow' }),
+            state.challenges.length >= 2 ? h('button', {
+                type: 'button',
+                class: 'btn',
+                disabled: state.building || state.polishing || state.saving || state.batchSaving,
+                title: '一键把本会话多道题目的 WP 分别保存为独立 .md，并自动生成 README.md 赛题总览目录到 writeups/ 目录',
+                onclick: () => void batchExport(batchScope),
+            }, state.batchSaving ? h('span', { class: 'spinner' }) : icon('book'), batchLabel) : null,
             h('button', {
                 type: 'button',
                 class: 'btn ghost',

@@ -27,9 +27,11 @@ export function turnAcceptance(v, prefs) {
     const domain = selectedDomain(v, prefs);
     if (!domain) return null;
     const boundary = v.items.findLastIndex(it => it?.kind === 'user' && !it.steer && !it.step && !it.parentId);
-    if (boundary < 0) return { domain, title: names[domain], rows: [],
+    if (boundary < 0) return { domain, title: names[domain], rows: [], hasActivity: false, pills: [],
         scope: '当前可见记录里没有本轮起点，不能归属行动。可加载更早的对话后再看。' };
     const rows = [];
+    const pills = [];
+    let hasActivity = false;
     // Exclude children from concurrent runs. Session-level notebook and plan entries are not per-turn evidence.
     const tools = v.items.slice(boundary + 1).filter(t => t?.kind === 'tool' && !t.parentId);
     const users = v.items.slice(boundary).filter(t => t?.kind === 'user' && !t.step && !t.parentId);
@@ -40,6 +42,9 @@ export function turnAcceptance(v, prefs) {
         const deltas = ok.filter(t => t.diff && Number.isSafeInteger(t.diff.added) && t.diff.added >= 0 &&
             Number.isSafeInteger(t.diff.removed) && t.diff.removed >= 0 && (t.diff.added || t.diff.removed));
         const tests = tools.filter(t => shells.has(t.name) && typeof t.input?.command === 'string' && testCommand.test(t.input.command));
+        hasActivity = writes.length > 0 || tests.length > 0;
+        if (writes.length) pills.push(`${writes.length} 编辑`);
+        if (tests.length) pills.push(`${tests.length} 测试`);
         row('修改记录', writes.length ? '编辑调用 ' + writes.length + ' 次，其中 ' + deltas.length + ' 张已完成卡片附有非空差异。不是独立文件数。' : '本轮没有可见的编辑调用。', deltas.length ? deltas : writes);
         row('测试凭据', tests.length ? '可识别的测试命令 ' + tests.length + ' 次；完成 ' + tests.filter(done).length + '，出错或被拒 ' + tests.filter(t => t.status === 'error' || rejected(t)).length + '。' : '未识别到直接测试命令；复合脚本、外部 CI 可能不在此列。', tests);
         row('验收待核', '核对测试断言、失败数和变更范围。命令卡片完成不代表测试通过。');
@@ -48,6 +53,10 @@ export function turnAcceptance(v, prefs) {
         const evidence = tools.filter(t => t.name === 'Evidence' && t.input?.action === 'conclusion' && done(t));
         const count = c => evidence.filter(t => t.input?.category === c).length;
         const verify = tools.filter(t => t.name === 'Evidence' && t.input?.action === 'verify');
+        hasActivity = attachments > 0 || reads.length > 0 || evidence.length > 0 || verify.length > 0;
+        if (reads.length) pills.push(`${reads.length} 分析`);
+        if (evidence.length) pills.push(`${evidence.length} 结论`);
+        if (verify.length) pills.push(`${verify.length} 复核`);
         row('检材来源', '用户消息含 ' + attachments + ' 个文件附件条目；已完成 ' + reads.length + ' 次分析读取。附件数不等于已保全原件数。', reads.length ? reads : users.filter(u => Array.isArray(u.files) && u.files.length));
         row('证据结论', '已完成的结论登记：观察 ' + count('observation') + '，推断 ' + count('inference') + '，待证假设 ' + count('hypothesis') + '。', evidence);
         const latest = verify.at(-1);
@@ -69,22 +78,29 @@ export function turnAcceptance(v, prefs) {
         const observations = tools.filter(t => done(t) && t.name === 'Evidence' && t.input?.action === 'conclusion' && t.input?.category === 'observation');
         const notes = tools.filter(t => done(t) && t.name === 'Notes');
         const approvals = tools.filter(t => t.approval?.by === 'user' && !rejected(t)), denied = tools.filter(rejected);
+        hasActivity = observations.length > 0 || notes.length > 0 || approvals.length > 0 || denied.length > 0;
+        if (observations.length + notes.length) pills.push(`${observations.length + notes.length} 记录`);
+        if (approvals.length) pills.push(`${approvals.length} 审批`);
+        if (denied.length) pills.push(`${denied.length} 拦截`);
         row('观察记录', '观察类结论登记 ' + observations.length + ' 次，笔记更新 ' + notes.length + ' 次。记录数量不代表已确认事件。', observations.length ? observations : notes);
         row('权限记录', '可见人工许可 ' + approvals.length + ' 次，被拒工具调用 ' + denied.length + ' 次；工具许可不等于业务处置审批。', tools.filter(t => t.approval?.by === 'user' || rejected(t)));
         row('恢复待核', '请比对处置前后业务健康记录，并由值班人确认恢复；不根据“工具完成”或已勾选任务推断恢复。');
     }
-    return { domain, title: names[domain], rows, scope: '仅统计从最近一条主用户消息起可见的直接调用，不含后台子任务或更早轮次。' };
+    return { domain, title: names[domain], rows, hasActivity, pills, scope: '仅统计从最近一条主用户消息起可见的直接调用，不含后台子任务或更早轮次。' };
 }
 
-export function renderTurnAcceptance(view, prefs, reveal) {
+export function renderTurnAcceptance(view, prefs, reveal, { requireActivity = false, open = false } = {}) {
     const report = turnAcceptance(view, prefs);
-    if (!report) return null;
-    const status = h('small', { role: 'status' });
-    return h('section', { class: 'panel-section', 'aria-label': '本轮验收摘要', 'data-turn-acceptance': report.domain },
-        h('h4', null, report.title + ' · 本轮验收摘要'),
-        h('p', { class: 'field-hint' }, report.scope),
-        ...report.rows.map(row => h('p', null, h('strong', null, row.title + '：'), row.text,
-            row.source && typeof reveal === 'function' ? h('button', { type: 'button', class: 'btn sm ghost',
+    if (!report || (requireActivity && !report.hasActivity)) return null;
+    const status = h('small', { class: 'ta-status', role: 'status' });
+    const summaryPills = report.pills?.length
+        ? h('span', { class: 'ta-pills' }, ...report.pills.map(p => h('span', { class: 'ta-pill' }, p)))
+        : null;
+    return h('details', { class: 'panel-section ta-card', 'aria-label': '本轮验收摘要', 'data-turn-acceptance': report.domain, ...(open ? { open: '' } : {}) },
+        h('summary', { class: 'ta-sum' }, h('strong', null, report.title + ' · 本轮摘要'), summaryPills),
+        h('p', { class: 'field-hint ta-scope' }, report.scope),
+        ...report.rows.map(row => h('p', { class: 'ta-row' }, h('strong', null, row.title + '：'), row.text,
+            row.source && typeof reveal === 'function' ? h('button', { type: 'button', class: 'btn sm ghost ta-loc',
                 'aria-label': '定位' + row.title + '的最近记录', onclick: () => {
                     status.textContent = reveal(row.source) ? '' : '未能定位原记录，可能已被归档。';
                 } }, '定位记录') : null)), status);
