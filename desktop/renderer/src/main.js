@@ -4,7 +4,7 @@ import { call, onEvent } from './api.js';
 import { currentRunTool, recordVisibleUpdate, runObservation } from './run-observation.js';
 import { S, currentLoc, currentView, emit, makeView, on } from './state.js';
 import { ago, clear, debounce, dismiss, enter, enterEach, fmtElapsed, fmtTokens, greeting, h, icon, iconBtn, isRemote, locLabel, locName, logo, modelLabel } from './dom.js';
-import { Transcript, draftVerb, renderDiff, toolName, toolVerb } from './transcript.js';
+import { Transcript, TRANSCRIPT_FILTERS, draftVerb, renderDiff, toolName, toolVerb } from './transcript.js';
 import { Composer, MODES } from './composer.js';
 import { Sidebar } from './sidebar.js';
 import { Panel } from './panel.js';
@@ -34,6 +34,7 @@ import { mergeHomeOptions, pendingSessionOptions } from './home-options.js';
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
 import { openContextHudModal } from './context-hud-modal.js';
+import { openShortcutsModal } from './shortcuts-modal.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
 // ───────── 布局 ─────────
@@ -561,7 +562,7 @@ function applySidebarWidth(width, save = false) {
     if (save)
         void call('prefs.set', { sidebarWidth: w });
 }
-panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
 const challengeHubHooks = {
     dispatchToCurrent: async (prompt, atts = []) => {
         await send(prompt, atts);
@@ -1012,17 +1013,62 @@ function planMenu() {
 }
 function syncViewBtn() {
     const cur = VIEWS.find(x => x.id === (S.prefs.view ?? 'normal')) ?? VIEWS[0];
-    viewBtn.replaceChildren(icon(cur.icon), h('span', { class: 'lbl' }, cur.label));
-    viewBtn.title = `对话视图：${cur.label}（Ctrl+O 切换）`;
-    viewBtn.classList.toggle('on', cur.id !== 'normal');
+    const flt = TRANSCRIPT_FILTERS.find(f => f.id === transcript.filterMode) ?? TRANSCRIPT_FILTERS[0];
+    const lbl = flt.id !== 'all' ? `${cur.label} · ${flt.short}` : cur.label;
+    viewBtn.replaceChildren(icon(cur.icon), h('span', { class: 'lbl' }, lbl));
+    viewBtn.title = `对话视图：${cur.label}${flt.id !== 'all' ? ` · 筛选：${flt.label}` : ''}（Ctrl+O 轮换视图 / Alt+E 跳报错 / Ctrl+/ 快捷键）`;
+    viewBtn.classList.toggle('on', cur.id !== 'normal' || flt.id !== 'all');
+}
+function jumpTranscriptError(dir = 1) {
+    if (S.screen !== 'session') return toast('请先打开一个会话');
+    const res = transcript.jumpError(dir);
+    if (!res.total) return toast('当前会话没有报错或被拦截记录', 'info', 2200);
+    toast(`报错定位：第 ${res.index} / ${res.total} 条（Alt+E 下一条 / Alt+Shift+E 上一条）`, 'info', 2400, 'errjump');
+}
+function showShortcuts() {
+    openShortcutsModal({
+        search: () => openSearch(),
+        newSession: () => { closeSettings(); void newSession(); },
+        find: () => openFind(),
+        view: () => void setView(),
+        jumpError: () => jumpTranscriptError(1),
+        panel: () => togglePanel(),
+        sidebar: () => setSidebar(!sidebarShown()),
+        terminal: () => toggleTerminal(),
+        model: () => composer.modelMenu(),
+        project: () => void pickProject(S.screen !== 'session'),
+        settings: () => openSettings('general'),
+        quickWp: () => openOrQuickExportWp('', true),
+        contextHud: () => openContextHud(),
+        exportWp: () => openOrQuickExportWp('', false),
+        challengeHub: () => openChallengeHub(challengeHubHooks, 'drop'),
+        prune: () => void pruneTools(),
+        compact: () => void compact(),
+        diff: () => togglePanel('changes', true),
+    });
 }
 function viewMenu() {
     const cur = S.prefs.view ?? 'normal';
+    const curFilter = transcript.filterMode || 'all';
     showMenu(viewBtn, [
         { header: '对话视图' },
         ...VIEWS.map(x => ({ label: x.label, sub: x.sub, icon: x.icon, checked: x.id === cur, onClick: () => void setView(x.id) })),
         { sep: true },
-        { label: '轮换', icon: 'refresh', desc: 'Ctrl+O', onClick: () => void setView() },
+        { header: '消息聚焦筛选' },
+        ...TRANSCRIPT_FILTERS.map(f => ({
+            label: f.label,
+            icon: f.id === 'errors' ? 'alert' : f.id === 'code' ? 'code' : f.id === 'answers' ? 'spark' : 'list',
+            checked: f.id === curFilter,
+            onClick: () => {
+                transcript.setFilter(f.id);
+                syncViewBtn();
+                toast(f.id === 'all' ? '已恢复显示全部消息' : `对话筛选：${f.label}`, 'info', 2000);
+            },
+        })),
+        { sep: true },
+        { label: '跳到下一条报错', icon: 'target', desc: 'Alt+E', onClick: () => jumpTranscriptError(1) },
+        { label: '轮换视图', icon: 'refresh', desc: 'Ctrl+O', onClick: () => void setView() },
+        { label: '快捷键与指令速查…', icon: 'book', desc: 'Ctrl+/', onClick: () => showShortcuts() },
     ], { width: 300, alignRight: true });
 }
 /** 切换对话视图；不传参数时按 标准 → 详细 → 精简 轮换 */
@@ -2732,7 +2778,7 @@ function paletteCommands() {
         const sid = v.sid;
         const pinnedNow = Boolean(S.sessions.find(x => x.id === sid)?.pinned);
         const modes = [['plan', '计划模式'], ['ask', '逐个确认'], ['edits', '自动接受编辑'], ['auto', '自动模式（AI 审核）'], ['yolo', '跳过权限']];
-        list.push(...modes.filter(([m]) => m !== v.state.mode).map(([m, l]) => ({ label: `权限模式：${l}`, icon: 'shield', run: () => void act(() => call('chat.options', sid, { mode: m })) })), { label: v.state.web ? '关闭联网' : '开启联网', icon: 'globe', run: () => void act(() => call('chat.options', sid, { web: !v.state.web })) }, { label: '上下文与轨迹深度体检…', icon: 'pulse', hint: '/context', run: () => void openContextHud() }, { label: '清理旧工具输出', icon: 'compress', hint: '/prune', run: () => void pruneTools() }, { label: '压缩上下文', icon: 'zap', hint: '/compact', run: () => void compact() }, { label: '整理并巩固长期记忆（Dream）', icon: 'spark', hint: '/dream', run: () => void act(() => call('chat.send', sid, '/dream', [])) }, { label: '刷新持久化进度账本（Progress）', icon: 'book', hint: '/progress', run: () => void act(() => call('chat.send', sid, '/progress', [])) }, { label: '新会话交接（重置上下文）', icon: 'fork', hint: '/handoff', run: () => void continueNew(sid) }, { label: '查看当前改动 Diff', icon: 'file-edit', hint: '/diff', run: () => togglePanel('changes', true) }, { label: v.state.goal ? '修改目标…' : '设定目标…', icon: 'target', hint: '/goal：做到达成为止', run: () => goalDialog(v.state.goal, goalHooks) }, ...(v.state.goal ? [{ label: '取消目标', icon: 'x', run: () => void act(() => goalHooks.set(null)) }] : []), { label: pinnedNow ? '取消置顶当前会话' : '置顶当前会话', icon: 'pin', run: () => void pin(sid) }, { label: '分叉当前会话', icon: 'fork', run: () => void fork(sid) }, { label: '导出当前会话…', icon: 'download', run: () => void exportMd(sid) }, { label: '重命名当前会话', icon: 'edit', run: () => void rename(sid) });
+        list.push(...modes.filter(([m]) => m !== v.state.mode).map(([m, l]) => ({ label: `权限模式：${l}`, icon: 'shield', run: () => void act(() => call('chat.options', sid, { mode: m })) })), { label: v.state.web ? '关闭联网' : '开启联网', icon: 'globe', run: () => void act(() => call('chat.options', sid, { web: !v.state.web })) }, { label: '上下文与轨迹深度体检…', icon: 'pulse', hint: '/context', run: () => void openContextHud() }, { label: '跳到下一条报错', icon: 'alert', hint: 'Alt+E', run: () => jumpTranscriptError(1) }, { label: '快捷键与指令速查…', icon: 'book', hint: 'Ctrl+/', run: () => showShortcuts() }, { label: '清理旧工具输出', icon: 'compress', hint: '/prune', run: () => void pruneTools() }, { label: '压缩上下文', icon: 'zap', hint: '/compact', run: () => void compact() }, { label: '整理并巩固长期记忆（Dream）', icon: 'spark', hint: '/dream', run: () => void act(() => call('chat.send', sid, '/dream', [])) }, { label: '刷新持久化进度账本（Progress）', icon: 'book', hint: '/progress', run: () => void act(() => call('chat.send', sid, '/progress', [])) }, { label: '新会话交接（重置上下文）', icon: 'fork', hint: '/handoff', run: () => void continueNew(sid) }, { label: '查看当前改动 Diff', icon: 'file-edit', hint: '/diff', run: () => togglePanel('changes', true) }, { label: v.state.goal ? '修改目标…' : '设定目标…', icon: 'target', hint: '/goal：做到达成为止', run: () => goalDialog(v.state.goal, goalHooks) }, ...(v.state.goal ? [{ label: '取消目标', icon: 'x', run: () => void act(() => goalHooks.set(null)) }] : []), { label: pinnedNow ? '取消置顶当前会话' : '置顶当前会话', icon: 'pin', run: () => void pin(sid) }, { label: '分叉当前会话', icon: 'fork', run: () => void fork(sid) }, { label: '导出当前会话…', icon: 'download', run: () => void exportMd(sid) }, { label: '重命名当前会话', icon: 'edit', run: () => void rename(sid) });
         if (busy(v))
             list.unshift({ label: v.state.workflow?.active ? '停止工作流' : '停止生成', icon: 'stop', keys: 'Esc', run: () => stopCurrent() });
         else if (v.state.bgAgents || v.state.bgCommands)
@@ -3381,6 +3427,14 @@ document.addEventListener('keydown', e => {
     else if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         openSearch();
+    }
+    else if (mod && e.key === '/') {
+        e.preventDefault();
+        showShortcuts();
+    }
+    else if (e.altKey && !mod && e.key.toLowerCase() === 'e' && S.screen === 'session') {
+        e.preventDefault();
+        jumpTranscriptError(e.shiftKey ? -1 : 1);
     }
     else if (mod && e.key === ',') {
         e.preventDefault();

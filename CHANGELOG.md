@@ -1,5 +1,20 @@
 # 版本说明
 
+## 2.6.70 · CTF 首轮自动分诊升级、本地模型加速兼容、编程改动工作流与界面效率全面进化 · 2026-12-06
+
+- **CTF 解题自动化：Web / 容器 / Solidity 合约 / AES 与格密码首轮自动分诊**（`src/ctf-autotriage.js`）：
+  - 新增 `triageWebSourceSample` 与对称/格密码/合约分诊：首轮零工具开销即可从 `app.py`/`*.php`/`*.js`/`Dockerfile`/`.sol`/`.sage` 中提取 SSTI、反序列化、RCE、SQLi、LFI、SSRF、原型链污染、JWT 硬编码密钥、XXE、重入/`delegatecall`/`tx.origin`、Flag 路径及 AES/LLL 攻击策略。
+- **本地模型速度与兼容升级**（`src/providers/openai.js`、`src/providers/think.js`）：
+  - 本机 OpenAI 兼容服务自动开启 `cache_prompt: true` 复用 KV 前缀缓存（严格服务端拒收时自动纳入 `DROPPABLE` 摘除重试）；
+  - 主 Agent 新增 `readJsonCompletion`：兼容忽略 `stream: true`、直接返回整包 `application/json` 的本机模型服务或中转网关（含 `tool_calls`、`reasoning_content`、`usage` 与 `timings`）；
+  - 思考标签流式拆解扩展支持 `<thought>`、`<reasoning>`、`<seed:think>` 并严格按配对结束标签关闭，防止跨标签误截断。
+- **编程工作流：「改动」面板全面增强**（`desktop/renderer/src/panel.js`、`desktop/renderer/src/main.js`）：
+  - 新增改动总行数汇总（`+A / -D`）、一键「复制全部 Diff」、单文件「复制 Diff」、一键「AI 审查改动（`/review`）」、一键「跑项目测试」、刷新按钮与 Git 大量变更文件（≥8）实时筛选框。
+- **界面效率：快捷键速查（`Ctrl+/`）+ 消息聚焦筛选 + 一键跳报错（`Alt+E`）**（`desktop/renderer/src/shortcuts-modal.js`、`desktop/renderer/src/transcript.js`、`desktop/renderer/src/main.js`、`desktop/renderer/layout-refresh.css`）：
+  - 新增可点击直达的快捷键与高频指令速查面板（`Ctrl+/`）；
+  - 顶栏「视图」新增纯 CSS 零重排消息聚焦筛选（全部 / 仅提问与结论 / 仅含代码块 / 仅报错与拦截），并支持 `Alt+E` / `Alt+Shift+E` 在超长对话中秒跳下一条/上一条报错。
+- **测试**：新增 `test/janus-2670.test.mjs`，覆盖四大方向全部新增能力。
+
 ## 2.6.69 · 实时上下文与轨迹体检、侧边栏快搜、代码块一键保存与工具解析增强 · 2026-12-06
 
 - **新增会话实时「上下文 · KV 缓存 · 轨迹健康」深度体检浮层（`/context`）**（`desktop/renderer/src/context-hud-modal.js`、`desktop/renderer/src/composer.js`、`desktop/renderer/src/main.js`、`desktop/main/services.js`）：

@@ -2782,3 +2782,63 @@ body.resizing-v { user-select: none; cursor: row-resize; }
 .codeblock .cb-actions { display: inline-flex; align-items: center; gap: 2px; }
 .codeblock.folded pre { max-height: 138px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent); }
 .codeblock.folded [data-fold] svg { transform: rotate(-90deg); }
+
+/* ---------- 2.6.70：改动面板工具条、快捷键速查弹窗与对话聚焦筛选 ---------- */
+.chg-tot { margin-right: 4px; font-size: 11.5px; }
+.chg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+.chg-git-filter {
+  width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+  margin: 6px 0 8px;
+  font-size: 12px;
+}
+.sc-modal { display: flex; flex-direction: column; gap: 12px; }
+.sc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 680px) { .sc-grid { grid-template-columns: 1fr; } }
+.sc-card {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunken);
+}
+.sc-card h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.sc-list { display: flex; flex-direction: column; gap: 4px; }
+.sc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  text-align: left;
+}
+.sc-row.clickable { cursor: pointer; }
+.sc-row.clickable:hover { background: var(--hover); color: var(--ink); }
+.sc-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-keys { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.sc-keys kbd {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+/* 对话流一键聚焦筛选（纯 CSS :has() 零重排） */
+.transcript[data-filter="answers"] > :not(.msg.user):not(.msg.ai):not(.step-div):not(.turn-receipt):not(.older-bar) { display: none !important; }
+.transcript[data-filter="code"] > :not(:has(.codeblock)):not(.older-bar) { display: none !important; }
+.transcript[data-filter="errors"] > :not(.notice.error):not(:has(.act-row.error, .act-row.denied, .act-row.blocked)):not(.older-bar) { display: none !important; }
