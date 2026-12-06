@@ -1,0 +1,19 @@
+{
+  "id": "kb058",
+  "title": "Fastjson 全版本指纹识别、风险区间与安全配置核查",
+  "description": "按 1.2.x 风险区间对照 SafeMode / autoType 配置与无害检测思路",
+  "detail": "1. 白盒/JAR 审计优先：查 pom.xml 或 BOOT-INF/lib/fastjson-*.jar 精确版本，用 java-decompiler MCP 检索 JSON.parse / JSON.parseObject / ParserConfig.setAutoTypeSupport(true) / Feature.SupportNonPublicField。\n2. 版本风险区间速查：\n- <= 1.2.24：默认允许 autoType，高危（重点检查 JDK 版本与 JNDI/TemplatesImpl/BasicDataSource 依赖）。\n- 1.2.25–1.2.47：存在黑名单绕过及 1.2.47 TypeUtils.mappings 缓存绕过（即使未显式开启 autoType）。\n- 1.2.48–1.2.68：关注 autoType 开启或期望类（AutoCloseable / Throwable / InputStream）文件读写与第三方 gadget 链。\n- 1.2.69–1.2.80：存在 Throwable 子类反序列化链（需特定依赖与 autoType=off 绕过条件）；1.2.83 引入加固并建议开启 safeMode。\n- Fastjson 2.x（com.alibaba.fastjson2）：架构重写，默认禁用 autoType。\n3. 报错/语法无害识别：核查异常堆栈是否出现 com.alibaba.fastjson.JSONException，以及严格 JSON 与单引号/注释/未闭合对象的差异响应。\n4. 修复验证：升级 Fastjson >= 1.2.83 并配置 -Dfastjson.parser.safeMode=true，或迁移至 Fastjson2 / Jackson（禁用 enableDefaultTyping）。",
+  "commands": [
+    "grep -rnE 'fastjson|setAutoTypeSupport|JSON\\.parse' src/ pom.xml build.gradle 2>/dev/null",
+    "jar_search(path='app.jar', query='setAutoTypeSupport')"
+  ],
+  "tags": [
+    "web",
+    "java",
+    "fastjson",
+    "deser",
+    "cve"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

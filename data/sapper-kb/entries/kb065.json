@@ -1,0 +1,20 @@
+{
+  "id": "kb065",
+  "title": "云端 Shell / 容器符号链接（Symlink）与归档解压穿越审计",
+  "description": "排查自动执行脚本、软链劫持、tar/zip 解压穿越与持久化主目录边界问题",
+  "detail": "1. 常见攻击面（CTF / 云 IDE / CI Runner / 容器环境）：\n- 归档解压（ZipSlip / TarSlip）：tar/zip 包含 ../ 相对路径或符号链接指向 /etc、~/.ssh、~/.bashrc、/proc/self/root，后续解压条目沿软链写入目标。\n- 自动执行入口：云端开发环境或容器启动时自动加载挂载目录中的 .bashrc / .profile / .envrc / .vscode/tasks.json / .gitconfig / Makefile / post-checkout 钩子。\n- 特权脚本 TOCTOU / 软链跟随：root 定时任务对用户可写目录执行 chown -R / chmod -R / cp / rm 或写固定名 /tmp 文件。\n2. 代码审计要点：\n- Python：tarfile.extractall() 是否设置 filter='data'（Python 3.12+）；zipfile 解压是否逐项校验 resolve().is_relative_to(dest) 并跳过 external_attr 软链位（0o120000）。\n- Node/Java/Go：是否先 lstat 检查非软链再写入，是否用 O_NOFOLLOW 打开文件。\n- 排查可写目录与 root/daemon 共享挂载点之间的软链解引用。",
+  "commands": [
+    "find . -maxdepth 3 -type l -ls 2>/dev/null | head -25",
+    "grep -rnE 'extractall\\(|ZipInputStream|os\\.symlink|fs\\.symlink' . --include='*.py' --include='*.js' --include='*.java' 2>/dev/null | head -20"
+  ],
+  "tags": [
+    "linux",
+    "cloud",
+    "container",
+    "symlink",
+    "privesc",
+    "audit"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

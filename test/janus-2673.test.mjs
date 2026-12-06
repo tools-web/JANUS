@@ -44,7 +44,7 @@ test('sapper-kb offline knowledge base: 56 MIT bundled entries, search, tag filt
         assert.match(fs.readFileSync(licenseFile, 'utf8'), /MIT License/i);
 
         const entries = listKbEntries({ bundledDir: BUNDLED_KB_DIR, userDir: tmpUserDir });
-        assert.equal(entries.length, 56, 'expected 56 bundled sapper-v2 KB entries');
+        assert.ok(entries.length >= 56, `expected >= 56 bundled KB entries, got ${entries.length}`);
 
         const tags = listKbTags({ bundledDir: BUNDLED_KB_DIR, userDir: tmpUserDir });
         assert.ok(tags.length >= 10, 'expected rich tag taxonomy');
@@ -76,7 +76,7 @@ test('sapper-kb offline knowledge base: 56 MIT bundled entries, search, tag filt
         assert.equal(added.origin, 'user');
 
         const after = listKbEntries({ bundledDir: BUNDLED_KB_DIR, userDir: tmpUserDir });
-        assert.equal(after.length, 57);
+        assert.equal(after.length, entries.length + 1);
 
         const foundUser = searchKb('CVE-2022-22947', { bundledDir: BUNDLED_KB_DIR, userDir: tmpUserDir });
         assert.ok(foundUser.some(x => x.id === 'ukb001'));

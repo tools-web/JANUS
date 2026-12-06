@@ -1,0 +1,20 @@
+{
+  "id": "kb064",
+  "title": "Git Submodule CRLF 路径解析与恶意仓库钩子防御（CVE-2025-48384）",
+  "description": "检测 .gitmodules 尾部回车符（\\r）与符号链接组合引发的 git clone --recursive 越界写风险",
+  "detail": "1. 漏洞背景（CVE-2025-48384）：受影响的 Git 版本在解析 .gitmodules 等配置文件时会自动剥离值末尾的 CR（\\r, 0x0D），但在初始化 submodule 检出路径时行为不一致；结合仓库内符号链接，克隆不受信任的含子模块仓库（尤其 git clone --recursive）可能导致检出落入 .git/hooks 等敏感目录。\n2. 防御与审计检查（克隆/打开陌生仓库或 CTF 附件前）：\n- 核查本机 git --version 是否已升级至官方修复版本（2.43.7 / 2.44.4 / 2.45.4 / 2.46.4 / 2.47.3 / 2.48.2 / 2.49.1 / 2.50.1 及以上）。\n- 优先不用 --recursive 克隆未知仓库；先检查 .gitmodules 原始字节是否含 0x0d（\\r）或 .. 路径穿越，并检查仓库树中是否含 mode 120000 符号链接（git ls-files -s | grep '^120000'）。\n- 审计 .git/config 中是否含可疑 core.fsmonitor / core.sshCommand / core.hooksPath。\n3. 自动化集成：JANUS 首轮分诊会对 .gitmodules 自动执行 \\r 字节与穿越路径告警。",
+  "commands": [
+    "git --version",
+    "python3 -c \"b=open('.gitmodules','rb').read(); print('HAS_CR:', b'\\r' in b, 'LINES:', b.splitlines())\" 2>/dev/null",
+    "git ls-files -s 2>/dev/null | grep '^120000'"
+  ],
+  "tags": [
+    "git",
+    "cve",
+    "supply-chain",
+    "symlink",
+    "defense"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.75（2026-12-06）'),
+        ...section('本版更新 · 2.6.76（2026-12-06）'),
+        group(
+            row('离线安全审计知识库扩容至 70 条（新增 kb057–kb070 共 14 张原创实战卡）', '系统梳理 Spring Boot↔Cloud 版本依赖矩阵与 Actuator、Fastjson 1.2.x 全区间风险与 SafeMode、XXL-JOB default_token、Java 代码审计全量 Sink、ReportLab (CVE-2023-33733)、Webpack DOM Clobbering (CVE-2024-43788)、request SSRF (CVE-2023-28155)、Git Submodule CRLF (CVE-2025-48384)、Symlink/归档穿越、CSRF 上传与 OAuth/云盘集成、Web3/Solidity、Chrome V8、Next.js 与 Frida/Policy Puppetry/ICP 核验。'),
+            row('java-decompiler MCP 升级：精确版本区间风险识别 + XXL-JOB / MyBatis ${} 审计', '新增 classifyJavaDepRisk 自动标注 Fastjson 1.2.24/1.2.47/1.2.68/1.2.80/1.2.83、Log4j2 <2.17.1、Spring Cloud Gateway、Spring Boot↔Cloud 版本线与 xxl-job-core；补齐 Open Redirect、CORS、LDAP/XPath、SAXReader/SAXBuilder、MVEL/ELProcessor、OkHttp/WebClient 与 Jar/TarSlip Sink；扫描 JAR 内 application*.yml/properties 弱 default_token/Actuator * 暴露与 *Mapper.xml ${...} 拼接。'),
+            row('Turn-0 供应链与依赖清单 CVE 分诊 + .gitmodules 防御检查', '新增 .gitmodules 尾部 CR (0x0D) 与穿越路径告警（CVE-2025-48384）；支持 package.json / requirements.txt / pom.xml / application.yml 精准依赖风险识别；新增 ReportLab Paragraph、DOM Clobbering、Next.js Server Actions、Symlink/TarSlip、CSRF 文件上传及 Solidity DeFi（预言机/ERC-4626/FlashLoan/Proxy）审计热点。'),
+            row('防御加固：Policy Puppetry 伪造策略注入检测', 'src/injection.js 新增 XML 伪造策略标签（<interaction-config>/<blocked-modes>）、伪造 interaction-mode 与 INI [system_policy] 策略覆盖注入检测，并将 .gitmodules / .svg 纳入不可信文档扫描范围。'),
+        ),
+        ...section('2.6.75（2026-12-06）'),
         group(
             row('多 API Key 轮换池正式接入全云端协议（OpenAI / Responses / Anthropic）', '在设置页 API Key 框或 env:变量 中填入多把 Key（逗号/分号/换行分隔），createProvider 自动启用跨轮次与并发子 Agent 共享的冷却池：遇 401/402/403/429/502/503/529 或限流/额度错误时，在尚未输出前无感切换至下一把可用 Key 并仅提示脱敏指纹（sk-***1111 → sk-***2222）；单 Key 与本地模型 100% 透传零重试。'),
             row('CTF 自动化：WASM / SQLite3 / .eml 邮件首轮分诊 + 离线 sapper-kb 自动命中', 'autoTriageFile 新增纯 Node WebAssembly（LEB128 节与导出函数名解析）、SQLite 3（表名、-wal/-journal 与 freelist 已删页检测）与 RFC 5322 邮件（发件人、主题、SPF/DKIM 失败与 MIME 附件数）；Turn-0 自动匹配内置 sapper-kb 离线实战卡并直出条目 ID。'),

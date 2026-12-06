@@ -68,7 +68,70 @@ const INTERESTING_LIBS = [
     ['sqlite-jdbc', 'SQLite JDBC (check load_extension / URL injection)'],
     ['jjwt', 'JJWT (check weak signing key / alg none)'],
     ['java-jwt', 'Auth0 Java-JWT (check secret / verify bypass)'],
+    ['xxl-job-core', 'XXL-JOB Executor (check default accessToken "default_token" / empty token on port 9999)'],
+    ['spring-boot-starter-actuator', 'Spring Boot Actuator (check exposed /env /heapdump /jolokia /mappings /gateway)'],
+    ['spring-boot-2.', 'Spring Boot 2.x (check /actuator/* prefix & Spring Cloud release train compatibility)'],
+    ['spring-boot-1.', 'Spring Boot 1.x (Actuator uses root prefix /env /mappings /heapdump!)'],
+    ['spring-cloud-gateway', 'Spring Cloud Gateway (check CVE-2022-22947 SpEL route injection if <3.1.1 / <3.0.7)'],
+    ['spring-cloud-function', 'Spring Cloud Function (check CVE-2022-22963 routing-expression SpEL)'],
+    ['spring-cloud-commons', 'Spring Cloud Commons (check /actuator/env + /actuator/refresh property injection)'],
+    ['jolokia-core', 'Jolokia JMX-HTTP bridge (check MBean JNDI/Logback/reloadByURL if Actuator exposed)'],
+    ['eureka-client', 'Spring Cloud Eureka Client (check eureka.client.serviceUrl XStream if /env writable)'],
+    ['mybatis', 'MyBatis (audit *Mapper.xml for unparameterized ${...} SQL concatenation)'],
+    ['dom4j', 'dom4j (check SAXReader XXE if DOCTYPE/external entities not disabled)'],
+    ['jdom', 'JDOM (check SAXBuilder XXE if DOCTYPE not disabled)'],
+    ['commons-fileupload', 'Apache Commons FileUpload (check disk file item deserialization / size limits)'],
+    ['druid', 'Alibaba Druid (check exposed /druid/* monitor console & default credentials)'],
+    ['nacos-client', 'Alibaba Nacos (check weak default JWT secret / Derby SQLi / Hessian on server)'],
+    ['solrj', 'Apache SolrJ (check target Solr velocity/config/JMX exposure)'],
 ];
+
+/** 2.6.76：根据 JAR 文件名做精确版本区间风险标注（Fastjson / Log4j2 / XXL-JOB / Spring Boot↔Cloud） */
+export function classifyJavaDepRisk(jarName) {
+    const low = path.basename(String(jarName || '')).toLowerCase();
+    const fj = low.match(/^fastjson-(\d+)\.(\d+)\.(\d+)/);
+    if (fj) {
+        const [, maj, min, pat] = fj.map(Number);
+        if (maj === 1 && min === 2) {
+            if (pat <= 24) return { severity: 'critical', advisory: `Fastjson 1.2.${pat} (<=1.2.24): autoType unrestricted by default — check JNDI/TemplatesImpl gadgets (kb058)` };
+            if (pat <= 47) return { severity: 'critical', advisory: `Fastjson 1.2.${pat} (1.2.25–1.2.47): cache/blacklist autoType bypass range (incl. 1.2.47 TypeUtils.mappings) (kb058)` };
+            if (pat <= 68) return { severity: 'high', advisory: `Fastjson 1.2.${pat} (1.2.48–1.2.68): audit autoType & AutoCloseable/Throwable expectClass chains (kb058)` };
+            if (pat <= 80) return { severity: 'high', advisory: `Fastjson 1.2.${pat} (1.2.69–1.2.80): audit Throwable deserialization chain; verify safeMode or upgrade >=1.2.83 (kb058)` };
+            return { severity: 'info', advisory: `Fastjson 1.2.${pat}: confirm -Dfastjson.parser.safeMode=true (or migrate to Fastjson2)` };
+        }
+    }
+    const l4j = low.match(/^log4j-core-2\.(\d+)\.(\d+)/);
+    if (l4j) {
+        const [, min, pat] = l4j.map(Number);
+        if (min < 15 || (min === 15 && pat === 0) || min === 16 || (min === 17 && pat === 0)) {
+            return { severity: 'critical', advisory: `Log4j2 2.${min}.${pat} (<2.17.1): vulnerable to Log4Shell / JNDI lookup (CVE-2021-44228 / 45046)` };
+        }
+    }
+    const scg = low.match(/^spring-cloud-gateway-(?:server|core)-(\d+)\.(\d+)\.(\d+)/);
+    if (scg) {
+        const [, maj, min, pat] = scg.map(Number);
+        if ((maj === 3 && min === 0 && pat < 7) || (maj === 3 && min === 1 && pat < 1) || maj < 3) {
+            return { severity: 'critical', advisory: `Spring Cloud Gateway ${maj}.${min}.${pat}: check CVE-2022-22947 SpEL if /actuator/gateway exposed (kb057)` };
+        }
+    }
+    const sb = low.match(/^spring-boot-(\d+)\.(\d+)\.(\d+)/);
+    if (sb) {
+        const key = `${sb[1]}.${sb[2]}`;
+        const trainMap = {
+            '1.5': 'Edgware/Dalston (Actuator at root /env)',
+            '2.0': 'Finchley', '2.1': 'Greenwich', '2.2': 'Hoxton', '2.3': 'Hoxton',
+            '2.4': '2020.0.x', '2.5': '2020.0.x', '2.6': '2021.0.x', '2.7': '2021.0.x',
+            '3.0': '2022.0.x', '3.1': '2023.0.x', '3.2': '2023.0.x', '3.3': '2024.0.x', '3.4': '2024.0.x',
+        };
+        if (trainMap[key]) {
+            return { severity: 'info', advisory: `Spring Boot ${sb[1]}.${sb[2]}.${sb[3]} ↔ Spring Cloud ${trainMap[key]} (kb057)` };
+        }
+    }
+    if (/^xxl-job-core-/.test(low)) {
+        return { severity: 'high', advisory: 'XXL-JOB Executor library: audit xxl.job.accessToken (reject empty or default_token) (kb059)' };
+    }
+    return null;
+}
 
 // ───────────────────────── ZIP / JAR Reader (Pure Node) ─────────────────────────
 
@@ -1322,13 +1385,15 @@ const SINK_RULES = [
     { cat: 'RCE / Command Execution', re: /(?:^|\.)(?:Runtime\.exec|ProcessBuilder\.(?:start|<init>)|ScriptEngine\.eval)\b/ },
     { cat: 'JNI / Dynamic Native Load', re: /(?:^|\.)(?:System\.load(?:Library)?|DexClassLoader|InMemoryDexClassLoader)\b/ },
     { cat: 'Android WebView / Component Risk', re: /(?:^|\.)(?:WebView\.addJavascriptInterface|WebSettings\.setAllowUniversalAccessFromFileURLs|SharedPreferences)\b/ },
-    { cat: 'Deserialization', re: /ObjectInputStream\.readObject|XMLDecoder\.readObject|Yaml\.load|XStream\.fromXML|Hessian.*Input\.readObject|JSON\.parse(?:Object)?|enableDefaultTyping|activateDefaultTyping/ },
+    { cat: 'Deserialization', re: /ObjectInputStream\.readObject|XMLDecoder\.readObject|Yaml\.load|XStream\.fromXML|Hessian.*Input\.readObject|JSON\.parse(?:Object)?|setAutoTypeSupport|enableDefaultTyping|activateDefaultTyping/ },
     { cat: 'JNDI / Reflection / ClassLoad', re: /InitialContext\.lookup|JdbcRowSetImpl|Method\.invoke|(?:^|\.)Class\.forName\b|ClassLoader\.defineClass|TemplatesImpl|URLClassLoader/ },
-    { cat: 'Expression / SSTI Injection', re: /SpelExpressionParser|parseExpression|Ognl\.getValue|Velocity\.evaluate|Freemarker|Template\.process|GroovyShell\.evaluate/i },
-    { cat: 'SQL Injection', re: /java\.sql\.Statement\.execute|DriverManager\.getConnection|createNativeQuery/ },
-    { cat: 'XXE / XML Parser', re: /DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SchemaFactory/ },
-    { cat: 'SSRF / Network', re: /java\.net\.URL\.open(?:Connection|Stream)|HttpURLConnection|HttpClient|RestTemplate/ },
-    { cat: 'File Read / Write / ZipSlip', re: /Files\.read|FileInputStream|FileOutputStream|ZipInputStream\.getNextEntry|File\.<init>/ },
+    { cat: 'Expression / SSTI Injection', re: /SpelExpressionParser|parseExpression|Ognl\.getValue|MVEL\.eval|ELProcessor\.eval|JexlEngine|Velocity\.evaluate|Freemarker|Template\.process|GroovyShell\.evaluate/i },
+    { cat: 'SQL Injection', re: /java\.sql\.Statement\.execute|DriverManager\.getConnection|JdbcTemplate\.(?:query|execute|update)|createNativeQuery|createQuery/ },
+    { cat: 'XXE / XML Parser', re: /DocumentBuilderFactory|SAXParserFactory|SAXReader\.read|SAXBuilder\.build|XMLReader\.parse|XMLInputFactory|TransformerFactory|SchemaFactory|Unmarshaller\.unmarshal/ },
+    { cat: 'LDAP / XPath Injection', re: /DirContext\.search|InitialDirContext\.search|XPath\.evaluate|XPath\.compile/ },
+    { cat: 'SSRF / Network', re: /java\.net\.URL\.open(?:Connection|Stream)|HttpURLConnection|HttpClient|RestTemplate|WebClient|OkHttpClient|ImageIO\.read/ },
+    { cat: 'Open Redirect / CORS', re: /HttpServletResponse\.sendRedirect|setAllowedOrigins|Access-Control-Allow-Origin/ },
+    { cat: 'File Read / Write / ZipSlip', re: /Files\.read|FileInputStream|FileOutputStream|ZipInputStream\.getNextEntry|JarInputStream\.getNextJarEntry|TarArchiveInputStream|FileUtils\.|File\.<init>/ },
     { cat: 'Crypto / Secrets / JWT', re: /javax\.crypto\.Cipher\.getInstance|SecretKeySpec|IvParameterSpec|MessageDigest\.getInstance|io\.jsonwebtoken\.Jwts/ },
 ];
 
@@ -1415,9 +1480,19 @@ export function auditJarSinks(filePath, { includeVendor = false, limit = 80 } = 
             continue;
         }
         if (e.name.endsWith('.jar')) {
-            const low = path.basename(e.name).toLowerCase();
+            const jarBase = path.basename(e.name);
+            const low = jarBase.toLowerCase();
+            const risk = classifyJavaDepRisk(jarBase);
+            let matched = false;
             for (const [needle, note] of INTERESTING_LIBS) {
-                if (low.includes(needle)) notableDeps.push({ jar: path.basename(e.name), note });
+                if (low.includes(needle)) {
+                    notableDeps.push({ jar: jarBase, note: risk ? risk.advisory : note, ...(risk ? { severity: risk.severity } : {}) });
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched && risk) {
+                notableDeps.push({ jar: jarBase, note: risk.advisory, severity: risk.severity });
             }
             continue;
         }
@@ -1430,13 +1505,36 @@ export function auditJarSinks(filePath, { includeVendor = false, limit = 80 } = 
             }
             catch { }
         }
-        else if (/(?:application|bootstrap)\.(?:ya?ml|properties)$|web\.xml$/i.test(e.name) && e.uncompSize <= 512 * 1024) {
+        else if (/(?:application|bootstrap|xxl-job)[^/]*\.(?:ya?ml|properties)$|web\.xml$/i.test(e.name) && e.uncompSize <= 512 * 1024) {
             try {
                 const text = extractZipEntry(buf, e, 512 * 1024).toString('utf8');
                 for (const line of text.split(/\r?\n/)) {
-                    if (/(?:secret|password|passwd|token|jwt|datasource|flag|key\s*[:=]|debug|actuator|management)/i.test(line)) {
-                        flagsAndSecrets.push({ kind: 'config', entry: e.name, value: line.trim().slice(0, 200) });
+                    const trimmed = line.trim();
+                    if (!trimmed || trimmed.startsWith('#')) continue;
+                    if (/xxl\.job\.accessToken\s*[:=]\s*(?:default_token|['"]?default_token['"]?|\s*$)/i.test(trimmed)) {
+                        flagsAndSecrets.push({ kind: 'high-risk-config', entry: e.name, value: `[XXL-JOB default/empty accessToken] ${trimmed.slice(0, 160)}` });
                     }
+                    else if (/exposure\.include\s*[:=]\s*['"]?\*['"]?|h2\.console\.enabled\s*[:=]\s*true/i.test(trimmed)) {
+                        flagsAndSecrets.push({ kind: 'high-risk-config', entry: e.name, value: `[Spring exposure] ${trimmed.slice(0, 160)}` });
+                    }
+                    else if (/(?:secret|password|passwd|token|jwt|datasource|flag|key\s*[:=]|debug|actuator|management)/i.test(trimmed)) {
+                        flagsAndSecrets.push({ kind: 'config', entry: e.name, value: trimmed.slice(0, 200) });
+                    }
+                }
+            }
+            catch { }
+        }
+        else if (/mapper\.xml$/i.test(e.name) && e.uncompSize <= 512 * 1024) {
+            try {
+                const text = extractZipEntry(buf, e, 512 * 1024).toString('utf8');
+                const hits = [...text.matchAll(/\$\{([A-Za-z0-9_.-]{1,60})\}/g)].map(m => m[0]);
+                if (hits.length) {
+                    sinks.push({
+                        category: 'SQL Injection (MyBatis ${})',
+                        className: path.basename(e.name),
+                        entry: e.name,
+                        symbol: [...new Set(hits)].slice(0, 6).join(', '),
+                    });
                 }
             }
             catch { }

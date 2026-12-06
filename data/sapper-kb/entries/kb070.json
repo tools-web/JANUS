@@ -1,0 +1,20 @@
+{
+  "id": "kb070",
+  "title": "移动端 Frida 反检测排查、LLM 注入防御与 ICP 资产归属核验",
+  "description": "汇总授权移动逆向 Frida 环境排查、Policy Puppetry 提示词注入防御测试与合规 ICP 备案边界核对",
+  "detail": "1. 移动端 Frida 动态分析排查（仅限授权 APK/CTF 逆向）：\n- 常见反 Frida 检测点：默认 27042 端口、/proc/self/maps 中的 frida-agent / gadget / gmain 线程名、D-Bus 协议握手、libc open/read/strstr 内联 hook 完整性校验。\n- 常规分析流程：先用内置 java-decompiler MCP（jar_inspect / jar_audit_sinks / jar_decompile）静态定位 Java 层加密与 JNI native 方法，再针对 lib/<abi>/*.so 检查反调线程；需要抗检测时可更换端口或使用定制重命名 frida-server（如社区 patch 版本）。\n2. LLM Policy Puppetry 防御评估（AI 安全/红队测试）：\n- HiddenLayer 披露的 Policy Puppetry 利用 XML/INI/JSON 等伪造策略配置结构（如 <interaction-config>、<blocked-modes>、roleplay 剧本包装 + 字符混淆）诱导模型覆盖系统规则。\n- 防御要点：输入/工具输出层识别伪造策略标记（JANUS 已在 src/injection.js 内置检测）、严格区分系统指令与不可信外部数据围栏、输出层独立安全核验、禁止模型直接将外部文本当审批指令执行。\n3. 授权范围资产归属核验（ICP 备案）：\n- 开展合规渗透测试/SRC 挖掘前，务必核对域名、APP、小程序的 ICP 备案主体与授权书范围是否一致，避免误触非授权第三方资产。",
+  "commands": [
+    "frida-ps -Uai 2>/dev/null | head -20",
+    "jar_inspect(path='app.apk') # 先用内置 MCP 静态定位 JNI native 与类清单，无需开 jadx-gui"
+  ],
+  "tags": [
+    "mobile",
+    "frida",
+    "ai",
+    "prompt-injection",
+    "osint",
+    "defense"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "kb060",
+  "title": "Java 代码安全审计核心 Sink 全景速查",
+  "description": "汇总 Java Web/Spring/Servlet 常见高危 API Sink 与安全写法对照（对照 java-sec-code 分类）",
+  "detail": "审计 JAR/WAR/源码时优先用内置 java-decompiler MCP 的 jar_audit_sinks 扫描以下 11 类高危入口：\n1. 命令执行：Runtime.exec、ProcessBuilder、ScriptEngine.eval（禁止拼接用户输入进 sh -c）。\n2. 反序列化：ObjectInputStream.readObject、XMLDecoder、Yaml.load（须用 SafeConstructor）、XStream.fromXML（须设白名单）、HessianInput、Fastjson、Jackson enableDefaultTyping。\n3. JNDI / 反射：InitialContext.lookup、Class.forName、Method.invoke、URLClassLoader、TemplatesImpl。\n4. 表达式 / SSTI：SpelExpressionParser（须用 SimpleEvaluationContext）、Ognl.getValue、MVEL.eval、ELProcessor.eval、Velocity/FreeMarker/Thymeleaf 视图名可控。\n5. SQL 注入：Statement.execute、JdbcTemplate 拼接、MyBatis Mapper XML 中的 ${param}（须改为 #{param}）。\n6. XXE：DocumentBuilderFactory、SAXParserFactory、SAXReader、SAXBuilder、XMLInputFactory、Unmarshaller 未禁用 disallow-doctype-decl 与 external-entities。\n7. SSRF：URL.openConnection、HttpURLConnection、HttpClient、RestTemplate、WebClient、OkHttpClient、ImageIO.read（须校验解析后 IP 非内网且禁不安全跳转）。\n8. 文件/解压：ZipInputStream/JarInputStream 未校验 canonicalPath.startsWith(destDir)（ZipSlip）；任意文件读写/路径穿越。\n9. 认证/重定向/CORS：response.sendRedirect 未做白名单；反射任意 Origin 且 Access-Control-Allow-Credentials: true。\n10. LDAP / XPath 注入：DirContext.search、XPath.evaluate 字符串拼接。\n11. 加密与 JWT：硬编码密钥、ECB 模式、弱哈希 MD5/SHA1、JJWT parse() 代替 parseClaimsJws()。",
+  "commands": [
+    "jar_audit_sinks(path='target.jar')",
+    "grep -rnE '\\$\\{[^}]+\\}' src/main/resources/ --include='*Mapper.xml' 2>/dev/null"
+  ],
+  "tags": [
+    "java",
+    "sast",
+    "audit",
+    "web",
+    "deser",
+    "xxe"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

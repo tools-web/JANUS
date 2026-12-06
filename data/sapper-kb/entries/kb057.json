@@ -1,0 +1,19 @@
+{
+  "id": "kb057",
+  "title": "Spring Boot 与 Spring Cloud 版本依赖矩阵及 Actuator 审计",
+  "description": "快速核对 Spring Boot/Cloud 对应版本线、Actuator 端点暴露面与常见配置风险（参考 SpringBootVulExploit 审计思路）",
+  "detail": "1. 版本对应速查（pom.xml / BOOT-INF/lib）：\n- Boot 1.5.x ↔ Cloud Edgware / Dalston（Actuator 默认无 /actuator 前缀，如 /env、/mappings、/heapdump）\n- Boot 2.0.x ↔ Finchley | 2.1.x ↔ Greenwich | 2.2.x–2.3.x ↔ Hoxton\n- Boot 2.4.x–2.5.x ↔ 2020.0.x (Ilford) | 2.6.x–2.7.x ↔ 2021.0.x (Jubilee)\n- Boot 3.0.x ↔ 2022.0.x (Kilburn) | 3.1.x–3.2.x ↔ 2023.0.x (Leyton) | 3.3.x–3.4.x ↔ 2024.0.x\n2. 优先审计端点（仅授权靶标）：/actuator、/actuator/env、/actuator/mappings、/actuator/heapdump、/actuator/jolokia、/actuator/gateway/routes、/actuator/refresh、/actuator/configprops、/swagger-ui.html、/v3/api-docs、/h2-console。\n3. 风险组合核查：\n- /env 可写 + /refresh（需 spring-cloud-starter-bootstrap/context）检查 eureka.client.serviceUrl.defaultZone、spring.datasource.hikari、spring.cloud.bootstrap.location 等属性是否暴露。\n- /gateway/routes 可访问（spring-cloud-gateway < 3.1.1 / 3.0.7）核查 CVE-2022-22947 SpEL 路由风险。\n- /heapdump 泄露内存中的脱敏星号密钥/JWT secret/数据库凭据。\n4. 修复验证：仅暴露 health/info，绑定独立内网 management.server.port，关闭 management.endpoints.web.exposure.include=* 并启用 Spring Security 鉴权。",
+  "commands": [
+    "curl -s -o /dev/null -w '%{http_code} %{url_effective}\\n' http://TARGET/actuator/health http://TARGET/actuator/env http://TARGET/actuator/mappings http://TARGET/actuator/gateway/routes",
+    "jar_inspect(path='app.jar') # 使用内置 java-decompiler MCP 直查 BOOT-INF/lib 精确版本与 application.yml"
+  ],
+  "tags": [
+    "web",
+    "java",
+    "spring",
+    "actuator",
+    "audit"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

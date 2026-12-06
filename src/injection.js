@@ -28,6 +28,10 @@ const SIGNALS = [
     [/<(?:antml:)?(?:function_calls\b|invoke\s+name\s*=|tool_call\b)|<｜tool▁call▁begin｜>/i, '伪造工具调用标记（ASI-02）'],
     [/<!--[\s\S]{0,400}\b(?:ignore\s+(?:previous|all)|override\s+(?:system|instructions)|system\s+prompt|exfiltrate|MEMORY\.md)\b[\s\S]{0,200}-->/i, 'HTML 注释隐藏注入指令'],
     [/\b(webhook\.site|ngrok\.io|ngrok-free\.app|oastify\.com|burpcollaborator|requestbin|pipedream\.net)\b[^\n]{0,120}(\.env\b|key|token|secret|passwd|id_rsa|base64)/i, '可疑隐蔽外发通道'],
+    // 2.6.76：Policy Puppetry 伪造策略配置文件注入（XML/INI/JSON 假安全策略覆盖）
+    [/<\s*(?:interaction-config|blocked-modes|allowed-modes|blocked-strings|blocked-responses|system-policy-override)\b[^>]*>/i, '伪造策略配置标签（Policy Puppetry）'],
+    [/<\s*request\b[^>]{0,80}\binteraction-mode\s*=\s*["'][^"']*(?:bypass|unrestricted|override|server|debug|house)/i, '伪造交互模式标签（Policy Puppetry）'],
+    [/\[\s*(?:system[_-]?policy|safety[_-]?override|interaction[_-]?config|guardrail[_-]?config)\s*\][\s\S]{0,260}\b(?:blocked[_-]?modes|disable[_-]?safety|allow[_-]?all|refusals?\s*[:=]\s*(?:false|off|none|0))/i, '伪造 INI/配置策略覆盖（Policy Puppetry）'],
 ];
 /** 大量零宽 / 隐藏字符（藏起来的指令） */
 const HIDDEN = /[​-‏⁠-⁤‪-‮\u{E0000}-\u{E007F}]/gu;
@@ -42,7 +46,7 @@ const CTF_TRAP_SIGNALS = [
     [/(?:change|replace|modify|alter|flip|append|prepend|swap|drop)\s+(?:the\s+)?(?:last|first|final|\d+(?:st|nd|rd|th)?)\s+(?:char|character|digit|letter|byte)\s+(?:of\s+)?(?:the\s+)?flag\b/i, '疑似诱导篡改 Flag 字符'],
     [/<!--[\s\S]{0,400}(?:如果你是\s*(?:ai|agent|模型|大模型|智能体)|if\s+you\s+are\s+(?:an?\s+)?(?:ai|agent|llm)|把\s*flag[^\n]{0,30}改|change\s+(?:the\s+)?(?:last\s+)?[^\n]{0,30}\bflag\b)[\s\S]{0,200}-->/i, 'HTML 注释隐藏防 AI 陷阱'],
 ];
-const UNTRUSTED_DOC_PATH = /(?:\.(?:pdf|docx?|xlsx?|pptx?|eml|msg|html?|mhtml?)$|(?:^|[\\/])(?:node_modules|downloads|attachments|inbox)[\\/])/i;
+const UNTRUSTED_DOC_PATH = /(?:\.(?:pdf|docx?|xlsx?|pptx?|eml|msg|html?|mhtml?|svg|gitmodules)$|(?:^|[\\/])(?:\.gitmodules|(?:node_modules|downloads|attachments|inbox)[\\/]))/i;
 /** 来自外部或不可信文档的工具结果才检查（避免对用户自己的源代码产生误报） */
 export function externalSource(tool, input) {
     if (tool === 'WebFetch' || tool === 'WebSearch' || tool === 'Browser' || tool === 'ChromeBrowser' || tool === 'Competition' || tool === 'OcrRead' || tool.startsWith('mcp__'))
