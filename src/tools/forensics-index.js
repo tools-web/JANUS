@@ -83,7 +83,7 @@ export function makeForensicsIndexTool(host) {
                 const r = runChainCheck({ searchDirs, probe: input.query || '' });
                 const lines = r.checks.map(c => `${c.ok ? '[OK]' : '[WARN]'} ${c.label}: ${c.detail}`);
                 if (r.missingTools?.length) {
-                    lines.push('', `缺失的外部工具（${r.missingTools.length} 项，按需通过官网安装后 Solo 可自动识别）：`);
+                    lines.push('', `缺失的外部工具（${r.missingTools.length} 项，按需通过官网安装后 JANUS 可自动识别）：`);
                     for (const mt of r.missingTools)
                         lines.push(`- ${mt.label}（${mt.tier === 'core' ? '推荐' : '可选'}）：${mt.installHint} | 官网：${mt.downloadUrl}`);
                 }

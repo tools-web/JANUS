@@ -74,7 +74,7 @@ function encodeText(text, enc) {
     if (enc === 'utf16le-odd')
         throw new Error('这个 UTF-16 文件的字节数是奇数（末尾多出 1 个字节，可能被截断或损坏），按 UTF-16 改写会悄悄丢掉那个字节——不改它。需要的话先修复或转换这个文件（比如用 PowerShell 重新导出，或转成 UTF-8）。');
     if (enc === 'gb18030')
-        throw new Error('这个文件是 GBK 编码，solo 只能修改 UTF-8/UTF-16 文件（避免写坏）。可以先把文件转成 UTF-8。');
+        throw new Error('这个文件是 GBK 编码，JANUS 只能修改 UTF-8/UTF-16 文件（避免写坏）。可以先把文件转成 UTF-8。');
     if (enc === 'mixed')
         throw new Error('这个文件里混着 UTF-8 和 GBK 两种编码的行，改了没法按原样写回（会写坏其中一种）。可以先把它统一转成 UTF-8 再改。');
     return Buffer.from(text, 'utf8');

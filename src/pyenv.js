@@ -91,7 +91,7 @@ export function pySummary(c) {
     const legacyNote = (verNums[0] === 3 && verNums[1] < 10)
         ? `（注意该解释器 < 3.10，勿用 \`match/case\`、\`int.bit_count()\`、\`X | Y\` 类型联合或省略 \`byteorder\` 的 \`int.from_bytes(b)\`）`
         : '';
-    const tip = `跑 CTF / 密码学 / pwn 脚本优先用 \`${best.invoke}\`（库最全）${legacyNote}${missing.length ? `；它仍缺 ${missing.map(l => DISPLAY[l] ?? l).join('/')}，需要就 \`pip install --user\` 或先用 Solo 内置 CryptoSolve / CyberDecode / StegoMedia / BinaryTriage` : ''}。`;
+    const tip = `跑 CTF / 密码学 / pwn 脚本优先用 \`${best.invoke}\`（库最全）${legacyNote}${missing.length ? `；它仍缺 ${missing.map(l => DISPLAY[l] ?? l).join('/')}，需要就 \`pip install --user\` 或先用 JANUS 内置 CryptoSolve / CyberDecode / StegoMedia / BinaryTriage` : ''}。`;
     return `本机 Python 解释器：${parts.join('；')}。${tip}`;
 }
 

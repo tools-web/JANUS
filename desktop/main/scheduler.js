@@ -57,7 +57,7 @@ export function runCheck(cmd, cwd, { shell, timeout = CHECK_TIMEOUT } = {}) {
  */
 export function runBriefing({ now = Date.now(), lastOk, unavailable = [], cap } = {}) {
     const fmt = ts => new Date(ts).toLocaleString('zh-CN', { hour12: false });
-    const lines = ['---', '[定时任务运行信息，由 solo 自动附上]', `- 本次运行开始：${fmt(now)}`];
+    const lines = ['---', '[定时任务运行信息，由 JANUS 自动附上]', `- 本次运行开始：${fmt(now)}`];
     if (cap)
         lines.push(`- 本次运行的 token 上限：约 ${Math.round(cap / 1000)}k（正常运行用量的几倍）。用到 80% 会提醒你收尾；到上限就停下，所以先把最重要的结果做完、写清楚。`);
     lines.push(lastOk
@@ -181,7 +181,7 @@ export class Scheduler {
         if (!input.name.trim())
             throw new Error('请给任务起个名字');
         if (!input.workflowId && !input.prompt.trim())
-            throw new Error('请填写要让 solo 做什么');
+            throw new Error('请填写要让 JANUS 做什么');
         if (!input.cwd)
             throw new Error('请选择项目');
         if (input.schedule.kind === 'daily' || input.schedule.kind === 'weekly')

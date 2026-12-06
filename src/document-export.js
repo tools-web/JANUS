@@ -282,7 +282,7 @@ export function formatSessionReport(rawMarkdown, {
         `| 引文溯源统计 | ${citeSummary} |`,
         `| 内容 SHA-256 | \`${bodyHash}\` |`,
     ].filter(Boolean).join('\n');
-    return `# ${cleanTitle}\n\n${metaRows}\n\n---\n\n${body}\n\n---\n\n> **完整性校验声明**：本报告由 Solo Desktop 自动导出，正文内容 SHA-256 摘要为 \`${bodyHash}\`。\n`;
+    return `# ${cleanTitle}\n\n${metaRows}\n\n---\n\n${body}\n\n---\n\n> **完整性校验声明**：本报告由 JANUS Desktop 自动导出，正文内容 SHA-256 摘要为 \`${bodyHash}\`。\n`;
 }
 
 export function markdownHtml(markdown, meta = null) {

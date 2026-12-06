@@ -470,7 +470,7 @@ export class DesktopUI {
             this.live.permissions.set(view.pid, { view, resolve, req });
             this.m.hooks.emit({ type: 'permission', sid: this.live.id, req: view });
             this.m.emitState(this.live);
-            this.m.hooks.notify('solo 需要你确认', `${req.tool} ${req.label}`.slice(0, 120), this.live.id);
+            this.m.hooks.notify('JANUS 需要你确认', `${req.tool} ${req.label}`.slice(0, 120), this.live.id);
         });
     }
     askQuestion(q) {
@@ -506,7 +506,7 @@ export class DesktopUI {
             this.m.armQuestionTimer(this.live);
             this.m.hooks.emit({ type: 'question', sid: this.live.id, q: view });
             this.m.emitState(this.live);
-            this.m.hooks.notify('solo 有个问题', q.question.slice(0, 120), this.live.id);
+            this.m.hooks.notify('JANUS 有个问题', q.question.slice(0, 120), this.live.id);
         });
     }
 }
@@ -629,7 +629,7 @@ export class Manager {
                 }
                 else
                     a.pendingNotes.push(`<system-reminder>\n${b.text}\n</system-reminder>`);
-                l.ui.add({ kind: 'notice', id: uid('n'), level: b.exitCode === 0 ? 'info' : 'warn', text: `后台命令已结束：${b.command.slice(0, 120)}（${how}）。${auto ? 'solo 接着处理结果。' : '下次发消息时 solo 会看到它的输出。'}` });
+                l.ui.add({ kind: 'notice', id: uid('n'), level: b.exitCode === 0 ? 'info' : 'warn', text: `后台命令已结束：${b.command.slice(0, 120)}（${how}）。${auto ? 'JANUS 接着处理结果。' : '下次发消息时 JANUS 会看到它的输出。'}` });
                 this.hooks.notify('后台命令已结束', `${b.command.slice(0, 80)}（${how}）`, l.id);
             }
             if (resume)
@@ -2156,7 +2156,7 @@ export class Manager {
             let resend = false;
             if (left.length) {
                 if (l.suppressAutoResume || a.lastOutcome?.status === 'aborted' || a.messages[a.messages.length - 1]?.kind === 'interrupt' || l.wf?.running) {
-                    l.ui.add({ kind: 'notice', id: uid('n'), level: 'warn', text: `这一轮被停止了，运行中发的 ${left.length} 条消息没有交给 solo，需要的话重新发送。` });
+                    l.ui.add({ kind: 'notice', id: uid('n'), level: 'warn', text: `这一轮被停止了，运行中发的 ${left.length} 条消息没有交给 JANUS，需要的话重新发送。` });
                 }
                 else {
                     resend = true;
@@ -2191,7 +2191,7 @@ export class Manager {
             this.hooks.emit({ type: 'sessions' });
             const waitingGoalBg = a.goal?.status === 'active' && Boolean(a.hasPendingBackgroundWork?.());
             if (!l.wf?.running && !resend && !waitingGoalBg)
-                this.hooks.notify(l.lastError ? 'solo 出错了' : 'solo 完成了', l.lastError?.slice(0, 120) ?? this.stateOf(l).title, l.id);
+                this.hooks.notify(l.lastError ? 'JANUS 出错了' : 'JANUS 完成了', l.lastError?.slice(0, 120) ?? this.stateOf(l).title, l.id);
         });
     }
     /** 重新执行最后一轮：出错后重试，或者对回答不满意时重新生成（文件改动保留） */
@@ -2356,7 +2356,7 @@ export class Manager {
         first.timer = setTimeout(() => {
             if (l.questions.get(first.view.qid) !== first || first.view.auto?.snoozed)
                 return;
-            l.ui?.info?.('这个问题 5 分钟没人回答，solo 按最佳判断继续了（设置里可以关掉「提问自动继续」）');
+            l.ui?.info?.('这个问题 5 分钟没人回答，JANUS 按最佳判断继续了（设置里可以关掉「提问自动继续」）');
             this.answerQuestion(l.id, first.view.qid, ASK_NO_ANSWER);
         }, deadline);
         first.timer.unref?.();

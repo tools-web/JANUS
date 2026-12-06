@@ -1080,7 +1080,7 @@ export const BUILTIN_WORKFLOWS = [
             { id: 'repair', kind: 'agent', title: '在候选副本内最小修复', prompt: '只修改返回的 candidateDir，先定位漏洞再做最小修复，保留功能协议和正常输入行为。不要修改原件、baseline 或用于证明功能正确的检查程序。记录改变的符号和风险；不要部署、上传或提交。' },
             { id: 'verify', kind: 'agent', title: '运行相同功能检查', prompt: '调用 AwdpPatch verify；记录和基线相同的 argv、输入、stdout、stderr、退出码及被验证候选哈希。若用户提供平台官方 check，在已授权范围内运行并单列结果；没有官方程序就明确尚未验证，不能把本地检查称为平台验收。任何失败先修复后复查，不得进入打包。' },
             { id: 'verify-gate', kind: 'review', title: '核对修复与检查证据', maxRounds: 1, onFail: 'stop', prompt: '独立检查实际变更与 AwdpPatch verify 记录；只有 verification.passed=true、treeUnchanged=true、候选哈希匹配、原件未动且修复保持功能时通过。缺失证据或失败即需要修改。' },
-            { id: 'package', kind: 'agent', title: '构建并重新打开补丁包', prompt: '调用 AwdpPatch package；检查 archive.reopened 和 reconstructedSha256 与候选一致。生成的是 Solo 本地重建包，不能直接声称符合某平台 update.tar/patch.tar.gz 上传规范。平台格式只能根据明确提供的规范另行转换、解包验收；不自动上传。' },
+            { id: 'package', kind: 'agent', title: '构建并重新打开补丁包', prompt: '调用 AwdpPatch package；检查 archive.reopened 和 reconstructedSha256 与候选一致。生成的是 JANUS 本地重建包，不能直接声称符合某平台 update.tar/patch.tar.gz 上传规范。平台格式只能根据明确提供的规范另行转换、解包验收；不自动上传。' },
             { id: 'rollback', kind: 'agent', title: '执行独立副本回滚演练', prompt: '调用 AwdpPatch rollback，在独立副本恢复 pristine 字节并运行相同检查。核对 rollback.passed=true、restoredSha256 等于 originalSha256、候选保持修复结果。展示 BASELINE、MODIFIED、ROLLBACK 的真实行为和退出状态。' },
             { id: 'delivery-gate', kind: 'review', title: '核验归档与回滚', maxRounds: 1, onFail: 'stop', prompt: '重新读取 AwdpPatch status，核对状态 ready、原件/候选/归档哈希和独立回滚报告。任一缺失或漂移都需要修改。通过只证明本地事务完成，不证明真实比赛服务、官方检查、上传或部署已成功。' },
             { id: 'report', kind: 'agent', title: '交付本地补丁与证据', prompt: '给出候选、补丁包、检查与回滚报告的绝对路径。列出修改符号以及 BASELINE/MODIFIED/ROLLBACK 行为；区分本地检查、平台官方检查和部署状态。保留原件，不擅自提交比赛平台。' },
@@ -1443,7 +1443,7 @@ export const BUILTIN_WORKFLOWS = [
             { id: 'verify', kind: 'route', title: '验证修复', prompt: '根据上一步的复现和测试结果，判断这个问题有没有真正解决：\n\n{{问题}}', routes: [{ label: '已解决', when: '原来能复现的场景现在正常了，相关测试也通过', to: 'recheck' }, { label: '信息不足', when: '复现不了，缺少日志、复现步骤或环境信息，需要问用户', to: 'ask' }, { label: '没解决', when: '问题还在，或者还没验证过', to: 'fix' }] },
             { id: 'recheck', kind: 'review', title: '复查与修正', prompt: '刚才为下面这个问题做的修复：根因是否真的解决了、有没有遗漏同类问题、有没有副作用、测试是否覆盖。\n\n{{问题}}', maxRounds: 2, onFail: 'continue' },
             { id: 'sum', kind: 'agent', title: '总结', next: 'end', prompt: '总结：问题原因、改了什么、怎么验证的。' },
-            { id: 'ask', kind: 'approval', title: '需要你补充信息', message: '复现需要更多信息（报错日志、复现步骤、环境和版本等）。写在修改意见里，solo 会带着这些信息回去修复；直接继续则按现有信息再试一次。', next: 'fix' },
+            { id: 'ask', kind: 'approval', title: '需要你补充信息', message: '复现需要更多信息（报错日志、复现步骤、环境和版本等）。写在修改意见里，JANUS 会带着这些信息回去修复；直接继续则按现有信息再试一次。', next: 'fix' },
         ],
     },
     {
@@ -1572,7 +1572,7 @@ export const BUILTIN_WORKFLOWS = [
         steps: [
             { id: 'audit', kind: 'agent', title: '盘点进度与改动', agent: 'explore', prompt: '只读盘点当前仓库的长任务进度（关注：{{目标|当前仓库正在推进的任务}}）：\n1. 查看 `git status`、`git diff --stat` 和最近几条提交；\n2. 列出已经完成的部分、改动过的关键文件，以及仍未完成或存在风险的待办。\n不要修改代码。' },
             { id: 'check', kind: 'agent', title: '运行验收检查', prompt: '找出并运行项目当前最相关的测试、构建或校验命令，记录真实结果（通过数、失败项与关键报错）；只验证现状，不要做大范围修改。' },
-            { id: 'confirm', kind: 'approval', title: '确认沉淀经验与交接', message: '请查看上面的进度盘点和验收结果。点击继续后，solo 会提炼本次任务的踩坑经验写入 SOLO.md（若有），并生成结构化交接文档；有特别要强调的规范或下一步重点可以写在修改意见里。' },
+            { id: 'confirm', kind: 'approval', title: '确认沉淀经验与交接', message: '请查看上面的进度盘点和验收结果。点击继续后，JANUS 会提炼本次任务的踩坑经验写入 SOLO.md（若有），并生成结构化交接文档；有特别要强调的规范或下一步重点可以写在修改意见里。' },
             { id: 'handoff', kind: 'agent', title: '沉淀经验并输出交接文档', prompt: '完成两件事：\n1. 如果本次任务发现了值得后续长期遵守的项目约定或踩坑教训，向项目根目录的 SOLO.md 追加 1~3 条精炼规则（避免与已有内容重复；没有则跳过）；\n2. 输出一份可直接交给下一条干净会话（/handoff）的结构化交接文档，包含：\n- **任务目标**\n- **已完成项与改动文件**\n- **当前验收状态**\n- **已踩过的坑 / 约束条件**\n- **明确的第一步下一步操作**' },
         ],
     },
@@ -1719,7 +1719,7 @@ export const BUILTIN_WORKFLOWS = [
         ],
         steps: [
             { id: 'scan', kind: 'agent', title: '自动化静态初筛与密钥扫描', prompt: '先用 Skill 加载 `coding-cli-workbench`（只读扫描，不改代码）。\n1. 运行 `& $env:SOLO_TOOL_GITLEAKS detect --source . --no-git --redact` 排查硬编码密钥与敏感凭据；\n2. 用 `$SOLO_TOOL_FD` 摸清目标范围文件树，再用 `$SOLO_TOOL_ASTGREP` 与 `$SOLO_TOOL_RG` 定位高危汇点（SQL 拼接、命令执行、反序列化、模板注入、路径拼接、弱鉴权、SSR/XSS）；Python 项目顺手跑 `$SOLO_TOOL_RUFF check`。\n按「高危 / 中危 / 低危」列出真实存在且可验证的候选风险点（附文件:行号与触发链），排除误报，写入 Notes。\n\n审计范围：\n{{范围}}' },
-            { id: 'confirm', kind: 'approval', title: '确认待修复漏洞清单', message: '请核对上面的安全审计清单。点「继续」后 solo 会只针对已确认项逐个做最小安全修复并补充回归测试；如果只需审计报告不想改代码，可在修改意见里说明。' },
+            { id: 'confirm', kind: 'approval', title: '确认待修复漏洞清单', message: '请核对上面的安全审计清单。点「继续」后 JANUS 会只针对已确认项逐个做最小安全修复并补充回归测试；如果只需审计报告不想改代码，可在修改意见里说明。' },
             { id: 'fix', kind: 'agent', title: '逐项最小修复与补测试', prompt: '针对确认的高中危项逐个做最小必要修复（保留工作区已有未提交改动，不顺手重构无关逻辑）：\n- 每修完 1 项就补充对应恶意输入回归测试，确保修复有效且不破坏正常业务；\n- 本地模型严格一次修 1 项、跑 1 次测试通过后再修下一项。\n把修复文件与测试命令回执写入 Notes。' },
             { id: 'more', kind: 'route', title: '还有待修的高危项吗', prompt: '对照确认清单判断是否还有未修复或测试未通过的高中危项。', routes: [{ label: '继续修复', when: '还有已确认待修项未处理或测试失败', to: 'fix' }, { label: '进入复核', when: '已确认项全部修复并通过测试，或用户仅需审计报告', to: 'review' }] },
             { id: 'review', kind: 'review', title: '独立复核修复与回归', maxRounds: 2, onFail: 'stop', prompt: '独立复核 `git diff` 与测试回执：确认每个高危项的根因已堵死（而非表层过滤绕过）、没有引入新回归、没有泄漏敏感信息、没有动到任务范围外文件。不足则判需要修改。' },

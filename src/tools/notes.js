@@ -7,6 +7,7 @@ export const NotesTool = {
 - Record each idea you are about to test as a hypothesis; when it is settled, update its status to confirmed or ruled_out with the reason. Before trying something new, check "Ruled out" so you don't repeat a dead end.
 - Add every candidate flag as kind "flag"; set it to confirmed only after verifying it (format, re-deriving it from the raw data, or the checker accepting it).
 - When you finish a question, record its final answer as kind "answer" (set confirmed once you are sure); for a CTF a "flag" already counts as the answer.
+- "answer" / "flag" are only for a real result. If you could not get the flag or the answer, do NOT write an "answer" saying it is unsolved: record what you established as facts (with evidence) and the next idea as a hypothesis. The board shows a CTF topic without a real flag as "approach" (how far you got), never as solved.
 - When one session covers several questions or problems (e.g. the user pasted 10 tasks), set "topic" to a short name of the question on every note about it — goal, facts, evidence and the answer. The evidence board groups by topic, so each question gets its own block with its answer and the key evidence behind it.
 - Several operations can go in one call. Notes are never deleted: correct a wrong note by updating its text or status.
 - Record evidence the moment you find it — a key file, an extracted value, a decoded string, a confirmed fact — do NOT wait until the end. The user watches the evidence board fill in live.

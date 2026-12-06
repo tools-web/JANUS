@@ -86,7 +86,7 @@ export function goalDialog(cur, hk, prefill) {
     const body = h('div', { class: 'goal-form' }, h('label', null, h('span', null, '目标'), text), h('label', null, h('span', null, '检查命令'), check, h('small', null, '每轮做完运行它，退出码为 0 才算达成。不填就由 AI 只看证据（命令输出、测试结果）判断，不信它自己说“做完了”。')), h('label', { class: 'row' }, h('span', null, '最多自动续做'), max, h('small', null, '没达成就把原因交回去接着做，直到达成；设了轮数就到这个轮数先停下。需要你提供信息时也会停下。按 Esc 随时停止。')), err, h('div', { class: 'actions' }, cur ? h('button', { class: 'btn ghost danger-text', onclick: () => void hk.set(null).then(close) }, '取消目标') : null, h('span', { class: 'grow' }), h('button', { class: 'btn ghost', onclick: () => close() }, '关闭'), h('button', { class: 'btn primary', onclick: () => void submit() }, running || cur ? '保存' : '开始')));
     const close = openDialog({
         title: cur ? '修改目标' : '设定目标',
-        message: running ? '这一轮结束时开始检查目标。' : cur ? undefined : 'solo 会一直做到目标达成：每轮结束检查一次，没达成就自动接着做。',
+        message: running ? '这一轮结束时开始检查目标。' : cur ? undefined : 'JANUS 会一直做到目标达成：每轮结束检查一次，没达成就自动接着做。',
         body,
     });
     requestAnimationFrame(() => text.focus());

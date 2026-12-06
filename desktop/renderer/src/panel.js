@@ -1,4 +1,4 @@
-import { displayFlagLiteral, projectResultRows } from './result-rows.js';
+import { answerOutcome, displayFlagLiteral, isFlagContext, projectResultRows } from './result-rows.js';
 import { downloadWriteup } from './result-writeup.js';
 import { ResultTitleStore } from './result-title-store.js';
 import { displayTopicResolver } from './result-rows.js';
@@ -19,8 +19,9 @@ import { autoFollowTarget, workbenchNavigation } from './workbench-tabs.js';
 import { ExplorationPanel } from './exploration-panel.js';
 /** 活动记录里一步的执行依据：[图标, 文字, 样式] */
 const NOTE_LABEL = { goal: '目标', answer: '答案', fact: '已确认', hypothesis: '假设', flag: 'flag' };
-/** 按题目（topic）分组：每组给出答案和关键证据，顺序按条目第一次出现（和 src/notes.js 的 evidenceBoard 同逻辑） */
-function groupEvidence(items, includeOpenTopics = false) {
+/** 按题目（topic）分组：每组给出答案和关键证据，顺序按条目第一次出现（和 src/notes.js 的 evidenceBoard 同逻辑）。
+ *  2.6.66：solved 只认真拿到结果的答案（answerOutcome）；只有「思路」的题 approach=true，不算已解。 */
+function groupEvidence(items, includeOpenTopics = false, flagContext = false) {
     if (!items?.length)
         return [];
     const goals = items.filter(x => x.kind === 'goal');
@@ -30,7 +31,7 @@ function groupEvidence(items, includeOpenTopics = false) {
     for (const x of items) {
         const key = x.topic || '';
         if (!map.has(key)) {
-            const g = { key, title: title(key), answers: [], evidence: [], openCount: 0, solved: false, hasGoal: false };
+            const g = { key, title: title(key), answers: [], evidence: [], openCount: 0, solved: false, approach: false, hasGoal: false };
             map.set(key, g);
             order.push(g);
         }
@@ -40,8 +41,11 @@ function groupEvidence(items, includeOpenTopics = false) {
         if (x.kind === 'answer' || x.kind === 'flag') {
             if (x.status !== 'ruled_out')
                 g.answers.push(x);
-            if (x.status === 'confirmed')
+            const outcome = answerOutcome(x, flagContext);
+            if (outcome === 'solved')
                 g.solved = true;
+            else if (outcome === 'approach')
+                g.approach = true;
         }
         else if (x.kind === 'fact' && x.status !== 'ruled_out' && x.evidence)
             g.evidence.push(x);
@@ -70,9 +74,12 @@ function boardPlanStates(groups, todos, titleOf) {
     }
     return states;
 }
+/** 这条会话的答案要不要以 flag 为准（比赛 / CTF、AWDP 工作流，或已经出现过真 flag） */
+const flagContextOf = (st) => isFlagContext(st, ['ctf', 'awdp'].includes(domainForWorkflow(st?.workflow?.id)?.id));
 const META_BOARD_TOPIC_RE = /^(?:总览|概览|汇总|总结|题单|总表|目录|整体进度|全局|比赛总览|任务总览|赛题总览|进度总览|总体|全部题目|全部|overview|summary|general|global|index|meta|all|backlog|status|dashboard|report|triage)$/i;
 const boardStatuses = {
     solved: ['已解', 'ok'], candidate: ['候选', 'warn'], solving: ['解题中', 'run'], working: ['计划进行中', 'run'],
+    approach: ['有思路', 'idea'], // 2.6.66：记了结论但没拿到 flag / 结果，只算做到这一步
     pausedPlan: ['上次计划在做', ''], planned: ['计划待办', ''], donePlan: ['计划项已完成', ''],
     hypothesis: ['假设待验证', ''], evidence: ['已有记录', ''], unknown: ['未记录进度', ''],
 };
@@ -927,7 +934,7 @@ export class Panel {
             }
         }
         const wf = v?.state.workflow;
-        const topics = groupEvidence(v?.state.notes?.items, true);
+        const topics = groupEvidence(v?.state.notes?.items, true, flagContextOf(v?.state));
         const g0 = topics.filter(g => g.hasGoal || g.answers.length || g.evidence.length);
         const chals = topics.filter(x => x.key); // 有题名(topic)的才算比赛题目
         const exp = v?.state.exploration?.status;
@@ -1518,7 +1525,8 @@ export class Panel {
     board() {
         const st = currentView()?.state;
         const campaign = st?.competition;
-        const allGroups = groupEvidence(st?.notes?.items, true);
+        const flagCtx = flagContextOf(st);
+        const allGroups = groupEvidence(st?.notes?.items, true, flagCtx);
         const topicParts = key => key.match(/^\s*[\[【]\s*([^\]】·|,，\s]+)\s*[·|,，]?\s*(\d+)?\s*[\]】]\s*(.*)$/);
         const titleOf = key => (topicParts(key)?.[3] || key || '未归类').trim();
         // 2.6.60：过滤“总览/汇总/题单”等非具体赛题的元主题，并将无类别前缀的同题名组（如“幽灵立柱”）合并到唯一对应的“[misc] 幽灵立柱”
@@ -1575,9 +1583,11 @@ export class Panel {
         const parse = (g) => {
             const m = topicParts(g.key);
             const answers = g.answers.filter(a => a.kind !== 'flag' || displayFlagLiteral(a.text));
-            const confirmed = answers.find(a => a.status === 'confirmed');
-            const cand = answers.find(a => a.status !== 'ruled_out');
-            const pick = confirmed || cand || g.evidence[0];
+            const outcome = new Map(answers.map(a => [a, answerOutcome(a, flagCtx)]));
+            const confirmed = answers.find(a => outcome.get(a) === 'solved');
+            const cand = answers.find(a => outcome.get(a) === 'candidate');
+            const approach = answers.find(a => outcome.get(a) === 'approach');
+            const pick = confirmed || cand || approach || g.evidence[0];
             const plan = planStates.get(g.key);
             const activeAgent = activeByGroup.get(g.key) || '';
             const planWorking = plan?.has('in_progress') === true;
@@ -1585,6 +1595,7 @@ export class Panel {
             const status = confirmed ? 'solved' : cand ? 'candidate' :
                 activeAgent ? 'solving' :
                 planWorking ? (st.running ? 'working' : 'pausedPlan') :
+                approach ? 'approach' :
                 g.openCount ? 'hypothesis' : g.evidence.length ? 'evidence' :
                 plan?.has('pending') ? 'planned' : plan?.has('completed') ? 'donePlan' : 'unknown';
             const rawBy = activeAgent || pick?.by || '';
@@ -1630,7 +1641,7 @@ export class Panel {
         }
         const solved = rows.filter(r => r.status === 'solved');
         const pts = solved.reduce((s, r) => s + (r.pts || 0), 0);
-        const rank = { solving: 0, working: 0, candidate: 1, pausedPlan: 2, hypothesis: 2, evidence: 2, planned: 2, donePlan: 2, unknown: 2, solved: 3 };
+        const rank = { solving: 0, working: 0, candidate: 1, approach: 1, pausedPlan: 2, hypothesis: 2, evidence: 2, planned: 2, donePlan: 2, unknown: 2, solved: 3 };
         rows.sort((a, b) => (rank[a.status] - rank[b.status]) || ((b.pts || 0) - (a.pts || 0)));
         const head = h('div', { class: 'bd-head' }, h('b', {title:'按本地已确认答案计数，不是平台回执'}, `本地已解 ${solved.length} / ${rows.length}`), pts ? h('span', { class: 'bd-pts' }, `${pts} 分`) : null, h('span', { class: 'grow' }), this.hooks?.openChallengeHub ? h('button', { class: 'btn sm', title: '中途来了新题？点此直接投入当前会话或从平台爬取新题', onclick: () => this.hooks.openChallengeHub('drop') }, icon('plus'), '加题 / 爬题') : null);
         const notice = unlinked ? h('small', {class:'bd-head bd-note'}, '会话在运行，但当前活动未关联到具体未解题。') : null;
@@ -1646,7 +1657,8 @@ export class Panel {
         if (this.ocrReview?.sid !== view?.sid) this.ocrReview = view?.sid && !st?.remote ? new OcrReviewSection(view.sid) : null;
         const ocr = this.ocrReview?.el;
         void this.ocrReview?.refresh();
-        const groups = groupEvidence(st?.notes?.items);
+        const flagCtx = flagContextOf(st);
+        const groups = groupEvidence(st?.notes?.items, false, flagCtx);
         this.evClosed ??= new Map();
         if (!groups.length) {
             this.body.replaceChildren(...[h('div', { class: 'empty' }, 'Agent 调查时记下的关键证据和最终答案会出现在这里。一次给多道题时，会按题目分块，每块有它的答案和关键证据。'), ocr].filter(Boolean));
@@ -1658,22 +1670,24 @@ export class Panel {
         const locBtn = (x) => x.id ? iconBtn('target', '跳到对话里记录它的地方', () => this.jumpToNote(x.id), 'sm ev-loc') : null;
         const evRow = (x) => h('div', { class: `ev-item${this.freshMark(x.id, this.seenEv)}` }, h('div', { class: 'ev-dot' }), h('div', { class: 'ev-c' }, h('div', { class: 'ev-t' }, x.text, byTag(x), locBtn(x)), x.evidence ? h('div', { class: 'ev-ev' }, icon('search'), x.evidence) : null));
         const ansRow = (x) => {
-            const stt = x.status === 'confirmed' ? ['已确认', 'ok'] : x.status === 'ruled_out' ? ['已排除', 'out'] : ['待确认', ''];
+            const outcome = answerOutcome(x, flagCtx);
+            // 2.6.66：没拿到 flag / 结果的「答案」只是思路，换一种颜色，不和已确认的答案混在一起
+            const stt = outcome === 'approach' && x.status !== 'ruled_out' ? ['思路', 'idea'] : x.status === 'confirmed' ? ['已确认', 'ok'] : x.status === 'ruled_out' ? ['已排除', 'out'] : ['待确认', ''];
             return h('div', { class: `ev-ans ${stt[1]}${this.freshMark(x.id, this.seenEv)}` }, h('div', { class: 'ev-ans-top' }, h('span', { class: 'ev-ans-txt', title: '点击复制', onclick: () => copyFlag(x.text) }, x.text), byTag(x), h('span', { class: `ev-st ${stt[1]}` }, stt[0]), locBtn(x), iconBtn('copy', '复制', () => copyFlag(x.text), 'sm')), x.evidence ? h('div', { class: 'ev-ev' }, icon('search'), x.evidence) : null);
         };
         const blocks = groups.map((g, i) => {
             const closed = this.evClosed.has(g.key) ? this.evClosed.get(g.key) : g.solved && multi;
-            const body = h('div', { class: 'ev-body', hidden: closed }, g.answers.length ? h('div', { class: 'ev-sec' }, h('h6', null, '最终答案'), ...g.answers.map(ansRow)) : null, g.evidence.length ? h('div', { class: 'ev-sec' }, h('h6', null, '关键证据'), ...g.evidence.map(evRow)) : null, !g.answers.length && g.openCount ? h('div', { class: 'ev-pending' }, `还在调查，${g.openCount} 条假设待验证`) : null);
+            const body = h('div', { class: 'ev-body', hidden: closed }, g.answers.length ? h('div', { class: 'ev-sec' }, h('h6', null, !g.solved && g.approach ? '目前思路（还没拿到 flag / 结果）' : '最终答案'), ...g.answers.map(ansRow)) : null, g.evidence.length ? h('div', { class: 'ev-sec' }, h('h6', null, '关键证据'), ...g.evidence.map(evRow)) : null, !g.answers.length && g.openCount ? h('div', { class: 'ev-pending' }, `还在调查，${g.openCount} 条假设待验证`) : null);
             const counts = [g.evidence.length ? `${g.evidence.length} 证据` : null, g.answers.length ? `${g.answers.length} 答案` : null].filter(Boolean).join(' · ');
             const head = h('button', { class: `ev-head ${closed ? 'closed' : ''}`, onclick: () => {
                     const nowClosed = !body.hidden;
                     this.evClosed.set(g.key, nowClosed);
                     slide(body, !nowClosed);
                     head.classList.toggle('closed', nowClosed);
-                } }, icon('right', 'chev'), h('span', { class: 'ev-ic' }, g.solved ? icon('check') : icon('clip')), h('b', { class: 'ev-title' }, multi ? `${i + 1}. ${g.title}` : g.title), h('span', { class: 'grow' }), g.solved ? h('span', { class: 'ev-badge' }, '已解') : null, counts ? h('span', { class: 'ev-n' }, counts) : null);
-            return h('div', { class: `ev-block ${g.solved ? 'solved' : ''}` }, head, body);
+                } }, icon('right', 'chev'), h('span', { class: 'ev-ic' }, g.solved ? icon('check') : icon('clip')), h('b', { class: 'ev-title' }, multi ? `${i + 1}. ${g.title}` : g.title), h('span', { class: 'grow' }), g.solved ? h('span', { class: 'ev-badge' }, '已解') : g.approach ? h('span', { class: 'ev-badge idea', title: '记了结论但没拿到 flag / 结果，不算已解' }, '有思路') : null, counts ? h('span', { class: 'ev-n' }, counts) : null);
+            return h('div', { class: `ev-block ${g.solved ? 'solved' : g.approach ? 'approach' : ''}` }, head, body);
         });
-        const allAns = groups.flatMap(g => g.answers.filter(a => a.status !== 'ruled_out').map(a => `${g.title}: ${a.text}`)).join('\n');
+        const allAns = groups.flatMap(g => g.answers.filter(a => a.status !== 'ruled_out' && answerOutcome(a, flagCtx) !== 'approach').map(a => `${g.title}: ${a.text}`)).join('\n');
         this.body.replaceChildren(...[h('div', { class: 'ev-wrap' }, multi ? h('div', { class: 'ev-top' }, h('span', { class: 'ev-top-t' }, icon('clip'), '证据板'), h('span', { class: 'grow' }), allAns ? iconBtn('copy', '复制全部答案（题目: 答案）', () => copyFlag(allAns), 'sm') : null, h('span', { class: 'kbd' }, `${done}/${groups.length} 已解`)) : null, ...blocks), ocr].filter(Boolean));
     }
     // Newly received rows come first so a long result list / ticker doesn't hide them.

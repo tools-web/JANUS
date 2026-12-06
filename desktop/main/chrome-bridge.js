@@ -110,7 +110,7 @@ export class ChromeBridge {
         if (signal?.aborted)
             return Promise.reject(new Error('Interrupted'));
         if (!this.connected())
-            return Promise.reject(new Error('Chrome 扩展还没连上 solo。请在 Chrome 里装好「solo 浏览器控制」扩展，点扩展图标填入配对码（在 设置 → 浏览器 → Chrome 控制 里复制），勾选启用。'));
+            return Promise.reject(new Error('Chrome 扩展还没连上 JANUS。请在 Chrome 里装好「solo 浏览器控制」扩展，点扩展图标填入配对码（在 设置 → 浏览器 → Chrome 控制 里复制），勾选启用。'));
         const id = ++this.seq;
         const msg = { id, ...cmd };
         const p = new Promise((resolve, reject) => {

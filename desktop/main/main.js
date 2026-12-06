@@ -70,7 +70,7 @@ import { restoreWindowBounds } from './window-bounds.js';
 import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, strataDetect, strataStatus, startStrata, stopStrata } from './services.js';
 import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-provider.js';
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
-const VERSION = '2.6.65';
+const VERSION = '2.6.66';
 const previewProfile = process.env.SOLO_PREVIEW_PROFILE === '1';
 const auditHandoff = createAuditHandoff(async () => {
     const r = await dialog.showSaveDialog(win, {

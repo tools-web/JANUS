@@ -32,7 +32,7 @@ export function pickRemoteFolder(server, start) {
         });
         const close = openDialog({
             title: `选择 ${server} 上的项目目录`,
-            message: 'solo 会在这台服务器上读写文件、运行命令；你的电脑上不会有改动。',
+            message: 'JANUS 会在这台服务器上读写文件、运行命令；你的电脑上不会有改动。',
             wide: true,
             onClose: () => resolve(picked),
             body: h('div', { class: 'browser' }, h('div', { class: 'crumb' }, pathIn, h('button', { class: 'btn', onclick: () => void go(pathIn.value.trim() || undefined) }, '前往'), h('button', { class: 'btn ghost', title: '主目录', onclick: () => void go('~') }, '~')), list, h('div', { class: 'actions', style: 'display:flex; gap:8px; justify-content:flex-end; align-items:center' }, status, h('span', { class: 'grow' }), h('button', { class: 'btn ghost', onclick: () => close() }, '取消'), h('button', { class: 'btn primary', onclick: () => {

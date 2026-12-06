@@ -198,13 +198,13 @@ export function planLaunchArgs(plan) {
     if (!dl || typeof dl !== 'object')
         return {};
     if (dl.engine_missing)
-        return { error: '本机还没有装好 Strata 引擎：先在 Strata 里更新（或运行 strata update），solo 不替你下载引擎。' };
+        return { error: '本机还没有装好 Strata 引擎：先在 Strata 里更新（或运行 strata update），JANUS 不替你下载引擎。' };
     const parts = Array.isArray(dl.parts) ? dl.parts : [];
     if (!(Number(dl.gb) > 0) && !parts.length)
         return {};
     const other = parts.filter(p => p?.kind !== 'dflash2');
     if (other.length)
-        return { error: `启动前还要下载 ${Number(dl.gb).toFixed(1)} GB（${other.map(p => p.label || p.kind).join('、')}）：solo 不替你下载模型文件，请先在 Strata 里把这个模型装好。` };
+        return { error: `启动前还要下载 ${Number(dl.gb).toFixed(1)} GB（${other.map(p => p.label || p.kind).join('、')}）：JANUS 不替你下载模型文件，请先在 Strata 里把这个模型装好。` };
     return { extra: ['--drafting', 'mtp'], note: `DFlash2 草稿模型还没下载（${Number(dl.gb).toFixed(1)} GB）：这次先用本机已有的 MTP 启动，不等下载；想要更快可以在 Strata 里下好它。` };
 }
 /**
@@ -459,7 +459,7 @@ export class StrataLauncher {
             for (const l of String(r.stdout || '').split(/\r?\n/)) if (l.trim()) this._emit(onProgress, { line: l.trim(), phase: 'log' });
             result = { ok: r.ok, code: r.code, output: String(r.stdout || '').trim().slice(0, 400) };
         } else {
-            this._emit(onProgress, { line: '未检测到 Strata 安装，已停止 Solo 侧的启动进程。', phase: 'stop', level: 'warn' });
+            this._emit(onProgress, { line: '未检测到 Strata 安装，已停止 JANUS 侧的启动进程。', phase: 'stop', level: 'warn' });
             result = { ok: true, local: true };
         }
         this._state = 'idle';

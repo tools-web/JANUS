@@ -276,7 +276,7 @@ export async function probeModel(r, onResult) {
     // 0.82：服务不支持原生工具调用、已自动降级成文本方式时如实说明（上面的“调用工具”是按文本方式测的）
     if (prov.textTools)
         push({ id: 'toolmode', name: '工具调用方式', status: 'warn', ms: 0,
-            detail: r.capabilities?.tools === false ? '已按配置使用文本方式（模型写 <tool_call> 块，solo 解析后执行）' : '这个服务不支持原生工具调用，已自动改用文本方式（模型写 <tool_call> 块，solo 解析后执行）',
+            detail: r.capabilities?.tools === false ? '已按配置使用文本方式（模型写 <tool_call> 块，JANUS 解析后执行）' : '这个服务不支持原生工具调用，已自动改用文本方式（模型写 <tool_call> 块，JANUS 解析后执行）',
             advice: '能用，稳定性取决于模型是否照格式写。本地服务可以打开原生工具调用：llama.cpp 启动加 --jinja，Ollama 换支持 tools 的模型' });
     // 3. 并行调用
     try {

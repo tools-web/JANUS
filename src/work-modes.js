@@ -13,7 +13,7 @@ export const WORK_DOMAIN_META = {
         label: '自动',
         tag: 'Work · 编程 / 攻防 / 取证 / 应急',
         icon: 'layers',
-        placeholder: '让 solo 帮你做点什么…（编程 · 攻防 · 电子取证 · 应急响应）',
+        placeholder: '让 JANUS 帮你做点什么…（编程 · 攻防 · 电子取证 · 应急响应）',
         desc: '按提问自动识别编程、攻防、取证或应急响应场景并匹配工作流',
     },
     coding: {

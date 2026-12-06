@@ -275,7 +275,7 @@ export class SshHost extends BaseHost {
             this.hasRg = Boolean(rg);
             this.hasGit = Boolean(git);
             if (!b64)
-                throw new Error('服务器上没有 base64 命令（coreutils），solo 需要它来传递命令');
+                throw new Error('服务器上没有 base64 命令（coreutils），JANUS 需要它来传递命令');
             this.shell = { kind: 'bash', path: this.bash ?? '/bin/sh', desc: `${this.bash ? 'bash' : 'sh'}（${this.label}）` };
             return { client, sftp };
         }
