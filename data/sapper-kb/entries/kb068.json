@@ -1,0 +1,19 @@
+{
+  "id": "kb068",
+  "title": "Chrome V8 引擎 CTF / N-day 调试分析方法论",
+  "description": "V8 d8 调试参数、对象内存布局观测、TurboFan/Maglev 优化管线定位与常见原语梳理",
+  "detail": "1. 环境与版本对齐：拿到题目附件后先看 args.gn（是否开启 v8_enable_sandbox、pointer compression、debug checks）、commit hash（git log -1）与提供的 patch diff（diff 往往直接暴露被删掉的边界检查或被引入的错误 typer range）。\n2. d8 必备调试参数：\n- --allow-natives-syntax：启用 %DebugPrint(obj)、%PrepareFunctionForOptimization(fn)、%OptimizeFunctionOnNextCall(fn)、%SystemBreak()。\n- --trace-turbo / --trace-turbo-graph：导出 TurboFan Sea-of-Nodes 图（可用 Turbolizer 查看 Typer / SimplifiedLowering / EscapeAnalysis 阶段）。\n- --trace-opt / --trace-deopt / --print-bytecode：观察 Maglev/TurboFan 触发与去优化原因。\n3. 常见漏洞类型：Typer/Range 计算错误（如 -0、NaN、Int32 溢出导致 CheckBounds 被消除）、Side-effect 建模遗漏（Map 迁移/元素类型 PACKED_DOUBLE → HOLEY_ELEMENTS 混淆）、Torque/CSA 内建函数越界、RegExp/Wasm 编译器缺陷。\n4. 经典审计验证链：受控 OOB array → 观察对象 Map/Elements 偏移 → 指针压缩/V8 Sandbox 边界分析（隔离 cage 与外部指针表）。",
+  "commands": [
+    "./d8 --allow-natives-syntax -e 'let a=[1.1,2.2]; %DebugPrint(a);'",
+    "git apply --stat *.patch 2>/dev/null || diffstat *.diff 2>/dev/null"
+  ],
+  "tags": [
+    "pwn",
+    "browser",
+    "v8",
+    "reverse",
+    "ctf"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "kb061",
+  "title": "ReportLab HTML-to-PDF 注入风险审计（CVE-2023-33733）",
+  "description": "Python ReportLab < 3.6.13 处理不可信 XML/HTML 段落标签时的表达式求值风险排查",
+  "detail": "1. 漏洞背景：Python PDF 生成库 reportlab (< 3.6.13) 在解析 Paragraph() 等富文本标记（如 <font color=\"...\">）时内部调用 toColor() → rl_safe_eval()，在旧版本中存在沙箱逃逸风险，当用户输入未经转义直接拼入 HTML/PDF 模板时可导致服务端代码执行。\n2. 审计定位：\n- 检查 requirements.txt / pyproject.toml / poetry.lock 中 reportlab 版本是否 < 3.6.13（同时排查依赖它的 xhtml2pdf、weasyprint 替代链、django-easy-pdf）。\n- 搜索代码中的 Paragraph(、SimpleDocTemplate、rl_safe_eval、toColor、pisa.CreatePDF。\n- 追踪报表标题、用户名、备注、发票地址等字段是否经 html.escape() 转义或白名单过滤。\n3. 授权验证思路：先用无害富文本标签（如 <b>probe</b> 或 color=\"red\"）确认是否存在 HTML/XML 注入，再对照 reportlab.__version__ 核实是否处于受影响版本。\n4. 修复建议：升级 reportlab >= 3.6.13（推荐最新 4.x）并对所有进入 Paragraph() 的用户文本执行 XML/HTML 实体转义。",
+  "commands": [
+    "python3 -c 'import reportlab; print(reportlab.__version__)' 2>/dev/null",
+    "grep -rnE 'reportlab|Paragraph\\(|xhtml2pdf|pisa\\.CreatePDF' . --include='*.py' --include='*.txt' --include='*.toml' 2>/dev/null"
+  ],
+  "tags": [
+    "web",
+    "python",
+    "cve",
+    "pdf",
+    "ssti",
+    "rce"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

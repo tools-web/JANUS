@@ -1,0 +1,19 @@
+{
+  "id": "kb063",
+  "title": "Node.js request 跨协议重定向 SSRF 绕过（CVE-2023-28155）与客户端审计",
+  "description": "排查已弃用 npm request 包及 HTTP 客户端跟随 302 跨协议跳转导致的 SSRF 防护绕过",
+  "detail": "1. 漏洞背景（CVE-2023-28155，request/request#3442）：已停止维护的 npm request 包（<= 2.88.2）在处理重定向时，允许攻击者控制的服务器通过 http:// ↔ https:// 跨协议 302 跳转绕过仅校验初始 URL 或单协议钩子的 SSRF 限制（同理排查 axios、got、node-fetch、urllib3 的 redirect 行为）。\n2. 代码审计要点：\n- 检查 package.json / lockfile 是否仍直接或间接依赖 request / request-promise。\n- 检查所有服务端发包调用是否开启 followRedirect: true（默认常为 true），以及是否在**每一跳重定向**后重新做 DNS 解析与内网 IP 校验（防 DNS Rebinding 与 302 跳 127.0.0.1 / 169.254.169.254 / [::ffff:127.0.0.1]）。\n- 核查是否阻止非 http/https 协议（file://、gopher://、dict://）。\n3. 修复建议：迁移至 Node 原生 fetch / undici，关闭自动跟随重定向（redirect: 'manual'），在每次跳转前显式校验 scheme、host 白名单与解析后的目标 IP（拦截回环、私网、链路本地与 IPv6 映射地址）。",
+  "commands": [
+    "npm ls request 2>/dev/null | head -20",
+    "grep -rnE \"require\\(['\\\"]request['\\\"]\\)|followRedirect|maxRedirects\" src/ 2>/dev/null | head -20"
+  ],
+  "tags": [
+    "web",
+    "nodejs",
+    "ssrf",
+    "cve",
+    "audit"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

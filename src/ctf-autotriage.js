@@ -493,7 +493,7 @@ export function inspectWasmHeader(buf) {
     return { version, imports, funcs, dataSegs, exports, customSections };
 }
 
-const SAPPER_KB_SIGNAL_RE = /\b(?:cve-\d{4}-\d{4,}|ssti|jinja2|twig|freemarker|thymeleaf|spel|fastjson|log4j|shiro|jackson|hessian|commons-?collections|redis|spring|actuator|kerberos|as-?rep|dcsync|ntlm|smb|ldap|winrm|suid|sudo|polkit|docker|kubernetes|k8s|sqli|sql\s*injection|ssrf|xxe|deserializ\w*|pickle|phar|jwt|oauth|graphql|prototype\s*pollution|lfi|rfi|struts|weblogic|solr|jenkins|gitlab|tomcat|nginx|php|memcached|mongodb|postgres|mysql|ret2libc|tcache|fastbin|house\s+of|format\s*string|shellcode|nosql|crlf|cors|csp|xss|csrf|race\s*condition|idor|bola|zip\s*slip|symlink)\b|提权|不出网|内网|横向|逃逸|反序列化|绕过|注入|内存马|伪造|越权/gi;
+const SAPPER_KB_SIGNAL_RE = /\b(?:cve-\d{4}-\d{4,}|ghsa-[a-z0-9-]+|ssti|jinja2|twig|freemarker|thymeleaf|spel|fastjson|log4j|shiro|xxl-?job|jackson|hessian|commons-?collections|redis|spring|actuator|reportlab|webpack|dom\s*clobbering|gitmodules|kerberos|as-?rep|dcsync|ntlm|smb|ldap|winrm|suid|sudo|polkit|docker|kubernetes|k8s|sqli|sql\s*injection|ssrf|xxe|deserializ\w*|pickle|phar|jwt|oauth|google\s*drive|graphql|prototype\s*pollution|lfi|rfi|struts|weblogic|solr|jenkins|gitlab|tomcat|nginx|php|next\.?js|memcached|mongodb|postgres|mysql|ret2libc|tcache|fastbin|house\s+of|format\s*string|shellcode|turbofan|maglev|frida|solidity|web3|reentrancy|flash\s*loan|erc-?4626|policy\s*puppetry|jailbreak|nosql|crlf|cors|csp|xss|csrf|race\s*condition|idor|bola|zip\s*slip|symlink|icp)\b|提权|不出网|内网|横向|逃逸|反序列化|绕过|注入|内存马|伪造|越权|符号链接|软链|重入|闪电贷|备案/gi;
 
 /** 2.6.75：零开销匹配内置 sapper-kb 离线实战卡（不消耗 Token / 不联网） */
 export function matchSapperKbHints({ prompt = '', fileNames = [], bullets = [], limit = 3 } = {}) {
@@ -573,6 +573,18 @@ export function autoTriageFile(filePath) {
     const isGitIdx = head.length >= 12 && head.subarray(0, 4).toString('ascii') === 'DIRC';
     const isDsStore = head.length >= 36 && head.readUInt32BE(0) === 1 && head.subarray(4, 8).toString('ascii') === 'Bud1';
     const isNbt = ext === '.nbt' || ext === '.schematic' || (ext === '.dat' && !isLikelyRegf(head) && ((head[0] === 0x1f && head[1] === 0x8b) || head[0] === 0x0a));
+
+    // 2.6.76：防御性检测 .gitmodules 尾部 CR (\r) 与穿越路径（CVE-2025-48384）
+    if (base.toLowerCase() === '.gitmodules' && totalSize <= 1024 * 1024) {
+        const rawStr = head.toString('latin1');
+        const flags = [];
+        if (/\r(?!\n)|path\s*=[^\n]*\r/i.test(rawStr)) flags.push('**trailing CR (0x0D) detected — CVE-2025-48384 risk!**');
+        else if (head.includes(0x0d)) flags.push('CRLF line endings (verify git >= 2.49.1 / 2.50.1 for CVE-2025-48384)');
+        if (/path\s*=\s*[^\r\n]*(?:\.\.[\\/]|[\\/]\.git\b)/i.test(rawStr)) flags.push('**suspicious submodule path traversal / .git target**');
+        if (flags.length) {
+            return `${base} [Git Submodules Security Check, ${totalSize}B]: ${flags.join(' | ')} → do NOT run \`git clone --recursive\` on untrusted repos before auditing symlinks (\`git ls-files -s | grep ^120000\`, see \`kb064\`)!`;
+        }
+    }
 
     // 2.6.75：WebAssembly (.wasm) 零依赖头部与导出符号分诊
     const wasm = inspectWasmHeader(head);
@@ -921,7 +933,11 @@ export function autoTriageFile(filePath) {
                 if (/\babi\.encodePacked\s*\(/.test(sample)) spots.push('abi.encodePacked（哈希碰撞风险）');
                 if (/\bunchecked\s*\{/.test(sample)) spots.push('unchecked（整数溢出检查）');
                 if (/\bassembly\s*\{/.test(sample)) spots.push('inline assembly');
-                return `${base} [Solidity Contract, ${totalSize}B]: ${spots.length ? `**audit hotspots: ${spots.slice(0, 5).join(' · ')}** → inspect state invariants & exploit contract via Foundry/Python web3!` : 'Solidity smart contract → inspect `isSolved()` condition, constructor/storage layout & external calls.'}`;
+                if (/\b(?:getReserves|slot0)\s*\(/.test(sample)) spots.push('AMM 即时价（闪电贷预言机操纵风险）');
+                if (/\b(?:ERC4626|convertToShares|totalAssets)\b/.test(sample)) spots.push('ERC-4626 金库（首存通胀/舍入）');
+                if (/\b(?:flashLoan|onFlashLoan|uniswapV\dCall)\b/.test(sample)) spots.push('FlashLoan 回调鉴权');
+                if (/\b(?:upgradeTo|upgradeToAndCall|_authorizeUpgrade|initializer)\b/.test(sample)) spots.push('代理升级/未初始化实现合约');
+                return `${base} [Solidity Contract, ${totalSize}B]: ${spots.length ? `**audit hotspots: ${spots.slice(0, 6).join(' · ')}** → inspect state invariants & exploit contract via Foundry/Python web3 (see \`kb067\`)!` : 'Solidity smart contract → inspect `isSolved()` condition, constructor/storage layout & external calls.'}`;
             }
             // 2.6.75：邮件取证 (.eml) 自动提取发件人、主题、SPF/DKIM 异常与 MIME 附件数
             if (ext === '.eml' || (/^From:\s+/im.test(sample.slice(0, 1500)) && /^Subject:\s+/im.test(sample.slice(0, 1500)) && /^(?:MIME-Version|Return-Path|Delivered-To):/im.test(sample.slice(0, 2000)))) {
@@ -973,28 +989,104 @@ export function triageWebSourceSample(base, ext, sample, totalSize = sample.leng
         if (/suid|chmod\s+[u+]*s|chmod\s+4[0-7]{3}|readflag/i.test(sample)) notes.push('SUID/readflag binary present');
         return `${base} [CTF Container Spec, ${totalSize}B]: ${notes.length ? `**${notes.join(' · ')}** → check flag location/permissions & runtime version before exploiting!` : 'container config → check base image, entrypoint, env vars & flag mount path.'}`;
     }
-    const isWebSrc = ['.py', '.php', '.js', '.mjs', '.cjs', '.ts', '.go', '.java', '.rb', '.jsp', '.ejs', '.twig', '.html'].includes(ext);
+    // 2.6.76：依赖清单与 Spring / XXL-JOB 配置文件精准 CVE 与弱配置分诊
+    if (lowerBase === 'package.json') {
+        try {
+            const pkg = JSON.parse(sample);
+            const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+            const hits = [];
+            if (deps.request) hits.push(`\`request@${deps.request}\` (CVE-2023-28155 跨协议重定向 SSRF / 已弃用，见 kb063)`);
+            if (deps.webpack) {
+                const wm = String(deps.webpack).match(/5\.(\d+)/);
+                if (wm && Number(wm[1]) < 94) hits.push(`\`webpack@${deps.webpack}\` (CVE-2024-43788 DOM Clobbering <5.94.0，见 kb062)`);
+            }
+            if (deps.next) hits.push(`\`next@${deps.next}\` (核查 Middleware CVE-2025-29927 与 Server Actions 鉴权，见 kb069)`);
+            if (deps['node-serialize'] || deps.vm2) hits.push(`高危依赖 \`${deps.vm2 ? 'vm2' : 'node-serialize'}\`（沙箱逃逸/反序列化）`);
+            if (hits.length) {
+                return `${base} [Node Dependency Audit, ${totalSize}B]: **${hits.slice(0, 4).join(' · ')}** → inspect lockfile exact version & call sites!`;
+            }
+        }
+        catch { }
+        return null;
+    }
+    if (/^requirements.*\.txt$/i.test(lowerBase)) {
+        const hits = [];
+        const rl = sample.match(/^reportlab\s*([=~<>!]+)\s*(\d+)\.(\d+)\.(\d+)/im);
+        if (rl) {
+            const [, , maj, min, pat] = rl;
+            if (Number(maj) < 3 || (Number(maj) === 3 && (Number(min) < 6 || (Number(min) === 6 && Number(pat) < 13)))) {
+                hits.push(`\`reportlab ${maj}.${min}.${pat}\` (**CVE-2023-33733** HTML-to-PDF 注入 <3.6.13，见 kb061)`);
+            }
+        }
+        else if (/^reportlab\b/im.test(sample)) {
+            hits.push('`reportlab`（未锁版本，核查 CVE-2023-33733 <3.6.13，见 kb061）');
+        }
+        if (/^xhtml2pdf\b/im.test(sample)) hits.push('`xhtml2pdf`（依赖 reportlab，核查 HTML-to-PDF 注入）');
+        if (/^pyyaml\b/im.test(sample)) hits.push('`PyYAML`（排查 yaml.load 未指定 SafeLoader）');
+        if (/^jinja2\b/im.test(sample)) hits.push('`Jinja2`（排查 render_template_string SSTI）');
+        if (hits.length) {
+            return `${base} [Python Dependency Audit, ${totalSize}B]: **${hits.slice(0, 4).join(' · ')}** → verify installed version & untrusted input paths!`;
+        }
+        return null;
+    }
+    if (lowerBase === 'pom.xml') {
+        const hits = [];
+        const fjVer = sample.match(/<artifactId>\s*fastjson\s*<\/artifactId>[\s\S]{0,160}?<version>\s*([^<\s]+)\s*<\/version>/i)?.[1];
+        if (fjVer || /<artifactId>\s*fastjson\s*<\/artifactId>/i.test(sample)) hits.push(`\`fastjson${fjVer ? `:${fjVer}` : ''}\`（核查 autoType/safeMode，见 kb058）`);
+        if (/<artifactId>\s*xxl-job-core\s*<\/artifactId>/i.test(sample)) hits.push('`xxl-job-core`（核查默认 default_token，见 kb059）');
+        if (/<artifactId>\s*spring-boot-starter-actuator\s*<\/artifactId>/i.test(sample)) hits.push('`spring-boot-actuator`（核查暴露端点，见 kb057）');
+        if (/<artifactId>\s*spring-cloud-gateway/i.test(sample)) hits.push('`spring-cloud-gateway`（核查 CVE-2022-22947 SpEL，见 kb057）');
+        if (/<artifactId>\s*log4j-core\s*<\/artifactId>/i.test(sample)) hits.push('`log4j-core`（核查 Log4Shell）');
+        if (/<artifactId>\s*snakeyaml\s*<\/artifactId>/i.test(sample)) hits.push('`snakeyaml`（核查 Yaml.load）');
+        if (/<artifactId>\s*shiro-core\s*<\/artifactId>/i.test(sample)) hits.push('`shiro-core`（核查 RememberMe AES 密钥）');
+        if (hits.length) {
+            return `${base} [Maven pom.xml Audit, ${totalSize}B]: **${hits.slice(0, 5).join(' · ')}** → cross-check Spring Boot/Cloud version matrix (\`kb057\`)!`;
+        }
+        return null;
+    }
+    if (/^(?:application|bootstrap|xxl-job)[^/]*\.(?:ya?ml|properties)$/i.test(lowerBase)) {
+        const hits = [];
+        if (/xxl\.job\.accessToken\s*[:=]\s*(?:['"]?default_token['"]?|\s*$)/im.test(sample)) hits.push('**XXL-JOB 默认/空 accessToken (`default_token`，见 kb059)**');
+        if (/exposure\.include\s*[:=]\s*['"]?\*['"]?/i.test(sample)) hits.push('**Spring Actuator 全量暴露 (`*`，见 kb057)**');
+        if (/h2\.console\.enabled\s*[:=]\s*true/i.test(sample)) hits.push('H2 Console 已开启');
+        if (/spring\.cloud\.gateway/i.test(sample)) hits.push('Spring Cloud Gateway 路由配置');
+        if (hits.length) {
+            return `${base} [Java Config Audit, ${totalSize}B]: **${hits.slice(0, 4).join(' · ')}**!`;
+        }
+        return null;
+    }
+    const isWebSrc = ['.py', '.php', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.go', '.java', '.rb', '.jsp', '.ejs', '.twig', '.html'].includes(ext);
     if (!isWebSrc)
         return null;
     const sinks = [];
     if (/\b(?:render_template_string|jinja2\.Template|ejs\.render|pug\.render|twig|Twig_Environment|Smarty|Handlebars\.compile|Velocity)\b/i.test(sample))
         sinks.push('SSTI（模板注入）');
-    if (/\b(?:pickle\.loads?|cPickle|yaml\.(?:unsafe_)?load\s*\(|unserialize\s*\(|ObjectInputStream|readObject\s*\(|node-serialize|Marshal\.load|phar:\/\/)\b/i.test(sample))
+    if (/\b(?:reportlab|rl_safe_eval|SimpleDocTemplate|xhtml2pdf|pisa\.CreatePDF)\b/i.test(sample) && /\bParagraph\s*\(|CreatePDF\s*\(/i.test(sample))
+        sinks.push('ReportLab HTML-to-PDF（核查 CVE-2023-33733）');
+    if (/\b(?:pickle\.loads?|cPickle|yaml\.(?:unsafe_)?load\s*\(|unserialize\s*\(|ObjectInputStream|readObject\s*\(|XMLDecoder|XStream|node-serialize|Marshal\.load|phar:\/\/)\b/i.test(sample))
         sinks.push('Deserialization（反序列化）');
-    if (/\b(?:os\.system|os\.popen|subprocess\.(?:Popen|run|call|check_output)[^\n]*shell\s*=\s*True|child_process\.(?:exec|execSync)|shell_exec|passthru|proc_open|popen|system\s*\(\s*\$|eval\s*\(|exec\s*\(|assert\s*\(\s*\$)/i.test(sample))
+    if (/\b(?:os\.system|os\.popen|subprocess\.(?:Popen|run|call|check_output)[^\n]*shell\s*=\s*True|child_process\.(?:exec|execSync)|shell_exec|passthru|proc_open|popen|system\s*\(\s*\$|eval\s*\(|exec\s*\(|assert\s*\(\s*\$|Runtime\.getRuntime\(\)\.exec)\b/i.test(sample))
         sinks.push('RCE / Command Injection');
     if (/(?:f["']\s*(?:SELECT|INSERT|UPDATE|DELETE)\b|["']\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^;\n]*(?:\+\s*\w|%s|\{\w|\$_(?:GET|POST|REQUEST|COOKIE)))/i.test(sample))
         sinks.push('SQLi（拼接查询）');
     if (/\b(?:include|include_once|require|require_once)\s*\(?[^\n;]*\$|send_file\s*\(|send_from_directory\s*\(|file_get_contents\s*\([^\n)]*\$|open\s*\([^\n)]*(?:request\.|req\.)/i.test(sample))
         sinks.push('LFI / 任意文件读取');
-    if (/\b(?:requests\.(?:get|post|request)|urllib\.request\.urlopen|curl_exec|axios\.(?:get|post)|fetch\s*\()[^\n]*(?:url|target|host|req\.|request\.|\$_)/i.test(sample))
-        sinks.push('SSRF');
+    if (/\b(?:tarfile\.open|extractall\s*\(|ZipInputStream|os\.symlink|fs\.symlink)\b/i.test(sample))
+        sinks.push('Symlink / 归档解压穿越（ZipSlip/TarSlip）');
+    if (/\b(?:requests\.(?:get|post|request)|require\(['"]request['"]\)|urllib\.request\.urlopen|curl_exec|axios\.(?:get|post)|fetch\s*\()[^\n]*(?:url|target|host|req\.|request\.|\$_)/i.test(sample))
+        sinks.push('SSRF（注意跨协议 302 重定向）');
     if (/\b(?:__proto__|constructor\.prototype|lodash\.merge|deepmerge|merge\s*\([^)]*req\.body)\b/i.test(sample))
         sinks.push('Prototype Pollution（原型链污染）');
+    if (/\b(?:document\.currentScript|__webpack_public_path__)\b/.test(sample))
+        sinks.push('DOM Clobbering（核查 Webpack CVE-2024-43788）');
+    if (/['"]use server['"]/.test(sample))
+        sinks.push('Next.js Server Actions（核查独立鉴权与入参校验）');
     if (/\b(?:jwt\.(?:decode|verify)|SECRET_KEY\s*=\s*['"][^'"]+['"]|verify_signature['"]?\s*:\s*False|algorithms\s*=\s*\[[^\]]*none)/i.test(sample))
         sinks.push('JWT / 硬编码密钥');
-    if (/\b(?:lxml\.etree|xml\.etree|DOMDocument|LIBXML_NOENT|SimpleXMLElement|DocumentBuilderFactory)\b/i.test(sample))
+    if (/\b(?:lxml\.etree|xml\.etree|DOMDocument|LIBXML_NOENT|SimpleXMLElement|DocumentBuilderFactory|SAXReader|SAXBuilder)\b/i.test(sample))
         sinks.push('XXE');
+    if (/multipart\/form-data/i.test(sample) && !/csrf|_token|x-requested-with/i.test(sample) && /\.(?:html|ejs|twig|jsp|php)$/i.test(ext))
+        sinks.push('CSRF 文件上传风险（缺少 CSRF Token 核查）');
     if (!sinks.length)
         return null;
     return `${base} [Web Source Triage, ${totalSize}B]: **candidate sink(s): ${sinks.slice(0, 5).join(' · ')}** → trace untrusted input directly to these sinks before running broad scans!`;

@@ -1,0 +1,19 @@
+{
+  "id": "kb066",
+  "title": "CSRF 跨站文件上传与第三方云盘 / OAuth 集成审计",
+  "description": "核查 multipart/form-data 跨站上传防护，以及 Google Drive 等第三方 OAuth/Picker/Webhook 集成边界",
+  "detail": "1. CSRF 跨站文件上传审计：\n- 现代浏览器可通过 HTML5 DataTransfer / Blob / File API 构造 multipart/form-data 表单自动提交，属「简单请求」不会触发 CORS 预检！\n- 核查要点：上传接口是否强制校验不可预测的 CSRF Token 或自定义头（如 X-Requested-With）；认证 Cookie 是否设置 SameSite=Lax/Strict；是否验证 Origin/Referer。\n2. 第三方云盘 / OAuth 集成审计（如 Google Drive / OneDrive / Dropbox）：\n- Scope 最小权限：是否过度申请 drive 全盘读写而非 drive.file 单文件权限。\n- OAuth 回调安全：state 参数缺失/未绑定会话（Login CSRF 导致账号绑定到攻击者云盘）、redirect_uri 宽松匹配/开放重定向泄露 code 或 access_token。\n- 文件导入与 Webhook：从云盘 ID 导入时是否校验归属（IDOR）、是否对导出的 filename 做路径穿越清洗、MIME/扩展名混淆（SVG/HTML 导致存储型 XSS）、Webhook 回调 URL 是否可诱发 SSRF。\n- 令牌存储：refresh_token / access_token 是否明文泄露给前端或日志。",
+  "commands": [
+    "grep -rnE 'SameSite|csrf|multipart/form-data|redirect_uri|drive\\.file|googleapis\\.com/drive' . --include='*.js' --include='*.ts' --include='*.py' --include='*.java' 2>/dev/null | head -20"
+  ],
+  "tags": [
+    "web",
+    "csrf",
+    "oauth",
+    "upload",
+    "cloud",
+    "bizlogic"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}

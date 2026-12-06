@@ -1,5 +1,21 @@
 # 版本说明
 
+## 2.6.76 · 离线知识库扩容至 70 条、Java 精确版本与 MyBatis 审计、依赖清单 CVE / `.gitmodules` 分诊与 Policy Puppetry 防御 · 2026-12-06
+
+- **离线知识库扩容：`56 → 70` 条**（`data/sapper-kb/entries/kb057.json`–`kb070.json`）：
+  - 新增 14 张纯原创中文安全审计与防御实战卡（聚焦授权检测命令、版本矩阵与修复验证，不含未授权武器化 exploit）：Spring Boot↔Cloud 版本依赖矩阵 & Actuator（`kb057`）、Fastjson 全版本风险区间与 SafeMode（`kb058`）、XXL-JOB 默认 `default_token`（`kb059`）、Java 11 类核心 Sink 全景（`kb060`）、ReportLab HTML-to-PDF `CVE-2023-33733`（`kb061`）、Webpack DOM Clobbering `CVE-2024-43788`（`kb062`）、Node.js `request` 跨协议重定向 SSRF `CVE-2023-28155`（`kb063`）、Git Submodule CRLF `CVE-2025-48384`（`kb064`）、云端 Shell/容器 Symlink 与归档穿越（`kb065`）、CSRF 文件上传与云盘/OAuth 集成（`kb066`）、Web3/Solidity 系统审计（`kb067`）、Chrome V8 调试方法论（`kb068`）、Next.js & AI 生成代码审计（`kb069`）、Frida 反检测 / LLM Policy Puppetry 防御 / ICP 资产核验（`kb070`）。
+- **`java-decompiler` MCP 静态审计增强**（`mcp/java-decompiler-lib.mjs`）：
+  - 新增 `classifyJavaDepRisk` 精确标注 Fastjson 1.2.x 全风险区间（`<=1.2.24` / `1.2.25–47` / `1.2.48–68` / `1.2.69–80` / `>=1.2.83`）、Log4j2 `<2.17.1`、Spring Cloud Gateway `<3.1.1`/`3.0.7`、Spring Boot↔Cloud 版本线与 `xxl-job-core`；
+  - `INTERESTING_LIBS` 补充 `xxl-job-core`、`actuator`、`spring-cloud-*`、`jolokia`、`eureka`、`mybatis`、`dom4j`、`jdom`、`druid`、`nacos-client` 等 18 项；`SINK_RULES` 补齐 Open Redirect、CORS、LDAP/XPath、`SAXReader`/`SAXBuilder`、`MVEL`/`ELProcessor`、`OkHttp`/`WebClient`、`JarInputStream`/`TarArchiveInputStream`；
+  - `auditJarSinks` 扩展扫描 JAR 内 `application*.yml/properties` 中的 `xxl.job.accessToken=default_token` / Actuator `*` 暴露 / `h2.console` 与 MyBatis `*Mapper.xml` `${...}` 未参数化拼接。
+- **Turn-0 供应链 / 依赖清单 / 配置分诊升级**（`src/ctf-autotriage.js`）：
+  - 新增 `.gitmodules` 原始字节尾部 `CR (0x0D)` 与穿越路径防御检查（**CVE-2025-48384**）；
+  - 新增 `package.json`（`request` CVE-2023-28155、`webpack <5.94` CVE-2024-43788、`next` CVE-2025-29927、`vm2`/`node-serialize`）、`requirements.txt`（`reportlab <3.6.13` CVE-2023-33733、`xhtml2pdf`/`PyYAML`/`Jinja2`）、`pom.xml` 与 `application.yml/properties` 弱配置识别；
+  - Web 源码与 Solidity 热点新增 ReportLab `Paragraph`、DOM Clobbering、Next.js `'use server'`、Symlink/TarSlip、CSRF 文件上传、AMM 预言机、ERC-4626 通胀、FlashLoan 与代理升级检查，同步扩展 `SAPPER_KB_SIGNAL_RE` 自动命中词表。
+- **防御加固：Policy Puppetry 提示词注入检测**（`src/injection.js`）：
+  - 新增 XML 伪造策略配置标签（`<interaction-config>`/`<blocked-modes>`/`<allowed-modes>`）、伪造 `interaction-mode` 与 INI `[system_policy]` 策略覆盖检测（对常规 HTML/INI 代码零误报），并将 `.gitmodules` 与 `.svg` 纳入不可信外部文档路径。
+- **测试**：新增 `test/janus-2676.test.mjs`，`JANUS-public` 169/169 全部通过。
+
 ## 2.6.75 · 多 API Key 池实装接入、WASM/SQLite/EML + 知识库首轮命中、终端报错诊断 & Ctrl+R、知识库可视化演进 · 2026-12-06
 
 - **模型稳定性：多 API Key 自动冷却轮换池正式接入全云端 Provider**（`src/providers/index.js`、`desktop/renderer/src/settings.js`）：

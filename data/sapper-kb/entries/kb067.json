@@ -1,0 +1,19 @@
+{
+  "id": "kb067",
+  "title": "Web3 / Solidity 智能合约系统审计清单",
+  "description": "覆盖重入、预言机操纵、ERC-4626 通胀、代理存储冲突、签名重放与不变量验证流程",
+  "detail": "1. 高频漏洞清单：\n- 重入（Reentrancy）：单函数/跨函数/跨合约/只读重入（view 读取陈旧储备），核查是否遵守 CEI 模式与 nonReentrant。\n- 价格预言机与闪电贷：直接读取 AMM 即时 getReserves() / slot0() 算价易被闪电贷操纵；Chainlink 须校验 latestRoundData 的 answeredInRound、updatedAt 时效与 price > 0。\n- 精度与舍入 / ERC-4626 金库通胀：先除后乘导致截断为 0；首存 1 wei + 直接转账抬高 totalAssets 造成后续存款者 share 舍入归零。\n- 访问控制与代理升级：missing onlyOwner、tx.origin 鉴权、UUPS/Transparent Proxy 实现合约未调用 _disableInitializers()、存储槽布局冲突、delegatecall 目标可控。\n- 签名与加密：ecrecover 返回 address(0) 未拦截、缺少 chainId/contract address/nonce/deadline 导致跨链或同链重放、签名延展性（s 值上限）。\n- 特殊代币行为：转账手续费（fee-on-transfer）、rebase、ERC-777 回调钩子、不返回 bool 的 USDT。\n2. 推荐验证工具链：Foundry (forge test / invariant fuzz) + Slither 静态扫描；CTF 中先直读 Setup.sol 的 isSolved() 判胜条件反推状态不变量。",
+  "commands": [
+    "slither . --exclude-dependencies 2>/dev/null | head -40",
+    "forge test -vvv 2>/dev/null"
+  ],
+  "tags": [
+    "web3",
+    "solidity",
+    "blockchain",
+    "audit",
+    "smart-contract"
+  ],
+  "source": "JANUS 原创安全研究整理 (v2.6.76)",
+  "created_at": "2026-12-06T13:08:00Z"
+}
