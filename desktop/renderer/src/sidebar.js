@@ -24,6 +24,25 @@ export function calcSidebarDragWidth({ clientX, leftEdge, viewportWidth, minWidt
     const raw = Math.round(clientX - edge);
     return Math.max(minWidth, Math.min(dynamicMax, raw));
 }
+/** 2.6.69：侧边栏多关键词空格分词（AND）过滤会话（标题 / 项目 / 模型 / 案件） */
+export function filterSidebarSessions(sessions, rawQuery) {
+    const list = Array.isArray(sessions) ? sessions : [];
+    const tokens = String(rawQuery ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length)
+        return list;
+    return list.filter(s => {
+        const hay = [
+            s?.customTitle,
+            s?.title,
+            s?.cwd,
+            s?.cwd ? locName(s.cwd) : '',
+            s?.model,
+            s?.caseName,
+            s?.provider,
+        ].filter(Boolean).join('\n').toLowerCase();
+        return tokens.every(tok => hay.includes(tok));
+    });
+}
 export class Sidebar {
     el;
     resizer;
@@ -39,6 +58,11 @@ export class Sidebar {
     settingsBtn = iconBtn('settings', '设置（Ctrl+,）', () => this.hk.settings('general'), 'sm side-foot-btn');
     expanded = new Set();
     filter = 'all';
+    query = '';
+    searchWrap;
+    searchInput;
+    searchClear;
+    searchCount;
     hk;
     constructor(hk) {
         this.hk = hk;
@@ -85,6 +109,45 @@ export class Sidebar {
             window.addEventListener('pointercancel', finish);
         });
         this.resizer.addEventListener('dblclick', () => this.hk?.onResize?.(232, true));
+        this.searchInput = h('input', {
+            type: 'text',
+            class: 'side-search-inp',
+            placeholder: '筛选会话、项目或模型…',
+            'aria-label': '快速筛选左侧会话',
+            autocomplete: 'off',
+            spellcheck: false,
+        });
+        this.searchCount = h('span', { class: 'side-search-cnt', hidden: true });
+        this.searchClear = h('button', {
+            type: 'button',
+            class: 'side-search-clr',
+            hidden: true,
+            title: '清空筛选（Esc）',
+            'aria-label': '清空会话筛选',
+            onclick: () => {
+                this.query = '';
+                this.searchInput.value = '';
+                this.render();
+                this.searchInput.focus();
+            },
+        }, icon('x'));
+        this.searchInput.addEventListener('input', () => {
+            this.query = this.searchInput.value;
+            this.render();
+        });
+        this.searchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && this.query) {
+                e.preventDefault();
+                this.query = '';
+                this.searchInput.value = '';
+                this.render();
+            }
+        });
+        this.searchWrap = h('div', { class: 'side-search', hidden: true },
+            icon('search', 'side-search-ic'),
+            this.searchInput,
+            this.searchCount,
+            this.searchClear);
         this.el = h('aside', { class: 'sidebar' },
             this.resizer,
             // 0.99.12：logo、导航、头像 / 用量 / 主题 / 设置都搬到左边的图标栏（rail.js），侧栏只放会话
@@ -94,6 +157,7 @@ export class Sidebar {
                 this.modeSeg,
                 iconBtn('sidebar', '隐藏会话列表（Ctrl+B）', () => hk.hide(), 'sm')),
             this.nav,
+            this.searchWrap,
             this.secBar,
             this.list,
             h('div', { class: 'side-foot' }, this.upd));
@@ -192,14 +256,33 @@ export class Sidebar {
             }, icon(groupByProject ? 'folder' : 'calendar'), h('span', null, groupByProject ? '项目' : '时间')));
 
         if (!sessions.length) {
+            this.searchWrap.hidden = true;
             this.list.replaceChildren(h('div', { class: 'empty-side' }, '还没有会话。新建一个会话，或者先打开一个项目文件夹。'));
             return;
         }
-        const filtered = this.filter === 'active'
+        const hasQuery = Boolean(this.query.trim());
+        this.searchWrap.hidden = sessions.length < 4 && !hasQuery;
+        this.searchClear.hidden = !hasQuery;
+        const tabFiltered = this.filter === 'active'
             ? sessions.filter(s => s.running || s.waiting)
             : this.filter === 'pinned'
                 ? sessions.filter(s => s.pinned)
                 : sessions;
+        const filtered = hasQuery ? filterSidebarSessions(tabFiltered, this.query) : tabFiltered;
+        this.searchCount.hidden = !hasQuery;
+        if (hasQuery)
+            this.searchCount.textContent = `${filtered.length}/${tabFiltered.length}`;
+        if (hasQuery && !filtered.length) {
+            this.list.replaceChildren(h('div', { class: 'empty-side side-no-hit' },
+                h('p', null, `没有匹配「${this.query.trim()}」的会话`),
+                h('button', { type: 'button', class: 'btn sm ghost', onclick: () => {
+                    this.query = '';
+                    this.searchInput.value = '';
+                    this.render();
+                    this.searchInput.focus();
+                } }, '清除筛选')));
+            return;
+        }
         // 0.80 UI：「等你处理」置顶成一组（参考 Agent-Autoloop「需要你拍板的才来找你」）——处理完自动回到原来的分组
         const waiting = filtered.filter(s => s.waiting);
         const pinned = this.filter === 'pinned' ? [] : filtered.filter(s => s.pinned && !s.waiting);

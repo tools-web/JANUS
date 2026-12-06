@@ -2650,3 +2650,135 @@ body.resizing-v { user-select: none; cursor: row-resize; }
 }
 .hb-area { min-height: 170px; line-height: 1.6; resize: vertical; }
 .hb-actions { justify-content: flex-end; margin-top: 2px; }
+
+/* ---------- 2.6.69：上下文与轨迹体检弹窗、侧边栏快搜过滤、代码块增强 ---------- */
+.chud-modal { display: flex; flex-direction: column; gap: 12px; }
+.chud-head { display: flex; align-items: center; gap: 10px; }
+.chud-grade {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 700;
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--ink);
+}
+.chud-grade.ok { background: color-mix(in srgb, #24a148 16%, var(--surface)); border-color: color-mix(in srgb, #24a148 45%, var(--line)); color: #24a148; }
+.chud-grade.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent-ink); }
+.chud-grade.warn { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); color: var(--amber); }
+.chud-grade.bad { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 45%, var(--line)); color: var(--red); }
+.chud-head-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chud-head-copy b { font-size: 14px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chud-head-copy small { font-size: 11.5px; color: var(--muted); }
+.chud-bar-sec { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunken); }
+.chud-bar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.chud-bar-top b.ok { color: #24a148; }
+.chud-bar-top b.warn { color: var(--amber); }
+.chud-bar-top b.bad { color: var(--red); }
+.chud-fill.ok { background: #24a148; }
+.chud-fill.warn { background: var(--amber); }
+.chud-fill.bad { background: var(--red); }
+.chud-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 680px) { .chud-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.chud-tile {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.chud-tile.warn { border-color: color-mix(in srgb, var(--amber) 42%, var(--line)); }
+.chud-tile.bad { border-color: color-mix(in srgb, var(--red) 42%, var(--line)); }
+.chud-tile.ok { border-color: color-mix(in srgb, #24a148 34%, var(--line)); }
+.chud-tl { font-size: 11px; color: var(--muted); }
+.chud-tv { font-size: 15px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+.chud-ts { font-size: 11px; color: var(--faint); line-height: 1.4; }
+.chud-details { display: flex; flex-direction: column; gap: 10px; max-height: 36vh; overflow: auto; }
+.chud-sec h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.chud-rx-list { display: flex; flex-direction: column; gap: 6px; }
+.chud-rx {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  background: var(--sunken);
+  font-size: 12px;
+}
+.chud-rx.high { border-left-color: var(--red); }
+.chud-rx.medium { border-left-color: var(--amber); }
+.chud-rx.ok { border-left-color: #24a148; }
+.chud-rx b { display: block; color: var(--ink); margin-bottom: 2px; }
+.chud-rx p { margin: 0; color: var(--ink-2); line-height: 1.5; }
+.chud-tools { display: flex; flex-direction: column; gap: 5px; }
+.chud-tool-row { display: grid; grid-template-columns: minmax(90px, 140px) minmax(0, 1fr) 36px; align-items: center; gap: 8px; font-size: 11.5px; }
+.chud-tname { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chud-tbar { height: 7px; border-radius: 999px; background: var(--sunken); overflow: hidden; border: 1px solid var(--line-soft); }
+.chud-tbar i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.chud-tcnt { text-align: right; color: var(--muted); }
+.chud-foot { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+
+/* 侧边栏会话快搜过滤框 */
+.side-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 10px 6px;
+  padding: 0 6px 0 8px;
+  height: 29px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+.side-search[hidden] { display: none; }
+.side-search:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--surface); }
+.side-search-ic { width: 13px; height: 13px; color: var(--faint); flex: none; }
+.side-search-inp {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  outline: none;
+}
+.side-search-inp::placeholder { color: var(--faint); }
+.side-search-cnt {
+  flex: none;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.side-search-clr {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.side-search-clr:hover { background: var(--hover); color: var(--ink); }
+.side-search-clr .i { width: 12px; height: 12px; }
+.side-no-hit { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.side-no-hit p { margin: 0; }
+
+/* 代码块头部元数据、保存与长代码折叠 */
+.codeblock .cb-lang { display: inline-flex; align-items: center; gap: 7px; }
+.codeblock .cb-meta { font-size: 11px; color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; }
+.codeblock .cb-actions { display: inline-flex; align-items: center; gap: 2px; }
+.codeblock.folded pre { max-height: 138px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent); }
+.codeblock.folded [data-fold] svg { transform: rotate(-90deg); }

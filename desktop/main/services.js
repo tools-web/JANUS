@@ -1122,6 +1122,7 @@ const BUILTIN_COMMANDS = [
     { name: 'doctor', description: '自检并优化 JANUS（轨迹缓存、高频工具报错热点、MCP 与技能演进）', builtin: true },
     { name: 'learn', description: '从当前会话提炼可复用 Skill 并立即热加载', builtin: true },
     { name: 'prune', description: '清理较早的工具输出，释放上下文（不消耗模型）', builtin: true },
+    { name: 'context', description: '打开当前会话的上下文、KV 缓存与轨迹深度体检面板（零模型消耗）', builtin: true },
     { name: 'compact', description: '压缩上下文，释放空间', builtin: true },
     { name: 'handoff', description: '带着改动、进展与笔记开新会话接着做', builtin: true },
     { name: 'lesson', description: '记一条经验 / 规范到项目 SOLO.md', builtin: true },

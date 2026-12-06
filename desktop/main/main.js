@@ -72,7 +72,20 @@ import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-p
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
 import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.6.68';
+const VERSION = '2.6.69';
+const CODE_LANG_FILENAME = {
+    py: 'snippet.py', python: 'snippet.py', python3: 'snippet.py',
+    js: 'snippet.js', javascript: 'snippet.js', mjs: 'snippet.mjs', cjs: 'snippet.cjs',
+    ts: 'snippet.ts', typescript: 'snippet.ts', tsx: 'snippet.tsx', jsx: 'snippet.jsx',
+    sh: 'script.sh', bash: 'script.sh', zsh: 'script.sh', shell: 'script.sh',
+    ps1: 'script.ps1', powershell: 'script.ps1', pwsh: 'script.ps1', bat: 'script.bat', cmd: 'script.cmd',
+    c: 'snippet.c', h: 'snippet.h', cpp: 'snippet.cpp', cxx: 'snippet.cpp', cc: 'snippet.cpp', 'c++': 'snippet.cpp', hpp: 'snippet.hpp',
+    rs: 'snippet.rs', rust: 'snippet.rs', go: 'snippet.go', golang: 'snippet.go',
+    java: 'Main.java', cs: 'Program.cs', csharp: 'Program.cs', php: 'snippet.php', rb: 'snippet.rb', ruby: 'snippet.rb',
+    sql: 'query.sql', json: 'data.json', jsonc: 'data.json', yaml: 'config.yml', yml: 'config.yml', toml: 'config.toml',
+    xml: 'data.xml', html: 'page.html', htm: 'page.html', css: 'style.css', md: 'note.md', markdown: 'note.md',
+    yar: 'rule.yar', yara: 'rule.yar', dockerfile: 'Dockerfile', docker: 'Dockerfile', asm: 'snippet.asm', nasm: 'snippet.asm', sol: 'Contract.sol', solidity: 'Contract.sol',
+};
 const WP_SENSITIVE_FILE_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|id_(?:rsa|ed25519|ecdsa|dsa)|[^\\/]*\.(?:pem|key|p12|pfx|jks|kdbx)|credentials?\.json|secrets?\.ya?ml|netrc)$/i;
 /** 2.6.67：仅在当前本机工作区边界内安全回读求解脚本源码（拒绝越界、符号链接逃逸、敏感凭据与二进制文件） */
 function makeSafeWorkspaceScriptReader(snap) {
@@ -1812,6 +1825,24 @@ async function start() {
         },
         'term.kill': tid => killTerminal(tid),
         'shell.open': target => void shell.openPath(target),
+        'file.saveCodeSnippet': async ({ code = '', lang = '', cwd = '' } = {}) => {
+            const text = typeof code === 'string' ? code : String(code ?? '');
+            const cleanLang = String(lang || '').trim().toLowerCase();
+            const defaultName = CODE_LANG_FILENAME[cleanLang] || 'snippet.txt';
+            const baseDir = (cwd && !isRemoteLoc(cwd) && fs.existsSync(cwd)) ? cwd : app.getPath('downloads');
+            const ext = path.extname(defaultName).replace(/^\./, '');
+            const filters = ext
+                ? [{ name: `${cleanLang ? cleanLang.toUpperCase() + ' ' : ''}代码文件 (*.${ext})`, extensions: [ext] }, { name: '全部文件', extensions: ['*'] }]
+                : [{ name: '全部文件', extensions: ['*'] }];
+            const r = await dialog.showSaveDialog(win ?? undefined, {
+                title: '保存代码块到文件',
+                defaultPath: path.join(baseDir, defaultName),
+                filters,
+            });
+            if (r.canceled || !r.filePath) return null;
+            fs.writeFileSync(r.filePath, Buffer.from(text, 'utf8'));
+            return { path: r.filePath, dir: path.dirname(r.filePath) };
+        },
         'shell.reveal': target => shell.showItemInFolder(target),
         'shell.external': url => {
             if (/^https?:\/\//.test(url))

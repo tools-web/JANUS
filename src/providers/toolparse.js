@@ -128,11 +128,11 @@ export function parseToolArgs(raw) {
         }
         catch { }
     }
-    // "{...}{...}"：有的服务把参数重复输出了一遍，取第一个完整的对象
+    // "{...}{...}" 或 "{...} // 尾随说明"：取出首个完整对象并走宽松修复链
     const first = firstObject(s);
     if (first && first.length < s.length) {
         try {
-            const v = JSON.parse(first);
+            const v = looseParse(first);
             if (v && typeof v === 'object' && !Array.isArray(v))
                 return v;
         }
@@ -238,7 +238,8 @@ const XML_FC_OPEN = '<function_calls>';
 const XML_ANTML_FC_OPEN = '<antml:function_calls>';
 const XML_INVOKE_OPEN = '<invoke ';
 const XML_ANTML_INVOKE_OPEN = '<antml:invoke ';
-const MARKERS = [DS_CALLS_BEGIN, DS_CALL_BEGIN, '<tool_call>', '<function=', XML_FC_OPEN, XML_ANTML_FC_OPEN, XML_INVOKE_OPEN, XML_ANTML_INVOKE_OPEN, KIMI_SECTION, KIMI_BEGIN, MISTRAL, LLAMA];
+const MINIMAX_TC_OPEN = '<minimax:tool_call>';
+const MARKERS = [DS_CALLS_BEGIN, DS_CALL_BEGIN, '<tool_call>', '<tool_calls>', MINIMAX_TC_OPEN, '<function=', XML_FC_OPEN, XML_ANTML_FC_OPEN, XML_INVOKE_OPEN, XML_ANTML_INVOKE_OPEN, KIMI_SECTION, KIMI_BEGIN, MISTRAL, LLAMA];
 /** 正文里第一个工具调用标记的位置；没有返回 -1 */
 export function toolMarkerIndex(text) {
     let best = -1;
@@ -376,7 +377,7 @@ export function extractTextToolCalls(text, tools) {
         }
         return out;
     }
-    // <tool_call> … </tool_call>
+    // <tool_call> … </tool_call>（兼容围栏 JSON、嵌套 function 包装、对象数组与 GLM 键值对）
     const re = /<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/g;
     let m;
     while ((m = re.exec(text))) {
@@ -386,10 +387,25 @@ export function extractTextToolCalls(text, tools) {
             push(fn[1], functionArgs(fn[1], fn[2]));
             continue;
         }
-        if (body.startsWith('{')) {
-            const j = parseToolArgs(body);
-            if (j && typeof j.name === 'string')
-                push(j.name, parseToolArgs(j.arguments ?? j.parameters ?? {}));
+        const fenced = body.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
+        const jsonCand = fenced ? fenced[1].trim() : body;
+        if (jsonCand.startsWith('{') || jsonCand.startsWith('[')) {
+            let matchedJson = false;
+            for (const v of jsonValues(jsonCand)) {
+                for (const c of Array.isArray(v) ? v : [v]) {
+                    const shape = callShape(c);
+                    if (shape) {
+                        matchedJson = true;
+                        push(shape[0], shape[1]);
+                    }
+                }
+            }
+            if (!matchedJson && jsonCand.startsWith('{')) {
+                const j = parseToolArgs(jsonCand);
+                const shape = callShape(j);
+                if (shape)
+                    push(shape[0], shape[1]);
+            }
             continue;
         }
         // GLM：名字后面跟 <arg_key>/<arg_value> 对
@@ -403,8 +419,8 @@ export function extractTextToolCalls(text, tools) {
     }
     if (out.length)
         return out;
-    // Anthropic / DeepSeek V4 XML 泄漏：<invoke name="Tool"><parameter name="k">v</parameter></invoke>（含 antml: 前缀）
-    const ire = /<(?:antml:)?invoke\s+name=["']([\w.-]+)["']\s*>([\s\S]*?)(?:<\/(?:antml:)?invoke>|$)/g;
+    // Anthropic / MiniMax / DeepSeek V4 XML 泄漏：<invoke name="Tool" [extra...]><parameter name="k">v</parameter></invoke>（含 antml: / minimax: 外壳）
+    const ire = /<(?:antml:)?invoke\s+[^>]*?name=["']([\w.-]+)["'][^>]*>([\s\S]*?)(?:<\/(?:antml:)?invoke>|$)/g;
     while ((m = ire.exec(text))) {
         const name = m[1];
         const body = m[2];

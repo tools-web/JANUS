@@ -162,7 +162,12 @@ export function markdown(src, depth = 0) {
                 body.push(lines[i++]);
             i++;
             const code = body.join('\n');
-            html += `<div class="codeblock"><div class="head"><span>${esc(lang || '代码')}</span><button class="icon-btn sm" data-copy title="复制"><svg class="i" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button></div><pre><code>${highlight(code, lang)}</code></pre></div>`;
+            const lineCount = body.length;
+            const meta = lineCount >= 2 ? `<span class="cb-meta">${lineCount} 行</span>` : '';
+            const foldBtn = lineCount >= 24 ? `<button class="icon-btn sm" data-fold title="折叠 / 展开代码块"><svg class="i" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button>` : '';
+            const saveBtn = `<button class="icon-btn sm" data-save-code title="保存代码到文件"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></button>`;
+            const copyBtn = `<button class="icon-btn sm" data-copy title="复制"><svg class="i" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button>`;
+            html += `<div class="codeblock" data-lang="${esc(lang)}"><div class="head"><span class="cb-lang">${esc(lang || '代码')}${meta}</span><span class="cb-actions">${foldBtn}${saveBtn}${copyBtn}</span></div><pre><code>${highlight(code, lang)}</code></pre></div>`;
             continue;
         }
         if (!line.trim()) {
