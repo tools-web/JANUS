@@ -3431,4 +3431,27 @@ export class Manager {
         }
         return lines.join('\n');
     }
+    /** 2.6.67：为「一键导出某个题目 WP」采集当前会话的只读快照（不中断运行中的 Agent） */
+    async writeupSnapshot(id) {
+        const l = await this.ensure(id);
+        const st = this.stateOf(l);
+        const wfId = String(st.workflow?.id || '');
+        return {
+            id: l.id,
+            title: st.title,
+            cwd: l.cwd,
+            loc: l.loc,
+            remote: st.remote,
+            model: st.model,
+            running: st.running,
+            items: Array.isArray(l.items) ? l.items : [],
+            notes: st.notes,
+            flags: st.flags,
+            competition: l.competition ?? st.competition,
+            activeTopics: st.activeTopics,
+            resultTopics: st.resultTopics,
+            resultOwners: st.resultOwners,
+            ctfWorkflow: ['ctf', 'awdp'].includes(wfId) || /^(?:ctf|awdp)/i.test(wfId),
+        };
+    }
 }

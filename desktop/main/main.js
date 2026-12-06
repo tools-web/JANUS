@@ -32,7 +32,7 @@ import { Manager } from './manager.js';
 import { BUILTIN_SCENARIOS, listPlannerTemplates, savePlannerTemplate, removePlannerTemplate } from '../../src/fgs-templates.js';
 import { createWorktree, diffForMessage, gitCommitAll, gitFileDiff, gitStatus } from './git.js';
 import { loadPrefs, prefsRecovery, rememberProject, savePrefs } from './store.js';
-import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, createSkill, generateSkillFromWork, harnessAdvice, writeSkill, modelsFor, skillInvocation, probeProfile, removeSkill, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
+import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, removeSkill, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
 import { deleteWorkflow, loadRuns, loadWorkflows, saveWorkflow } from '../../src/workflow.js';
 import { discoverProjectChecks } from '../../src/project-check-discovery.js';
 import { inspectSkillsFromGithub, installSkillsFromGithub, listSkillBackups, restorePreviousSkill } from '../../src/skillinstall.js';
@@ -70,7 +70,62 @@ import { restoreWindowBounds } from './window-bounds.js';
 import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, strataDetect, strataStatus, startStrata, stopStrata } from './services.js';
 import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-provider.js';
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
-const VERSION = '2.6.66';
+import { buildAiWriteupPrompt, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
+const VERSION = '2.6.67';
+const WP_SENSITIVE_FILE_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|id_(?:rsa|ed25519|ecdsa|dsa)|[^\\/]*\.(?:pem|key|p12|pfx|jks|kdbx)|credentials?\.json|secrets?\.ya?ml|netrc)$/i;
+/** 2.6.67：仅在当前本机工作区边界内安全回读求解脚本源码（拒绝越界、符号链接逃逸、敏感凭据与二进制文件） */
+function makeSafeWorkspaceScriptReader(snap) {
+    if (!snap || snap.remote || !snap.cwd)
+        return null;
+    let realRoot = '';
+    try {
+        realRoot = fs.realpathSync(snap.cwd);
+    }
+    catch {
+        return null;
+    }
+    const rootLower = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+    return (candidate) => {
+        const raw = String(candidate || '').trim();
+        if (!raw || WP_SENSITIVE_FILE_RE.test(raw))
+            return null;
+        try {
+            const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(realRoot, raw);
+            if (!fs.existsSync(abs))
+                return null;
+            const real = fs.realpathSync(abs);
+            const realCmp = process.platform === 'win32' ? real.toLowerCase() : real;
+            if (realCmp !== rootLower && !realCmp.startsWith(rootLower + path.sep))
+                return null;
+            if (WP_SENSITIVE_FILE_RE.test(real))
+                return null;
+            const st = fs.statSync(real);
+            if (!st.isFile() || st.size === 0 || st.size > 64 * 1024)
+                return null;
+            const buf = fs.readFileSync(real);
+            if (buf.includes(0))
+                return null;
+            return buf.toString('utf8');
+        }
+        catch {
+            return null;
+        }
+    };
+}
+/** 2.6.67：一键保存 WP 时生成不覆盖已有文件的唯一路径 */
+function uniqueFilePath(dir, filename) {
+    const ext = path.extname(filename);
+    const stem = filename.slice(0, filename.length - ext.length);
+    let candidate = path.join(dir, filename);
+    if (!fs.existsSync(candidate))
+        return candidate;
+    for (let i = 2; i <= 99; i++) {
+        candidate = path.join(dir, `${stem}-${i}${ext}`);
+        if (!fs.existsSync(candidate))
+            return candidate;
+    }
+    return path.join(dir, `${stem}-${Date.now()}${ext}`);
+}
 const previewProfile = process.env.SOLO_PREVIEW_PROFILE === '1';
 const auditHandoff = createAuditHandoff(async () => {
     const r = await dialog.showSaveDialog(win, {
@@ -926,6 +981,134 @@ async function start() {
                 throw new Error('不支持的报告导出格式');
             }
             return { path: r.filePath, sha256 };
+        },
+        // 2.6.67：对话中一键导出某个题目的完整 Writeup（列出题目 / 极速直出 / AI 精修 / 一键保存或另存为多格式）
+        'session.wp.list': async (id) => {
+            const snap = await manager.writeupSnapshot(id);
+            const challenges = discoverSessionChallenges(snap);
+            return {
+                sessionId: id,
+                title: snap.title,
+                cwd: snap.cwd,
+                remote: Boolean(snap.remote),
+                model: snap.model,
+                challenges: challenges.map(c => ({
+                    id: c.id,
+                    topic: c.topic,
+                    title: c.title,
+                    category: c.category,
+                    points: c.points,
+                    status: c.status,
+                    statusLabel: c.statusLabel,
+                    flags: c.flags,
+                    isSessionFallback: c.isSessionFallback,
+                    stats: c.stats,
+                })),
+            };
+        },
+        'session.wp.build': async (id, selector, opts = {}) => {
+            const snap = await manager.writeupSnapshot(id);
+            const readLocalFile = makeSafeWorkspaceScriptReader(snap);
+            const material = collectChallengeMaterial(snap, selector, { readLocalFile });
+            const markdown = buildChallengeWriteupMarkdown(material, opts);
+            return {
+                title: material.meta.title,
+                topic: material.meta.topic,
+                category: material.meta.category,
+                points: material.meta.points,
+                status: material.meta.status,
+                statusLabel: material.meta.statusLabel,
+                filename: sanitizeWriteupFilename(material.meta.title, 'md'),
+                markdown,
+                flags: material.flags,
+                stats: {
+                    flags: material.flags.length,
+                    facts: material.facts.length,
+                    steps: material.steps.length,
+                    scripts: material.scripts.length,
+                },
+            };
+        },
+        'session.wp.polish': async (id, selector, opts = {}) => {
+            const snap = await manager.writeupSnapshot(id);
+            const readLocalFile = makeSafeWorkspaceScriptReader(snap);
+            const material = collectChallengeMaterial(snap, selector, { readLocalFile });
+            const draft = typeof opts.draftMarkdown === 'string' && opts.draftMarkdown.trim()
+                ? opts.draftMarkdown
+                : buildChallengeWriteupMarkdown(material, opts);
+            const { system, user } = buildAiWriteupPrompt(material, draft);
+            let markdown = await polishChallengeWriteup(system, user);
+            // 防呆核验：确保真实 Flag 未被 AI 精修遗漏或改写
+            const missingFlags = (material.flags || []).filter(f => f?.value && !markdown.includes(f.value));
+            if (missingFlags.length) {
+                markdown += `\n\n## 原始 Flag 核验附注\n\n${missingFlags.map(f => '```text\n' + f.value + '\n```').join('\n\n')}\n`;
+            }
+            return {
+                title: material.meta.title,
+                filename: sanitizeWriteupFilename(material.meta.title, 'md'),
+                markdown,
+            };
+        },
+        'session.wp.save': async (id, opts = {}) => {
+            const snap = await manager.writeupSnapshot(id);
+            const format = ['md', 'html', 'docx', 'pdf'].includes(opts.format) ? opts.format : 'md';
+            const title = String(opts.title || snap.title || '未命名题目').trim();
+            let markdown = typeof opts.markdown === 'string' && opts.markdown.trim() ? opts.markdown : '';
+            if (!markdown) {
+                const readLocalFile = makeSafeWorkspaceScriptReader(snap);
+                const material = collectChallengeMaterial(snap, opts.selector || title, { readLocalFile });
+                markdown = buildChallengeWriteupMarkdown(material, opts);
+            }
+            const defaultName = sanitizeWriteupFilename(title, format);
+            const baseDir = (!snap.remote && snap.cwd && fs.existsSync(snap.cwd))
+                ? snap.cwd
+                : app.getPath('downloads');
+            let targetPath = '';
+            if (opts.quickSave) {
+                targetPath = uniqueFilePath(baseDir, defaultName);
+            }
+            else {
+                const filtersByFmt = {
+                    md: [{ name: 'Markdown Writeup (.md)', extensions: ['md'] }],
+                    html: [{ name: '独立排版 HTML Writeup (.html)', extensions: ['html'] }],
+                    docx: [{ name: 'Word 文档 (.docx)', extensions: ['docx'] }],
+                    pdf: [{ name: 'PDF 文档 (.pdf)', extensions: ['pdf'] }],
+                };
+                const r = await dialog.showSaveDialog(win, {
+                    title: `导出题目 Writeup — ${title}`,
+                    defaultPath: path.join(baseDir, defaultName),
+                    filters: filtersByFmt[format],
+                });
+                if (r.canceled || !r.filePath)
+                    return null;
+                targetPath = r.filePath;
+            }
+            const ext = path.extname(targetPath).toLowerCase() || `.${format}`;
+            let sha256 = '';
+            if (ext === '.md') {
+                const buf = Buffer.from(markdown, 'utf8');
+                fs.writeFileSync(targetPath, buf);
+                sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+            }
+            else if (ext === '.html') {
+                const html = createHtmlReport(markdown, { domain: 'security', title: `${title} Writeup` });
+                const buf = Buffer.from(html, 'utf8');
+                fs.writeFileSync(targetPath, buf);
+                sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+            }
+            else if (ext === '.docx') {
+                const buf = createDocx(markdown);
+                fs.writeFileSync(targetPath, buf);
+                sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+            }
+            else if (ext === '.pdf') {
+                const res = await exportPdfWithChromium(markdown, targetPath, BrowserWindow);
+                sha256 = res.sha256;
+            }
+            else {
+                throw new Error('不支持的 Writeup 导出格式');
+            }
+            return { path: targetPath, dir: path.dirname(targetPath), sha256, format: ext.slice(1) };
         },
         'session.markdown': id => manager.exportMarkdown(id),
         'session.search': q => manager.search(q),

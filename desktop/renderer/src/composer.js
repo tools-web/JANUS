@@ -1154,7 +1154,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────
@@ -1358,6 +1358,7 @@ export class Composer {
                 } },
             { label: '运行工作流…', icon: 'flow', desc: '/wf', onClick: () => this.hk.openWorkflowPicker?.() },
             { label: '投放新题 / 平台爬题…', icon: 'target', desc: '/ctf', onClick: () => this.hk.challengeHub?.() },
+            { label: '一键导出某个题目 WP…', icon: 'book', desc: '/wp', disabled: !this.hk.state()?.id, onClick: () => this.hk.exportWp?.() },
             { label: '设定目标…', icon: 'target', desc: '/goal', onClick: () => this.hk.goal?.() },
             ...(this.hk.canExplore?.() ? [{ label: '深度探索…', icon: 'map', onClick: () => this.hk.explore?.() }] : []),
             { sep: true },

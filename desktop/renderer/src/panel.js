@@ -1630,7 +1630,7 @@ export class Panel {
                     h('span', { class: `bd-st ${cls}`, title: '题目记录的状态，不代表当前会话正在执行此项。' }, label),
                     h('span', { class: 'bd-cat' }, item.category),
                     h('span', { class: 'bd-t' }, item.name),
-                    h('span', { class: 'bd-p' }, String(item.points)));
+                    h('span', { class: 'bd-p' }, String(item.points)), this.hooks?.exportWp ? h('button', { type: 'button', class: 'bd-wp-btn', title: `一键导出「${item.name}」Writeup（Shift+点击直接保存 .md）`, onclick: (e) => { e.stopPropagation(); this.hooks.exportWp(item.name, Boolean(e.shiftKey)); } }, icon('book'), 'WP') : null);
             });
             page.content.replaceChildren(head, h('div', { class: 'bd-list' }, ...pending));
             return;
@@ -1647,7 +1647,7 @@ export class Panel {
         const notice = unlinked ? h('small', {class:'bd-head bd-note'}, '会话在运行，但当前活动未关联到具体未解题。') : null;
         const rowEl = (r) => {
             const [stxt, scls] = boardStatuses[r.status];
-            const row = h('div', { class: `bd-row ${scls}` }, h('span', { class: `bd-st ${scls}` }, stxt), r.cat ? h('span', { class: 'bd-cat' }, r.cat) : null, h('span', { class: 'bd-t', title: r.full }, r.title), r.pts ? h('span', { class: 'bd-p' }, String(r.pts)) : null, r.by ? h('span', { class: 'bd-by', title: '由 ' + r.by }, r.by) : null);
+            const row = h('div', { class: `bd-row ${scls}` }, h('span', { class: `bd-st ${scls}` }, stxt), r.cat ? h('span', { class: 'bd-cat' }, r.cat) : null, h('span', { class: 'bd-t', title: r.full }, r.title), r.pts ? h('span', { class: 'bd-p' }, String(r.pts)) : null, r.by ? h('span', { class: 'bd-by', title: '由 ' + r.by }, r.by) : null, this.hooks?.exportWp ? h('button', { type: 'button', class: 'bd-wp-btn', title: `一键导出「${r.title}」Writeup（Shift+点击直接保存 .md）`, onclick: (e) => { e.stopPropagation(); this.hooks.exportWp(r.full || r.title, Boolean(e.shiftKey)); } }, icon('book'), 'WP') : null);
             return row;
         };
         page.content.replaceChildren(head, ...(notice ? [notice] : []), h('div', { class: 'bd-list' }, ...rows.map(rowEl)));
@@ -1684,7 +1684,7 @@ export class Panel {
                     this.evClosed.set(g.key, nowClosed);
                     slide(body, !nowClosed);
                     head.classList.toggle('closed', nowClosed);
-                } }, icon('right', 'chev'), h('span', { class: 'ev-ic' }, g.solved ? icon('check') : icon('clip')), h('b', { class: 'ev-title' }, multi ? `${i + 1}. ${g.title}` : g.title), h('span', { class: 'grow' }), g.solved ? h('span', { class: 'ev-badge' }, '已解') : g.approach ? h('span', { class: 'ev-badge idea', title: '记了结论但没拿到 flag / 结果，不算已解' }, '有思路') : null, counts ? h('span', { class: 'ev-n' }, counts) : null);
+                } }, icon('right', 'chev'), h('span', { class: 'ev-ic' }, g.solved ? icon('check') : icon('clip')), h('b', { class: 'ev-title' }, multi ? `${i + 1}. ${g.title}` : g.title), h('span', { class: 'grow' }), g.solved ? h('span', { class: 'ev-badge' }, '已解') : g.approach ? h('span', { class: 'ev-badge idea', title: '记了结论但没拿到 flag / 结果，不算已解' }, '有思路') : null, counts ? h('span', { class: 'ev-n' }, counts) : null, this.hooks?.exportWp ? h('span', { class: 'ev-wp-btn', role: 'button', tabindex: '0', title: `一键导出「${g.title}」Writeup（Shift+点击直接保存 .md）`, onclick: (e) => { e.stopPropagation(); this.hooks.exportWp(g.key || g.title, Boolean(e.shiftKey)); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); this.hooks.exportWp(g.key || g.title, Boolean(e.shiftKey)); } } }, icon('book'), '导出 WP') : null);
             return h('div', { class: `ev-block ${g.solved ? 'solved' : g.approach ? 'approach' : ''}` }, head, body);
         });
         const allAns = groups.flatMap(g => g.answers.filter(a => a.status !== 'ruled_out' && answerOutcome(a, flagCtx) !== 'approach').map(a => `${g.title}: ${a.text}`)).join('\n');
@@ -1773,6 +1773,7 @@ export class Panel {
             rename:f=>this.chooseResultTitle(f,sid),
             save: f=> {
                 if(currentView()?.sid!==sid) return;
+                if (this.hooks?.exportWp) { this.hooks.exportWp(f?.topic || '', false); return; }
                 try { downloadWriteup(f); toast('已请求保存 WP 草稿'); }
                 catch { toast('无法保存 WP 草稿'); }
             },

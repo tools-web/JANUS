@@ -388,7 +388,16 @@ export class ChatFlagTicker {
                         this.toggleDrawer(false);
                         this.hooks?.reveal?.(e.itemId);
                     },
-                }, '定位') : null);
+                }, '定位') : null,
+                this.hooks?.exportWp ? h('button', {
+                    type: 'button',
+                    class: 'cft-btn',
+                    title: '一键导出本题 Writeup（Shift+点击直接保存 .md）',
+                    onclick: (ev) => {
+                        this.toggleDrawer(false);
+                        this.hooks.exportWp(e.topic || '', Boolean(ev.shiftKey));
+                    },
+                }, icon('book'), '导出 WP') : null);
         }));
     }
 
