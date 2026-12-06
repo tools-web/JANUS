@@ -71,8 +71,10 @@ import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, s
 import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-provider.js';
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
 import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
+import { auditNotesBlindspots } from '../../src/notes.js';
+import { auditGraph, getKbEntry, listKbEntries, listKbTags, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.6.72';
+const VERSION = '2.6.73';
 const CODE_LANG_FILENAME = {
     py: 'snippet.py', python: 'snippet.py', python3: 'snippet.py',
     js: 'snippet.js', javascript: 'snippet.js', mjs: 'snippet.mjs', cjs: 'snippet.cjs',
@@ -1819,6 +1821,80 @@ async function start() {
         'bg.list': () => listBackground(),
         'bg.stop': id => void stopBackground(id),
         'bg.log': id => backgroundLog(id),
+        // 2.6.73：Sapper 离线攻防知识库与零 Token 盲点审计（只读 IPC）
+        'sapper.kbTags': () => {
+            const tags = listKbTags();
+            const total = listKbEntries().length;
+            return { total, tags };
+        },
+        'sapper.kbSearch': ({ query = '', tag = '', limit = 40 } = {}) => {
+            const q = String(query ?? '').trim();
+            const t = String(tag ?? '').trim();
+            const items = q
+                ? searchKb(q, { tag: t, limit: Math.max(1, Math.min(60, Number(limit) || 40)) })
+                : listKbEntries({ tag: t }).slice(0, Math.max(1, Math.min(80, Number(limit) || 60)));
+            return { items, total: listKbEntries().length };
+        },
+        'sapper.kbGet': (id) => getKbEntry(id),
+        'sapper.blindspot': async ({ sessionId = '', cwd = '' } = {}) => {
+            let noteItems = [];
+            let effectiveCwd = String(cwd || '').trim();
+            let sessionTitle = '';
+            let remote = false;
+            if (sessionId) {
+                const snap = await manager.writeupSnapshot(sessionId).catch(() => null);
+                if (snap) {
+                    sessionTitle = snap.title || '';
+                    remote = Boolean(snap.remote);
+                    if (!effectiveCwd && snap.cwd) effectiveCwd = snap.cwd;
+                    noteItems = Array.isArray(snap.notes)
+                        ? snap.notes
+                        : (Array.isArray(snap.notes?.items) ? snap.notes.items : []);
+                }
+            }
+            const notesAudit = auditNotesBlindspots({ items: noteItems });
+            let graphAudit = { exists: false, store: '', factCount: 0, intentCount: 0, blindspotCount: 0, blindspots: [], transferableIntel: [] };
+            let handover = '';
+            const canReadLocalGraph = Boolean(effectiveCwd && !remote && !isRemoteLoc(effectiveCwd) && fs.existsSync(effectiveCwd));
+            if (canReadLocalGraph) {
+                try {
+                    graphAudit = auditGraph(effectiveCwd);
+                    if (graphAudit.exists) {
+                        handover = renderCommanderHandover(effectiveCwd);
+                    }
+                }
+                catch { }
+            }
+            if (!handover) {
+                const statusLabel = { solved: 'SOLVED', flag_open: 'FLAG_OPEN', active: 'ACTIVE', stalled: 'STALLED', noted: 'NOTED' };
+                const lines = [
+                    `# Sapper Handover (${sessionTitle || '当前会话'})`,
+                    `UPDATED: ${new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')} | NOTES: ${noteItems.length} | TOPICS: ${notesAudit.summary.topicCount} (SOLVED: ${notesAudit.summary.solvedCount})`,
+                    '',
+                    '## Allocation',
+                    '| topic | status | facts | open | ruled_out | flags |',
+                    '| --- | --- | --- | --- | --- | --- |',
+                    ...(notesAudit.topics.length
+                        ? notesAudit.topics.map(t => `| ${String(t.topic).replace(/\|/g, '/')} | ${statusLabel[t.status] || t.status} | ${t.factCount} | ${t.openCount} | ${t.ruledOutCount} | ${t.flagCount} |`)
+                        : ['| (暂无笔记条目) | - | 0 | 0 | 0 | 0 |']),
+                ];
+                if (notesAudit.transferableIntel.length) {
+                    lines.push('', '## Transferable Intel', ...notesAudit.transferableIntel.map(i => `- [${i.kind}] 《${i.topic}》 ${i.text}`));
+                }
+                if (notesAudit.findings.length) {
+                    lines.push('', '## Blindspots', ...notesAudit.findings.map(f => `- [${f.severity.toUpperCase()}] ${f.title}: ${f.detail}`));
+                }
+                handover = lines.join('\n');
+            }
+            return {
+                sessionTitle,
+                cwd: canReadLocalGraph ? effectiveCwd : '',
+                noteCount: noteItems.length,
+                notesAudit,
+                graphAudit,
+                handover,
+            };
+        },
         'term.run': (loc, command) => {
             const { host: h, cwd } = host(loc);
             return runTerminal(terminalHost(h, prefs.terminalShell), cwd, command, emit);

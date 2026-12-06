@@ -10,7 +10,7 @@ const NAMES = {
     GoalCheck: '目标检查', ToolSearch: '加载工具', WaitBackground: '等待后台命令', Computer: '电脑', ForensicsIndex: '检材检索', MobileForensics: '手机取证',
 };
 /** 内置 MCP 的中文名 */
-const MCP_NAMES = { context7: '库文档', memory: '长期记忆', sqlite: 'SQLite', forensics: '镜像取证', 'java-decompiler': 'JAR反编译', 'sequential-thinking': '分步思考' };
+const MCP_NAMES = { context7: '库文档', memory: '长期记忆', sqlite: 'SQLite', forensics: '镜像取证', 'java-decompiler': 'JAR反编译', 'sapper-kb': 'Sapper知识库', 'sequential-thinking': '分步思考' };
 export const toolName = (n) => NAMES[n] ?? n.replace(/^mcp__([^_]+)__/, (_, s) => `${MCP_NAMES[s] ?? s} · `);
 /** 每类操作的动词：[进行中, 完成] */
 const VERBS = {

@@ -1,5 +1,26 @@
 # 版本说明
 
+## 2.6.73 · 深度融合 sapper-v2：56 条离线知识库、三层事实-意图图 MCP、军团子 Agent 与零 Token 盲点审计 · 2026-12-06
+
+> 本版融合并致谢开源项目 [`N1nEmAn/sapper-v2`](https://github.com/N1nEmAn/sapper-v2)（MIT License，完整许可附于 `data/sapper-kb/LICENSE-sapper-v2.txt`）。
+
+- **内置 `sapper-kb` MCP：56 条离线攻防知识库 + 三层事实-意图图（默认启用，零外网依赖）**（`mcp/sapper-kb.mjs`、`mcp/sapper-kb-lib.mjs`、`data/sapper-kb/entries/kb001..kb056.json`、`src/mcp.js`）：
+  - 暴露 11 个 MCP 工具（`kb_search`/`kb_get`/`kb_list`/`kb_add`、`graph_status`/`graph_fact`/`graph_intent`/`graph_doc`/`graph_recall`/`graph_audit`/`graph_handover`），全部 8 个只读工具标注 `readOnlyHint: true`；
+  - 知识库支持中英文分词（CJK unigram+bigram）与 CVE/版本精确短语加权检索，并支持通过 `kb_add` 原子写入 `~/.solo/sapper-kb/entries/ukb*.json` 持续演进；
+  - `.janus-graph/` 三层分层事实-意图图将大段扫描/源码外置到 `docs/fNNN.md`（Layer-3 懒加载）并自动去重，所有输出均带 `UNTRUSTED` 防提示词注入围栏；`graph_audit` 零 Token 检出未提交 Flag、无证据断言、滞留 `active` 意图、未重枚举立足点、跨题凭证复用与可重启 `parked` 方向，`graph_handover` 输出 `<150` 行 §5 交接简报。
+- **军团子 Agent 与 `sapper-commander` 指挥官技能**（`src/agents.js`、`skills/sapper-commander/SKILL.md`、`src/prompt.js`、`desktop/renderer/src/transcript.js`）：
+  - 新增 `scout`（侦察兵，`fast` 模型 4 分钟限时摸底定级并先查离线知识库）、`general`（攻坚将军，旗舰多阶段链与立足点重枚举）、`blindspot`（盲点审计员，严格只读可并行复核）；
+  - 新增 `sapper-commander` 技能，浓缩 Easy-First 快扫、混合模型逐级升级、三层事实图、同题多角度 + 跨题情报迁移、每获立足点重枚举、85/90 压缩交接与安全底线。
+- **桌面端 `/kb` & `/blindspot` 双标签弹窗与 `/scout` / `/legion` 指令**（`desktop/renderer/src/sapper-kb-modal.js`、`desktop/main/main.js`、`desktop/main/services.js`、`desktop/renderer/src/main.js`、`desktop/renderer/src/shortcuts-modal.js`、`desktop/renderer/layout-refresh.css`）：
+  - 新增只读 IPC（`sapper.kbTags` / `sapper.kbSearch` / `sapper.kbGet` / `sapper.blindspot`）；
+  - 弹窗支持离线知识库实时搜索、标签胶囊筛选、现成命令一键「填入底部终端」「复制」「发给 AI 参考」，以及合并会话 `Notes` + `.janus-graph/` 的零 Token 盲点审计、题目状态分配表、可复用情报清单、「复制交接简报」与「派盲点审计员复核」。
+- **Notes 盲点审计、85/90 压缩交接、Progress 分配表与 API Key 轮换池**（`src/notes.js`、`src/progress.js`、`src/agent.js`、`src/key-pool.js`）：
+  - `src/notes.js` 兼容扩展可选 `factKind`/`data`（普通笔记视图保持原样），新增 `auditNotesBlindspots(state)`；
+  - `src/progress.js` 在存在笔记时自动追加脱敏后的 Sapper 题目分配表与盲点提示；
+  - `src/agent.js` 将 85% 上下文预压缩交接提醒扩展至云端与本地长会话；
+  - 新增 `src/key-pool.js`（参考 `SAPPER_KEY_POOL`）：支持逗号/分号/换行多 Key 解析、`429`/`402`/`401`/`403`/`5xx` 自动冷却轮换与解封恢复，原始密钥封装在 ES private 字段中，对外仅输出 `sk-***1234` 脱敏指纹。
+- **测试**：新增 `test/janus-2673.test.mjs`，`JANUS-public` 全量 154/154 与本机 72 个回归套件 471/471 全部通过。
+
 ## 2.6.72 · 反编译 MCP 原生支持 APK/DEX、Pwn 自动配对、本机工具容错、命令一键填入终端与引用追问 · 2026-12-06
 
 - **CTF 自动化：内置 `java-decompiler` MCP 原生支持 Android `.apk` / `.dex` + Pwn 目录自动配对**（`mcp/java-decompiler-lib.mjs`、`mcp/java-decompiler.mjs`、`src/ctf-autotriage.js`）：

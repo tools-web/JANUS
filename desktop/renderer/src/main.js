@@ -34,6 +34,7 @@ import { mergeHomeOptions, pendingSessionOptions } from './home-options.js';
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
 import { openContextHudModal } from './context-hud-modal.js';
+import { openSapperKbModal } from './sapper-kb-modal.js';
 import { openShortcutsModal } from './shortcuts-modal.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
@@ -1067,6 +1068,8 @@ function showShortcuts() {
         contextHud: () => openContextHud(),
         exportWp: () => openOrQuickExportWp('', false),
         challengeHub: () => openChallengeHub(challengeHubHooks, 'drop'),
+        sapperKb: () => openSapperModal('kb'),
+        sapperBlindspot: () => openSapperModal('blindspot'),
         prune: () => void pruneTools(),
         compact: () => void compact(),
         diff: () => togglePanel('changes', true),
@@ -2146,6 +2149,20 @@ async function send(text, atts) {
             const topic = quick ? arg.replace(/^(?:--save|-s|save)\s*/i, '').trim() : arg.trim();
             return void openOrQuickExportWp(topic, quick);
         }
+        if (cmd[1] === 'kb' || cmd[1] === 'sapper-kb') {
+            return void openSapperModal('kb', arg.trim());
+        }
+        if (cmd[1] === 'blindspot' || cmd[1] === 'bs') {
+            return void openSapperModal('blindspot');
+        }
+        if (cmd[1] === 'scout') {
+            const target = arg.trim() || '当前题目/工作区目标（见上文）';
+            text = `请使用 Task 派出 \`scout\`（侦察兵，4 分钟限时摸底，严禁深挖）快速侦察：${target}\n要求：1) 识别指纹、精确版本/端口或附件类型；2) 先调 \`mcp__sapper-kb__kb_search\` 检索离线知识库；3) 将已确认事实写入 \`Notes\` 与 \`graph_fact\`；4) 给出 \`easy / medium / hard\` 定级与下一步最合适的兵种分派建议。`;
+        }
+        if (cmd[1] === 'legion') {
+            const scope = arg.trim() || '当前会话中的全部赛题/目标（见上文）';
+            text = `请先加载 \`sapper-commander\` 技能，按 Sapper 军团六大制度协同推进：${scope}\n核心节奏：1) Easy-First 快扫，先并行派 \`scout\`（侦察兵）4 分钟限时定级；2) 按难度逐级分派 \`solver\` / 类别专家 / \`general\`（攻坚将军）；3) 用 \`Notes\` 与 \`mcp__sapper-kb__*\` 三层事实图外置状态（大段输出存 Layer-3 \`doc\` 懒加载）；4) 每获立足点立刻重枚举，并把凭证/手法跨题复用；5) 适时跑 \`graph_audit\` 或派 \`blindspot\`（盲点审计员）复核。`;
+        }
         if (cmd[1] === 'tries') {
             const mm = arg.match(/^(\d+)?\s*([\s\S]*)$/);
             const n = Math.min(Math.max(Number(mm?.[1]) || 3, 2), 8);
@@ -2478,6 +2495,33 @@ function openContextHud() {
         continueNew: () => continueNew(v.sid),
     });
 }
+function openSapperModal(tab = 'kb', initialQuery = '') {
+    const v = currentView();
+    return openSapperKbModal({
+        tab,
+        query: initialQuery,
+        sessionId: v?.sid || '',
+        cwd: v?.state.cwd || currentLoc() || '',
+        onFillTerminal: (cmd) => {
+            toggleTerminal(true);
+            const ok = terminal.fillCommand(cmd);
+            toast(ok ? '已填入底部终端（确认无误后按回车运行）' : '该命令为空，无法填入终端', 'info', 2200);
+        },
+        onInsertPrompt: (snippet) => {
+            composer.insert(snippet);
+            composer.focus();
+            toast('已插入知识库参考到输入框', 'info', 1800);
+        },
+        onSendPrompt: v ? (prompt) => {
+            if (busy(v)) {
+                composer.insert(prompt);
+                composer.focus();
+                return toast('当前正在生成中，已将审计指令放入输入框', 'info', 2200);
+            }
+            void act(() => call('chat.send', v.sid, prompt, []));
+        } : undefined,
+    });
+}
 async function pruneTools() {
     const v = currentView();
     if (!v)
@@ -2793,6 +2837,8 @@ function paletteCommands() {
         { label: '设置攻防授权靶标范围（RoE Scope）…', icon: 'shield', hint: S.prefs?.securityScope || '/scope', run: () => void openSecurityScopeDialog() },
         { label: '赛题投放 / CTF 平台自动爬题…', icon: 'target', hint: '/ctf · 加新题 / 自动登录做题', run: () => openChallengeHub(challengeHubHooks) },
         ...(v ? [{ label: '一键导出某个题目 Writeup (WP)…', icon: 'book', hint: '/wp · 选定单题秒出或 AI 精修', run: () => openChallengeWriteupModal(v.sid) }] : []),
+        { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 56+ 条实战卡与现成命令', run: () => openSapperModal('kb') },
+        { label: '盲点审计与跨题情报复用…', icon: 'shield', hint: '/blindspot · 零 Token 体检', run: () => openSapperModal('blindspot') },
         { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
         { label: '显示/隐藏侧边栏', icon: 'sidebar', keys: 'Ctrl+B', run: () => setSidebar(!sidebarShown()) },
         { label: '深度探索…', icon: 'map', hint: '目标、步骤与证据', run: () => (S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration()) },

@@ -6,6 +6,38 @@
 // 回滚、分叉都自动跟着走。条目 id 由调用 id 派生（并行调用、重放顺序不同也不会对不上）。
 export const NOTE_KINDS = ['goal', 'fact', 'hypothesis', 'flag', 'answer'];
 export const NOTE_STATUS = ['open', 'confirmed', 'ruled_out'];
+/** Sapper 事实子类型（可选字段，兼容原有 Notes 结构与重放） */
+export const SAPPER_FACT_KINDS = ['host', 'service', 'cred', 'vuln', 'loot', 'flag', 'note'];
+const MAX_FACT_DATA_KEYS = 16;
+const FACT_DATA_KEY_RE = /^[A-Za-z0-9_.-]{1,40}$/;
+function cleanFactKind(raw) {
+    const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    return SAPPER_FACT_KINDS.includes(s) ? s : undefined;
+}
+function cleanFactData(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return undefined;
+    const out = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(raw)) {
+        if (count >= MAX_FACT_DATA_KEYS)
+            break;
+        if (!FACT_DATA_KEY_RE.test(k))
+            continue;
+        if (typeof v === 'string') {
+            const t = clip(v, 240);
+            if (t) {
+                out[k] = t;
+                count++;
+            }
+        }
+        else if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean') {
+            out[k] = v;
+            count++;
+        }
+    }
+    return count ? out : undefined;
+}
 const MAX_ITEMS = 120;
 /** 超过 SOFT_CAP 条就开始压缩归档旧记录；每次多清 ARCHIVE_BATCH 条，避免每加一条就压一次 */
 const SOFT_CAP = 70;
@@ -90,7 +122,9 @@ export function applyNoteOps(state, ops, callId) {
                 id = `${pre}.${++k}`;
             const status = NOTE_STATUS.includes(op.status) ? op.status : kind === 'fact' ? 'confirmed' : 'open';
             const topic = clip(op.topic, TOPIC_CHARS);
-            items.push({ id, kind, text, status, ...noteOwnerFields(op), ...(topic ? { topic } : {}), ...(op.evidence ? { evidence: clip(op.evidence, EVIDENCE_CHARS) } : {}), ...(op.reason ? { reason: clip(op.reason, EVIDENCE_CHARS) } : {}) });
+            const factKind = cleanFactKind(op.factKind);
+            const data = cleanFactData(op.data);
+            items.push({ id, kind, text, status, ...noteOwnerFields(op), ...(topic ? { topic } : {}), ...(factKind ? { factKind } : {}), ...(data ? { data } : {}), ...(op.evidence ? { evidence: clip(op.evidence, EVIDENCE_CHARS) } : {}), ...(op.reason ? { reason: clip(op.reason, EVIDENCE_CHARS) } : {}) });
             added.push(id);
         }
         else if (action === 'update') {
@@ -119,7 +153,9 @@ export function applyNoteOps(state, ops, callId) {
                         id = `${pre}.${++k}`;
                     const status = NOTE_STATUS.includes(op.status) ? op.status : kind === 'fact' ? 'confirmed' : 'open';
                     const topic = clip(op.topic, TOPIC_CHARS);
-                    items.push({ id, kind, text: fallbackText, status, ...noteOwnerFields(op), ...(topic ? { topic } : {}), ...(op.evidence ? { evidence: clip(op.evidence, EVIDENCE_CHARS) } : {}), ...(op.reason ? { reason: clip(op.reason, EVIDENCE_CHARS) } : {}) });
+                    const factKind = cleanFactKind(op.factKind);
+                    const data = cleanFactData(op.data);
+                    items.push({ id, kind, text: fallbackText, status, ...noteOwnerFields(op), ...(topic ? { topic } : {}), ...(factKind ? { factKind } : {}), ...(data ? { data } : {}), ...(op.evidence ? { evidence: clip(op.evidence, EVIDENCE_CHARS) } : {}), ...(op.reason ? { reason: clip(op.reason, EVIDENCE_CHARS) } : {}) });
                     added.push(id);
                     continue;
                 }
@@ -138,6 +174,12 @@ export function applyNoteOps(state, ops, callId) {
                 Object.assign(it,noteOwnerFields(op,it));
                 if (op.topic !== undefined)
                     it.topic = clip(op.topic, TOPIC_CHARS) || undefined;
+                if (op.factKind !== undefined)
+                    it.factKind = cleanFactKind(op.factKind);
+                if (op.data !== undefined) {
+                    const cleaned = cleanFactData(op.data);
+                    it.data = cleaned ? { ...(it.data || {}), ...cleaned } : undefined;
+                }
                 if (op.evidence)
                     it.evidence = clip(it.evidence && !String(op.evidence).includes(it.evidence) ? `${it.evidence}; ${op.evidence}` : op.evidence, EVIDENCE_CHARS);
                 if (op.reason)
@@ -279,8 +321,200 @@ export function evidenceBoard(state) {
 export function ruledOut(state, n = 8) {
     return (state?.items ?? []).filter(x => x.status === 'ruled_out' && x.kind !== 'flag').slice(-n);
 }
+const FOOTHOLD_RE = /\b(shell|rce|foothold|ssh\s+access|webshell|lfi|sqli|ssrf|auth\s*bypass|admin\s+login|reverse\s+shell|ssti|xxe|deserializ)\b|拿[到下].{0,10}(shell|权限|后台|webshell|立足点)|突破口|命令执行/i;
+const CRED_RE = /\b(password|passwd|secret|api[_-]?key|token|jwt|private\s+key|cookie|credential|htpasswd|ntlm)\b|密码|口令|凭证|私钥/i;
+/**
+ * 零模型开销的侦查笔记盲点与跨题情报审计（融合 sapper-v2 盲点检查与跨题凭证/手法迁移）。
+ * 不修改 state；输出 findings、topics 分配表与 transferableIntel。
+ */
+export function auditNotesBlindspots(state) {
+    const items = (state?.items ?? []).filter(x => x && !x.arch);
+    const findings = [];
+    const transferableIntel = [];
+    const topicMap = new Map();
+    const ensureTopic = (name) => {
+        const key = String(name || '').trim() || '主任务';
+        if (!topicMap.has(key)) {
+            topicMap.set(key, {
+                topic: key,
+                factCount: 0,
+                openCount: 0,
+                ruledOutCount: 0,
+                flagCount: 0,
+                openFlagCount: 0,
+                solved: false,
+                hasFoothold: false,
+                hasLoot: false,
+                footholdSample: null,
+            });
+        }
+        return topicMap.get(key);
+    };
+    const credFacts = [];
+    for (const x of items) {
+        const t = ensureTopic(x.topic);
+        if (x.kind === 'flag') {
+            if (x.status !== 'ruled_out')
+                t.flagCount++;
+            if (x.status === 'open') {
+                t.openFlagCount++;
+                findings.push({
+                    severity: 'high',
+                    code: 'unconfirmed_flag',
+                    topic: t.topic,
+                    noteId: x.id,
+                    title: '候选 Flag 尚未核验/确认',
+                    detail: `《${t.topic}》[${x.id}] ${clip(x.text, 120)}`,
+                });
+            }
+            else if (x.status === 'confirmed') {
+                t.solved = true;
+                if (!x.evidence) {
+                    findings.push({
+                        severity: 'medium',
+                        code: 'unverified_claim',
+                        topic: t.topic,
+                        noteId: x.id,
+                        title: '已确认 Flag 缺少证据字段',
+                        detail: `《${t.topic}》[${x.id}] 建议补充命令/输出/提交回执作为 evidence`,
+                    });
+                }
+            }
+        }
+        else if (x.kind === 'answer') {
+            if (x.status === 'confirmed') {
+                t.solved = true;
+                if (!x.evidence) {
+                    findings.push({
+                        severity: 'medium',
+                        code: 'unverified_claim',
+                        topic: t.topic,
+                        noteId: x.id,
+                        title: '已确认答案缺少证据字段',
+                        detail: `《${t.topic}》[${x.id}] ${clip(x.text, 100)}`,
+                    });
+                }
+            }
+        }
+        else if (x.kind === 'fact' && x.status !== 'ruled_out') {
+            t.factCount++;
+            if (x.factKind === 'loot')
+                t.hasLoot = true;
+            const isFoothold = x.factKind === 'vuln' || FOOTHOLD_RE.test(x.text);
+            if (isFoothold) {
+                t.hasFoothold = true;
+                if (!t.footholdSample)
+                    t.footholdSample = x;
+            }
+            const isCred = x.factKind === 'cred' || CRED_RE.test(x.text);
+            if (isCred) {
+                credFacts.push({ topic: t.topic, item: x });
+            }
+            if ((x.factKind === 'cred' || x.factKind === 'vuln' || x.factKind === 'service' || isCred || isFoothold) && transferableIntel.length < 12) {
+                transferableIntel.push({
+                    kind: x.factKind || (isCred ? 'cred' : 'vuln'),
+                    topic: t.topic,
+                    noteId: x.id,
+                    text: clip(x.text, 140),
+                });
+            }
+        }
+        else if (x.kind === 'hypothesis' && x.status === 'open') {
+            t.openCount++;
+        }
+        if (x.status === 'ruled_out' && x.kind !== 'flag') {
+            t.ruledOutCount++;
+        }
+    }
+    const topics = [];
+    for (const t of topicMap.values()) {
+        const status = t.solved
+            ? 'solved'
+            : t.openFlagCount > 0
+                ? 'flag_open'
+                : t.ruledOutCount >= 2 && t.openCount === 0
+                    ? 'stalled'
+                    : t.openCount > 0 || t.hasFoothold
+                        ? 'active'
+                        : 'noted';
+        topics.push({
+            topic: t.topic,
+            status,
+            factCount: t.factCount,
+            openCount: t.openCount,
+            ruledOutCount: t.ruledOutCount,
+            flagCount: t.flagCount,
+        });
+        if (!t.solved && !t.hasLoot && t.flagCount === 0 && t.hasFoothold) {
+            findings.push({
+                severity: 'medium',
+                code: 'foothold_needs_reenum',
+                topic: t.topic,
+                noteId: t.footholdSample?.id,
+                title: '已获突破口但尚未拿到 Flag，建议立即重枚举',
+                detail: `《${t.topic}》已有漏洞/立足点记录（${clip(t.footholdSample?.text || '', 90)}），排查环境变量、权限/SUID、数据库、配置文件与内网`,
+            });
+        }
+        if (status === 'stalled') {
+            findings.push({
+                severity: 'low',
+                code: 'stalled_topic',
+                topic: t.topic,
+                title: '已排除多条方向且无待测假设',
+                detail: `《${t.topic}》已排除 ${t.ruledOutCount} 条路径，建议切换攻击面、检索 /kb 离线知识库或派 blindspot 盲点审计员复核`,
+            });
+        }
+    }
+    const unsolvedTopics = topics.filter(t => t.status !== 'solved').map(t => t.topic);
+    if (topics.length >= 2 && credFacts.length > 0) {
+        const seenCredTopics = new Set();
+        for (const c of credFacts) {
+            if (seenCredTopics.has(c.topic))
+                continue;
+            const targets = unsolvedTopics.filter(name => name !== c.topic);
+            if (!targets.length)
+                continue;
+            seenCredTopics.add(c.topic);
+            findings.push({
+                severity: 'medium',
+                code: 'cred_reuse_opportunity',
+                topic: c.topic,
+                noteId: c.item.id,
+                title: '存在可跨题复用的凭证/密钥',
+                detail: `来自《${c.topic}》[${c.item.id}] 的凭证可尝试复用到未解题：${targets.slice(0, 4).join('、')}${targets.length > 4 ? ` 等 ${targets.length} 题` : ''}`,
+            });
+        }
+    }
+    const order = { high: 0, medium: 1, low: 2 };
+    findings.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
+    return {
+        findings,
+        topics,
+        transferableIntel,
+        summary: {
+            total: findings.length,
+            high: findings.filter(f => f.severity === 'high').length,
+            medium: findings.filter(f => f.severity === 'medium').length,
+            low: findings.filter(f => f.severity === 'low').length,
+            topicCount: topics.length,
+            solvedCount: topics.filter(t => t.status === 'solved').length,
+        },
+    };
+}
 /** 界面用：分组的条目 */
 export function notesView(state) {
     const items = state?.items ?? [];
-    return items.length ? items.map(x => ({ id: x.id, kind: x.kind, status: x.status, text: x.text, topic: x.topic, evidence: x.evidence, reason: x.reason })) : [];
+    return items.length
+        ? items.map(x => ({
+            id: x.id,
+            kind: x.kind,
+            status: x.status,
+            text: x.text,
+            topic: x.topic,
+            evidence: x.evidence,
+            reason: x.reason,
+            ...(x.factKind ? { factKind: x.factKind } : {}),
+            ...(x.data ? { data: x.data } : {}),
+        }))
+        : [];
 }

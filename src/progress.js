@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { renameSyncRetry } from './fsretry.js';
 import { findFlags, flagStatuses, lastTodos, userWords } from './context.js';
-import { notesFromMessages, renderNotes } from './notes.js';
+import { auditNotesBlindspots, notesFromMessages, renderNotes } from './notes.js';
 import { redactSecrets } from './redact.js';
 
 export const PROGRESS_FILE = 'PROGRESS.md';
@@ -57,6 +57,27 @@ export function buildProgressSnapshot({ cwd = '', messages = [], editedFiles = [
 
     if (notesText)
         sections.push('', '## Investigation Notes (Confirmed / Ruled Out)', notesText);
+
+    if (notes.items.length) {
+        const audit = auditNotesBlindspots(notes);
+        if (audit.topics.length) {
+            const statusLabel = { solved: 'SOLVED', flag_open: 'FLAG_OPEN', active: 'ACTIVE', stalled: 'STALLED', noted: 'NOTED' };
+            sections.push(
+                '',
+                '## Challenge Allocation (Sapper Handover)',
+                '| Topic | Status | Facts / Open / Ruled Out / Flags |',
+                '| --- | --- | --- |',
+                ...audit.topics.slice(0, 12).map(t => `| ${safeExcerpt(t.topic, 48, true).replace(/\|/g, '/')} | ${statusLabel[t.status] || t.status} | ${t.factCount} / ${t.openCount} / ${t.ruledOutCount} / ${t.flagCount} |`),
+            );
+        }
+        if (audit.findings.length) {
+            sections.push(
+                '',
+                '## Blindspots & Intel Hints',
+                ...audit.findings.slice(0, 6).map(f => `- [${f.severity.toUpperCase()}] ${safeExcerpt(f.title, 80, true)}: ${safeExcerpt(f.detail, 180, true)}`),
+            );
+        }
+    }
 
     if (flags.length) {
         sections.push('', '## Flag Ledger', ...flags.slice(0, 16).map(f => `- [${f.status}] \`${f.value}\`${f.topic ? ` (${f.topic})` : ''}`));

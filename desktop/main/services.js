@@ -1141,6 +1141,10 @@ const BUILTIN_COMMANDS = [
     { name: 'scope', description: '设置攻防授权靶标范围（RoE）：/scope 10.10.0.0/16, *.ctf.local', builtin: true },
     { name: 'ctf', description: '打开赛题投放与平台自动爬题中心（支持中途加新题与自动登录爬题）', builtin: true },
     { name: 'wp', description: '一键导出当前会话中某个题目的完整 Writeup（/wp [题名]）', builtin: true },
+    { name: 'kb', description: '打开 Sapper 离线攻防知识库（56+ 条实战卡与命令，/kb [关键词]）', builtin: true },
+    { name: 'blindspot', description: '零模型消耗审计当前会话 Notes 与事实图盲点 / 跨题凭证复用', builtin: true },
+    { name: 'scout', description: '派 4 分钟限时侦察兵（scout）快速摸底定级并查离线知识库', builtin: true },
+    { name: 'legion', description: '启动 Sapper 军团指挥官模式（先扫简单题 → 逐级升级 → 跨题复用）', builtin: true },
     { name: 'clear', description: '开始新会话', builtin: true },
     { name: 'plan', description: '切换到计划模式', builtin: true },
     { name: 'goal', description: '设定目标：每轮结束检查，没达成就自动接着做', builtin: true },
@@ -1154,6 +1158,8 @@ export const BUILTIN_PROMPTS = {
     init: INIT_PROMPT,
     review: 'Review the current uncommitted changes in this repository (use git diff / git status). Point out bugs, risky changes, missing tests and style problems, ordered by severity, with file paths and line numbers. Do not modify any files.',
     commit: 'Look at the current changes (git status / git diff), then stage the relevant files and create a git commit with a concise, conventional commit message that explains why. Do not push.',
+    scout: '使用 Task 派出 scout（侦察兵，4 分钟限时摸底）对目标做指纹/版本/附件分诊、先查 mcp__sapper-kb__kb_search 离线知识库、把事实写入 Notes 与 graph_fact，并给出 easy/medium/hard 定级与下一步分派建议，禁止深挖。',
+    legion: '请先加载 sapper-commander 技能，按 Sapper 军团六大制度协同作战：Easy-first 快扫 → 并行派 scout 4 分钟定级 → 按难度分派 solver / 类别专家 / general → 用 Notes 与 mcp__sapper-kb__* 三层事实图外置状态 → 每获立足点立刻重枚举并跨题复用凭证/情报。',
 };
 export function listCommands(loc) {
     const cmds = [...BUILTIN_COMMANDS, ...loadCommands(localDir(loc)).map(c => ({ name: c.name, description: c.description, builtin: false }))];

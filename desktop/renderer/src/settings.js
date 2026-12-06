@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.72（2026-12-06）'),
+        ...section('本版更新 · 2.6.73（2026-12-06）'),
+        group(
+            row('深度融合 sapper-v2：内置 56 条离线攻防知识库 & 三层事实-意图图 MCP（默认启用）', '融合开源项目 N1nEmAn/sapper-v2（MIT License）核心架构：内置 sapper-kb MCP（11 个工具，读工具严格只读），提供 56 条可演进离线实战卡（支持中英文/CVE 检索与 kb_add 沉淀到 ~/.solo/sapper-kb/）以及 .janus-graph/ 三层分层事实-意图图（标题 / 摘要 / 离境 Layer-3 Markdown 懒加载文档 + UNTRUSTED 防注入围栏）。'),
+            row('冠军军团子 Agent & 六大制度指挥官技能', '新增 scout（侦察兵，fast 模型 4 分钟限时摸底定级）、general（攻坚将军，旗舰多阶段链与立足点重枚举）与只读并行 blindspot（盲点审计员）；新增 skills/sapper-commander/SKILL.md 沉淀 Easy-First 快扫、逐级升级、跨题凭证/手法复用与每获立足点重枚举铁律。'),
+            row('桌面端 /kb 离线知识库 & /blindspot 零 Token 盲点审计弹窗', '新增 /kb、/blindspot、/scout、/legion 斜杠命令与命令面板 / Ctrl+/ 入口：双标签弹窗支持按关键词与标签实时搜实战卡、命令一键「填入底部终端」或「发给 AI 参考」，以及零模型开销审计 Notes + .janus-graph 盲点、跨题凭证复用、复制交接简报与一键派盲点审计员复核。'),
+            row('85/90 压缩交接协议、Progress 分配表与 API Key 轮换冷却池', '将 85% 上下文预压缩交接提醒扩展至云端与本地长会话；src/notes.js 新增可选 factKind/data 与 auditNotesBlindspots()；PROGRESS.md 自动附加脱敏后的题目分配表与盲点提示；新增 src/key-pool.js（429/402/5xx 自动冷却轮换，状态与日志仅输出 sk-***1234 脱敏指纹）。'),
+        ),
+        ...section('2.6.72（2026-12-06）'),
         group(
             row('CTF 自动化：反编译 MCP 原生直读 Android APK / Dalvik DEX + Pwn ELF/Libc 自动配对分诊', 'java-decompiler MCP 现已内置纯 Node Dalvik .dex 解析与指令级反编译（支持多 DEX APK、lib/*.so 清单、JNI native 方法高亮标注、常量池/调用点秒搜与 Sink 审计），连 APK 和 .dex 也不用再乱开 jadx-gui；首轮自动分诊新增 Pwn 同目录 ELF + libc + ld-linux 自动识别并生成 patchelf 与偏移提取命令。'),
             row('本地模型与网关兼容：工具参数支持 JS 裸键名与注释修复 + Anthropic 协议非流式 JSON 兜底', 'toolparse 宽松修复链新增剥离 // 与 /* */ 注释、自动为 {file_path: "..."} 裸键名补双引号，并新增 <|tool_call_start|> 与 ```tool_call 围栏解析；Anthropic 协议驱动新增 readJsonMessage，兼容忽略 stream:true 返回整包 application/json 的中转网关或本机代理。'),
