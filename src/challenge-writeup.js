@@ -1,5 +1,6 @@
 // 2.6.67：对话中一键导出某个题目的完整 Writeup（WP）核心引擎
 // 纯数据提取与 Markdown 构建（零 Electron / DOM / 文件系统直接依赖；本机脚本回读由调用方按需注入 readLocalFile）。
+import { nullableScore } from './competition-fields.js';
 import { answerOutcome, displayFlagLiteral, isFlagContext } from '../desktop/renderer/src/result-rows.js';
 
 const TOPIC_PARTS_RE = /^\s*[\[【]\s*([^\]】·|,，\s]+)\s*[·|,，]?\s*(\d+)?\s*[\]】]\s*(.*)$/;
@@ -317,7 +318,7 @@ export function discoverSessionChallenges(sessionData = {}) {
                 title: meta.title,
                 normKey: meta.normKey,
                 category: meta.category || cleanStr(comp?.category || '', 40),
-                points: meta.points ?? (Number.isFinite(Number(comp?.points)) && Number(comp?.points) > 0 ? Number(comp.points) : null),
+                points: meta.points ?? nullableScore(comp?.points),
                 aliases: new Set([meta.raw, meta.title]),
                 flagsMap: new Map(),
                 ruledOutFlags: new Set(),
@@ -1212,4 +1213,31 @@ export function buildAiWriteupPrompt(material, draftMarkdown) {
     ].join('\n');
 
     return { system, user };
+}
+
+/** 2.6.68：批量导出多题 Writeup 时生成赛题总览目录（README.md） */
+export function buildBatchWriteupIndexMarkdown(items = [], { sessionTitle = '', exportedAt = new Date().toISOString() } = {}) {
+    const esc = s => String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+    const rows = Array.isArray(items) ? items : [];
+    const solvedCount = rows.filter(x => x.status === 'solved').length;
+    const lines = [
+        `# ${sessionTitle ? `${sessionTitle} · ` : ''}Writeup 合集`,
+        '',
+        `- 导出时间：${exportedAt.slice(0, 19).replace('T', ' ')} UTC`,
+        `- 收录题目：${rows.length} 题（已解 ${solvedCount} 题）`,
+        '',
+        '| 题目 | 类别 | 分值 | 状态 | Flag / 结果 | 文件 |',
+        '| --- | --- | --- | --- | --- | --- |',
+    ];
+    for (const item of rows) {
+        const title = esc(item.title || '未命名题目');
+        const cat = esc(item.category || '—');
+        const pts = item.points != null ? String(item.points) : '—';
+        const st = esc(item.statusLabel || item.status || '—');
+        const flag = item.flag ? `\`${esc(item.flag).replace(/`/g, '')}\`` : '—';
+        const file = item.fileName ? `[${esc(item.fileName)}](./${encodeURIComponent(item.fileName)})` : '—';
+        lines.push(`| ${title} | ${cat} | ${pts} | ${st} | ${flag} | ${file} |`);
+    }
+    lines.push('', '---', '', '> 本合集由 JANUS Desktop 批量一键导出，每题 Writeup 均隔离自对应题目的真实解题记录。', '');
+    return lines.join('\n');
 }

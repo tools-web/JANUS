@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PATHS } from './config.js';
+import { renameSyncRetry } from './fsretry.js';
 import { INDEX_DIR_NAME } from './forensics-index.js';
 
 export const COC_FILE_NAME = 'chain-of-custody.json';
@@ -40,40 +41,65 @@ export function cocFilePath(caseDir = '') {
     return path.join(PATHS.home, 'forensics', COC_FILE_NAME);
 }
 
+const STANDARD = 'ISO/IEC 27037:2012 & SANS DFIR';
+// Internal only; not serialized into the ledger or sent over Electron IPC.
+const revisions = new WeakMap();
+const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+function validExhibit(ex) {
+    return ex && typeof ex === 'object' &&
+        typeof ex.filePath === 'string' && ex.filePath.trim() !== '' &&
+        typeof ex.acquisitionSha256 === 'string' && /^[a-f0-9]{64}$/i.test(ex.acquisitionSha256) &&
+        (ex.events === undefined || Array.isArray(ex.events));
+}
 export function loadCocLedger(caseDir = '') {
     const file = cocFilePath(caseDir);
-    if (!fs.existsSync(file)) {
-        return {
-            standard: 'ISO/IEC 27037:2012 & SANS DFIR',
-            file,
-            createdAt: new Date().toISOString(),
-            exhibits: [],
-        };
-    }
+    const base = { standard: STANDARD, file, createdAt: new Date().toISOString(), exhibits: [] };
+    let raw;
     try {
-        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-        return {
-            standard: parsed.standard || 'ISO/IEC 27037:2012 & SANS DFIR',
-            file,
-            createdAt: parsed.createdAt || new Date().toISOString(),
-            exhibits: Array.isArray(parsed.exhibits) ? parsed.exhibits : [],
-        };
+        raw = fs.readFileSync(file);
+    } catch (e) {
+        if (e.code === 'ENOENT') {
+            const ledger = { ...base, ledgerState: 'missing', reason: '尚未建立保管链账本；没有核验任何检材。' };
+            revisions.set(ledger, null);
+            return ledger;
+        }
+        return { ...base, ledgerState: 'unreadable', reason: '无法读取保管链账本；请检查路径与访问权限。未执行核验。' };
     }
-    catch {
-        return { standard: 'ISO/IEC 27037:2012 & SANS DFIR', file, createdAt: new Date().toISOString(), exhibits: [] };
+    let data;
+    try { data = JSON.parse(raw.toString('utf8')); } catch { /* invalid JSON stays distinct from a missing ledger */ }
+    if (!data || !Array.isArray(data.exhibits) || !data.exhibits.every(validExhibit)) {
+        return { ...base, ledgerState: 'invalid', reason: '保管链账本损坏或结构无效；未执行核验。请保留原文件并从可信副本恢复。' };
     }
+    const ledger = { standard: data.standard || STANDARD, file, createdAt: data.createdAt || base.createdAt,
+        exhibits: data.exhibits, ledgerState: data.exhibits.length ? 'ready' : 'empty',
+        reason: data.exhibits.length ? '' : '账本已建立但无已登记检材；没有核验任何检材。' };
+    revisions.set(ledger, digest(raw));
+    return ledger;
 }
 
 function saveCocLedger(ledger) {
+    if (!revisions.has(ledger)) throw new Error(ledger.reason || '保管链账本不可写。');
     fs.mkdirSync(path.dirname(ledger.file), { recursive: true });
-    const payload = {
-        standard: ledger.standard,
-        createdAt: ledger.createdAt,
-        updatedAt: new Date().toISOString(),
-        exhibits: ledger.exhibits,
-    };
-    fs.writeFileSync(ledger.file, JSON.stringify(payload, null, 2), 'utf8');
-    return ledger;
+    const payload = { standard: ledger.standard, createdAt: ledger.createdAt, updatedAt: new Date().toISOString(), exhibits: ledger.exhibits };
+    const tmp = ledger.file + '.' + crypto.randomUUID() + '.tmp';
+    let owned = false;
+    try {
+        const fd = fs.openSync(tmp, 'wx', 0o600);
+        owned = true;
+        try {
+            fs.writeFileSync(fd, JSON.stringify(payload, null, 2), 'utf8');
+            fs.fsyncSync(fd);
+        } finally { fs.closeSync(fd); }
+        // Re-check after hashing possibly large evidence; never replace changes already on disk.
+        let current = null;
+        try { current = digest(fs.readFileSync(ledger.file)); }
+        catch (e) { if (e.code !== 'ENOENT') throw e; }
+        if (current !== revisions.get(ledger)) throw new Error('保管链账本已发生变化，未覆盖；请重新读取后重试。');
+        renameSyncRetry(tmp, ledger.file);
+        owned = false;
+    } finally {
+        if (owned) fs.unlinkSync(tmp);
+    }
 }
 
 /**
@@ -93,6 +119,7 @@ export function registerCocExhibit({
     if (!fs.existsSync(absPath))
         throw new Error(`检材文件不存在：${absPath}`);
     const ledger = loadCocLedger(caseDir);
+    if (!revisions.has(ledger)) throw new Error(ledger.reason);
     const { sha256, sizeBytes, mtimeIso } = hashFileSha256(absPath);
     const now = new Date().toISOString();
     const who = String(handler || os.userInfo?.().username || 'analyst').trim();
@@ -200,7 +227,9 @@ export function verifyCocLedger(caseDir = '', { handler = '', recordEvent = true
     if (recordEvent && ledger.exhibits.length)
         saveCocLedger(ledger);
     return {
-        ok: tamperedCount === 0 && missingCount === 0,
+        ok: ledger.ledgerState === 'ready' && verifiedCount > 0 && tamperedCount === 0 && missingCount === 0,
+        ledgerState: ledger.ledgerState,
+        reason: ledger.reason,
         standard: ledger.standard,
         ledgerFile: ledger.file,
         checkedAt: now,
@@ -215,8 +244,7 @@ export function verifyCocLedger(caseDir = '', { handler = '', recordEvent = true
 /** 格式化为可直接贴入取证报告的 ISO/IEC 27037 Markdown 保管链表格 */
 export function formatCocMarkdown(caseDir = '') {
     const ledger = loadCocLedger(caseDir);
-    if (!ledger.exhibits.length)
-        return '（尚未登记 ISO/IEC 27037 检材保管链，可使用 `ForensicsIndex(action="coc_add", target="<检材路径>")` 登记）';
+    if (!ledger.exhibits.length) return ledger.reason;
     const lines = [
         `### ISO/IEC 27037 证据保管链（Chain of Custody）`,
         '',

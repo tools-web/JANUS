@@ -193,6 +193,10 @@ export function makeForensicsIndexTool(host) {
             if (action === 'coc_verify') {
                 const dir = input.target ? abs(input.target, ctx.cwd) : ctx.cwd;
                 const v = verifyCocLedger(dir);
+                if (v.ledgerState !== 'ready') {
+                    const unavailable = v.ledgerState === 'invalid' || v.ledgerState === 'unreadable';
+                    return { content: v.reason, display: '未执行证物核验', isError: unavailable };
+                }
                 const lines = v.results.map(r => `- [${r.status}] ${r.exhibitId} ${r.name} | 期望=${r.expectedSha256.slice(0, 16)}…${r.actualSha256 ? ` 实测=${r.actualSha256.slice(0, 16)}…` : ''}`);
                 return {
                     content: `ISO/IEC 27037 证据保管链复验（${v.ok ? '全部完整 ✓' : '发现异常 ⚠️'}）：共 ${v.total} 项（完整 ${v.verifiedCount} / 篡改 ${v.tamperedCount} / 缺失 ${v.missingCount}）\n${lines.join('\n') || '（当前目录尚未登记保管链检材）'}`,

@@ -52,16 +52,31 @@ export function openHomeBrief({ workspaceMode, workDomain, getInput }) {
     const choices = briefsFor(workspaceMode, workDomain);
     const model = createBriefEditor(choices);
     const opener = document.activeElement;
-    const area = h('textarea', { class: 'textarea', rows: 8, 'aria-label': '任务简报内容' });
+    const area = h('textarea', { class: 'textarea hb-area', rows: 8, 'aria-label': '任务简报内容' });
     area.value = model.text;
-    const pick = h('select', { class: 'select', 'aria-label': '简报模板' },
-        choices.map(b => h('option', { value: b.id }, b.title)));
-    pick.addEventListener('change', () => {
+    let selectedId = choices[0]?.id;
+    const chipBtns = new Map();
+    const selectTemplate = (id) => {
+        if (id === selectedId) return;
         model.edit(area.value);
-        model.select(pick.value);
+        model.select(id);
+        selectedId = id;
         area.value = model.text;
         apply.disabled = !area.value.trim();
-    });
+        for (const [cid, btn] of chipBtns) btn.classList.toggle('on', cid === id);
+    };
+    const chips = choices.length > 1
+        ? h('div', { class: 'hb-chips', role: 'tablist', 'aria-label': '选择简报模板' }, ...choices.map(b => {
+            const btn = h('button', {
+                type: 'button',
+                role: 'tab',
+                class: `hb-chip${b.id === selectedId ? ' on' : ''}`,
+                onclick: () => selectTemplate(b.id),
+            }, b.title);
+            chipBtns.set(b.id, btn);
+            return btn;
+        }))
+        : null;
     let done = false;
     const cancel = h('button', { type: 'button', class: 'btn ghost', onclick: () => close() }, '取消');
     const apply = h('button', { type: 'button', class: 'btn primary', onclick: () => {
@@ -76,15 +91,15 @@ export function openHomeBrief({ workspaceMode, workDomain, getInput }) {
         toast(result === 'unchanged' ? '相同简报已在草稿末尾，未重复追加。' : '已追加到草稿，核对后可手动发送。', 'info');
     } }, '追加到草稿');
     area.addEventListener('input', () => { apply.disabled = !area.value.trim(); });
-    const body = h('div', null,
-        choices.length > 1 ? h('label', { class: 'fld' }, h('span', null, '选择模板'), pick) : null,
-        h('label', { class: 'fld' }, h('span', null, '先把方括号里的提示换成自己的信息'), area),
-        h('div', { class: 'actions' }, cancel, apply));
+    const body = h('div', { class: 'hb-body' },
+        chips,
+        h('label', { class: 'fld' }, h('span', null, '可先将方括号内的提示替换为具体信息'), area),
+        h('div', { class: 'actions hb-actions' }, cancel, apply));
     const close = openDialog({
-        title: '任务简报', message: '在这里编辑不会改动原草稿。追加后仍可修改，不会发送或启动工作流。',
+        title: '任务简报', message: '编辑后仅追加到当前首页草稿末尾，保留已有输入与附件，不会自动发送。',
         body, wide: true, onClose: () => { if (!done && opener?.isConnected) opener.focus(); done = true; },
     });
-    const first = choices.length > 1 ? pick : area;
+    const first = choices.length > 1 ? chipBtns.get(selectedId) : area;
     body.addEventListener('keydown', e => {
         if (e.key !== 'Tab') return;
         const last = apply.disabled ? cancel : apply;
@@ -93,5 +108,5 @@ export function openHomeBrief({ workspaceMode, workDomain, getInput }) {
             (e.shiftKey ? last : first).focus();
         }
     });
-    first.focus();
+    first?.focus();
 }

@@ -82,3 +82,31 @@ test('只在当前且已展开的控件上手动复制，切换会话默认匿�
     click(first); open(second); click(second); assert.equal(writes.length,2);
     assert.doesNotMatch(writes[1],/旧题名|新题名/u); assert.match(writes[1],/有思路 \/ 有记录 1/u);
 });
+
+test('带题名交接不会复制本地/平台题名中的紧凑令牌，正常带点题名不误删', () => {
+    // The same synthetic, invalid signature used for baseline diagnosis. No secret is used.
+    const b64 = value => Buffer.from(value).toString('base64url');
+    const dummy = [b64('{"typ":"JWT","alg":"HS256"}'), b64('{"sub":"fixture"}'), 'invalidsignature'].join('.');
+    const spaced = [b64('{ "alg": "none" }'), b64('{"sub":"fixture"}'), ''].join('.');
+    const harmless = 'archive.stage.3';
+    for (const side of ['local','platform']) {
+        const render = (titles, opt) => boardHandoffText(
+            side === 'local' ? titles.map(title => ({title, status:'candidate'})) : [],
+            side === 'platform' ? {next:titles.map(name => ({name, status:'candidate'}))} : null, opt);
+        const titles = [dummy, 'round.' + dummy, 'round-' + dummy, '标签 ' + spaced, harmless];
+        const anon = render(titles, false), named = render(titles, true);
+        for (const title of titles) assert.ok(!anon.includes(title), side + ' anonymous');
+        assert.ok(!named.includes(dummy), side + ' signed-shaped title');
+        assert.ok(!named.includes(spaced), side + ' alternate header and empty signature');
+        assert.equal((named.match(/题名已省略/gu) || []).length, 4);
+        assert.ok(named.includes(harmless), side + ' ordinary dotted title');
+    }
+});
+
+test('官方状态冲突显示为待核，未展开的冲突仍使用全题单计数提醒', () => {
+    const text = boardHandoffText([], {solved:0, remaining:2, discovered:2, inventoryComplete:true,
+        conflictCount:2, next:[{name:'sanity', status:'result_conflict'}]});
+    assert.match(text, /交接提醒：2 题平台状态冲突，待核对/u);
+    assert.match(text, /P01 · 平台状态冲突，待核对/u);
+    assert.doesNotMatch(boardHandoffText([], {conflictCount:0}), /状态冲突/u);
+});

@@ -2464,3 +2464,189 @@ body.resizing-v { user-select: none; cursor: row-resize; }
   color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
+
+/* ---------- 2.6.69：本地工具调用体检、比赛交班、折叠本轮摘要与首页简报精修 ---------- */
+.local-tool-probe {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.local-tool-probe[hidden] { display: none; }
+.ltp-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ltp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ltp-cell {
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  background: var(--sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ltp-cell b { font-size: 11.5px; color: var(--muted); font-weight: 560; }
+.ltp-cell span { font-size: 12px; color: var(--ink); overflow-wrap: anywhere; }
+.ltp-cell.ok { border-color: color-mix(in srgb, #24a148 38%, var(--line)); }
+.ltp-cell.ok span { color: var(--ok, #24a148); font-weight: 560; }
+.ltp-cell.warn { border-color: color-mix(in srgb, var(--amber) 42%, var(--line)); }
+.ltp-cell.warn span { color: var(--amber); }
+.ltp-cell.bad { border-color: color-mix(in srgb, var(--red) 40%, var(--line)); }
+.ltp-cell.bad span { color: var(--red); }
+.ltp-detail {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--sunken);
+  border: 1px solid var(--line-soft);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) { .ltp-grid { grid-template-columns: 1fr; } }
+
+/* 比赛看板底部可折叠交班摘要 */
+.bd-handoff {
+  margin: 12px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.bd-handoff[hidden] { display: none; }
+.bd-handoff-sum {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ink-2);
+  user-select: none;
+}
+.bd-handoff-sum::-webkit-details-marker { display: none; }
+.bd-handoff-sum:hover { background: var(--hover); color: var(--ink); }
+.bd-handoff-tag {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+.bd-handoff-body {
+  padding: 0 11px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border-top: 1px solid var(--line-soft);
+}
+.bd-handoff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+}
+.bd-handoff-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.bd-handoff-hint { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.bd-handoff-ta {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* 过程面板折叠式本轮摘要 */
+.ta-card {
+  margin: 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunken);
+  padding: 0;
+  overflow: hidden;
+}
+.ta-sum {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  user-select: none;
+}
+.ta-sum::-webkit-details-marker { display: none; }
+.ta-sum:hover { background: var(--hover); color: var(--ink); }
+.ta-sum strong { font-weight: 600; color: var(--ink); }
+.ta-pills { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ta-pill {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.ta-scope { margin: 0; padding: 6px 11px 2px; border-top: 1px solid var(--line-soft); font-size: 11.5px; }
+.ta-row {
+  margin: 0;
+  padding: 5px 11px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+.ta-row strong { color: var(--ink); font-weight: 560; }
+.ta-loc { margin-left: auto; height: 22px; padding: 0 7px; font-size: 11px; }
+.ta-status { display: block; padding: 0 11px 8px; font-size: 11.5px; color: var(--amber); }
+.ta-status:empty { display: none; padding: 0; }
+
+/* 首页任务简报弹窗 */
+.hb-body { display: flex; flex-direction: column; gap: 12px; }
+.hb-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hb-chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all var(--t-fast);
+}
+.hb-chip:hover { border-color: var(--line-strong); color: var(--ink); }
+.hb-chip.on {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.hb-area { min-height: 170px; line-height: 1.6; resize: vertical; }
+.hb-actions { justify-content: flex-end; margin-top: 2px; }

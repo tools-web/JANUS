@@ -1,3 +1,4 @@
+import { readCustodyView } from './custody-view.js';
 import { auditReviewPage } from './audit-review.js';
 import { createMitmCenterView, createReportCenterView, createTrafficAuditView, createVulnHubView, createWorkLinkGoalView } from './sentinel-panel.js';
 import { call, onEvent } from './api.js';
@@ -2240,9 +2241,10 @@ async function aboutPage(el) {
         draftExportControls(),
         ...section('本版更新 · 2.6.68（2026-12-06）'),
         group(
-            row('比赛交班与防守验收', '比赛看板可预览并复制匿名交班摘要，分开平台验收和本地进度。在「行动复核 → 防守验收」可打开本地 AWDP state.json 核对基线、候选、补丁重建与回滚。'),
-            row('任务简报与本轮验收摘要', '首页的任务简报可以编辑后追加到草稿，保留附件且不自动发送；在编程、取证、应急的「过程 → 步骤」可定位本轮可见记录，另列仍待人工核实的事项。'),
-            row('本地模型与兼容网关', '独立模型直聊的生成选项可手动切换非流式 JSON，请求失败保留旧答和草稿；本地服务设置提供无副作用的工具调用体检说明。'),
+            row('新：多题 Writeup 一键批量导出 + 总览目录', '在「导出 WP」弹窗内一键把本会话全部已解（或全部）题目批量保存至 writeups/ 目录，每题生成独立 WP-<题名>.md 并自动附带 README.md 赛题总览与 Flag 汇总表，不打断运行中的 Agent。'),
+            row('新：本地模型设置内一键「测试工具调用」', '在「设置 → 模型服务」直接点击「测试工具调用」，内置三段式无副作用回执探测（自动选工具 → 指定工具 → 回执读回），可视化诊断本地模型/网关的工具调用兼容性与耗时，无需手敲命令行。'),
+            row('优：比赛看板与过程面板精修', '比赛看板精准区分未知分值（显示 — 不伪造 0 分）与平台状态冲突，底部按需折叠「赛况交班摘要」（空看板自动隐藏，带题名导出自动脱敏 JWT/密钥）；过程面板本轮摘要改为折叠胶囊卡且仅在有实际操作时显示，不再挤占流程图或流式抖动，修复无 hooks 场景潜在空引用。'),
+            row('优：取证保管链原子防损坏 + 模型直聊非流式 JSON', 'ISO/IEC 27037 保管链账本改用原子落盘与防篡改校验，损坏/不可读时拒绝静默覆盖并明确提示；独立模型直聊新增「整包 JSON（非流式）」模式，请求失败或取消时保留上一条回复与草稿；行动复核新增卡片化「防守验收」与首页芯片式「任务简报」。'),
         ),
         ...section('2.6.67（2026-12-06）'),
         group(
@@ -3332,24 +3334,17 @@ async function forensicsPage(el) {
 
     const cocWrap = h('div', { class: 'group' });
     const paintCoc = async (verifyNow = false) => {
-        const res = verifyNow
-            ? await call('forensics.cocVerify', localCwd).catch(() => null)
-            : await call('forensics.cocStatus', localCwd).catch(() => null);
-        const exhibits = verifyNow ? (res?.results || []) : (res?.exhibits || []);
-        const badgeCls = !exhibits.length ? '' : (verifyNow ? (res?.ok ? 'ok' : 'bad') : 'ok');
-        const badgeTxt = !exhibits.length
-            ? '未登记检材'
-            : verifyNow
-                ? (res?.ok ? `全部完整 ✓ (${res.verifiedCount}/${res.total})` : `异常：篡改 ${res.tamperedCount} / 缺失 ${res.missingCount}`)
-                : `已登记 ${exhibits.length} 份检材`;
+        const view = await readCustodyView(call, localCwd, verifyNow);
+        const { rows: exhibits, tone: badgeCls, label: badgeTxt } = view;
         cocWrap.replaceChildren(
             h('div', { class: 'row', style: 'flex-direction:column;align-items:stretch;gap:8px;padding:12px 14px' },
                 h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap' },
                     h('div', null,
                         h('b', null, '🔐 ISO/IEC 27037 证据保管链（Chain of Custody）', h('span', { class: `dfir-pill ${badgeCls}` }, badgeTxt)),
-                        h('div', { class: 'field-hint', style: 'margin:3px 0 0' }, '流式记录原始检材初始 SHA-256、UTC 获取时间与经手人角色（DEFR/DES），分析前后随时二次哈希复验防篡改；Agent 亦可通过 ForensicsIndex(coc_add/coc_verify/coc_report) 自动登记。')),
+                        h('div', { class: 'field-hint', style: 'margin:3px 0 0' }, view.detail || '流式记录原始检材初始 SHA-256、UTC 获取时间与经手人角色（DEFR/DES），分析前后随时二次哈希复验防篡改；Agent 亦可通过 ForensicsIndex(coc_add/coc_verify/coc_report) 自动登记。')),
                     h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
-                        h('button', { class: 'btn sm primary', onclick: async () => {
+                        h('button', { class: 'btn sm primary', disabled: !view.canRegister, onclick: async () => {
+                            if (!view.canRegister) return;
                             const fp = await call('forensics.pickFile', '选择要登记 SHA-256 保管链的原始检材').catch(errorToast);
                             if (!fp) return;
                             try {
@@ -3360,20 +3355,21 @@ async function forensicsPage(el) {
                             catch (e) { errorToast(e); }
                         } }, icon('plus'), '登记原始检材'),
                         h('button', { class: 'btn sm', onclick: async () => {
-                            await paintCoc(true);
-                            toast('已完成 ISO/IEC 27037 全链 SHA-256 复验');
+                            const status = await paintCoc(true);
+                            toast(status.label, status.tone === 'bad' ? 'error' : 'info');
                         } }, icon('shield-check'), '二次哈希复验'))),
                 exhibits.length
                     ? h('div', { class: 'aud-list' }, ...exhibits.slice(-6).map(item => {
                         const sha = item.acquisitionSha256 || item.expectedSha256 || '';
-                        const st = item.status || ((item.events || []).at(-1)?.intact === false ? 'TAMPERED' : 'INTACT');
-                        const stCls = st === 'VERIFIED' || st === 'INTACT' ? 'ok' : 'bad';
+                        const st = item.status || ((item.events || []).at(-1)?.intact === false ? '上次核验异常' : '已登记');
+                        const stCls = st === 'VERIFIED' ? 'ok' : st === '已登记' ? '' : 'bad';
                         return h('div', { class: 'aud-row' },
                             h('span', { class: 'aud-tool mono' }, item.exhibitId || '-'),
                             h('span', { class: `dfir-pill ${stCls}` }, st),
                             h('span', { class: 'aud-sum mono', title: item.filePath }, `${item.name} · ${sha.slice(0, 16)}…`));
                     }))
                     : null));
+        return view;
     };
     await paintCoc(false);
 

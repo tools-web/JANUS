@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PATHS } from './config.js';
 import { extractJson } from './json-reply.js';
+import { nullableScore } from './competition-fields.js';
 import { categoryToolHint } from './ctf-autotriage.js';
 
 const pageSize = 100;
@@ -152,15 +153,25 @@ export function competitionActive({ workflowId, state, goal, ctfMcpActive } = {}
         || Boolean(ctfMcpActive);
 }
 
+// Keep the historical solved bit for old saves and duplicate-action guards; only the
+// reporting layer decides whether that history still agrees with the last explicit inventory.
+function verifiedForBoard(item) { return item.solved === true && item.resultConflict !== true; }
+function byScore(a, b) {
+    const x = nullableScore(a.points), y = nullableScore(b.points);
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    return y - x;
+}
 export function campaignSummary(state) {
     const challenges = Object.values(state?.challenges ?? {});
-    const solved = challenges.filter(item => item.solved).length;
-    const pending = challenges.filter(item => !item.solved);
-    const actionable = pending.filter(item => item.status !== 'blocked');
-    const blocked = pending.filter(item => item.status === 'blocked');
+    const solved = challenges.filter(verifiedForBoard).length;
+    const pending = challenges.filter(item => !verifiedForBoard(item));
+    const conflicts = pending.filter(item => item.resultConflict === true);
+    const actionable = pending.filter(item => !item.resultConflict && item.status !== 'blocked');
+    const blocked = pending.filter(item => !item.resultConflict && item.status === 'blocked');
     const ordered = [
-        ...actionable.sort((a, b) => (b.points - a.points) || ((a.updated ?? 0) - (b.updated ?? 0))),
-        ...blocked.sort((a, b) => ((a.updated ?? 0) - (b.updated ?? 0)) || (b.points - a.points)),
+        ...actionable.sort((a, b) => byScore(a, b) || ((a.updated ?? 0) - (b.updated ?? 0))),
+        ...conflicts,
+        ...blocked.sort((a, b) => ((a.updated ?? 0) - (b.updated ?? 0)) || byScore(a, b)),
     ];
     return {
         scope: state?.groundIds ?? [],
@@ -172,11 +183,12 @@ export function campaignSummary(state) {
         remaining: pending.length,
         actionableRemaining: actionable.length,
         blockedCount: blocked.length,
+        conflictCount: conflicts.length,
         next: ordered.slice(0, 12).map(item => ({
             groundId: item.groundId, id: item.id, ...(item.friendlyId ? { friendlyId: item.friendlyId } : {}),
-            name: item.name, points: item.points,
-            category: item.category, status: item.status ?? 'todo',
-            ...(item.category ? { toolHint: categoryToolHint(item.category) } : {}),
+            name: item.name, points: nullableScore(item.points),
+            category: item.category, status: item.resultConflict ? 'result_conflict' : (item.status ?? 'todo'),
+            ...(item.category && !item.resultConflict ? { toolHint: categoryToolHint(item.category) } : {}),
         })),
         pendingSubmissions: Object.values(state?.submissions ?? {}).filter(s => s.status === 'unknown').length,
         activeEnvironments: Object.entries(state?.environments ?? {})
@@ -220,13 +232,17 @@ export function applyInventory(state, groundId, pages) {
         throw new Error(`题单分页不完整，平台报告 ${total} 道，实际读到 ${found.size} 道`);
     for (const [key, item] of found) {
         const prior = state.challenges[key] ?? {};
+        // Missing or non-boolean metadata is not an official ruling.
+        const explicit = typeof item.is_solved === 'boolean';
         state.challenges[key] = {
             ...prior, groundId, id: item.id,
             ...(item.friendly_id ? { friendlyId: String(item.friendly_id) } : {}),
             name: String(item.name ?? ''),
-            category: String(item.category ?? ''), points: Number(item.points) || 0,
+            category: String(item.category ?? ''), points: nullableScore(item.points),
             hasContainer: Boolean(item.has_container),
-            solved: Boolean(item.is_solved) || Boolean(prior.solved),
+            solved: prior.solved === true || item.is_solved === true,
+            platformSolved: explicit ? item.is_solved : (prior.platformSolved ?? null),
+            resultConflict: explicit ? (item.is_solved === false && prior.solved === true) : prior.resultConflict === true,
         };
     }
     for (const key of Object.keys(state.challenges))
@@ -403,7 +419,8 @@ export function makeCompetitionTool(sessionId, campaign, availableTools) {
                 }
                 state.challenges = staging.challenges;
                 for (const submission of Object.values(state.submissions))
-                    if (submission.status === 'unknown' && state.challenges[keyOf(submission.groundId, submission.challengeId)]?.solved)
+                    if (submission.status === 'unknown' && fetchedByGround.has(submission.groundId) &&
+                        state.challenges[keyOf(submission.groundId, submission.challengeId)]?.platformSolved === true)
                         submission.status = 'resolved_solved';
                 const allGroundsCovered = state.groundIds.every(gid => fetchedByGround.has(gid) || Object.keys(state.challenges).some(k => k.startsWith(`${gid}/`)));
                 if (allGroundsCovered)

@@ -1,5 +1,5 @@
 import { answerOutcome, displayFlagLiteral, isFlagContext, projectResultRows } from './result-rows.js';
-import { renderTurnAcceptance } from './turn-acceptance.js';
+import { renderTurnAcceptance, turnAcceptance } from './turn-acceptance.js';
 import { boardHandoffControl } from './board-handoff.js';
 import { downloadWriteup } from './result-writeup.js';
 import { ResultTitleStore } from './result-title-store.js';
@@ -87,7 +87,7 @@ const boardStatuses = {
 };
 const campaignStatuses = new Map([
     ['working', ['已标记在做', 'run']], ['candidate', ['候选', 'warn']],
-    ['blocked', ['受阻', 'warn']], ['todo', ['待做', '']],
+    ['blocked', ['受阻', 'warn']], ['todo', ['待做', '']], ['result_conflict', ['平台状态冲突，待核对', 'warn']],
 ]);
 const NOTE_STATUS_TEXT = { confirmed: '已确认', ruled_out: '已排除', open: '待验证' };
 /** 0.31 自由会话也画流程图：把主 Agent 的实际活动（工具调用、派子 Agent）实时拼成一张流程图。
@@ -1561,7 +1561,7 @@ export class Panel {
             const content = h('div', { class: 'bd-content' }), resultHost = h('div', { class: 'bd-live-results' });
             const handoff = boardHandoffControl(h, copyFlag, () => this.isOpen && this.boardPage?.handoff === handoff &&
                 handoff.el.isConnected && currentView()?.sid === sid && S.panelTab === 'board');
-            this.boardPage = { sid, content, resultHost, handoff, root: h('div', { class: 'bd-page' }, resultHost, handoff.el, content), paused: false };
+            this.boardPage = { sid, content, resultHost, handoff, root: h('div', { class: 'bd-page' }, resultHost, content, handoff.el), paused: false };
         }
         const page = this.boardPage;
         if (this.body.firstChild !== page.root) this.body.replaceChildren(page.root);
@@ -1627,6 +1627,7 @@ export class Panel {
                 h('b', null, `平台已解 ${campaign.solved ?? '未知'} / ${campaign.discovered ?? '未知'}`),
                 h('span', null, `范围 ${campaign.scope?.length ?? '未知'} · 剩余 ${campaign.remaining ?? '未知'}`),
                 h('span', null, campaign.inventoryComplete ? '题单已核对' : '题单待核对'),
+                campaign.conflictCount ? h('span', null, `${campaign.conflictCount} 题状态冲突待核对`) : null,
                 campaign.pendingSubmissions ? h('span', null, `${campaign.pendingSubmissions} 条提交待核对`) : null,
                 campaign.activeEnvironments?.length ? h('span', null, `${campaign.activeEnvironments.length} 个实例待回收`) : null,
                 h('span', { class: 'grow' }),
@@ -1638,7 +1639,7 @@ export class Panel {
                     h('span', { class: `bd-st ${cls}`, title: '题目记录的状态，不代表当前会话正在执行此项。' }, label),
                     h('span', { class: 'bd-cat' }, item.category),
                     h('span', { class: 'bd-t' }, item.name),
-                    h('span', { class: 'bd-p' }, String(item.points)), this.hooks?.exportWp ? h('button', { type: 'button', class: 'bd-wp-btn', title: `一键导出「${item.name}」Writeup（Shift+点击直接保存 .md）`, onclick: (e) => { e.stopPropagation(); this.hooks.exportWp(item.name, Boolean(e.shiftKey)); } }, icon('book'), 'WP') : null);
+                    h('span', { class: `bd-p${item.points == null ? ' muted' : ''}`, title: item.points == null ? '平台未提供分值' : '' }, item.points == null ? '—' : String(item.points)), this.hooks?.exportWp ? h('button', { type: 'button', class: 'bd-wp-btn', title: `一键导出「${item.name}」Writeup（Shift+点击直接保存 .md）`, onclick: (e) => { e.stopPropagation(); this.hooks.exportWp(item.name, Boolean(e.shiftKey)); } }, icon('book'), 'WP') : null);
             });
             page.content.replaceChildren(head, h('div', { class: 'bd-list' }, ...pending));
             return;
@@ -1800,16 +1801,25 @@ export class Panel {
         const wfSec = this.wfSection(st?.workflow ?? activityFlow(v?.items, st?.running), v?.sid, st, v?.items);
         const diagSec = this.diagSection(v?.items, st?.cwd);
         const nbSec = notebookSection(st?.notes, id => this.freshMark(id, this.seenNotes), id => this.jumpToNote(id));
-        // 四个固定的格子：过程切页条 + 顶部 flag + 流程图（只在内容变了时换，免得动画重来）+ 其余区
+        // 五个固定的格子：过程切页条 + 顶部 flag + 流程图（只在内容变了时换，免得动画重来）+ 本轮摘要（按需折叠，不抢主视觉）+ 其余区
         if (!this.tasksWrap) {
             this.tasksSub = h('div');
             this.tasksTop = h('div');
             this.tasksWf = h('div');
+            this.tasksAccept = h('div');
             this.tasksRest = h('div');
-            this.tasksWrap = h('div', { class: 'tasks-wrap' }, this.tasksSub, this.tasksTop, this.tasksWf, this.tasksRest);
+            this.tasksWrap = h('div', { class: 'tasks-wrap' }, this.tasksSub, this.tasksTop, this.tasksWf, this.tasksAccept, this.tasksRest);
         }
-        const acceptance = renderTurnAcceptance(v, S.prefs, id => this.hooks.reveal?.(id));
-        this.tasksSub.replaceChildren(this.processSubbar('tasks'), ...(acceptance ? [acceptance] : []));
+        this.tasksSub.replaceChildren(this.processSubbar('tasks'));
+        const acceptReport = turnAcceptance(v, S.prefs);
+        const acceptKey = acceptReport?.hasActivity ? JSON.stringify([v?.sid, acceptReport.domain, acceptReport.pills, acceptReport.rows]) : '';
+        if (this.tasksAcceptKey !== acceptKey) {
+            const wasOpen = this.tasksAcceptSid === v?.sid && Boolean(this.tasksAccept.firstChild?.open);
+            this.tasksAcceptKey = acceptKey;
+            this.tasksAcceptSid = v?.sid;
+            const acceptance = acceptKey ? renderTurnAcceptance(v, S.prefs, id => this.hooks?.reveal?.(id), { requireActivity: true, open: wasOpen }) : null;
+            this.tasksAccept.replaceChildren(...(acceptance ? [acceptance] : []));
+        }
         if (this.body.firstChild !== this.tasksWrap || this.body.childNodes.length !== 1)
             this.body.replaceChildren(this.tasksWrap);
         if (this.tasksResultSid !== v?.sid) {
