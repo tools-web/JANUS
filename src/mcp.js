@@ -1082,6 +1082,11 @@ export const BUILTIN_MCP = [
         source: 'fox-it/dissect（Apache-2.0/AGPL-3.0）、volatilityfoundation/volatility3、sleuthkit/sleuthkit',
     },
     {
+        name: 'java-decompiler', label: 'JAR / Java 反编译', defaultOn: true,
+        description: '免 GUI 直接反编译和审计 .jar / .war / .ear / .class（含 Spring Boot BOOT-INF/classes）：列业务类、一键扫路由与漏洞 Sink（RCE/反序列化/JNDI/SpEL/SSTI/XXE/SQLi）、全局搜字符串与调用点、直接读反编译 Java 源码与配置资源（自动对接 CFR / Vineflower / Procyon / javap，无 JDK 时自带纯 JS 字节码反编译兜底），无需折腾 jadx-gui。',
+        source: 'JANUS 独立实现（可选按需下载 CFR MIT 反编译器）',
+    },
+    {
         name: 'sequential-thinking', label: '分步思考', defaultOn: false,
         description: '给没有思考模式的模型用：把复杂问题拆成一步步的思考记录，可以修正和分叉。DeepSeek / GLM 的思考模式开着时一般不需要。',
         source: 'modelcontextprotocol/servers sequentialthinking（MIT）',

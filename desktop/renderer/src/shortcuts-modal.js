@@ -11,6 +11,8 @@ export const SHORTCUT_GROUPS = [
             { keys: ['Ctrl', 'F'], label: '当前对话内查找文本', action: 'find' },
             { keys: ['Ctrl', 'O'], label: '轮换视图（标准 / 详细 / 精简）', action: 'view' },
             { keys: ['Alt', 'E'], label: '跳到下一条报错（Shift 上一条）', action: 'jumpError' },
+            { keys: ['Alt', '↑ / ↓'], label: '在用户提问轮次之间快速跳转', action: 'jumpTurn' },
+            { keys: ['Alt', 'C'], label: '一键折叠 / 展开全部过程与思考组', action: 'toggleGroups' },
             { keys: ['Ctrl', '/'], label: '打开本快捷键速查表' },
         ],
     },

@@ -21,6 +21,22 @@ import { autoFollowTarget, workbenchNavigation } from './workbench-tabs.js';
 import { ExplorationPanel } from './exploration-panel.js';
 /** 活动记录里一步的执行依据：[图标, 文字, 样式] */
 const NOTE_LABEL = { goal: '目标', answer: '答案', fact: '已确认', hypothesis: '假设', flag: 'flag' };
+/** 2.6.71：源码文件预览内按行实时搜词（返回 1-based 命中行号数组） */
+export function findMatchingLines(text, query, maxHits = 250) {
+    const q = String(query ?? '').trim().toLowerCase();
+    if (!q || typeof text !== 'string' || !text)
+        return [];
+    const lines = text.split('\n');
+    const hits = [];
+    for (let i = 0; i < lines.length; i++) {
+        if (lines[i].toLowerCase().includes(q)) {
+            hits.push(i + 1);
+            if (hits.length >= maxHits)
+                break;
+        }
+    }
+    return hits;
+}
 /** 按题目（topic）分组：每组给出答案和关键证据，顺序按条目第一次出现（和 src/notes.js 的 evidenceBoard 同逻辑）。
  *  2.6.66：solved 只认真拿到结果的答案（answerOutcome）；只有「思路」的题 approach=true，不算已解。 */
 function groupEvidence(items, includeOpenTopics = false, flagContext = false) {
@@ -509,7 +525,7 @@ function boardMarquee(entries,paused,onPause,previous) {
     next.forEach((item,i)=>updateLabel(item,entries[i]));
     bands.forEach((band,i)=>reconcileChildren(band,next.map(item=>item.nodes[i])));
     ticker.items=next;
-    const duration=Math.max(14,entries.reduce((sum,e)=>sum+7+(e.title.length+e.value.length)/5,0));
+    const duration=Math.max(36,Math.round(entries.reduce((sum,e)=>sum+18+(e.title.length+e.value.length)*0.6,0)));
     ticker.el.style.setProperty?.('--ticker-time',duration+'s');
     restoreTickerAnchor(anchor,bands[0]);
     ticker.layout=ticker.observer ? measureTicker(ticker) : null;
@@ -2130,20 +2146,85 @@ export class Panel {
         const actions = h('div', { class: 'fp-actions' }, h('button', { class: 'btn sm primary', onclick: () => {
                 this.hooks.mention(rel);
                 toast(`已插入 @${rel}`);
-            } }, icon('at'), '引用'), md ? h('button', { class: 'btn sm ghost', onclick: () => {
+            } }, icon('at'), '引用'), p.kind === 'text' ? h('button', { type: 'button', class: 'btn sm ghost', title: '复制当前预览源码全文', onclick: () => {
+                copyText(p.text);
+                toast(`已复制 ${rel.slice(slash + 1)} 源码`);
+            } }, icon('copy'), '复制源码') : null, p.kind === 'text' && this.hooks?.sendCommand ? h('button', { type: 'button', class: 'btn sm ghost', title: '让 Agent 审计或解释此文件的核心逻辑与潜在问题', onclick: () => {
+                this.hooks.sendCommand(`请阅读并分析 @${rel} 的核心逻辑、关键实现与潜在漏洞或问题。`);
+                toast(`已发给 AI 分析 ${rel.slice(slash + 1)}`);
+            } }, icon('sparkles'), 'AI 分析') : null, md ? h('button', { class: 'btn sm ghost', onclick: () => {
                 this.mdSource = !this.mdSource;
                 void this.render();
             } }, icon(this.mdSource ? 'eye' : 'code'), this.mdSource ? '预览' : '源码') : null, h('span', { class: 'grow' }), isRemote(loc) ? null : iconBtn('external', '用默认程序打开', () => void call('shell.open', p.abs), 'sm'), iconBtn('copy', '复制完整路径', () => {
             void navigator.clipboard.writeText(p.abs);
             toast('已复制路径');
         }, 'sm'));
+        let findBar = null;
         let content;
         if (p.kind === 'text') {
             if (md && !this.mdSource)
                 content = h('div', { class: 'md fp-md', html: markdown(p.text) });
             else {
-                const n = p.text.split('\n').length;
-                content = h('div', { class: 'fp-src' }, h('pre', { class: 'fp-gut' }, Array.from({ length: n }, (_, i) => i + 1).join('\n')), h('pre', { class: 'fp-code' }, h('code', { html: highlight(p.text, p.lang) })));
+                const rawLines = p.text.split('\n');
+                const n = rawLines.length;
+                const lnNodes = [];
+                const gut = h('div', { class: 'fp-gut fp-gut-click', title: '点击任意行号在输入框引用 @文件:行号' });
+                for (let i = 1; i <= n; i++) {
+                    const lineNo = i;
+                    const cell = h('button', {
+                        type: 'button',
+                        class: 'fp-ln',
+                        onclick: () => {
+                            this.hooks?.mention?.(`${rel}:${lineNo}`);
+                            toast(`已插入 @${rel}:${lineNo}`);
+                        },
+                    }, String(lineNo));
+                    lnNodes.push(cell);
+                    gut.append(cell);
+                }
+                const srcWrap = h('div', { class: 'fp-src' }, gut, h('pre', { class: 'fp-code' }, h('code', { html: highlight(p.text, p.lang) })));
+                content = srcWrap;
+                let hits = [];
+                let hitIdx = -1;
+                const countEl = h('span', { class: 'fp-find-cnt' }, '');
+                const inputEl = h('input', { type: 'text', class: 'input fp-find-in', placeholder: '文件内搜词（Enter 下一个，点行号可 @引用）…', spellcheck: false });
+                const focusHit = (nextIdx) => {
+                    for (const el of lnNodes) el.classList.remove('hit', 'cur');
+                    for (const ln of hits) lnNodes[ln - 1]?.classList.add('hit');
+                    if (!hits.length) {
+                        hitIdx = -1;
+                        countEl.textContent = inputEl.value.trim() ? '0 / 0' : '';
+                        return;
+                    }
+                    hitIdx = ((nextIdx % hits.length) + hits.length) % hits.length;
+                    const lineNo = hits[hitIdx];
+                    const target = lnNodes[lineNo - 1];
+                    target?.classList.add('cur');
+                    target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+                    countEl.textContent = `${hitIdx + 1} / ${hits.length} (L${lineNo})`;
+                };
+                inputEl.addEventListener('input', () => {
+                    hits = findMatchingLines(p.text, inputEl.value);
+                    focusHit(0);
+                });
+                inputEl.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter' && hits.length) {
+                        ev.preventDefault();
+                        focusHit(hitIdx + (ev.shiftKey ? -1 : 1));
+                    }
+                    else if (ev.key === 'Escape' && inputEl.value) {
+                        ev.stopPropagation();
+                        inputEl.value = '';
+                        hits = [];
+                        focusHit(0);
+                    }
+                });
+                findBar = h('div', { class: 'fp-find' },
+                    icon('search'),
+                    inputEl,
+                    countEl,
+                    h('button', { type: 'button', class: 'btn sm ghost', title: '上一处匹配', onclick: () => hits.length && focusHit(hitIdx - 1) }, '↑'),
+                    h('button', { type: 'button', class: 'btn sm ghost', title: '下一处匹配', onclick: () => hits.length && focusHit(hitIdx + 1) }, '↓'));
             }
             if (p.truncated)
                 content = h('div', null, content, h('div', { class: 'empty' }, `只显示前 3000 行（共 ${p.lines} 行）。`));
@@ -2154,7 +2235,7 @@ export class Panel {
             content = h('pre', { class: 'fp-pdf' }, p.text);
         else
             content = h('div', { class: 'empty' }, p.kind === 'large' ? '文件太大，不在这里预览。' : '二进制文件，没法预览。', h('br'), '仍然可以用「引用」让 JANUS 去读它。');
-        this.body.replaceChildren(head, actions, content);
+        this.body.replaceChildren(...[head, actions, findBar, content].filter(Boolean));
         this.body.scrollTop = 0;
     }
     openAgents = new Set();

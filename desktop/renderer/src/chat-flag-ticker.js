@@ -106,6 +106,18 @@ function inferInlineTopic(text, flagVal) {
 const STATUS_RANK = { submitted: 4, verified: 3, candidate: 2, live: 1 };
 const STATUS_LABEL = { submitted: '已提交', verified: '已确认', candidate: '待验证', live: '实时捕获' };
 
+/** 2.6.71：计算舒缓易读的 Flag 播报滚动时长（目标约 24–28 px/s，取消 48s 高速封顶，不再晃眼） */
+export function computeTickerDuration(entries, bandWidthPx = 0) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (!list.length)
+        return 40;
+    if (Number.isFinite(bandWidthPx) && bandWidthPx > 0) {
+        return Math.max(36, Math.min(260, Math.round(bandWidthPx / 26)));
+    }
+    const totalChars = list.reduce((s, e) => s + String(e?.value ?? '').length + String(e?.topic ?? '').length + 14, 0);
+    return Math.max(36, Math.min(260, Math.round(totalChars * 0.72 + 22)));
+}
+
 /**
  * 汇总当前会话全部实时捕获与看板确认的 Flag（最新在前）：
  * 1) 优先合并 `view.state.flags` 权威状态与题名，排除已标记 `wrong`/`ruled_out` 的错误候选；
@@ -230,6 +242,7 @@ export class ChatFlagTicker {
     miniEl;
     drawerEl;
     badgeCountEl;
+    windowEl;
     trackEl;
     bands;
     copyBtn;
@@ -241,10 +254,12 @@ export class ChatFlagTicker {
     entries = [];
     sig = '';
     paused = false;
+    staticMode = true;
     drawerOpen = false;
     collapsedBySid = new Map();
     knownValuesBySid = new Map();
     flashTimer = 0;
+    resizeObserver = null;
 
     constructor(hooks = {}) {
         this.hooks = hooks;
@@ -274,7 +289,7 @@ export class ChatFlagTicker {
         this.pauseBtn = h('button', {
             type: 'button',
             class: 'cft-btn icon-only',
-            title: '暂停 / 继续滚动',
+            title: '暂停 / 慢速滚动',
             'aria-pressed': 'false',
             onclick: () => this.setPaused(!this.paused),
         }, '暂停');
@@ -285,13 +300,28 @@ export class ChatFlagTicker {
             onclick: () => this.setCollapsed(true),
         }, icon('x'));
 
+        this.windowEl = h('div', { class: 'cft-window', title: '鼠标移上即暂停，点击任意 Flag 立即复制原值' }, this.trackEl);
+        this.windowEl.addEventListener?.('wheel', (ev) => {
+            if (!this.staticMode && !this.paused)
+                return;
+            if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+                this.windowEl.scrollLeft += ev.deltaY;
+                ev.preventDefault?.();
+            }
+        }, { passive: false });
+
         this.barEl = h('div', { class: 'cft-bar' },
             h('div', { class: 'cft-lead' },
                 h('span', { class: 'cft-dot', 'aria-hidden': 'true' }),
                 h('span', { class: 'cft-title' }, 'FLAG 实时播报'),
                 this.badgeCountEl),
-            h('div', { class: 'cft-window', title: '悬停暂停，点击任意 Flag 立即复制原值' }, this.trackEl),
+            this.windowEl,
             h('div', { class: 'cft-actions' }, this.copyBtn, this.drawerBtn, this.pauseBtn, collapseBtn));
+
+        if (typeof ResizeObserver !== 'undefined') {
+            this.resizeObserver = new ResizeObserver(() => this.syncMotion());
+            this.resizeObserver.observe(this.windowEl);
+        }
 
         this.miniTextEl = h('span', { class: 'cft-mini-text' }, '');
         this.miniEl = h('button', {
@@ -315,7 +345,21 @@ export class ChatFlagTicker {
         this.paused = Boolean(next);
         this.el.classList.toggle('paused', this.paused);
         this.pauseBtn.setAttribute('aria-pressed', String(this.paused));
-        this.pauseBtn.textContent = this.paused ? '滚动' : '暂停';
+        this.pauseBtn.textContent = this.paused ? '慢滚' : '暂停';
+    }
+
+    /** 2.6.71：内容单条或宽度装得下时保持静止清晰展示，仅在超出视口时以约 26px/s 的极缓节奏平滑滚动 */
+    syncMotion() {
+        if (!this.entries.length)
+            return;
+        const winW = this.windowEl?.clientWidth || 0;
+        const bandW = this.bands[0]?.scrollWidth || 0;
+        const fits = this.entries.length <= 1 || (winW > 0 && bandW > 0 && bandW <= winW - 8);
+        this.staticMode = fits;
+        this.el.classList.toggle('static', fits);
+        this.pauseBtn.hidden = fits;
+        const duration = computeTickerDuration(this.entries, fits ? 0 : bandW);
+        this.el.style?.setProperty?.('--cft-time', `${duration}s`);
     }
 
     toggleDrawer(force) {
@@ -459,10 +503,10 @@ export class ChatFlagTicker {
         for (const band of this.bands)
             band.replaceChildren(...next.map(e => this.makeChip(e)));
 
-        // 按总字数自适应平稳滚动时长，既醒目又不晃眼
-        const totalChars = next.reduce((s, e) => s + e.value.length + e.topic.length + 12, 0);
-        const duration = Math.max(12, Math.min(48, Math.round(totalChars * 0.24 + 6)));
-        this.el.style?.setProperty?.('--cft-time', `${duration}s`);
+        // 2.6.71：单条或放得下时静止展示；多条超出视口时以极缓匀速滚动（约 26px/s），彻底告别过快看不清
+        this.syncMotion();
+        if (typeof requestAnimationFrame === 'function')
+            requestAnimationFrame(() => this.syncMotion());
 
         if (this.drawerOpen)
             this.renderDrawer();

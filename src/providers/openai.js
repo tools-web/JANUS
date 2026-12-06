@@ -88,15 +88,72 @@ export function localServerHint(r, e) {
     return out;
 }
 export function speedOf(t, u) {
+    const src = t && typeof t === 'object' ? t : {};
     const num = v => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
-    const decodeTps = num(t.predicted_per_second);
-    const prefillTps = num(t.prompt_per_second);
-    const reused = num(t.cache_n) ?? num(u?.prompt_tokens_details?.cached_tokens);
-    const prompt = num(u?.prompt_tokens) ?? (num(t.prompt_n) !== undefined && reused !== undefined ? t.prompt_n + reused : undefined);
+    const pos = v => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
+    const decodeTps = num(src.predicted_per_second)
+        ?? num(src.tokens_per_second)
+        ?? (pos(src.predicted_n) !== undefined && pos(src.predicted_ms) !== undefined ? src.predicted_n / (src.predicted_ms / 1000) : undefined)
+        ?? (pos(src.eval_count) !== undefined && pos(src.eval_duration) !== undefined ? src.eval_count / (src.eval_duration / 1e9) : undefined);
+    const prefillTps = num(src.prompt_per_second)
+        ?? (pos(src.prompt_n) !== undefined && pos(src.prompt_ms) !== undefined ? src.prompt_n / (src.prompt_ms / 1000) : undefined)
+        ?? (pos(src.prompt_eval_count) !== undefined && pos(src.prompt_eval_duration) !== undefined ? src.prompt_eval_count / (src.prompt_eval_duration / 1e9) : undefined);
+    const reused = num(src.cache_n) ?? num(u?.prompt_tokens_details?.cached_tokens) ?? num(u?.prompt_cache_hit_tokens);
+    const prompt = num(u?.prompt_tokens)
+        ?? (num(src.prompt_n) !== undefined && reused !== undefined ? src.prompt_n + reused : undefined)
+        ?? num(src.prompt_eval_count);
     if (decodeTps === undefined && prefillTps === undefined && reused === undefined)
         return null;
     return { ...(decodeTps !== undefined ? { decodeTps: Math.round(decodeTps) } : {}), ...(prefillTps !== undefined ? { prefillTps: Math.round(prefillTps) } : {}),
         ...(reused !== undefined ? { reused } : {}), ...(prompt !== undefined ? { prompt } : {}) };
+}
+/** 2.6.71：兼容各家 OpenAI 兼容服务端/本机推理引擎的思考字段（reasoning_content / reasoning / thinking / reasoning_details） */
+export function extractReasoningDelta(obj) {
+    if (!obj || typeof obj !== 'object')
+        return '';
+    const direct = obj.reasoning_content ?? obj.reasoning ?? obj.thinking;
+    if (typeof direct === 'string' && direct)
+        return direct;
+    if (Array.isArray(obj.reasoning_details)) {
+        let out = '';
+        for (const item of obj.reasoning_details) {
+            if (typeof item === 'string') out += item;
+            else if (typeof item?.text === 'string') out += item.text;
+            else if (typeof item?.summary === 'string') out += item.summary;
+        }
+        if (out) return out;
+    }
+    return '';
+}
+/** 2.6.71：合并流式 tool_calls 增量；修复 Ollama / LM Studio / llama.cpp 多工具并行时复用 index:0 导致 JSON 拼接损坏的问题 */
+export function mergeToolCallDelta(calls, byIndex, tc) {
+    if (!tc || typeof tc !== 'object')
+        return null;
+    const hasIdx = tc.index != null;
+    let slot = hasIdx ? (byIndex.get(tc.index) ?? calls[tc.index]) : calls.find(c => c && c.id && c.id === tc.id);
+    const collides = slot && (
+        (tc.id && slot.id && tc.id !== slot.id)
+        || (tc.function?.name && slot.name && tc.function.name !== slot.name && slot.args.trim().endsWith('}'))
+    );
+    if (!slot || collides) {
+        slot = { id: '', name: '', args: '' };
+        if (hasIdx && !collides && !calls[tc.index])
+            calls[tc.index] = slot;
+        else
+            calls.push(slot);
+        if (hasIdx)
+            byIndex.set(tc.index, slot);
+    }
+    if (tc.id && !slot.id)
+        slot.id = tc.id;
+    if (tc.function?.name && !slot.name)
+        slot.name = tc.function.name;
+    if (tc.extra_content && !slot.extra)
+        slot.extra = tc.extra_content;
+    const a = tc.function?.arguments;
+    if (a != null)
+        slot.args += typeof a === 'string' ? a : JSON.stringify(a);
+    return slot;
 }
 /** 0.99.23：Strata 各思考档位的默认思考预算（token；没有的档不设） */
 export const STRATA_THINK_BUDGET = { low: 2048, medium: 4096 };
@@ -685,11 +742,15 @@ export class OpenAIProvider {
             }
             if (d?.timings && typeof d.timings === 'object')
                 timings = speedOf(d.timings, d.usage);
+            else if (d?.stats && typeof d.stats === 'object')
+                timings = speedOf(d.stats, d.usage);
+            else if (d?.eval_count && d?.eval_duration)
+                timings = speedOf(d, d.usage);
             const ch = d?.choices?.[0];
             const msg = ch?.message;
             if (msg) {
-                const rText = msg.reasoning_content ?? msg.reasoning;
-                if (typeof rText === 'string' && rText) {
+                const rText = extractReasoningDelta(msg);
+                if (rText) {
                     reasoning += rText;
                     h.onThinking(rText);
                 }
@@ -720,6 +781,9 @@ export class OpenAIProvider {
             const idleMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 300_000 : 180_000;
             const thinkGuard = createStreamRepeatGuard();
             const textGuard = createStreamRepeatGuard();
+            const byIndex = new Map();
+            let firstTokenAt = 0;
+            let streamChunks = 0;
             const isKeepAlive = (ev) => ev.event === 'ping' || /^\s*\{\s*"type"\s*:\s*"ping"\s*\}\s*$/.test(ev.data);
             for await (const ev of sse(res, req.signal, { idleMs, isKeepAlive })) {
                 throwIfAborted(req.signal);
@@ -750,15 +814,21 @@ export class OpenAIProvider {
                     usage.input = Math.max(0, (d.usage.prompt_tokens ?? 0) - cached);
                     usage.output = d.usage.completion_tokens ?? 0;
                 }
-                // 0.99.26：llama.cpp / Strata 在最后一块带 timings（生成 / 读提示速度、复用了多少前缀）：界面上给本地模型显示“跑得顺不顺”
+                // 0.99.26 + 2.6.71：llama.cpp / Strata（timings）、LM Studio（stats）、Ollama（eval_count/eval_duration）统一提取测速
                 if (d.timings && typeof d.timings === 'object')
                     timings = speedOf(d.timings, d.usage);
+                else if (d.stats && typeof d.stats === 'object')
+                    timings = speedOf(d.stats, d.usage);
+                else if (d.eval_count && d.eval_duration)
+                    timings = speedOf(d, d.usage);
                 const ch = d.choices?.[0];
                 if (!ch)
                     continue;
                 const dl = ch.delta ?? ch.message ?? {};
-                const r = dl.reasoning_content ?? dl.reasoning;
-                if (typeof r === 'string' && r) {
+                const r = extractReasoningDelta(dl);
+                if (r) {
+                    if (!firstTokenAt) firstTokenAt = Date.now();
+                    streamChunks++;
                     reasoning += r;
                     h.onThinking(r);
                     const rep = thinkGuard.push(r);
@@ -766,37 +836,34 @@ export class OpenAIProvider {
                         throw streamRepeatError('thinking', rep, sent > 0 || Boolean(reasoning));
                 }
                 if (typeof dl.content === 'string' && dl.content) {
+                    if (!firstTokenAt) firstTokenAt = Date.now();
+                    streamChunks++;
                     takeContent(think.push(dl.content));
                     const rep = textGuard.push(dl.content);
                     if (rep)
                         throw streamRepeatError('text', rep, sent > 0 || Boolean(reasoning));
                 }
                 for (const tc of dl.tool_calls ?? []) {
-                    let slot = tc.index != null ? calls[tc.index] : calls.find(c => c.id && c.id === tc.id);
-                    if (!slot) {
-                        slot = { id: '', name: '', args: '' };
-                        if (tc.index != null)
-                            calls[tc.index] = slot;
-                        else
-                            calls.push(slot);
-                    }
-                    if (tc.id && !slot.id)
-                        slot.id = tc.id;
-                    if (tc.function?.name && !slot.name)
-                        slot.name = tc.function.name;
-                    if (tc.extra_content && !slot.extra)
-                        slot.extra = tc.extra_content;
-                    const a = tc.function?.arguments;
-                    if (a != null) {
-                        slot.args += typeof a === 'string' ? a : JSON.stringify(a);
-                        // 0.99.8：参数还在流时就让界面显示草稿卡（只预览，不执行）
-                        if (slot.name)
-                            h.onToolInput?.({ id: slot.id, name: slot.name, json: slot.args });
-                    }
+                    if (!firstTokenAt) firstTokenAt = Date.now();
+                    streamChunks++;
+                    const slot = mergeToolCallDelta(calls, byIndex, tc);
+                    if (slot && tc.function?.arguments != null && slot.name)
+                        h.onToolInput?.({ id: slot.id, name: slot.name, json: slot.args });
                 }
                 if (ch.finish_reason)
                     finish = FINISH_ALIAS[ch.finish_reason] ?? ch.finish_reason;
                 throwIfAborted(req.signal);
+            }
+            if (!timings && isLocalRuntime(this.r) && firstTokenAt) {
+                const elapsedMs = Date.now() - firstTokenAt;
+                const estOut = usage.output || streamChunks;
+                if (elapsedMs >= 200 && estOut >= 4) {
+                    timings = {
+                        decodeTps: Math.max(1, Math.round(estOut / (elapsedMs / 1000))),
+                        ...(usage.cacheRead > 0 ? { reused: usage.cacheRead } : {}),
+                        ...(usage.input + usage.cacheRead > 0 ? { prompt: usage.input + usage.cacheRead } : {}),
+                    };
+                }
             }
             takeContent(think.flush());
         };
