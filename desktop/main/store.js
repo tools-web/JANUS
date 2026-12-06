@@ -17,7 +17,7 @@ const DEFAULT_PREFS = {
     workDomain: 'auto',
     securityScope: '',
     autoWorkflowHint: true,
-    updateSource: '',
+    updateSource: 'tools-web/JANUS',
     autoCheckUpdate: true,
     groupBy: 'date',
     sendKey: 'enter',
@@ -109,8 +109,13 @@ export function loadPrefs(file = PREFS_FILE) {
     catch (e) {
         parsed = e;
     }
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !(parsed instanceof Error))
-        return { ...base, ...parsed };
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !(parsed instanceof Error)) {
+        const merged = { ...base, ...parsed };
+        // 2.6.64：旧版本曾把默认的空字符串 "" 存进 desktop.json；若用户未显式清空过更新源，自动接入默认官方源
+        if (parsed.updateSource === '' && parsed.updateSourceCleared !== true && base.updateSource)
+            merged.updateSource = base.updateSource;
+        return merged;
+    }
     const aside = `${file}.corrupt-${stampNow()}`;
     let moved = false;
     try {
