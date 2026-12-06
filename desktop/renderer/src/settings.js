@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.70（2026-12-06）'),
+        ...section('本版更新 · 2.6.71（2026-12-06）'),
+        group(
+            row('CTF 自动化：内置「JAR / Java 反编译」MCP（默认启用，彻底告别瞎开 jadx-gui）', '内置免 GUI 的 java-decompiler MCP（jar_inspect / jar_audit_sinks / jar_search / jar_decompile / jar_read_resource / jar_setup_decompiler）：支持 Spring Boot BOOT-INF/classes，一键扫路由与 RCE/反序列化/JNDI/SpEL/SSTI/XXE/SQLi 漏洞热点、全局搜常量与调用点、直读反编译源码（自动级联 CFR / Vineflower / Procyon / 多版本 JDK javap，无 JDK 时自带纯 JS JVM 字节码反编译兜底），并在首轮自动分诊中直导 Agent 使用 MCP 禁止乱开 jadx-gui。'),
+            row('界面体验：Flag 实时播报大幅放慢且单条/适宽自动静止，彻底清晰可读', '顶栏 Flag 播报单条或宽度装得下时自动保持静止清晰展示、不再转圈；多条超出视口时按约 26 px/s 极缓匀速滚动（取消旧版 48s 高速封顶，速度放慢 3–4 倍），悬停整条即暂停并支持滚轮横向翻看；比赛看板播报同步放慢并支持悬停暂停。'),
+            row('本地模型兼容与测速：修复并行 tool_calls index:0 碰撞、支持 reasoning_details 与 Ollama/LM Studio 实时速度', '修复 Ollama / LM Studio / llama.cpp / vLLM 并行调用多工具时复用 index:0 导致 JSON 拼接损坏的问题；兼容 reasoning_details / thinking 思考字段；统一解析 Ollama eval_count/eval_duration（纳秒）、LM Studio stats 及客户端兜底实时生成速率（tok/s）。'),
+            row('编程与阅读效率：源码预览行内搜词 & 点行号 @文件:行号 引用 + Alt+↑/↓ 跳轮次 & Alt+C 一键折展', '右侧「文件」源码预览新增文件内搜词上下跳转、点击行号直接插入 @文件:行号、一键复制源码与一键 AI 分析；对话流新增 Alt+↑/↓ 在提问轮次间快速跳转，Alt+C 或视图菜单一键折叠/展开全部过程与思考组。'),
+        ),
+        ...section('2.6.70（2026-12-06）'),
         group(
             row('CTF 自动化：Web 源码 / 容器 / 合约 / 对称与格密码首轮自动分诊', '收到 CTF Web 源码（app.py / *.php / *.js 等）、Dockerfile / docker-compose、Solidity 合约（.sol）、AES ECB/CBC/CTR/GCM 或格密码脚本时，首轮零工具开销直接提取 SSTI / 反序列化 / RCE / SQLi / LFI / SSRF / 原型链污染 / JWT / 重入 / Flag 路径与攻击入口，大幅减少无效摸排轮次。'),
             row('本地模型加速与兼容：KV 前缀缓存 + 非流式 JSON 主 Agent 兼容 + 思考标签配对', '本机 llama.cpp / LM Studio / Strata 自动发送 cache_prompt: true 复用多轮 KV 前缀缓存（不支持的服务自动摘除重试）；主 Agent 原生兼容忽略 stream:true、直接返回 application/json 的本机服务或中转网关（完整支持工具调用与思考字段）；思考流式拆解新增 <thought> / <reasoning> / <seed:think> 并严格按配对结束标签关闭。'),

@@ -10,7 +10,7 @@ const NAMES = {
     GoalCheck: '目标检查', ToolSearch: '加载工具', WaitBackground: '等待后台命令', Computer: '电脑', ForensicsIndex: '检材检索', MobileForensics: '手机取证',
 };
 /** 内置 MCP 的中文名 */
-const MCP_NAMES = { context7: '库文档', memory: '长期记忆', sqlite: 'SQLite', 'sequential-thinking': '分步思考' };
+const MCP_NAMES = { context7: '库文档', memory: '长期记忆', sqlite: 'SQLite', forensics: '镜像取证', 'java-decompiler': 'JAR反编译', 'sequential-thinking': '分步思考' };
 export const toolName = (n) => NAMES[n] ?? n.replace(/^mcp__([^_]+)__/, (_, s) => `${MCP_NAMES[s] ?? s} · `);
 /** 每类操作的动词：[进行中, 完成] */
 const VERBS = {
@@ -153,6 +153,12 @@ export function collectTranscriptErrors(items = []) {
     return (Array.isArray(items) ? items : []).filter(it =>
         (it?.kind === 'notice' && it.level === 'error')
         || (it?.kind === 'tool' && !goalUnmet(it) && (it.status === 'error' || it.status === 'denied' || it.approval?.denied)));
+}
+/** 2.6.71：提取当前会话全部用户提问轮次 ID（用于 Alt+↑/↓ 键盘快速跳阅） */
+export function collectUserTurnIds(items = []) {
+    return (Array.isArray(items) ? items : [])
+        .filter(it => it?.kind === 'user' && it.id && !it.hidden && !it.parentId)
+        .map(it => it.id);
 }
 export class Transcript {
     el = h('div', { class: 'transcript' });
@@ -1387,7 +1393,39 @@ export class Transcript {
         return true;
     }
     errorCursor = -1;
+    turnCursor = -1;
     filterMode = 'all';
+    /** 2.6.71：一键折叠或展开当前会话全部过程组与思考卡（Alt+C / 视图菜单） */
+    setAllGroupsOpen(open) {
+        const want = Boolean(open);
+        let changed = 0;
+        for (const g of this.groupList) {
+            if (Boolean(g.open) !== want) {
+                this.setGroupOpen(g, want);
+                changed++;
+            }
+        }
+        for (const card of this.el.querySelectorAll('.think-card')) {
+            const isOpen = card.classList.contains('open');
+            if (isOpen !== want) {
+                card.querySelector('.think-h')?.click();
+                changed++;
+            }
+        }
+        return { total: this.groupList.length, changed, open: want };
+    }
+    /** 2.6.71：按用户提问轮次快速跳转（Alt+↑ 上一轮 / Alt+↓ 下一轮） */
+    jumpTurn(dir = 1) {
+        const ids = collectUserTurnIds(this.itemList);
+        if (!ids.length)
+            return { index: 0, total: 0, found: false };
+        if (this.turnCursor < 0 || this.turnCursor >= ids.length)
+            this.turnCursor = dir >= 0 ? 0 : ids.length - 1;
+        else
+            this.turnCursor = (this.turnCursor + (dir >= 0 ? 1 : -1) + ids.length) % ids.length;
+        const found = this.reveal(ids[this.turnCursor]);
+        return { index: this.turnCursor + 1, total: ids.length, found };
+    }
     setFilter(mode = 'all') {
         const valid = TRANSCRIPT_FILTERS.some(f => f.id === mode) ? mode : 'all';
         this.filterMode = valid;

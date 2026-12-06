@@ -1876,7 +1876,9 @@ a { color: var(--accent-ink); }
 .bd-marquee-item { display: inline-flex; flex-wrap: var(--ticker-wrap); min-width: 0; max-width: 100%; align-items: baseline; gap: .6em; font-size: 13px; overflow-wrap: anywhere; }
 .bd-marquee-item b { color: var(--ink-2); font-weight: 500; }
 .bd-marquee-item code { min-width: 0; font-weight: 600; }
-.bd-marquee.paused .bd-marquee-track { animation-play-state: paused; }
+.bd-marquee.paused .bd-marquee-track,
+.bd-marquee:hover .bd-marquee-track,
+.bd-marquee:focus-within .bd-marquee-track { animation-play-state: paused; }
 @keyframes bd-flag-scroll { to { transform: translateX(-50%); } }
 :root[data-motion="reduced"] .bd-marquee { --ticker-animation: none; --ticker-width: auto; --ticker-min: 0; --ticker-wrap: wrap; --ticker-display: none; }
 :root[data-motion="reduced"] .bd-marquee-controls { display: none; }

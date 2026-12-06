@@ -7,6 +7,7 @@ import { PATHS } from './config.js';
 import { analyzeStegoMedia, carvePolyglot } from './stego-media.js';
 import { triageBinaryBuffer, isLikelyBeamBuffer, isLikelyEvtx, isLikelyLnk, isLikelyLuaBytecode, isLikelyPickleBuffer, isLikelyPrefetch, isLikelyRegf, isLikelySafeTensors } from './binary-triage.js';
 import { inspectImageIntegrity } from './image-fit.js';
+import { auditJarSinks, inspectJar } from '../mcp/java-decompiler-lib.mjs';
 
 export const CTF_SUBAGENT_TYPES = new Set([
     'recon', 'forensics', 'exploit', 'crypto', 'web', 'pwn', 'reverse',
@@ -474,7 +475,26 @@ export function autoTriageFile(filePath) {
     const isDsStore = head.length >= 36 && head.readUInt32BE(0) === 1 && head.subarray(4, 8).toString('ascii') === 'Bud1';
     const isNbt = ext === '.nbt' || ext === '.schematic' || (ext === '.dat' && !isLikelyRegf(head) && ((head[0] === 0x1f && head[1] === 0x8b) || head[0] === 0x0a));
 
-    if ((isPng || isJpeg || isGif || isBmp || isWav || isPdf || isOle2 || isGitIdx || isDsStore || isNbt || isRar || is7z || (isZip && ext !== '.apk' && ext !== '.docx' && ext !== '.xlsx' && ext !== '.pptx')) && head.length === totalSize) {
+    // 2.6.71：Java JAR / WAR / EAR 归档自动首轮分诊（引导直调内置 java-decompiler MCP，禁止开 jadx-gui）
+    if (isZip && (ext === '.jar' || ext === '.war' || ext === '.ear') && totalSize <= 80 * 1024 * 1024) {
+        try {
+            const info = inspectJar(filePath, { limit: 12 });
+            const audit = auditJarSinks(filePath, { limit: 8 });
+            const mainCls = info.manifest?.['Start-Class'] || info.manifest?.['Main-Class'] || info.classes?.[0]?.className || '';
+            const bits = [];
+            if (mainCls) bits.push(`entry=${mainCls}`);
+            if (audit.routeCount) bits.push(`${audit.routeCount} route(s)`);
+            if (audit.sinks?.length) bits.push(`sinks: ${[...new Set(audit.sinks.map(s => s.category))].slice(0, 3).join(', ')}`);
+            if (audit.notableDeps?.length) bits.push(`deps: ${audit.notableDeps.map(d => d.jar).slice(0, 3).join(', ')}`);
+            const flagHit = audit.flagsAndSecrets?.find(x => x.kind === 'flag-pattern');
+            if (flagHit) bits.push(`**FLAG PATTERN=${flagHit.value}**`);
+            const detail = bits.length ? ` (${bits.join(' | ')})` : '';
+            return `${base} [${info.kind.toUpperCase()} · ${info.appClassCount} app classes, ${(totalSize / 1024).toFixed(1)}KB]${detail}: **use built-in \`java-decompiler\` MCP FIRST** (\`jar_audit_sinks\` / \`jar_search\` / \`jar_decompile\` / \`jar_read_resource\` on \`"${filePath}"\`, engine=${info.decompilerEngine}) — do NOT launch \`jadx\` / \`jadx-gui\`!`;
+        }
+        catch { }
+    }
+
+    if ((isPng || isJpeg || isGif || isBmp || isWav || isPdf || isOle2 || isGitIdx || isDsStore || isNbt || isRar || is7z || (isZip && ext !== '.apk' && ext !== '.jar' && ext !== '.war' && ext !== '.ear' && ext !== '.docx' && ext !== '.xlsx' && ext !== '.pptx')) && head.length === totalSize) {
         try {
             const r = analyzeStegoMedia(head, { filePath });
             if (isJpeg) {
@@ -675,11 +695,11 @@ export function autoTriageFile(filePath) {
                 const pack = rep.packerHints?.length ? ` **PACKED (${rep.packerHints[0]}) → run \`upx -d\`**;` : '';
                 const bndl = rep.bundleHints?.length ? ` **${rep.bundleHints[0]}**;` : '';
                 const dotnet = rep.dotnetAssembly ? ` **.NET CLR Assembly (${rep.dotnetMetadata?.userStrings?.length ?? 0} #US strings) → call \`BinaryTriage(path="${filePath}")\` immediately**;` : '';
-                const apkHit = rep.apkInsights ? ` **APK in-memory DEX/AXML (${rep.apkInsights.appClasses?.length ?? 0} app classes${rep.apkInsights.flagHits?.length ? `, flag=${rep.apkInsights.flagHits[0]}` : ''}) → call \`BinaryTriage(path="${filePath}")\` BEFORE running slow jadx**;` : '';
+                const apkHit = rep.apkInsights ? ` **APK in-memory DEX/AXML (${rep.apkInsights.appClasses?.length ?? 0} app classes${rep.apkInsights.flagHits?.length ? `, flag=${rep.apkInsights.flagHits[0]}` : ''}) → call \`BinaryTriage(path="${filePath}")\` & \`mcp__java-decompiler__jar_search\` FIRST (NEVER open jadx-gui)**;` : '';
                 const elfSyms = rep.userSymbols?.length ? ` **ELF symbols (${rep.userSymbols.slice(0, 4).map(s => `${s.name}@${s.address}`).join(', ')})**;` : '';
                 const libcNote = rep.libcInsights?.glibcVersion ? ` **GLIBC ${rep.libcInsights.glibcVersion} (${rep.libcInsights.allocatorProfile?.split('(')[0]?.trim() || 'libc'})**;` : '';
                 const bpfNote = rep.seccompBpf ? ` **Seccomp BPF (${rep.seccompBpf.instructionCount} insns, default=${rep.seccompBpf.defaultAction})**;` : '';
-                const javaNote = rep.format?.startsWith('Java Class Bytecode') ? ` **Java ${rep.className}${rep.flagHits?.length ? ` (flag=${rep.flagHits[0]})` : ''}**;` : '';
+                const javaNote = rep.format?.startsWith('Java Class Bytecode') ? ` **Java ${rep.className}${rep.flagHits?.length ? ` (flag=${rep.flagHits[0]})` : ''} → call \`mcp__java-decompiler__jar_decompile(path="${filePath}")\` directly (do NOT open jadx)**;` : '';
                 const goHint = rep.goMetadata?.mainFunctions?.length ? ` **Go symbols (${rep.goMetadata.mainFunctions.slice(0, 4).join(', ')})**;` : '';
                 const cryp = rep.cryptoSignatures?.length ? ` **Crypto constants (${rep.cryptoSignatures.map(s => s.name).slice(0, 2).join(', ')}) → use \`${rep.cryptoSignatures[0].solverHint}\`**;` : '';
                 const b64Tbl = rep.customBase64Tables?.length ? ` **Custom Base64 table ("${rep.customBase64Tables[0].alphabet}") → pass \`alphabet\` to \`CyberDecode\`**;` : '';

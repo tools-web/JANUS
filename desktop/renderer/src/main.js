@@ -1025,6 +1025,19 @@ function jumpTranscriptError(dir = 1) {
     if (!res.total) return toast('当前会话没有报错或被拦截记录', 'info', 2200);
     toast(`报错定位：第 ${res.index} / ${res.total} 条（Alt+E 下一条 / Alt+Shift+E 上一条）`, 'info', 2400, 'errjump');
 }
+function jumpTranscriptTurn(dir = 1) {
+    if (S.screen !== 'session') return toast('请先打开一个会话');
+    const res = transcript.jumpTurn(dir);
+    if (!res.total) return toast('当前会话还没有用户提问轮次', 'info', 2000);
+    toast(`轮次定位：第 ${res.index} / ${res.total} 轮（Alt+↑ / Alt+↓ 切换）`, 'info', 2000, 'turnjump');
+}
+function toggleAllTranscriptGroups(forceOpen) {
+    if (S.screen !== 'session') return toast('请先打开一个会话');
+    const anyOpen = transcript.groupList.some(g => g.open) || Boolean(transcript.el.querySelector('.think-card.open'));
+    const want = forceOpen !== undefined ? Boolean(forceOpen) : !anyOpen;
+    const res = transcript.setAllGroupsOpen(want);
+    toast(res.changed ? (want ? `已展开 ${res.changed} 处过程 / 思考组` : `已折叠 ${res.changed} 处过程 / 思考组`) : (want ? '全部过程组已处于展开状态' : '全部过程组已处于折叠状态'), 'info', 2000, 'grpfold');
+}
 function showShortcuts() {
     openShortcutsModal({
         search: () => openSearch(),
@@ -1032,6 +1045,8 @@ function showShortcuts() {
         find: () => openFind(),
         view: () => void setView(),
         jumpError: () => jumpTranscriptError(1),
+        jumpTurn: () => jumpTranscriptTurn(-1),
+        toggleGroups: () => toggleAllTranscriptGroups(),
         panel: () => togglePanel(),
         sidebar: () => setSidebar(!sidebarShown()),
         terminal: () => toggleTerminal(),
@@ -1067,6 +1082,8 @@ function viewMenu() {
         })),
         { sep: true },
         { label: '跳到下一条报错', icon: 'target', desc: 'Alt+E', onClick: () => jumpTranscriptError(1) },
+        { label: '跳到上一轮提问', icon: 'up', desc: 'Alt+↑', onClick: () => jumpTranscriptTurn(-1) },
+        { label: '全部折叠 / 展开过程与思考组', icon: 'list', desc: 'Alt+C', onClick: () => toggleAllTranscriptGroups() },
         { label: '轮换视图', icon: 'refresh', desc: 'Ctrl+O', onClick: () => void setView() },
         { label: '快捷键与指令速查…', icon: 'book', desc: 'Ctrl+/', onClick: () => showShortcuts() },
     ], { width: 300, alignRight: true });
@@ -3435,6 +3452,14 @@ document.addEventListener('keydown', e => {
     else if (e.altKey && !mod && e.key.toLowerCase() === 'e' && S.screen === 'session') {
         e.preventDefault();
         jumpTranscriptError(e.shiftKey ? -1 : 1);
+    }
+    else if (e.altKey && !mod && !inField && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && S.screen === 'session') {
+        e.preventDefault();
+        jumpTranscriptTurn(e.key === 'ArrowUp' ? -1 : 1);
+    }
+    else if (e.altKey && !mod && !inField && e.key.toLowerCase() === 'c' && S.screen === 'session') {
+        e.preventDefault();
+        toggleAllTranscriptGroups();
     }
     else if (mod && e.key === ',') {
         e.preventDefault();

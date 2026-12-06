@@ -1,5 +1,24 @@
 # 版本说明
 
+## 2.6.71 · 内置 JAR/Java 反编译 MCP（替代 JADX）、舒缓清晰 Flag 播报、本机并行工具兼容与代码阅读效率升级 · 2026-12-06
+
+- **CTF 自动化：内置免 GUI「JAR / Java 反编译」MCP（默认启用，告别乱开 `jadx-gui`）**（`mcp/java-decompiler.mjs`、`mcp/java-decompiler-lib.mjs`、`src/mcp.js`、`src/ctf-autotriage.js`、`src/prompt.js`、`src/agents.js`、`skills/ctf*/SKILL.md`）：
+  - 新增 `java-decompiler` 内置 MCP（全部读代码工具严格只读 `readOnlyHint: true`，无需反复审批）：提供 `jar_inspect`、`jar_audit_sinks`、`jar_search`、`jar_decompile`、`jar_read_resource` 与 `jar_setup_decompiler`；
+  - 原生解析 `.jar`/`.war`/`.ear`/`.class` 及 Spring Boot `BOOT-INF/classes` 与 `BOOT-INF/lib`，一键扫出控制器路由、RCE/反序列化/JNDI/SpEL/SSTI/XXE/SQLi/SSRF/ZipSlip 漏洞热点与高危依赖；
+  - 自动发现本机多版本 JDK（`java`/`javap`）及 CFR/Vineflower/Procyon 反编译 JAR，无 JDK 时自带纯 JS JVM `.class` 结构与字节码反编译兜底（支持一键按需下载 SHA-256 校验版 CFR）；
+  - 首轮自动分诊（`autoTriageFile`）新增 `.jar`/`.war`/`.ear` 识别，直接引导 Agent 使用 `java-decompiler` MCP 读代码并明确禁止启动 `jadx-gui`。
+- **界面体验：Flag 实时播报大幅放慢并支持适宽静止**（`desktop/renderer/src/chat-flag-ticker.js`、`desktop/renderer/layout-refresh.css`、`desktop/renderer/src/panel.js`、`desktop/renderer/styles.css`）：
+  - 顶栏 Flag 播报单条或宽度能完整放下时自动切换静止清晰模式（不再来回转圈）；多条超出视口时以约 26 px/s 极缓匀速滚动（移除旧版 48s 封顶，速度放慢 3–4 倍），悬停整条播报栏即暂停，暂停/静止状态支持鼠标滚轮横向翻阅；
+  - 比赛看板 Flag 播报同步放慢约 2.8 倍并新增悬停暂停。
+- **本地模型速度与兼容升级**（`src/providers/openai.js`）：
+  - 修复 Ollama / LM Studio / llama.cpp / vLLM 并行输出多个 `tool_calls` 时复用 `index: 0` 导致参数 JSON 拼接损坏的问题（`mergeToolCallDelta`）；
+  - 思考字段解析扩展支持 `reasoning_details` 与 `thinking`（`extractReasoningDelta`）；
+  - 统一兼容 Ollama `eval_count`/`eval_duration`（纳秒）、LM Studio `stats.tokens_per_second`、llama.cpp `predicted_n`/`predicted_ms` 及本机流式兜底实时速率计算。
+- **编程工作流与界面导航升级**（`desktop/renderer/src/panel.js`、`desktop/renderer/src/transcript.js`、`desktop/renderer/src/main.js`、`desktop/renderer/src/shortcuts-modal.js`）：
+  - 右侧「文件」源码预览新增行内搜词与 `↑`/`↓` 匹配定位、点击行号直接插入 `@文件:行号` 引用、一键「复制源码」与一键「AI 分析」；
+  - 对话流新增 `Alt+↑` / `Alt+↓` 在用户提问轮次间快速跳转，`Alt+C`（及视图菜单）一键全部折叠/展开过程组与思考卡。
+- **测试**：新增 `test/janus-2671.test.mjs`，端到端覆盖 JAR 反编译 MCP（含真实 stdio JSON-RPC）、舒缓 Flag 播报、本机模型并行工具兼容、源码行搜与轮次导航。
+
 ## 2.6.70 · CTF 首轮自动分诊升级、本地模型加速兼容、编程改动工作流与界面效率全面进化 · 2026-12-06
 
 - **CTF 解题自动化：Web / 容器 / Solidity 合约 / AES 与格密码首轮自动分诊**（`src/ctf-autotriage.js`）：
