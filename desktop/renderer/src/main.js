@@ -31,6 +31,7 @@ import { ChatFlagTicker } from './chat-flag-ticker.js';
 import { TurnNavigator } from './turn-navigator.js';
 import { mergeHomeOptions, pendingSessionOptions } from './home-options.js';
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
+import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
 // ───────── 布局 ─────────
@@ -48,6 +49,21 @@ const stepsPill = h('button', { class: 'steps-pill no-drag', hidden: true, oncli
 // 2.6.65：赛题投放与平台自动爬题入口（会话顶栏常驻，支持中途加新题与盯新题徽标）
 const challengeBadge = h('span', { class: 'chal-badge', hidden: true });
 const challengeBtn = h('button', { class: 'pillbtn chal-btn no-drag', hidden: true, title: '投放新题到当前会话，或登录 CTF 平台自动爬题做题（/ctf）', onclick: () => openChallengeHub(challengeHubHooks) }, icon('target'), h('span', { class: 'lbl' }, '加题/爬题'), challengeBadge);
+// 2.6.67：对话中一键导出某个题目 WP（Writeup）入口（会话顶栏常驻，不打断运行中的 Agent）
+function openOrQuickExportWp(topic = '', quick = false) {
+    const sid = currentView()?.sid;
+    if (!sid)
+        return toast('请先进入一个会话后再导出题目 WP');
+    if (quick)
+        return void quickExportChallengeWp(sid, topic);
+    return openChallengeWriteupModal(sid, { topic });
+}
+const wpBtn = h('button', {
+    class: 'pillbtn wp-btn no-drag',
+    hidden: true,
+    title: '一键导出当前会话中某个题目的完整 Writeup（/wp；Shift+点击直接保存当前题 .md）',
+    onclick: (e) => openOrQuickExportWp('', Boolean(e.shiftKey)),
+}, icon('book'), h('span', { class: 'lbl' }, '导出 WP'));
 // 0.80 UI：运行状态（参考 Agent UI 的 Run 状态区）——在做什么 · 跑了多久；需要你处理时变琥珀色
 const runPill = h('button', { class: 'run-pill no-drag', hidden: true });
 const shareBtn = h('button', { class: 'icon-btn sm top-icon no-drag', hidden: true, title: '分享 / 导出会话', 'aria-label': '分享或导出会话' }, icon('share'));
@@ -68,7 +84,7 @@ const topDock = h('div', { class: 'top-dock no-drag', hidden: true }, shareBtn, 
 // 顶部状态条（只在顶栏保留独有的项目/案件上下文，和输入框重复的字段隐藏）
 const EFFORT_LABEL = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
 const statusBar = h('div', { class: 'statusbar no-drag', hidden: true });
-const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), challengeBtn, stepsPill, viewBtn, topSep, topDock);
+const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), challengeBtn, wpBtn, stepsPill, viewBtn, topSep, topDock);
 const scroller = h('div', { class: 'scroller' });
 const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
 const queueEl = h('div', { class: 'queue', hidden: true });
@@ -211,6 +227,7 @@ const composer = new Composer({
     enhanceCancel: () => call('chat.enhanceCancel', S.screen === 'session' ? currentView()?.sid ?? null : null, currentLoc()),
     openWorkflowPicker: () => void openWorkflowPicker(),
     challengeHub: tab => openChallengeHub(challengeHubHooks, tab),
+    exportWp: (topic, quick) => openOrQuickExportWp(topic, quick),
     // 0.99.12：目标 / 探索从首页输入框上方挪进「+」菜单，首页和会话里位置一致
     goal: () => goalDialog(currentView()?.state.goal, goalHooks),
     canExplore: () => currentWorkspaceMode() !== 'chat',
@@ -537,7 +554,7 @@ function applySidebarWidth(width, save = false) {
     if (save)
         void call('prefs.set', { sidebarWidth: w });
 }
-panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
 const challengeHubHooks = {
     dispatchToCurrent: async (prompt, atts = []) => {
         await send(prompt, atts);
@@ -582,7 +599,7 @@ const terminal = new Terminal(() => currentLoc(), () => toggleTerminal(false), {
         toast('已将终端输出填入输入框');
     },
 });
-const chatFlagTicker = new ChatFlagTicker({ reveal: id => transcript.reveal(id) });
+const chatFlagTicker = new ChatFlagTicker({ reveal: id => transcript.reveal(id), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick) });
 const refreshChatFlagTickerSoon = debounce(() => chatFlagTicker.update(currentView(), S.screen === 'session'), 90);
 const turnNav = new TurnNavigator({
     getScroller: () => scroller,
@@ -895,7 +912,7 @@ function renderTopForPage(title) {
     titleBtn.onclick = null;
     wsBtn.hidden = true;
     crumbSep.hidden = true;
-    for (const el of [domainPill, challengeBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, termBtn, panelBtn, topDock])
+    for (const el of [domainPill, challengeBtn, wpBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, termBtn, panelBtn, topDock])
         el.hidden = true;
     if (panel.isOpen) {
         panel.hide({ silent: true });
@@ -1110,6 +1127,8 @@ function renderTop(v) {
     // 2.6.65：Work 模式会话顶栏常驻「加题/爬题」入口，方便中途加新题与平台爬题
     challengeBtn.hidden = currentWorkspaceMode() === 'chat';
     syncChallengeBtn();
+    // 2.6.67：会话顶栏常驻「导出 WP」入口，对话过程中一键导出指定题目 Writeup
+    wpBtn.hidden = false;
     // 进度：使用和菜单相同的来源，不再让暂停快照盖住会话的新计划。
     const progress = sessionProgress(st, v.items);
     refreshPlanMenu(v, progress);
@@ -1165,6 +1184,7 @@ function shareMenu(v) {
     showMenu(shareBtn, [
         { label: '复制为 Markdown', icon: 'copy', onClick: () => void act(async () => copyText(await call('session.markdown', v.sid))) },
         { label: '复核此会话的行动…', icon: 'history', onClick: () => openSettings('audit', { sessionId: v.sid }) },
+        { label: '导出某个题目 WP…', icon: 'book', onClick: () => openChallengeWriteupModal(v.sid) },
         { label: '导出会话…', icon: 'download', onClick: () => void exportMd(v.sid) },
         { label: '分叉为新会话', icon: 'fork', onClick: () => void fork(v.sid) },
     ], { width: 220 });
@@ -1853,7 +1873,7 @@ async function newWorktree(loc, branchArg) {
         await newSession(dir);
     });
 }
-const BUILTIN_LOCAL = new Set(['prune', 'compact', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'ctf', 'addchal', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
+const BUILTIN_LOCAL = new Set(['prune', 'compact', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'ctf', 'addchal', 'wp', 'writeup', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
 /** 运行中 Enter 把消息放进消息队列，这一轮结束后自动按顺序发送（参考 Codex）；若其实已空闲就直接发 */
 async function enqueue(text, atts) {
     const owner = inputOwner();
@@ -2035,6 +2055,11 @@ async function send(text, atts) {
         if (cmd[1] === 'ctf' || cmd[1] === 'addchal') {
             const tab = /^(?:crawl|platform|login|爬题|平台)/i.test(arg) ? 'crawl' : 'drop';
             return void openChallengeHub(challengeHubHooks, tab);
+        }
+        if (cmd[1] === 'wp' || cmd[1] === 'writeup') {
+            const quick = /^(?:--save|-s|save)\s*/i.test(arg);
+            const topic = quick ? arg.replace(/^(?:--save|-s|save)\s*/i, '').trim() : arg.trim();
+            return void openOrQuickExportWp(topic, quick);
         }
         if (cmd[1] === 'tries') {
             const mm = arg.match(/^(\d+)?\s*([\s\S]*)$/);
@@ -2571,6 +2596,7 @@ function sessionMenu() {
         { label: '重命名', icon: 'edit', onClick: () => void rename(v.sid) },
         { label: '分叉为新会话', icon: 'fork', onClick: () => void fork(v.sid) },
         { label: '复核此会话的行动…', icon: 'history', onClick: () => openSettings('audit', { sessionId: v.sid }) },
+        { label: '导出某个题目 WP…', icon: 'book', onClick: () => openChallengeWriteupModal(v.sid) },
         { label: '导出会话…', icon: 'download', onClick: () => void exportMd(v.sid) },
         { label: '压缩上下文', icon: 'zap', onClick: () => void compact() },
         { sep: true },
@@ -2668,6 +2694,7 @@ function paletteCommands() {
         ...WORK_DOMAIN_MODES.map(m => ({ label: `Work 领域模式：${m.tag}`, icon: m.icon, hint: `/mode ${m.id}`, run: () => void setWorkDomain(m.id) })),
         { label: '设置攻防授权靶标范围（RoE Scope）…', icon: 'shield', hint: S.prefs?.securityScope || '/scope', run: () => void openSecurityScopeDialog() },
         { label: '赛题投放 / CTF 平台自动爬题…', icon: 'target', hint: '/ctf · 加新题 / 自动登录做题', run: () => openChallengeHub(challengeHubHooks) },
+        ...(v ? [{ label: '一键导出某个题目 Writeup (WP)…', icon: 'book', hint: '/wp · 选定单题秒出或 AI 精修', run: () => openChallengeWriteupModal(v.sid) }] : []),
         { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
         { label: '显示/隐藏侧边栏', icon: 'sidebar', keys: 'Ctrl+B', run: () => setSidebar(!sidebarShown()) },
         { label: '深度探索…', icon: 'map', hint: '目标、步骤与证据', run: () => (S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration()) },

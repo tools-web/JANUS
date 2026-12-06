@@ -712,6 +712,20 @@ Return ONLY a JSON object: {"name":"kebab-case-english-id","description":"one se
         throw new Error('生成失败：没拿到技能内容，再试一次');
     return { slug, description: String(j.description ?? '').replace(/\n/g, ' ').trim(), body: String(j.body) };
 }
+/** 2.6.67：侧信道 AI 精修某道题目的 Writeup（不干扰正在进行的对话；失败自动切换备用模型） */
+export async function polishChallengeWriteup(system, user) {
+    if (!String(user || '').trim())
+        throw new Error('没有可供精修的题目素材');
+    const raw = await askModel(system, user);
+    let md = String(raw || '').replace(/\r\n?/g, '\n').trim();
+    // 去掉模型偶尔包裹在最外层的 ```markdown ... ``` 围栏
+    const fenced = md.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i);
+    if (fenced)
+        md = fenced[1].trim();
+    if (!md)
+        throw new Error('AI 精修未返回正文，请稍后重试');
+    return md;
+}
 /** 0.35 效率体检 → 改进建议（参考 HarnessPro 的“进化 harness”）：把这次会话诊断出的问题变成几条以后都适用的规则，确认后写进项目说明 */
 export async function harnessAdvice(findings, trace, cwd) {
     if (!findings?.length)
@@ -1125,6 +1139,7 @@ const BUILTIN_COMMANDS = [
     { name: 'mode', description: '切换 Work 领域模式：/mode auto | coding | security | forensics | ir', builtin: true },
     { name: 'scope', description: '设置攻防授权靶标范围（RoE）：/scope 10.10.0.0/16, *.ctf.local', builtin: true },
     { name: 'ctf', description: '打开赛题投放与平台自动爬题中心（支持中途加新题与自动登录爬题）', builtin: true },
+    { name: 'wp', description: '一键导出当前会话中某个题目的完整 Writeup（/wp [题名]）', builtin: true },
     { name: 'clear', description: '开始新会话', builtin: true },
     { name: 'plan', description: '切换到计划模式', builtin: true },
     { name: 'goal', description: '设定目标：每轮结束检查，没达成就自动接着做', builtin: true },

@@ -1,5 +1,14 @@
 # 版本说明
 
+## 2.6.67 · 对话中一键导出某个题目 Writeup（WP） · 2026-12-06
+
+- **新增对话中一键导出某个题目 WP（Writeup）功能**（`src/challenge-writeup.js`、`desktop/renderer/src/challenge-writeup-modal.js`、`desktop/main/main.js`、`desktop/main/manager.js`、`desktop/main/services.js`、`desktop/renderer/src/main.js`、`desktop/renderer/src/panel.js`、`desktop/renderer/src/chat-flag-ticker.js`、`desktop/renderer/src/composer.js`、`desktop/renderer/layout-refresh.css`）：
+  - **全入口随手一键触发（不打断运行中的 Agent）**：会话顶栏常驻「导出 WP」按钮、实时 Flag 播报清单每条 Flag 旁「导出 WP」、比赛看板每题行「WP」、证据板每题块「导出 WP」、分享/会话菜单、输入框 `+` 菜单、命令面板及 `/wp [题名]`（支持 `/wp --save 题名` 或 `Shift+点击` 直接零弹窗保存 `.md`）；
+  - **多源自动识别题目 & 单题素材精准隔离**：自动汇总 Notes 笔记、Flag 清单、子 Agent（`Task`）轨迹（通过子步骤 `Notes` 调用建立强关联边）、比赛题单以及单题/自由对话兜底，也支持输入自定义题名/关键词按需抽取；多题并发会话中精准隔离本题步骤、助手分析章节与求解脚本，不混入其他题目的噪声；
+  - **本机求解脚本安全回读 + 极速直出 / 侧信道 AI 精修**：在工作区安全边界内自动回读被会话瘦身裁剪的 `exp*.py` / `solve*.py` 等脚本源码（拒绝越界、符号链接逃逸与敏感凭据文件）；默认毫秒级确定性直出规范中文 Writeup（含题目信息表、思路、已确认证据、关键命令输出、完整脚本、Flag 原值与踩坑记录），也支持一键调用侧信道模型「AI 精修 WP」（附 Flag 零篡改核验、可还原草稿）；
+  - **实时预览 / 源码微调 + 多格式一键交付**：弹窗内支持 Markdown 渲染预览与源码直接微调，一键复制 Markdown、一键保存 `WP-<题名>.<格式>` 到当前工作区（防覆盖自动编号并支持一键打开文件/目录），以及另存为 Markdown / 独立 HTML / Word (`.docx`) / PDF。
+- **测试**：新增 `test/challenge-writeup-2667.test.mjs` 回归测试套件，覆盖多题发现、单题隔离、子 Agent 轨迹与脚本回读、未解出「有思路」诚实标注、安全文件名与围栏转义、IPC 入口及全量测试通过。
+
 ## 2.6.66 · CTF 看板「已解」只认真 flag、没解出的标紫色「有思路」，界面改名收尾与全量测试转绿 · 2026-12-06
 
 - **修复比赛看板 / 证据板把没拿到 flag 的题算成「已解」**（`desktop/renderer/src/result-rows.js`、`desktop/renderer/src/panel.js`、`desktop/renderer/styles.css`）：
@@ -10,6 +19,7 @@
 - **界面文字改名收尾**：系统通知、会话提示、输入框占位、内置浏览器标题、敏感文件说明、报告导出落款等 67 处旧名 solo 改为 JANUS；`SOLO.md` 文件名、命令行 `solo` 命令与 Chrome 扩展名不变。
 - **关于页本版说明补上 2.6.65**（发布的 2.6.65 关于页仍显示 2.6.64）。
 - **测试**：全量 3015 项连跑两遍 0 失败；项目检查发现测试的夹具移出系统临时目录（`%TEMP%` 条目过多时按设计拒绝核对，导致 28 项随环境失败）；新增 `test/board-approach-2666.test.mjs`。
+- **GitHub 安装包默认设置与公开源码一致**（`scripts/build-public-installer.ps1`）：Release 安装包改用公开版的 `store.js`、`services.js`、`src/main.js`、`chrome-extension/background.js` 与 `package.json` 打包——新装默认「询问权限」，不内置固定的 Chrome 扩展配对码（扩展默认关闭、需手动配对），许可证字段为非商业许可；已有配置不受影响。
 
 ## 2.6.65 · 对话右侧轮次导航条、赛题中途投放/CTF 平台自动爬题与首页切模型保草稿 · 2026-12-06
 
