@@ -35,20 +35,25 @@ export function compareSemver(a, b) {
     return Math.sign(left.length - right.length);
 }
 
+/** 2.6.64：默认官方 GitHub Releases 更新源 */
+export const OFFICIAL_UPDATE_SOURCE = 'tools-web/JANUS';
+
 /** 规范化用户或发行版配置的更新源（支持 owner/repo、GitHub URL 或自定义 latest.json URL） */
 export function parseUpdateSource(raw) {
     const s = String(raw || '').trim();
     if (!s)
         return null;
+    if (/^https?:\/\/.+\.json(?:[?#].*)?$/i.test(s))
+        return { kind: 'feed', feedUrl: s, label: s };
     const ghShort = s.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
     if (ghShort) {
         const repo = `${ghShort[1]}/${ghShort[2].replace(/\.git$/i, '')}`;
-        return { kind: 'github', repo, apiUrl: `https://api.github.com/repos/${repo}/releases/latest`, label: `GitHub · ${repo}` };
+        return { kind: 'github', repo, apiUrl: `https://api.github.com/repos/${repo}/releases/latest`, fallbackFeedUrl: `https://github.com/${repo}/releases/latest/download/latest.json`, label: `GitHub · ${repo}` };
     }
     const ghUrl = s.match(/^https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git|\/releases.*|\/)?$/i);
     if (ghUrl) {
         const repo = `${ghUrl[1]}/${ghUrl[2]}`;
-        return { kind: 'github', repo, apiUrl: `https://api.github.com/repos/${repo}/releases/latest`, label: `GitHub · ${repo}` };
+        return { kind: 'github', repo, apiUrl: `https://api.github.com/repos/${repo}/releases/latest`, fallbackFeedUrl: `https://github.com/${repo}/releases/latest/download/latest.json`, label: `GitHub · ${repo}` };
     }
     if (/^https?:\/\//i.test(s)) {
         const feedUrl = /\.json(?:[?#].*)?$/i.test(s) ? s : `${s.replace(/\/+$/, '')}/latest.json`;
@@ -178,10 +183,21 @@ function feedInstaller(data, version, base) {
 export async function checkRemoteUpdate({ currentVersion, source, fetchImpl = fetch, signal } = {}) {
     const parsed = parseUpdateSource(source);
     if (!parsed) throw new Error('尚未配置有效的更新源（请填写 GitHub 仓库 owner/repo 或 latest.json 地址）');
-    const current = versionOf(currentVersion), github = parsed.kind === 'github';
+    const current = versionOf(currentVersion);
+    let github = parsed.kind === 'github';
+    let feedBase = parsed.feedUrl || '';
     const headers = { 'User-Agent': 'JANUS-desktop/' + current, Accept: 'application/json' };
-    const get = url => fetchImpl(url, { headers, signal });
-    const res = await get(httpURL(github ? parsed.apiUrl : parsed.feedUrl));
+    const get = url => fetchImpl(url, { headers, redirect: 'follow', signal });
+    let res = await get(httpURL(github ? parsed.apiUrl : parsed.feedUrl));
+    // 2.6.64：GitHub API 匿名 IP 容易撞 60 次/小时限流（HTTP 403/429）或短暂 5xx，自动降级直读零限流的 releases/latest/download/latest.json
+    if (!res.ok && github && parsed.fallbackFeedUrl && (res.status === 403 || res.status === 429 || res.status >= 500)) {
+        const fbRes = await get(httpURL(parsed.fallbackFeedUrl)).catch(() => null);
+        if (fbRes?.ok) {
+            res = fbRes;
+            github = false;
+            feedBase = fbRes.url && /^https?:\/\//i.test(fbRes.url) ? fbRes.url : parsed.fallbackFeedUrl;
+        }
+    }
     if (!res.ok) throw new Error('获取更新清单失败（HTTP ' + res.status + '）');
     let data;
     try { data = await res.json(); }
@@ -191,7 +207,7 @@ export async function checkRemoteUpdate({ currentVersion, source, fetchImpl = fe
     const notes = String(github ? data.body ?? '' : data.notes ?? data.changelog ?? '').trim();
     const installer = github
         ? await githubInstaller(Array.isArray(data.assets) ? data.assets : [], latestVersion, notes, get)
-        : feedInstaller(data, latestVersion, parsed.feedUrl);
+        : feedInstaller(data, latestVersion, feedBase);
     return {
         ok: true, hasUpdate: compareSemver(latestVersion, current) > 0, currentVersion: current,
         latestVersion, ...installer, notes, publishedAt: String(data.publishedAt ?? data.published_at ?? ''),

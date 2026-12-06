@@ -69,7 +69,7 @@ import { BUILTIN_MCP } from '../../src/mcp.js';
 import { restoreWindowBounds } from './window-bounds.js';
 import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, strataDetect, strataStatus, startStrata, stopStrata } from './services.js';
 import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-provider.js';
-const VERSION = '2.6.63';
+const VERSION = '2.6.64';
 const previewProfile = process.env.SOLO_PREVIEW_PROFILE === '1';
 const auditHandoff = createAuditHandoff(async () => {
     const r = await dialog.showSaveDialog(win, {
@@ -153,6 +153,8 @@ function setPrefs(patch) {
     // A failed write must not silently apply the rejected patch in memory
     // or let an unrelated later save persist it.
     const next = { ...prefs, ...patch };
+    if (Object.hasOwn(patch ?? {}, 'updateSource'))
+        next.updateSourceCleared = !String(patch.updateSource ?? '').trim();
     savePrefs(next);
     prefs = next;
     if (previousSource !== prefs.updateSource) updates.reset();
