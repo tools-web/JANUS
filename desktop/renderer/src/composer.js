@@ -1154,7 +1154,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────
@@ -1457,6 +1457,7 @@ export class Composer {
             { node: picker },
             { node: slider },
             { sep: true },
+            { label: '上下文与轨迹深度体检…', icon: 'pulse', desc: '/context', sub: '实时诊断 KV 缓存命中率、可裁剪大输出与工具报错热点（零模型消耗）', disabled: !st?.id, onClick: () => this.hk.openContextHud?.() },
             { label: '清理旧工具输出', icon: 'compress', desc: '/prune', sub: info?.prunable ? `可释放 ${info.prunable} 条旧结果（零模型消耗，原文存档可回查）` : '暂无可清理的旧工具输出', disabled: !info?.prunable || Boolean(st?.running), onClick: () => this.hk.pruneTools?.() },
             { label: '压缩上下文', icon: 'zap', desc: '/compact', disabled: !st?.lastContext || Boolean(st?.running), onClick: () => this.hk.compact() },
             { label: '新会话续接', icon: 'fork', sub: '带着案件 / 笔记状态，开一条干净的会话接着做', disabled: !st?.id || !(st?.usage?.input > 0 || st?.caseDir) || Boolean(st?.running), onClick: () => this.hk.continueNew?.() },

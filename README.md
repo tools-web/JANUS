@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.6.68 源码版 · 作者 <a href="https://github.com/tools-web">N1tols / tools-web</a></p>
+<p align="center">Windows x64 · v2.6.69 源码版 · 作者 <a href="https://github.com/tools-web">N1tols / tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **上下文与轨迹实时体检 & 侧栏快搜 & 代码块保存（v2.6.69）** | 底部上下文圆环菜单与 `/context` 一键打开零模型开销的上下文/KV 缓存/轨迹健康体检浮层并一键瘦身；左侧会话栏支持多关键词实时快搜过滤；对话代码块支持一键保存为对应语言文件、行数标注与长代码折叠；Agent 核心 `toolparse` 增强兼容嵌套 `function`、数组围栏、MiniMax XML 与尾随文字修复。 |
 | **多题 WP 批量导出 & 工具调用一键体检（v2.6.68）** | 在「导出 WP」弹窗内一键把本会话全部已解题目批量导出至 `writeups/` 并生成 `README.md` 赛题总览目录；「设置 → 模型服务」新增「测试工具调用」按钮，内置三段式无副作用回执探测；独立模型直聊支持非流式 JSON；取证保管链账本原子写入防损坏；比赛看板支持未知分值/平台状态冲突检测与按需折叠匿名交班摘要。 |
 | **对话中一键导出某个题目 WP（v2.6.67）** | 会话顶栏常驻「导出 WP」按钮，实时 Flag 播报清单、比赛看板、证据板、分享菜单、输入框 `+` 菜单、命令面板与 `/wp [题名]` 均可随手触发（不打断运行中的 Agent）；自动隔离单题的思路、已确认证据、关键命令、本机求解脚本源码、Flag 原值与踩坑记录，支持秒级确定性直出或侧信道 AI 精修、实时预览/源码微调、一键复制 Markdown、一键保存工作区与多格式导出（MD / HTML / Word / PDF）。 |
 | **赛题投放与平台自动爬题（v2.6.65）** | 会话顶栏、比赛看板、首页与 `/ctf` 随时向运行中/空闲会话投放新题（多附件拖拽 + 队列 + 实时插话并行）；内置 CTFd / GZCTF / 通用站点登录爬题与附件下载、内置浏览器共享登录态、受限临时凭据交由 Agent 自主登录做题，以及后台定时盯新题监控。 |

@@ -20,7 +20,7 @@ import { makeAgentDoctorTool } from './tools/agent-doctor.js';
 import { runEval, formatResults, TASKS } from './eval.js';
 import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
-const VERSION = '2.6.68';
+const VERSION = '2.6.69';
 /** /tries：让主 agent 并行试 N 条路再核验的指令（参考 VeriHarness 的证据核验、测试时并行扩展）。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：

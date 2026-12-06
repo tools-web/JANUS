@@ -33,6 +33,7 @@ import { TurnNavigator } from './turn-navigator.js';
 import { mergeHomeOptions, pendingSessionOptions } from './home-options.js';
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
+import { openContextHudModal } from './context-hud-modal.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
 // ───────── 布局 ─────────
@@ -118,6 +119,10 @@ const transcript = new Transcript({
         composer.setText('方案需要调整：');
     },
     isRunning: () => busy(currentView()),
+    saveCode: async (code, lang) => {
+        const res = await call('file.saveCodeSnippet', { code, lang, cwd: currentLoc() }).catch(errorToast);
+        if (res?.path) toast(`已保存代码片段：${res.path}`, 'info', 3600);
+    },
     stopAgent: callId => S.current && void act(async () => {
         await call('chat.stopAgent', S.current, callId);
         toast('已停止该子 Agent（其余并行子 Agent 继续运行）', 'info', 2200);
@@ -210,6 +215,7 @@ const composer = new Composer({
     state: () => currentView()?.state ?? null,
     compact: () => void compact(),
     pruneTools: () => void pruneTools(),
+    openContextHud: () => openContextHud(),
     continueNew: () => { if (S.current) void continueNew(S.current); },
     setOptions: async (o) => {
         const v = currentView();
@@ -819,13 +825,7 @@ function renderHome() {
     // 0.99.12：只留项目和领域护栏；工具箱在左边图标栏「扩展」，目标 / 探索在输入框「+」菜单（会话里也一样能用）
     const deckHead = h('div', { class: 'home-deck-head' },
         wsPick,
-        workGuardPill,
-        h('span', { class: 'grow' }),
-        h('div', { class: 'home-ctx-actions' }, h('button', {
-            type: 'button', class: 'ctx-btn', title: '填写目标、材料和验收标准，只追加到当前草稿',
-            onclick: () => openHomeBrief({ workspaceMode: wmode, workDomain: wdom,
-                getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
-        }, icon('edit'), h('span', null, '任务简报'))));
+        workGuardPill);
     // 领域自适应 2×2 聚焦行动卡（零重复、零截断）
     const activeCards = isChat ? CHAT_HOME_CARDS : (wdomMeta.cards ?? WORK_DOMAIN_MODES[0].cards);
     const actionGrid = h('div', { class: `home-actions-grid${isChat ? ' is-chat' : ''}`, 'aria-label': isChat ? '按日常场景开始' : '快速开始' },
@@ -867,6 +867,11 @@ function renderHome() {
                 icon('target'),
                 h('span', null, '赛题投放 / 爬题'))
             : null,
+        h('button', {
+            type: 'button', class: 'home-wf-link', title: '填写目标、材料和验收标准，只追加到当前草稿',
+            onclick: () => openHomeBrief({ workspaceMode: wmode, workDomain: wdom,
+                getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
+        }, icon('edit'), h('span', null, '任务简报')),
         h('button', { type: 'button', class: 'home-wf-link', onclick: () => go('workflows', isChat ? 'chat' : (wdom === 'auto' ? 'work' : wdom)) },
             h('span', null, isChat ? '全部日常工作流' : (wdom === 'auto' ? '浏览全部工作流' : `${wdomMeta.label}工作流`)),
             icon('right')));
@@ -1880,7 +1885,7 @@ async function newWorktree(loc, branchArg) {
         await newSession(dir);
     });
 }
-const BUILTIN_LOCAL = new Set(['prune', 'compact', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'ctf', 'addchal', 'wp', 'writeup', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
+const BUILTIN_LOCAL = new Set(['prune', 'compact', 'context', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'ctf', 'addchal', 'wp', 'writeup', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
 /** 运行中 Enter 把消息放进消息队列，这一轮结束后自动按顺序发送（参考 Codex）；若其实已空闲就直接发 */
 async function enqueue(text, atts) {
     const owner = inputOwner();
@@ -2083,6 +2088,8 @@ async function send(text, atts) {
             return;
         if (cmd[1] === 'prune')
             return void pruneTools();
+        if (cmd[1] === 'context')
+            return void openContextHud();
         if (cmd[1] === 'compact')
             return void compact(arg);
         if (cmd[1] === 'plan')
@@ -2386,6 +2393,17 @@ async function compact(focus) {
     if (!(await confirmDialog({ title: '压缩上下文？', message: 'JANUS 会把之前的对话总结成摘要，释放上下文空间。之前的消息仍然可以回看，但不能再回滚到压缩之前。', ok: '压缩' })))
         return;
     await act(() => call('chat.compact', v.sid, focus));
+}
+function openContextHud() {
+    const v = currentView();
+    if (!v) return toast('请先打开一个会话再查看上下文与轨迹体检');
+    return openContextHudModal(v.sid, {
+        isRunning: () => busy(currentView()),
+        pruneTools: () => pruneTools(),
+        compact: () => compact(),
+        dream: () => act(() => call('chat.send', v.sid, '/dream', [])),
+        continueNew: () => continueNew(v.sid),
+    });
 }
 async function pruneTools() {
     const v = currentView();
@@ -2714,7 +2732,7 @@ function paletteCommands() {
         const sid = v.sid;
         const pinnedNow = Boolean(S.sessions.find(x => x.id === sid)?.pinned);
         const modes = [['plan', '计划模式'], ['ask', '逐个确认'], ['edits', '自动接受编辑'], ['auto', '自动模式（AI 审核）'], ['yolo', '跳过权限']];
-        list.push(...modes.filter(([m]) => m !== v.state.mode).map(([m, l]) => ({ label: `权限模式：${l}`, icon: 'shield', run: () => void act(() => call('chat.options', sid, { mode: m })) })), { label: v.state.web ? '关闭联网' : '开启联网', icon: 'globe', run: () => void act(() => call('chat.options', sid, { web: !v.state.web })) }, { label: '清理旧工具输出', icon: 'compress', hint: '/prune', run: () => void pruneTools() }, { label: '压缩上下文', icon: 'zap', hint: '/compact', run: () => void compact() }, { label: '整理并巩固长期记忆（Dream）', icon: 'spark', hint: '/dream', run: () => void act(() => call('chat.send', sid, '/dream', [])) }, { label: '刷新持久化进度账本（Progress）', icon: 'book', hint: '/progress', run: () => void act(() => call('chat.send', sid, '/progress', [])) }, { label: '新会话交接（重置上下文）', icon: 'fork', hint: '/handoff', run: () => void continueNew(sid) }, { label: '查看当前改动 Diff', icon: 'file-edit', hint: '/diff', run: () => togglePanel('changes', true) }, { label: v.state.goal ? '修改目标…' : '设定目标…', icon: 'target', hint: '/goal：做到达成为止', run: () => goalDialog(v.state.goal, goalHooks) }, ...(v.state.goal ? [{ label: '取消目标', icon: 'x', run: () => void act(() => goalHooks.set(null)) }] : []), { label: pinnedNow ? '取消置顶当前会话' : '置顶当前会话', icon: 'pin', run: () => void pin(sid) }, { label: '分叉当前会话', icon: 'fork', run: () => void fork(sid) }, { label: '导出当前会话…', icon: 'download', run: () => void exportMd(sid) }, { label: '重命名当前会话', icon: 'edit', run: () => void rename(sid) });
+        list.push(...modes.filter(([m]) => m !== v.state.mode).map(([m, l]) => ({ label: `权限模式：${l}`, icon: 'shield', run: () => void act(() => call('chat.options', sid, { mode: m })) })), { label: v.state.web ? '关闭联网' : '开启联网', icon: 'globe', run: () => void act(() => call('chat.options', sid, { web: !v.state.web })) }, { label: '上下文与轨迹深度体检…', icon: 'pulse', hint: '/context', run: () => void openContextHud() }, { label: '清理旧工具输出', icon: 'compress', hint: '/prune', run: () => void pruneTools() }, { label: '压缩上下文', icon: 'zap', hint: '/compact', run: () => void compact() }, { label: '整理并巩固长期记忆（Dream）', icon: 'spark', hint: '/dream', run: () => void act(() => call('chat.send', sid, '/dream', [])) }, { label: '刷新持久化进度账本（Progress）', icon: 'book', hint: '/progress', run: () => void act(() => call('chat.send', sid, '/progress', [])) }, { label: '新会话交接（重置上下文）', icon: 'fork', hint: '/handoff', run: () => void continueNew(sid) }, { label: '查看当前改动 Diff', icon: 'file-edit', hint: '/diff', run: () => togglePanel('changes', true) }, { label: v.state.goal ? '修改目标…' : '设定目标…', icon: 'target', hint: '/goal：做到达成为止', run: () => goalDialog(v.state.goal, goalHooks) }, ...(v.state.goal ? [{ label: '取消目标', icon: 'x', run: () => void act(() => goalHooks.set(null)) }] : []), { label: pinnedNow ? '取消置顶当前会话' : '置顶当前会话', icon: 'pin', run: () => void pin(sid) }, { label: '分叉当前会话', icon: 'fork', run: () => void fork(sid) }, { label: '导出当前会话…', icon: 'download', run: () => void exportMd(sid) }, { label: '重命名当前会话', icon: 'edit', run: () => void rename(sid) });
         if (busy(v))
             list.unshift({ label: v.state.workflow?.active ? '停止工作流' : '停止生成', icon: 'stop', keys: 'Esc', run: () => stopCurrent() });
         else if (v.state.bgAgents || v.state.bgCommands)

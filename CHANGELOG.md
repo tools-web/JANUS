@@ -1,5 +1,17 @@
 # 版本说明
 
+## 2.6.69 · 实时上下文与轨迹体检、侧边栏快搜、代码块一键保存与工具解析增强 · 2026-12-06
+
+- **新增会话实时「上下文 · KV 缓存 · 轨迹健康」深度体检浮层（`/context`）**（`desktop/renderer/src/context-hud-modal.js`、`desktop/renderer/src/composer.js`、`desktop/renderer/src/main.js`、`desktop/main/services.js`）：
+  - 在输入框右下角上下文圆环菜单、命令面板或 `/context` 一键打开零模型消耗体检面板，可视化呈现健康评级（A–D / 分数）、上下文容量条、KV 前缀缓存命中率、可裁剪大输出估算、工具报错/死循环与高频工具分布，并内置「一键清理大输出（清理后自动刷新）」「压缩上下文」「巩固记忆」「新会话交接」快捷操作。
+- **新增左侧会话栏实时快搜过滤**（`desktop/renderer/src/sidebar.js`、`desktop/renderer/layout-refresh.css`）：
+  - 在侧边栏内联支持多关键词空格分词（AND）实时过滤会话标题、项目路径、模型与案件，保持输入焦点与中文输入法流畅不丢焦，附带匹配计数与 `Esc` 一键清空。
+- **对话代码块体验升级：一键保存为文件 + 行数标注 + 长代码折叠**（`desktop/renderer/src/markdown.js`、`desktop/renderer/src/transcript.js`、`desktop/main/main.js`）：
+  - 代码块头部显示行数并新增「保存代码到文件」按钮（按语言自动匹配 `.py`/`.js`/`.c`/`.sh`/`.ps1`/`.sql`/`.yar` 等默认文件名并定位到当前工作区）；超过 24 行的长代码块支持一键折叠/展开。
+- **Agent 核心工具调用解析容错增强**（`src/providers/toolparse.js`）：
+  - 兼容 `<tool_call>` 内嵌套 `function` 对象、JSON 对象数组与 Markdown 代码围栏，支持 `<minimax:tool_call>` 流式隐藏与带额外属性的 `<invoke name="..." ...>` XML 标签，并在剥离尾随说明文字时完整复用 Windows 路径 / Python 字典宽松修复链。
+- **测试**：新增 `test/janus-2669.test.mjs` 回归测试，覆盖体检汇总、侧边栏多词过滤、代码块渲染与工具调用解析全场景。
+
 ## 2.6.68 · 多题 WP 批量导出、应用内工具调用一键体检与工作台全面精修 · 2026-12-06
 
 - **新增多题 Writeup 一键批量导出 + 赛题总览目录**（`src/challenge-writeup.js`、`desktop/main/main.js`、`desktop/renderer/src/challenge-writeup-modal.js`）：

@@ -207,10 +207,27 @@ export class Transcript {
     constructor(a) {
         this.a = a;
         this.el.addEventListener('click', e => {
-            const btn = e.target.closest('[data-copy]');
-            if (btn) {
-                const code = btn.closest('.codeblock')?.querySelector('code')?.textContent ?? '';
+            const copyBtn = e.target.closest('[data-copy]');
+            if (copyBtn) {
+                const code = copyBtn.closest('.codeblock')?.querySelector('code')?.textContent ?? '';
                 void copyText(code);
+                return;
+            }
+            const saveBtn = e.target.closest('[data-save-code]');
+            if (saveBtn) {
+                const cb = saveBtn.closest('.codeblock');
+                const code = cb?.querySelector('code')?.textContent ?? '';
+                const lang = cb?.getAttribute('data-lang') || '';
+                this.a.saveCode?.(code, lang);
+                return;
+            }
+            const foldBtn = e.target.closest('[data-fold]');
+            if (foldBtn) {
+                const cb = foldBtn.closest('.codeblock');
+                if (cb) {
+                    const folded = cb.classList.toggle('folded');
+                    foldBtn.setAttribute('aria-expanded', String(!folded));
+                }
             }
         });
     }
