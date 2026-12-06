@@ -195,7 +195,7 @@ export async function checkRemoteUpdate({ currentVersion, source, fetchImpl = fe
         if (fbRes?.ok) {
             res = fbRes;
             github = false;
-            feedBase = fbRes.url && /^https?:\/\//i.test(fbRes.url) ? fbRes.url : parsed.fallbackFeedUrl;
+            feedBase = parsed.fallbackFeedUrl;
         }
     }
     if (!res.ok) throw new Error('获取更新清单失败（HTTP ' + res.status + '）');

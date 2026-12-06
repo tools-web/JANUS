@@ -59,7 +59,7 @@ test('2.6.64 checkRemoteUpdate automatically falls back to releases/latest/downl
     assert.equal(res.hasUpdate, true);
     assert.equal(res.latestVersion, '2.6.64');
     assert.equal(res.fileName, 'JANUS-Setup.exe');
-    assert.equal(res.downloadUrl, 'https://github.com/tools-web/JANUS/releases/download/v2.6.64/JANUS-Setup.exe');
+    assert.equal(res.downloadUrl, 'https://github.com/tools-web/JANUS/releases/latest/download/JANUS-Setup.exe');
     assert.equal(res.sha256, fakeSha);
     assert.match(res.notes, /支持官方在线更新/);
 });
