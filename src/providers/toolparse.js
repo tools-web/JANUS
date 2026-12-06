@@ -97,7 +97,68 @@ function repairPythonDict(s) {
     }
     return out;
 }
-/** 解析工具参数：容忍代码块包裹、双重编码、结尾多余逗号、字符串内裸换行与重复拼接的对象。无法解析返回 null */
+/** 2.6.72：剥离字符串外的 // 行注释与 /* 块注释，并为 JS 对象字面量未加引号的键名补上双引号（仅在严格 JSON 解析失败后兜底调用） */
+export function repairJsObjectAndComments(s) {
+    let stripped = '';
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            stripped += ch;
+            i++;
+            while (i < s.length && s[i] !== quote) {
+                if (s[i] === '\\' && i + 1 < s.length) { stripped += s[i] + s[i + 1]; i += 2; continue; }
+                stripped += s[i++];
+            }
+            if (i < s.length) stripped += s[i];
+            continue;
+        }
+        if (ch === '/' && s[i + 1] === '/') {
+            i += 2;
+            while (i < s.length && s[i] !== '\n') i++;
+            if (i < s.length) stripped += '\n';
+            continue;
+        }
+        if (ch === '/' && s[i + 1] === '*') {
+            const end = s.indexOf('*/', i + 2);
+            if (end < 0) return null;
+            i = end + 1;
+            continue;
+        }
+        stripped += ch;
+    }
+    // 为 { 或 , 后紧跟的裸标识符键名补双引号：{ file_path: "a.py", limit: 10 } -> { "file_path": "a.py", "limit": 10 }
+    let out = '';
+    for (let i = 0; i < stripped.length; i++) {
+        const ch = stripped[i];
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            out += ch;
+            i++;
+            while (i < stripped.length && stripped[i] !== quote) {
+                if (stripped[i] === '\\' && i + 1 < stripped.length) { out += stripped[i] + stripped[i + 1]; i += 2; continue; }
+                out += stripped[i++];
+            }
+            if (i < stripped.length) out += stripped[i];
+            continue;
+        }
+        if (ch === '{' || ch === ',') {
+            out += ch;
+            let j = i + 1;
+            let ws = '';
+            while (j < stripped.length && /\s/.test(stripped[j])) ws += stripped[j++];
+            const m = stripped.slice(j).match(/^([A-Za-z_$][A-Za-z0-9_$-]*)(\s*:)/);
+            if (m) {
+                out += `${ws}"${m[1]}"${m[2]}`;
+                i = j + m[0].length - 1;
+            }
+            continue;
+        }
+        out += ch;
+    }
+    return out;
+}
+/** 解析工具参数：容忍代码块包裹、双重编码、结尾多余逗号、字符串内裸换行、JS 注释/裸键名与重复拼接的对象。无法解析返回 null */
 export function parseToolArgs(raw) {
     if (raw && typeof raw === 'object' && !Array.isArray(raw))
         return raw;
@@ -115,7 +176,10 @@ export function parseToolArgs(raw) {
     const base = repaired ?? (fence ? fence[1] : s);
     const py = repairPythonDict(base);
     const py2 = py ? repairLooseJsonStrings(py) : null;
-    for (const t of [repairWindowsPaths(base), py2, py2 ? repairWindowsPaths(py2) : null])
+    const js = repairJsObjectAndComments(fence ? fence[1] : s);
+    const jsPy = js ? repairPythonDict(js) : null;
+    const jsClean = (jsPy ?? js) ? repairLooseJsonStrings(jsPy ?? js) : null;
+    for (const t of [repairWindowsPaths(base), py2, py2 ? repairWindowsPaths(py2) : null, js, jsClean, jsClean ? repairWindowsPaths(jsClean) : null])
         if (t && !tries.includes(t))
             tries.push(t);
     for (const t of tries) {
@@ -177,7 +241,9 @@ function looseParse(seg) {
     catch { }
     const r1 = repairLooseJsonStrings(seg);
     const py = repairPythonDict(r1 ?? seg);
-    for (const t of [r1, py, py ? repairLooseJsonStrings(py) : null, repairWindowsPaths(r1 ?? seg), py ? repairWindowsPaths(py) : null]) {
+    const js = repairJsObjectAndComments(seg);
+    const jsClean = js ? repairLooseJsonStrings(repairPythonDict(js) ?? js) : null;
+    for (const t of [r1, py, py ? repairLooseJsonStrings(py) : null, repairWindowsPaths(r1 ?? seg), py ? repairWindowsPaths(py) : null, js, jsClean, jsClean ? repairWindowsPaths(jsClean) : null]) {
         if (!t || t === seg)
             continue;
         try {
@@ -239,7 +305,9 @@ const XML_ANTML_FC_OPEN = '<antml:function_calls>';
 const XML_INVOKE_OPEN = '<invoke ';
 const XML_ANTML_INVOKE_OPEN = '<antml:invoke ';
 const MINIMAX_TC_OPEN = '<minimax:tool_call>';
-const MARKERS = [DS_CALLS_BEGIN, DS_CALL_BEGIN, '<tool_call>', '<tool_calls>', MINIMAX_TC_OPEN, '<function=', XML_FC_OPEN, XML_ANTML_FC_OPEN, XML_INVOKE_OPEN, XML_ANTML_INVOKE_OPEN, KIMI_SECTION, KIMI_BEGIN, MISTRAL, LLAMA];
+const LFM_TC_OPEN = '<|tool_call_start|>';
+const FENCED_TC_OPEN = '```tool_call';
+const MARKERS = [DS_CALLS_BEGIN, DS_CALL_BEGIN, '<tool_call>', '<tool_calls>', MINIMAX_TC_OPEN, LFM_TC_OPEN, FENCED_TC_OPEN, '<function=', XML_FC_OPEN, XML_ANTML_FC_OPEN, XML_INVOKE_OPEN, XML_ANTML_INVOKE_OPEN, KIMI_SECTION, KIMI_BEGIN, MISTRAL, LLAMA];
 /** 正文里第一个工具调用标记的位置；没有返回 -1 */
 export function toolMarkerIndex(text) {
     let best = -1;
@@ -377,10 +445,13 @@ export function extractTextToolCalls(text, tools) {
         }
         return out;
     }
-    // <tool_call> … </tool_call>（兼容围栏 JSON、嵌套 function 包装、对象数组与 GLM 键值对）
-    const re = /<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/g;
+    // <tool_call> … </tool_call>、```tool_call … ```、<|tool_call_start|> … <|tool_call_end|>
+    const normalizedText = text
+        .replace(/<\|tool_call_start\|>([\s\S]*?)(?:<\|tool_call_end\|>|<\/tool_call>|$)/g, '<tool_call>$1</tool_call>')
+        .replace(/```tool_call\s*\r?\n([\s\S]*?)(?:```|$)/g, '<tool_call>$1</tool_call>');
+    const re = /<(?:minimax:)?tool_call>([\s\S]*?)(?:<\/(?:minimax:)?tool_call>|$)/g;
     let m;
-    while ((m = re.exec(text))) {
+    while ((m = re.exec(normalizedText))) {
         const body = m[1].trim();
         const fn = body.match(/^<function=([\w.-]+)>([\s\S]*?)(?:<\/function>|$)/);
         if (fn) {

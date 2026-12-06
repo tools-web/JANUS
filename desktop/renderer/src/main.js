@@ -124,6 +124,16 @@ const transcript = new Transcript({
         const res = await call('file.saveCodeSnippet', { code, lang, cwd: currentLoc() }).catch(errorToast);
         if (res?.path) toast(`已保存代码片段：${res.path}`, 'info', 3600);
     },
+    sendToTerminal: (code) => {
+        toggleTerminal(true);
+        const ok = terminal.fillCommand(code);
+        toast(ok ? '已填入底部终端（确认无误后按回车运行）' : '代码块中没有可执行的命令行', 'info', 2200);
+    },
+    quoteReply: (quote) => {
+        composer.insert(quote);
+        composer.focus();
+        toast('已引用到输入框', 'info', 1600);
+    },
     stopAgent: callId => S.current && void act(async () => {
         await call('chat.stopAgent', S.current, callId);
         toast('已停止该子 Agent（其余并行子 Agent 继续运行）', 'info', 2200);

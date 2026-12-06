@@ -171,7 +171,11 @@ export class AnthropicProvider {
                 throw err;
             }
             try {
-                await readStream(res);
+                const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
+                if (/application\/(?:[a-z0-9.+-]+\+)?json\b/.test(ct))
+                    await readJsonMessage(res);
+                else
+                    await readStream(res);
             }
             catch (e) {
                 // 已经输出了内容：不再自动重试（会重复输出）
@@ -210,6 +214,70 @@ export class AnthropicProvider {
                 h.onText(b.text.slice(b._sent ?? 0, safe));
                 b._sent = safe;
             }
+        };
+        /** 2.6.72：兼容忽略 stream:true、直接返回整包 application/json 的 Anthropic 兼容中转网关或本机代理 */
+        const readJsonMessage = async (res) => {
+            const raw = await res.text();
+            let d;
+            try {
+                d = JSON.parse(raw);
+            }
+            catch {
+                throw new ApiError('模型服务返回了无效 JSON 响应', res.status || 0, false);
+            }
+            if (d?.error) {
+                const type = String(d.error?.type ?? d.error?.code ?? '');
+                throw errorFromProvider(d.error, Number(d.error?.status ?? res.status ?? 0), { retryable: !type || /overloaded|api_error|rate_limit|server_error|timeout/i.test(type) });
+            }
+            const u = d?.usage ?? {};
+            usage.input = u.input_tokens ?? 0;
+            usage.cacheRead = u.cache_read_input_tokens ?? 0;
+            usage.cacheWrite = u.cache_creation_input_tokens ?? 0;
+            usage.output = u.output_tokens ?? 0;
+            const rawBlocks = Array.isArray(d?.content) ? d.content : [];
+            for (const item of rawBlocks) {
+                if (!item || typeof item !== 'object')
+                    continue;
+                if (item.type === 'thinking') {
+                    const t = String(item.thinking ?? '');
+                    if (t) {
+                        emitted = true;
+                        h.onThinking(t);
+                    }
+                    blocks.push({ type: 'thinking', thinking: t, ...(item.signature ? { signature: item.signature } : {}) });
+                }
+                else if (item.type === 'redacted_thinking') {
+                    blocks.push({ ...item });
+                }
+                else if (item.type === 'text') {
+                    const b = { type: 'text', text: String(item.text ?? ''), _sent: 0, _held: false };
+                    emitBlockText(b);
+                    blocks.push(b);
+                }
+                else if (item.type === 'tool_use' || item.type === 'server_tool_use') {
+                    const id = (!item.id || blocks.some(x => x?.type === 'tool_use' && x.id === item.id)) ? newCallId() : item.id;
+                    const inp = item.input && typeof item.input === 'object' && !Array.isArray(item.input) ? item.input : {};
+                    if (item.type === 'tool_use' && item.name)
+                        h.onToolInput?.({ id, name: item.name, json: JSON.stringify(inp) });
+                    blocks.push({ ...item, id, input: inp });
+                }
+                else {
+                    blocks.push({ ...item });
+                }
+            }
+            if (d?.stop_reason === 'refusal') {
+                stopReason = 'content_filter';
+                const exp = d.stop_details?.explanation;
+                if (typeof exp === 'string' && exp.trim())
+                    refusalDetail = exp.trim();
+            }
+            else if (d?.stop_reason) {
+                stopReason = normalizeStopReason(d.stop_reason);
+            }
+            else {
+                stopReason = blocks.some(b => b?.type === 'tool_use') ? 'tool_use' : 'end_turn';
+            }
+            ended = true;
         };
         const readStream = async (res) => {
             const idleMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 300_000 : 180_000;

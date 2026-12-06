@@ -140,6 +140,24 @@ export function scanBlocks(text, pos, st) {
 }
 /** 0.99.53：引用块嵌套超过这么多层就不再往里递归（以前上万个 > 会把调用栈撑爆，这条消息显示不出来） */
 const MAX_QUOTE_DEPTH = 40;
+/** 2.6.72：判断是否为可一键填入终端执行的命令语言标签 */
+export function isShellCodeLang(lang) {
+    return /^(?:sh|bash|zsh|shell|console|powershell|ps1|pwsh|cmd|bat)$/i.test(String(lang ?? '').trim());
+}
+/** 2.6.72：清洗终端代码块中的提示符前缀与续行符，生成可直接填入终端单行输入框的命令 */
+export function cleanShellSnippet(raw) {
+    const unwrapped = String(raw ?? '')
+        .replace(/\r\n/g, '\n')
+        .replace(/[ \t]*[\\`][ \t]*\n\s*/g, ' ');
+    const cmds = [];
+    for (const line of unwrapped.split('\n')) {
+        const trimmed = line.replace(/^\s*(?:\$|❯|PS(?: [^>\r\n]{0,120})?>)\s+/, '').trim();
+        if (!trimmed || trimmed.startsWith('#'))
+            continue;
+        cmds.push(trimmed);
+    }
+    return cmds.join(' ; ');
+}
 export function markdown(src, depth = 0) {
     const lines = src.replace(/\r\n/g, '\n').split('\n');
     let html = '';
@@ -165,9 +183,10 @@ export function markdown(src, depth = 0) {
             const lineCount = body.length;
             const meta = lineCount >= 2 ? `<span class="cb-meta">${lineCount} 行</span>` : '';
             const foldBtn = lineCount >= 24 ? `<button class="icon-btn sm" data-fold title="折叠 / 展开代码块"><svg class="i" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button>` : '';
+            const termBtn = isShellCodeLang(lang) ? `<button class="icon-btn sm" data-send-term title="填入底部终端（不自动执行，确认后按回车）"><svg class="i" viewBox="0 0 24 24"><path d="M4 17l6-5-6-5M12 19h8"/></svg></button>` : '';
             const saveBtn = `<button class="icon-btn sm" data-save-code title="保存代码到文件"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></button>`;
             const copyBtn = `<button class="icon-btn sm" data-copy title="复制"><svg class="i" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button>`;
-            html += `<div class="codeblock" data-lang="${esc(lang)}"><div class="head"><span class="cb-lang">${esc(lang || '代码')}${meta}</span><span class="cb-actions">${foldBtn}${saveBtn}${copyBtn}</span></div><pre><code>${highlight(code, lang)}</code></pre></div>`;
+            html += `<div class="codeblock" data-lang="${esc(lang)}"><div class="head"><span class="cb-lang">${esc(lang || '代码')}${meta}</span><span class="cb-actions">${foldBtn}${termBtn}${saveBtn}${copyBtn}</span></div><pre><code>${highlight(code, lang)}</code></pre></div>`;
             continue;
         }
         if (!line.trim()) {

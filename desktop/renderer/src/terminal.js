@@ -2,6 +2,7 @@
 // 运行状态胶囊与一键停止、复制输出、以及一键「问 solo」将输出带入对话排查。
 import { call } from './api.js';
 import { h, icon, iconBtn, locLabel } from './dom.js';
+import { cleanShellSnippet } from './markdown.js';
 import { copyText, errorToast, toast } from './ui.js';
 
 export class Terminal {
@@ -121,6 +122,17 @@ export class Terminal {
         this.el.hidden = false;
         this.cwdEl.textContent = locLabel(this.cwd());
         this.input.focus();
+    }
+    /** 2.6.72：将对话中的命令片段清洗后安全填入终端输入框（不自动回车执行） */
+    fillCommand(raw) {
+        const cmd = cleanShellSnippet(raw);
+        this.show();
+        if (!cmd)
+            return false;
+        this.input.value = cmd;
+        this.input.focus();
+        try { this.input.setSelectionRange?.(cmd.length, cmd.length); } catch { }
+        return true;
     }
     hide() {
         this.el.hidden = true;

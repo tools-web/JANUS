@@ -1,5 +1,20 @@
 # 版本说明
 
+## 2.6.72 · 反编译 MCP 原生支持 APK/DEX、Pwn 自动配对、本机工具容错、命令一键填入终端与引用追问 · 2026-12-06
+
+- **CTF 自动化：内置 `java-decompiler` MCP 原生支持 Android `.apk` / `.dex` + Pwn 目录自动配对**（`mcp/java-decompiler-lib.mjs`、`mcp/java-decompiler.mjs`、`src/ctf-autotriage.js`）：
+  - 纯 Node 原生解析 Dalvik `.dex`（`classes*.dex` 多 DEX、字符串池、原型表、字段/方法表与字节码反汇编），自动高亮 `native` JNI 方法与 `lib/<abi>/*.so` 动态库，支持 `jar_inspect`、`jar_audit_sinks`、`jar_search`、`jar_decompile` 免 `jadx-gui` 直读 APK/DEX；
+  - 新增 `correlateChallengeFiles`：自动识别同目录下的 Pwn 目标 ELF 与配套 `libc*.so*` / `ld-*.so*`，首轮直出 `patchelf` 对齐与 `one_gadget`/`ROPgadget` 指引。
+- **本地模型与协议兼容升级**（`src/providers/toolparse.js`、`src/providers/anthropic.js`）：
+  - 工具调用参数宽松修复链新增剥离 `//` 与 `/* */` 注释、自动为 `{file_path: "..."}` 裸键名补双引号，并支持 `<|tool_call_start|>` 与 ```` ```tool_call ```` 代码块；
+  - Anthropic 协议驱动新增 `readJsonMessage`，兼容忽略 `stream: true` 直接返回整包 `application/json` 的中转网关或本机代理（完整保留 `thinking`、`tool_use` 与缓存用量）。
+- **编程工作流：命令代码块一键「填入终端」**（`desktop/renderer/src/markdown.js`、`desktop/renderer/src/terminal.js`、`desktop/renderer/src/transcript.js`、`desktop/renderer/src/main.js`）：
+  - `bash`/`sh`/`powershell`/`cmd` 代码块头部新增「填入底部终端」按钮，自动清洗 `$ ` / `PS> ` / `❯ ` 提示符与续行符，展开终端并聚焦输入框（不自动回车执行，安全可控）。
+- **界面效率：AI 回复「引用追问」+ Flag 播报左右步进按钮**（`desktop/renderer/src/transcript.js`、`desktop/renderer/src/chat-flag-ticker.js`、`desktop/renderer/src/main.js`）：
+  - AI 回复底部操作栏新增「引用追问」（支持先框选局部结论再一键带入输入框）；
+  - 顶栏 Flag 播报在多条超出视口时新增 `‹` / `›` 左右步进按钮，一键暂停并平滑横移翻看。
+- **测试**：新增 `test/janus-2672.test.mjs`，覆盖 Dalvik DEX/APK 反编译、Pwn 配对分诊、工具参数容错、Anthropic 非流式 JSON、命令填入终端与引用追问。
+
 ## 2.6.71 · 内置 JAR/Java 反编译 MCP（替代 JADX）、舒缓清晰 Flag 播报、本机并行工具兼容与代码阅读效率升级 · 2026-12-06
 
 - **CTF 自动化：内置免 GUI「JAR / Java 反编译」MCP（默认启用，告别乱开 `jadx-gui`）**（`mcp/java-decompiler.mjs`、`mcp/java-decompiler-lib.mjs`、`src/mcp.js`、`src/ctf-autotriage.js`、`src/prompt.js`、`src/agents.js`、`skills/ctf*/SKILL.md`）：

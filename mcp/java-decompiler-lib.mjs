@@ -166,6 +166,317 @@ function readArchiveBuffer(filePath) {
     return { abs, size: st.size, buf: fs.readFileSync(abs) };
 }
 
+export function isDexBuffer(buf) {
+    return Buffer.isBuffer(buf) && buf.length >= 112
+        && buf[0] === 0x64 && buf[1] === 0x65 && buf[2] === 0x78 && buf[3] === 0x0a && buf[7] === 0x00;
+}
+
+function readUleb128(buf, posRef) {
+    let result = 0;
+    let shift = 0;
+    while (posRef.i < buf.length && shift < 35) {
+        const b = buf[posRef.i++];
+        result |= (b & 0x7f) << shift;
+        if ((b & 0x80) === 0) break;
+        shift += 7;
+    }
+    return result >>> 0;
+}
+
+function dexDescToDot(desc) {
+    if (!desc) return '';
+    const p = { i: 0 };
+    return decodeJvmType(desc, p);
+}
+
+// Width in 16-bit units for Dalvik opcodes 0x00..0xff
+function dexInsnUnits(op) {
+    if (op <= 0x12) return 1;
+    if (op === 0x13 || op === 0x15 || op === 0x16 || op === 0x19 || op === 0x1a || op === 0x1c || op === 0x1f || op === 0x20 || op === 0x22 || op === 0x23 || op === 0x29) return 2;
+    if (op === 0x14 || op === 0x17 || op === 0x1b || op === 0x24 || op === 0x25 || op === 0x26 || op === 0x2a || op === 0x2b || op === 0x2c) return 3;
+    if (op === 0x18) return 5;
+    if (op === 0x1d || op === 0x1e || op === 0x21 || op === 0x27 || op === 0x28) return 1;
+    if (op >= 0x2d && op <= 0x3d) return 2;
+    if (op >= 0x44 && op <= 0x51) return 2;
+    if (op >= 0x52 && op <= 0x6d) return 2;
+    if ((op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78)) return 3;
+    if (op >= 0x7b && op <= 0x8f) return 1;
+    if (op >= 0x90 && op <= 0xaf) return 2;
+    if (op >= 0xb0 && op <= 0xcf) return 1;
+    if (op >= 0xd0 && op <= 0xe2) return 2;
+    return 1;
+}
+
+const DEX_MNEM = {
+    0x00: 'nop', 0x01: 'move', 0x04: 'move-wide', 0x07: 'move-object',
+    0x0a: 'move-result', 0x0b: 'move-result-wide', 0x0c: 'move-result-object', 0x0d: 'move-exception',
+    0x0e: 'return-void', 0x0f: 'return', 0x10: 'return-wide', 0x11: 'return-object',
+    0x12: 'const/4', 0x13: 'const/16', 0x14: 'const', 0x15: 'const/high16',
+    0x1a: 'const-string', 0x1b: 'const-string/jumbo', 0x1c: 'const-class',
+    0x1f: 'check-cast', 0x20: 'instance-of', 0x21: 'array-length', 0x22: 'new-instance', 0x23: 'new-array',
+    0x27: 'throw', 0x28: 'goto', 0x29: 'goto/16', 0x2a: 'goto/32',
+    0x32: 'if-eq', 0x33: 'if-ne', 0x34: 'if-lt', 0x35: 'if-ge', 0x36: 'if-gt', 0x37: 'if-le',
+    0x38: 'if-eqz', 0x39: 'if-nez', 0x3a: 'if-ltz', 0x3b: 'if-gez', 0x3c: 'if-gtz', 0x3d: 'if-lez',
+    0x44: 'aget', 0x46: 'aget-object', 0x48: 'aget-byte', 0x49: 'aget-char',
+    0x4b: 'aput', 0x4d: 'aput-object', 0x4f: 'aput-byte', 0x50: 'aput-char',
+    0x52: 'iget', 0x54: 'iget-object', 0x55: 'iget-boolean', 0x59: 'iput', 0x5b: 'iput-object',
+    0x60: 'sget', 0x62: 'sget-object', 0x63: 'sget-boolean', 0x67: 'sput', 0x69: 'sput-object',
+    0x6e: 'invoke-virtual', 0x6f: 'invoke-super', 0x70: 'invoke-direct', 0x71: 'invoke-static', 0x72: 'invoke-interface',
+    0x74: 'invoke-virtual/range', 0x75: 'invoke-super/range', 0x76: 'invoke-direct/range', 0x77: 'invoke-static/range', 0x78: 'invoke-interface/range',
+    0x90: 'add-int', 0x91: 'sub-int', 0x92: 'mul-int', 0x93: 'div-int', 0x94: 'rem-int',
+    0x95: 'and-int', 0x96: 'or-int', 0x97: 'xor-int', 0x98: 'shl-int', 0x99: 'shr-int', 0x9a: 'ushr-int',
+    0xb0: 'add-int/2addr', 0xb1: 'sub-int/2addr', 0xb2: 'mul-int/2addr', 0xb5: 'and-int/2addr', 0xb6: 'or-int/2addr', 0xb7: 'xor-int/2addr',
+    0xd0: 'add-int/lit16', 0xd2: 'mul-int/lit16', 0xd5: 'and-int/lit16', 0xd7: 'xor-int/lit16',
+    0xd8: 'add-int/lit8', 0xda: 'mul-int/lit8', 0xdd: 'and-int/lit8', 0xdf: 'xor-int/lit8', 0xe0: 'shl-int/lit8', 0xe2: 'ushr-int/lit8',
+};
+
+function disassembleDexCode(buf, codeOff, helpers, maxInsns = 220) {
+    if (!codeOff || codeOff + 16 > buf.length) return [];
+    const insnsUnits = buf.readUInt32LE(codeOff + 12);
+    const startByte = codeOff + 16;
+    const endByte = Math.min(buf.length, startByte + insnsUnits * 2);
+    const lines = [];
+    let u = 0;
+    while (startByte + u * 2 + 2 <= endByte && lines.length < maxInsns) {
+        const off = startByte + u * 2;
+        const w0 = buf.readUInt16LE(off);
+        const op = w0 & 0xff;
+        const hi = (w0 >> 8) & 0xff;
+        if (op === 0x00 && hi !== 0) {
+            // Pseudo-payloads
+            if (w0 === 0x0100 && off + 4 <= endByte) {
+                const sz = buf.readUInt16LE(off + 2);
+                u += sz * 2 + 4;
+                continue;
+            }
+            if (w0 === 0x0200 && off + 4 <= endByte) {
+                const sz = buf.readUInt16LE(off + 2);
+                u += sz * 4 + 2;
+                continue;
+            }
+            if (w0 === 0x0300 && off + 8 <= endByte) {
+                const ew = buf.readUInt16LE(off + 2);
+                const sz = buf.readUInt32LE(off + 4);
+                lines.push(`    ${String(u).padStart(4)}: fill-array-data-payload (${sz} × ${ew}B)`);
+                u += Math.floor((ew * sz + 1) / 2) + 4;
+                continue;
+            }
+        }
+        const width = dexInsnUnits(op);
+        const mnem = DEX_MNEM[op] || `dex_0x${op.toString(16).padStart(2, '0')}`;
+        let detail = '';
+        const w1 = off + 4 <= endByte ? buf.readUInt16LE(off + 2) : 0;
+        const w2 = off + 6 <= endByte ? buf.readUInt16LE(off + 4) : 0;
+        if (op === 0x12) {
+            const vA = hi & 0x0f;
+            const lit = (hi >> 4) >= 8 ? ((hi >> 4) - 16) : (hi >> 4);
+            detail = ` v${vA}, ${lit}`;
+        }
+        else if (op === 0x13) detail = ` v${hi}, ${(w1 << 16) >> 16}`;
+        else if (op === 0x14) detail = ` v${hi}, 0x${((w2 * 65536 + w1) >>> 0).toString(16)}`;
+        else if (op === 0x1a) detail = ` v${hi}, ${JSON.stringify(helpers.strAt(w1))}`;
+        else if (op === 0x1b) detail = ` v${hi}, ${JSON.stringify(helpers.strAt((w2 * 65536 + w1) >>> 0))}`;
+        else if (op === 0x1c || op === 0x1f || op === 0x22) detail = ` v${hi}, ${helpers.typeAt(w1)}`;
+        else if (op >= 0x52 && op <= 0x5f) detail = ` v${hi & 0x0f}, v${hi >> 4}, ${helpers.fieldAt(w1)}`;
+        else if (op >= 0x60 && op <= 0x6d) detail = ` v${hi}, ${helpers.fieldAt(w1)}`;
+        else if ((op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78)) detail = ` ${helpers.methodAt(w1)}`;
+        else if (op >= 0xd8 && op <= 0xe2) {
+            const vB = w1 & 0xff;
+            const lit8 = (w1 >> 8) >= 128 ? ((w1 >> 8) - 256) : (w1 >> 8);
+            detail = ` v${hi}, v${vB}, ${lit8}`;
+        }
+        else if (op === 0x0f || op === 0x10 || op === 0x11) detail = ` v${hi}`;
+        lines.push(`    ${String(u).padStart(4)}: ${mnem}${detail}`);
+        u += Math.max(1, width);
+    }
+    return lines;
+}
+
+export function parseDexBuffer(buf) {
+    if (!isDexBuffer(buf))
+        throw new Error('Not a valid Android Dalvik .dex buffer.');
+    const ver = buf.subarray(4, 7).toString('ascii');
+    const strCount = Math.min(buf.readUInt32LE(56), 500_000);
+    const strOff = buf.readUInt32LE(60);
+    const typeCount = Math.min(buf.readUInt32LE(64), 200_000);
+    const typeOff = buf.readUInt32LE(68);
+    const protoCount = Math.min(buf.readUInt32LE(72), 200_000);
+    const protoOff = buf.readUInt32LE(76);
+    const fieldCount = Math.min(buf.readUInt32LE(80), 300_000);
+    const fieldOff = buf.readUInt32LE(84);
+    const methodCount = Math.min(buf.readUInt32LE(88), 300_000);
+    const methodOff = buf.readUInt32LE(92);
+    const classCount = Math.min(buf.readUInt32LE(96), 100_000);
+    const classOff = buf.readUInt32LE(100);
+
+    const strAt = (idx) => {
+        if (idx < 0 || idx >= strCount || strOff + idx * 4 + 4 > buf.length) return '';
+        const dOff = buf.readUInt32LE(strOff + idx * 4);
+        if (!dOff || dOff >= buf.length) return '';
+        const p = { i: dOff };
+        readUleb128(buf, p); // utf16_size
+        let end = p.i;
+        while (end < buf.length && buf[end] !== 0) end++;
+        return buf.subarray(p.i, end).toString('utf8');
+    };
+    const rawTypeAt = (idx) => {
+        if (idx < 0 || idx >= typeCount || typeOff + idx * 4 + 4 > buf.length) return '';
+        return strAt(buf.readUInt32LE(typeOff + idx * 4));
+    };
+    const typeAt = (idx) => dexDescToDot(rawTypeAt(idx));
+    const protoAt = (idx) => {
+        if (idx < 0 || idx >= protoCount || protoOff + idx * 12 + 12 > buf.length) return { ret: 'void', params: [] };
+        const base = protoOff + idx * 12;
+        const ret = typeAt(buf.readUInt32LE(base + 4)) || 'void';
+        const pOff = buf.readUInt32LE(base + 8);
+        const params = [];
+        if (pOff && pOff + 4 <= buf.length) {
+            const cnt = Math.min(64, buf.readUInt32LE(pOff));
+            for (let i = 0; i < cnt && pOff + 4 + i * 2 + 2 <= buf.length; i++)
+                params.push(typeAt(buf.readUInt16LE(pOff + 4 + i * 2)));
+        }
+        return { ret, params };
+    };
+    const fieldObjAt = (idx) => {
+        if (idx < 0 || idx >= fieldCount || fieldOff + idx * 8 + 8 > buf.length) return { cls: '', type: '', name: '' };
+        const base = fieldOff + idx * 8;
+        return {
+            cls: typeAt(buf.readUInt16LE(base)),
+            type: typeAt(buf.readUInt16LE(base + 2)),
+            name: strAt(buf.readUInt32LE(base + 4)),
+        };
+    };
+    const methodObjAt = (idx) => {
+        if (idx < 0 || idx >= methodCount || methodOff + idx * 8 + 8 > buf.length) return { cls: '', name: '', proto: { ret: 'void', params: [] } };
+        const base = methodOff + idx * 8;
+        return {
+            cls: typeAt(buf.readUInt16LE(base)),
+            proto: protoAt(buf.readUInt16LE(base + 2)),
+            name: strAt(buf.readUInt32LE(base + 4)),
+        };
+    };
+    const helpers = {
+        strAt,
+        typeAt,
+        fieldAt: (idx) => { const f = fieldObjAt(idx); return `${f.cls}.${f.name}:${f.type}`; },
+        methodAt: (idx) => { const m = methodObjAt(idx); return `${m.cls}.${m.name}(${m.proto.params.join(', ')}):${m.proto.ret}`; },
+    };
+
+    const strings = [];
+    for (let i = 0; i < Math.min(strCount, 60_000); i++) {
+        const s = strAt(i);
+        if (s) strings.push(s);
+    }
+    const methodRefs = [];
+    for (let i = 0; i < Math.min(methodCount, 40_000); i++) {
+        const m = methodObjAt(i);
+        if (m.cls && m.name) methodRefs.push(`${m.cls}.${m.name}`);
+    }
+
+    const classes = [];
+    for (let i = 0; i < classCount && classOff + i * 32 + 32 <= buf.length; i++) {
+        const base = classOff + i * 32;
+        const rawDesc = rawTypeAt(buf.readUInt32LE(base));
+        const thisClass = dexDescToDot(rawDesc);
+        const accessFlags = buf.readUInt32LE(base + 4);
+        const superIdx = buf.readUInt32LE(base + 8);
+        const superClass = superIdx === 0xffffffff ? '' : typeAt(superIdx);
+        const srcIdx = buf.readUInt32LE(base + 16);
+        const sourceFile = srcIdx === 0xffffffff ? '' : strAt(srcIdx);
+        const dataOff = buf.readUInt32LE(base + 24);
+        const fields = [];
+        const methods = [];
+        if (dataOff && dataOff < buf.length) {
+            const p = { i: dataOff };
+            const sfCount = Math.min(2000, readUleb128(buf, p));
+            const ifCount = Math.min(2000, readUleb128(buf, p));
+            const dmCount = Math.min(2000, readUleb128(buf, p));
+            const vmCount = Math.min(2000, readUleb128(buf, p));
+            let fIdx = 0;
+            for (let k = 0; k < sfCount; k++) {
+                fIdx += readUleb128(buf, p);
+                const fl = readUleb128(buf, p);
+                const fo = fieldObjAt(fIdx);
+                fields.push({ flags: fl, name: fo.name, type: fo.type });
+            }
+            fIdx = 0;
+            for (let k = 0; k < ifCount; k++) {
+                fIdx += readUleb128(buf, p);
+                const fl = readUleb128(buf, p);
+                const fo = fieldObjAt(fIdx);
+                fields.push({ flags: fl, name: fo.name, type: fo.type });
+            }
+            const readMethods = (cnt) => {
+                let mIdx = 0;
+                for (let k = 0; k < cnt; k++) {
+                    mIdx += readUleb128(buf, p);
+                    const fl = readUleb128(buf, p);
+                    const cOff = readUleb128(buf, p);
+                    const mo = methodObjAt(mIdx);
+                    const simpleCls = thisClass.split('.').pop() || 'Class';
+                    const sig = mo.name === '<init>'
+                        ? `${simpleCls}(${mo.proto.params.join(', ')})`
+                        : mo.name === '<clinit>'
+                            ? 'static { /* clinit */ }'
+                            : `${mo.proto.ret} ${mo.name}(${mo.proto.params.join(', ')})`;
+                    methods.push({
+                        flags: fl,
+                        isNative: Boolean(fl & 0x0100),
+                        name: mo.name,
+                        signature: sig,
+                        codeOff: cOff,
+                    });
+                }
+            };
+            readMethods(dmCount);
+            readMethods(vmCount);
+        }
+        classes.push({
+            rawDesc,
+            thisClass,
+            entryPath: rawDesc.replace(/^L|;$/g, ''),
+            accessFlags,
+            superClass,
+            sourceFile,
+            fields,
+            methods,
+            disassembleMethod: (m) => disassembleDexCode(buf, m.codeOff, helpers),
+        });
+    }
+    return { dexVersion: `DEX ${ver}`, classes, strings, methodRefs };
+}
+
+export function renderDexClassSource(cls) {
+    const lines = [];
+    lines.push(`// Built-in Dalvik DEX view${cls.sourceFile ? ` (SourceFile: ${cls.sourceFile})` : ''}`);
+    const lastDot = cls.thisClass.lastIndexOf('.');
+    if (lastDot > 0) lines.push(`package ${cls.thisClass.slice(0, lastDot)};`, '');
+    const simple = lastDot > 0 ? cls.thisClass.slice(lastDot + 1) : cls.thisClass;
+    const mods = formatAccessFlags(cls.accessFlags, 'class');
+    const ext = cls.superClass && cls.superClass !== 'Object' && cls.superClass !== 'java.lang.Object' ? ` extends ${cls.superClass}` : '';
+    lines.push(`${mods ? `${mods} ` : ''}class ${simple}${ext} {`);
+    if (cls.fields.length) {
+        lines.push('');
+        for (const f of cls.fields) {
+            const fm = formatAccessFlags(f.flags, 'field');
+            lines.push(`  ${fm ? `${fm} ` : ''}${f.type} ${f.name};`);
+        }
+    }
+    for (const m of cls.methods) {
+        lines.push('');
+        const mm = formatAccessFlags(m.flags, 'method');
+        const bc = m.codeOff ? cls.disassembleMethod(m) : [];
+        if (m.name === '<clinit>') lines.push('  static {');
+        else lines.push(`  ${mm ? `${mm} ` : ''}${m.signature}${bc.length ? ' {' : ';'}${m.isNative ? ' // <--- JNI NATIVE METHOD (inspect lib/*.so!)' : ''}`);
+        if (bc.length) {
+            lines.push(...bc);
+            lines.push('  }');
+        }
+    }
+    lines.push('}');
+    return lines.join('\n');
+}
+
 // ───────────────────────── Pure-JS JVM .class Parser & Bytecode Decoder ─────────────────────────
 
 function decodeJvmType(desc, posRef) {
@@ -741,6 +1052,33 @@ export function discoverJavaToolchain() {
 
 export function inspectJar(filePath, { filter = '', includeVendor = false, limit = 120 } = {}) {
     const { abs, size, buf } = readArchiveBuffer(filePath);
+    const q = String(filter ?? '').trim().toLowerCase();
+    const cap = Math.max(1, Math.min(500, Number(limit) || 120));
+    if (isDexBuffer(buf)) {
+        const dex = parseDexBuffer(buf);
+        const appClasses = [];
+        let vendorHidden = 0;
+        let nativeMethodCount = 0;
+        for (const c of dex.classes) {
+            if (!includeVendor && isVendorEntry(c.entryPath)) { vendorHidden++; continue; }
+            const natCnt = c.methods.filter(m => m.isNative).length;
+            nativeMethodCount += natCnt;
+            if (!q || c.thisClass.toLowerCase().includes(q))
+                appClasses.push({ className: c.thisClass, methods: c.methods.length, ...(natCnt ? { nativeMethods: natCnt } : {}) });
+        }
+        return {
+            kind: 'dex',
+            path: abs,
+            size,
+            dexVersion: dex.dexVersion,
+            appClassCount: appClasses.length,
+            vendorClassesHidden: vendorHidden,
+            nativeMethodCount,
+            classes: appClasses.slice(0, cap),
+            stringsCount: dex.strings.length,
+            decompilerEngine: 'builtin-dex',
+        };
+    }
     if (buf.length >= 4 && buf.readUInt32BE(0) === 0xcafebabe) {
         const parsed = parseClassBuffer(buf);
         return {
@@ -776,14 +1114,33 @@ export function inspectJar(filePath, { filter = '', includeVendor = false, limit
     const vendorClassCount = { n: 0 };
     const resources = [];
     const nestedJars = [];
+    const nativeLibs = [];
     const notableDeps = [];
+    let nativeMethodCount = 0;
     const isSpringBoot = entries.some(e => e.name.startsWith('BOOT-INF/'));
     const isWar = entries.some(e => e.name.startsWith('WEB-INF/'));
     const isApk = entries.some(e => e.name === 'AndroidManifest.xml' || /^classes\d*\.dex$/.test(e.name));
 
-    const q = String(filter ?? '').trim().toLowerCase();
     for (const e of entries) {
         if (e.name.endsWith('/')) continue;
+        if (/^lib\/.+\.so$/i.test(e.name)) {
+            nativeLibs.push({ entry: e.name, size: e.uncompSize });
+            continue;
+        }
+        if (/^classes\d*\.dex$/i.test(path.basename(e.name)) && !e.encrypted && e.uncompSize <= MAX_ENTRY_BYTES) {
+            try {
+                const dex = parseDexBuffer(extractZipEntry(buf, e, MAX_ENTRY_BYTES));
+                for (const c of dex.classes) {
+                    if (!includeVendor && isVendorEntry(c.entryPath)) { vendorClassCount.n++; continue; }
+                    const natCnt = c.methods.filter(m => m.isNative).length;
+                    nativeMethodCount += natCnt;
+                    if (!q || c.thisClass.toLowerCase().includes(q))
+                        classes.push({ className: c.thisClass, entry: `${e.name}!${c.entryPath}`, methods: c.methods.length, ...(natCnt ? { nativeMethods: natCnt } : {}) });
+                }
+            }
+            catch { }
+            continue;
+        }
         if (e.name.endsWith('.jar')) {
             nestedJars.push(e.name);
             const low = path.basename(e.name).toLowerCase();
@@ -818,11 +1175,13 @@ export function inspectJar(filePath, { filter = '', includeVendor = false, limit
         manifest,
         appClassCount: classes.length,
         vendorClassesHidden: vendorClassCount.n,
-        classes: classes.slice(0, Math.max(1, Math.min(500, Number(limit) || 120))),
+        ...(nativeMethodCount ? { nativeMethodCount } : {}),
+        ...(nativeLibs.length ? { nativeLibs: nativeLibs.slice(0, 40) } : {}),
+        classes: classes.slice(0, cap),
         resources: resources.slice(0, 80),
         nestedJarCount: nestedJars.length,
         notableDeps: notableDeps.slice(0, 40),
-        decompilerEngine: tc.bestEngine,
+        decompilerEngine: isApk ? 'builtin-dex' : tc.bestEngine,
     };
 }
 
@@ -851,6 +1210,10 @@ export function searchJar(filePath, query, { scope = 'all', includeVendor = fals
     const maxHits = Math.max(1, Math.min(200, Number(limit) || 60));
     const hits = [];
 
+    if (isDexBuffer(buf)) {
+        scanParsedDex(parseDexBuffer(buf), path.basename(filePath), re, includeVendor, hits, maxHits);
+        return { query: q, hitCount: hits.length, truncated: hits.length >= maxHits, hits };
+    }
     if (buf.length >= 4 && buf.readUInt32BE(0) === 0xcafebabe) {
         const parsed = parseClassBuffer(buf);
         scanParsedClass(parsed, path.basename(filePath), re, hits, maxHits);
@@ -860,7 +1223,16 @@ export function searchJar(filePath, query, { scope = 'all', includeVendor = fals
     const entries = parseZipDirectory(buf);
     for (const e of entries) {
         if (hits.length >= maxHits) break;
-        if (e.name.endsWith('/') || e.encrypted || e.uncompSize > 4 * 1024 * 1024) continue;
+        if (e.name.endsWith('/') || e.encrypted || e.uncompSize > MAX_ENTRY_BYTES) continue;
+        if (/^classes\d*\.dex$/i.test(path.basename(e.name)) && scope !== 'resources') {
+            try {
+                const dex = parseDexBuffer(extractZipEntry(buf, e, MAX_ENTRY_BYTES));
+                scanParsedDex(dex, e.name, re, includeVendor, hits, maxHits);
+            }
+            catch { }
+            continue;
+        }
+        if (e.uncompSize > 4 * 1024 * 1024) continue;
         if (e.name.endsWith('.class') && scope !== 'resources') {
             if (!includeVendor && isVendorEntry(e.name)) continue;
             const dot = classEntryToDotName(e.name);
@@ -916,10 +1288,42 @@ function scanParsedClass(parsed, entryName, re, hits, maxHits) {
     }
 }
 
+function scanParsedDex(dex, dexName, re, includeVendor, hits, maxHits) {
+    for (const c of dex.classes) {
+        if (hits.length >= maxHits) return;
+        if (!includeVendor && isVendorEntry(c.entryPath)) continue;
+        if (re.test(c.thisClass))
+            hits.push({ kind: 'class-name', className: c.thisClass, entry: dexName, match: c.thisClass });
+        for (const m of c.methods) {
+            if (hits.length >= maxHits) return;
+            if (re.test(m.name) || re.test(m.signature))
+                hits.push({ kind: m.isNative ? 'native-method' : 'method', className: c.thisClass, entry: dexName, match: m.signature });
+        }
+        for (const f of c.fields) {
+            if (hits.length >= maxHits) return;
+            const txt = `${f.type} ${f.name}`;
+            if (re.test(txt))
+                hits.push({ kind: 'field', className: c.thisClass, entry: dexName, match: txt });
+        }
+    }
+    for (const s of dex.strings) {
+        if (hits.length >= maxHits) return;
+        if (re.test(s))
+            hits.push({ kind: 'dex-string', entry: dexName, match: s.slice(0, 220) });
+    }
+    for (const r of dex.methodRefs) {
+        if (hits.length >= maxHits) return;
+        if (re.test(r))
+            hits.push({ kind: 'call-ref', entry: dexName, match: r });
+    }
+}
+
 const SINK_RULES = [
-    { cat: 'RCE / Command Execution', re: /java\.lang\.Runtime\.exec|java\.lang\.ProcessBuilder\.(?:start|<init>)|javax\.script\.ScriptEngine\.eval/ },
+    { cat: 'RCE / Command Execution', re: /(?:^|\.)(?:Runtime\.exec|ProcessBuilder\.(?:start|<init>)|ScriptEngine\.eval)\b/ },
+    { cat: 'JNI / Dynamic Native Load', re: /(?:^|\.)(?:System\.load(?:Library)?|DexClassLoader|InMemoryDexClassLoader)\b/ },
+    { cat: 'Android WebView / Component Risk', re: /(?:^|\.)(?:WebView\.addJavascriptInterface|WebSettings\.setAllowUniversalAccessFromFileURLs|SharedPreferences)\b/ },
     { cat: 'Deserialization', re: /ObjectInputStream\.readObject|XMLDecoder\.readObject|Yaml\.load|XStream\.fromXML|Hessian.*Input\.readObject|JSON\.parse(?:Object)?|enableDefaultTyping|activateDefaultTyping/ },
-    { cat: 'JNDI / Reflection / ClassLoad', re: /InitialContext\.lookup|JdbcRowSetImpl|Method\.invoke|Class\.forName|ClassLoader\.defineClass|TemplatesImpl|URLClassLoader/ },
+    { cat: 'JNDI / Reflection / ClassLoad', re: /InitialContext\.lookup|JdbcRowSetImpl|Method\.invoke|(?:^|\.)Class\.forName\b|ClassLoader\.defineClass|TemplatesImpl|URLClassLoader/ },
     { cat: 'Expression / SSTI Injection', re: /SpelExpressionParser|parseExpression|Ognl\.getValue|Velocity\.evaluate|Freemarker|Template\.process|GroovyShell\.evaluate/i },
     { cat: 'SQL Injection', re: /java\.sql\.Statement\.execute|DriverManager\.getConnection|createNativeQuery/ },
     { cat: 'XXE / XML Parser', re: /DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SchemaFactory/ },
@@ -964,6 +1368,36 @@ export function auditJarSinks(filePath, { includeVendor = false, limit = 80 } = 
         }
     };
 
+    const nativeLibs = [];
+    const inspectDex = (dex, dexName) => {
+        for (const c of dex.classes) {
+            if (!includeVendor && isVendorEntry(c.entryPath)) continue;
+            for (const m of c.methods) {
+                if (m.isNative) {
+                    sinks.push({ category: 'JNI / Native Method', className: c.thisClass, entry: dexName, symbol: `${c.thisClass}.${m.signature}` });
+                }
+            }
+        }
+        for (const ref of dex.methodRefs) {
+            for (const rule of SINK_RULES) {
+                if (rule.re.test(ref)) {
+                    sinks.push({ category: rule.cat, className: dexName, entry: dexName, symbol: ref });
+                    break;
+                }
+            }
+        }
+        for (const s of dex.strings) {
+            if (FLAG_LITERAL_RE.test(s))
+                flagsAndSecrets.push({ kind: 'flag-pattern', entry: dexName, value: s.slice(0, 180) });
+            else if (/(?:secret|jwt|aes|des|hmac|passwd|password|apikey|private_key)/i.test(s) && s.length >= 6 && s.length <= 120)
+                flagsAndSecrets.push({ kind: 'secret-hint', entry: dexName, value: s });
+        }
+    };
+
+    if (isDexBuffer(buf)) {
+        inspectDex(parseDexBuffer(buf), path.basename(abs));
+        return { path: abs, routeCount: 0, routes, sinkCount: sinks.length, sinks: sinks.slice(0, limit), flagsAndSecrets: flagsAndSecrets.slice(0, 40), notableDeps };
+    }
     if (buf.length >= 4 && buf.readUInt32BE(0) === 0xcafebabe) {
         inspectOne(parseClassBuffer(buf), path.basename(abs));
         return { path: abs, routes, sinks: sinks.slice(0, limit), flagsAndSecrets: flagsAndSecrets.slice(0, 40), notableDeps };
@@ -971,6 +1405,15 @@ export function auditJarSinks(filePath, { includeVendor = false, limit = 80 } = 
 
     const entries = parseZipDirectory(buf);
     for (const e of entries) {
+        if (/^lib\/.+\.so$/i.test(e.name)) {
+            nativeLibs.push(e.name);
+            continue;
+        }
+        if (/^classes\d*\.dex$/i.test(path.basename(e.name)) && !e.encrypted && e.uncompSize <= MAX_ENTRY_BYTES) {
+            try { inspectDex(parseDexBuffer(extractZipEntry(buf, e, MAX_ENTRY_BYTES)), e.name); }
+            catch { }
+            continue;
+        }
         if (e.name.endsWith('.jar')) {
             const low = path.basename(e.name).toLowerCase();
             for (const [needle, note] of INTERESTING_LIBS) {
@@ -1017,6 +1460,7 @@ export function auditJarSinks(filePath, { includeVendor = false, limit = 80 } = 
         sinks: uniqSinks.slice(0, limit),
         flagsAndSecrets: flagsAndSecrets.slice(0, 40),
         notableDeps: notableDeps.slice(0, 30),
+        ...(nativeLibs.length ? { nativeLibs: nativeLibs.slice(0, 30) } : {}),
     };
 }
 
@@ -1088,6 +1532,16 @@ export function decompileClass(filePath, { className = '', engine = 'auto', save
         ? [engine, 'builtin']
         : ['cfr', 'vineflower', 'procyon', 'fernflower', 'javap', 'builtin'];
 
+    // Standalone Dalvik .dex file
+    if (isDexBuffer(buf)) {
+        const dex = parseDexBuffer(buf);
+        const cls = selectDexClass(dex.classes, className);
+        if (!cls) throw new Error(`Class "${className || '(app class)'}" not found in ${path.basename(abs)}.`);
+        const src = clipSource(renderDexClassSource(cls), maxChars);
+        const savedPath = saveDir ? writeDecompiledFile(saveDir, cls.thisClass, src) : undefined;
+        return { className: cls.thisClass, engine: 'builtin-dex', javaVersion: dex.dexVersion, savedPath, source: src };
+    }
+
     // Standalone .class file
     if (buf.length >= 4 && buf.readUInt32BE(0) === 0xcafebabe) {
         const parsed = parseClassBuffer(buf);
@@ -1112,8 +1566,29 @@ export function decompileClass(filePath, { className = '', engine = 'auto', save
         };
     }
 
-    // Archive (.jar / .war / .ear / .zip)
+    // Archive (.jar / .war / .ear / .apk / .zip)
     const entries = parseZipDirectory(buf);
+    const dexEntries = entries.filter(e => /^classes\d*\.dex$/i.test(path.basename(e.name)) && !e.encrypted && e.uncompSize <= MAX_ENTRY_BYTES);
+    if (dexEntries.length && !entries.some(e => e.name.endsWith('.class'))) {
+        const allDexClasses = [];
+        let dexVer = 'DEX';
+        for (const de of dexEntries) {
+            try {
+                const parsedDex = parseDexBuffer(extractZipEntry(buf, de, MAX_ENTRY_BYTES));
+                dexVer = parsedDex.dexVersion;
+                for (const c of parsedDex.classes) allDexClasses.push({ ...c, dexEntry: de.name });
+            }
+            catch { }
+        }
+        const cls = selectDexClass(allDexClasses, className);
+        if (!cls) {
+            const sample = allDexClasses.filter(c => !isVendorEntry(c.entryPath)).slice(0, 12).map(c => c.thisClass);
+            throw new Error(`Class "${className || '(app class)'}" not found in APK DEX. Available app classes: ${sample.join(', ') || '(none)'}`);
+        }
+        const src = clipSource(renderDexClassSource(cls), maxChars);
+        const savedPath = saveDir ? writeDecompiledFile(saveDir, cls.thisClass, src) : undefined;
+        return { className: cls.thisClass, entry: `${cls.dexEntry}!${cls.entryPath}`, engine: 'builtin-dex', javaVersion: dexVer, savedPath, source: src };
+    }
     if (!className) {
         // Pick first non-vendor class or Main-Class from manifest
         const info = inspectJar(abs, { limit: 20 });
@@ -1179,6 +1654,26 @@ export function decompileClass(filePath, { className = '', engine = 'auto', save
         note: tc.java && !tc.cfr ? 'Tip: call jar_setup_decompiler(download=true) once to install CFR (~2MB) for full Java syntax decompilation.' : undefined,
         source: src,
     };
+}
+
+function selectDexClass(classes, wanted) {
+    const raw = String(wanted ?? '').trim().replace(/^L|;$/g, '').replace(/\.class$/i, '');
+    if (!raw) {
+        const app = classes.filter(c => !isVendorEntry(c.entryPath));
+        return app.find(c => c.methods.some(m => m.isNative))
+            || app.find(c => /MainActivity$/i.test(c.thisClass))
+            || app[0]
+            || classes[0]
+            || null;
+    }
+    const dot = raw.replace(/\//g, '.');
+    const low = dot.toLowerCase();
+    const simple = dot.split('.').pop().toLowerCase();
+    return classes.find(c => c.thisClass === dot)
+        || classes.find(c => c.thisClass.toLowerCase() === low)
+        || classes.find(c => !isVendorEntry(c.entryPath) && c.thisClass.split('.').pop().toLowerCase() === simple)
+        || classes.find(c => c.thisClass.split('.').pop().toLowerCase() === simple)
+        || null;
 }
 
 function clipSource(text, maxChars) {
