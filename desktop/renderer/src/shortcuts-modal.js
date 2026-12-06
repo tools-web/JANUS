@@ -44,6 +44,8 @@ export const SHORTCUT_GROUPS = [
             { keys: ['/context'], label: '上下文 · KV 缓存 · 轨迹深度体检', action: 'contextHud' },
             { keys: ['/wp'], label: '一键导出单题 / 批量导出全部已解 WP', action: 'exportWp' },
             { keys: ['/ctf'], label: '赛题投放与 CTF 平台自动爬题', action: 'challengeHub' },
+            { keys: ['/kb'], label: 'Sapper 离线攻防知识库（56+ 条实战卡）', action: 'sapperKb' },
+            { keys: ['/blindspot'], label: '零 Token 盲点审计与跨题凭证复用', action: 'sapperBlindspot' },
             { keys: ['/prune'], label: '零模型消耗清理早期超大工具输出', action: 'prune' },
             { keys: ['/compact'], label: '压缩当前对话历史为结构化摘要', action: 'compact' },
             { keys: ['/diff'], label: '打开右侧「改动」面板审查代码', action: 'diff' },

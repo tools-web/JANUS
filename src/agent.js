@@ -1920,16 +1920,30 @@ export class Agent {
             out.push(delegateNudgeText(this.turnExplore));
             this.ui.info(`这一轮 JANUS 已自己查了 ${this.turnExplore} 步，已提醒它把剩下的调研派给子 Agent 并行做`);
         }
-        // 本地模型的上下文节奏（参考 Hermes：按实际加载窗口算、到线先把状态外置）：快到自动压缩线时，
-        // 提醒先把已确认的东西写进案件 / 笔记、只收尾当前最小闭环——压缩后靠磁盘上的状态接着做，不靠模型复述
-        if (isLocalRuntime(this.provider.r) && !this.o.phasePolicy && !this.rhythmWarned) {
+        // 上下文 85/90 交接节奏（参考 Hermes + sapper-v2 §5 85/90 Compaction Protocol）：
+        // 本地与云端长会话在逼近自动压缩线（85% compactAt）时，提前提醒把已确认事实、挂起方向与下一步外置到案件 / 笔记 / 事实图，
+        // 压缩后靠磁盘上的持久化状态续接，不靠模型记忆复述。
+        if (!this.o.phasePolicy && !this.rhythmWarned) {
             const at = this.compactAt;
             if (this.lastContext >= at * 0.85 && this.lastContext < at) {
                 this.rhythmWarned = true;
+                const local = isLocalRuntime(this.provider.r);
                 const pct = Math.round(this.lastContext / Math.max(1, this.provider.r.contextWindow) * 100);
                 const hasCase = Boolean(this.root.caseDir) && this.tools.some(t => t.name === 'Case');
-                out.push(`Context is at about ${pct}% of the local model's window and will be compacted soon. Before that, record what you have confirmed — ${hasCase ? 'evidence_add / find_add / answer_set / error_add, and next_set the single next step with the Case tool' : 'facts, evidence, ruled-out approaches and answers with Notes'}. Finish only the current small loop: do not open a new branch or start another question now. After compaction you continue from ${hasCase ? 'the case status' : 'your notes'}, not from memory.`);
-                this.ui.info(`本地模型上下文约 ${pct}%，已提醒 JANUS 先把进度写进${hasCase ? '案件' : '笔记'}再收尾当前这一步`);
+                const hasGraph = this.tools.some(t => t.name === 'mcp__sapper-kb__graph_fact');
+                if (local) {
+                    out.push(`Context is at about ${pct}% of the local model's window and will be compacted soon. Before that, record what you have confirmed — ${hasCase ? 'evidence_add / find_add / answer_set / error_add, and next_set the single next step with the Case tool' : 'facts, evidence, ruled-out approaches and answers with Notes'}. Finish only the current small loop: do not open a new branch or start another question now. After compaction you continue from ${hasCase ? 'the case status' : 'your notes'}, not from memory.`);
+                    this.ui.info(`本地模型上下文约 ${pct}%，已提醒 JANUS 先把进度写进${hasCase ? '案件' : '笔记'}再收尾当前这一步`);
+                }
+                else {
+                    const sink = hasCase
+                        ? 'Case (evidence_add / find_add / answer_set / next_set)'
+                        : hasGraph
+                            ? 'Notes and `mcp__sapper-kb__graph_fact` / `graph_intent` (call `graph_handover` after compaction to restore full table)'
+                            : 'Notes (confirmed facts with evidence, ruled-out dead ends, open hypotheses, candidate flags)';
+                    out.push(`[85/90 Handover] Context is at ~${pct}% of the window and will auto-compact soon. Stop opening new deep branches now: persist your verified facts, parked/ruled-out directions, transferable credentials/intel, and the single next step into ${sink}. Finish only the current minimal step so post-compaction resumes cleanly from persisted state.`);
+                    this.ui.info(`上下文已达约 ${pct}%（85/90 交接阈值），已提醒 JANUS 先外置关键事实与挂起状态再收尾当前步`);
+                }
             }
         }
         const bs = this.budgetState;

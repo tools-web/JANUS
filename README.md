@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.6.72 源码版 · 作者 <a href="https://github.com/tools-web">N1tols / tools-web</a></p>
+<p align="center">Windows x64 · v2.6.73 源码版 · 作者 <a href="https://github.com/tools-web">N1tols / tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **深度融合 `sapper-v2`：56 条离线知识库 & 三层事实图 & 军团子 Agent & 盲点审计（v2.6.73）** | 融合 [`N1nEmAn/sapper-v2`](https://github.com/N1nEmAn/sapper-v2)（MIT）核心能力：内置 `sapper-kb` MCP（11 工具，56 条可演进离线实战卡 + `.janus-graph/` 三层事实-意图图懒加载与防注入围栏）；新增 `scout`（侦察兵）/ `general`（攻坚将军）/ 只读 `blindspot`（盲点审计员）子 Agent 与 `sapper-commander` 技能；桌面端新增 `/kb`、`/blindspot` 双标签弹窗与 `/scout`、`/legion` 指令，以及全会话 85/90 压缩交接、Progress 分配表与脱敏 API Key 轮换池 `src/key-pool.js`。 |
 | **APK/DEX 原生反编译 MCP & Pwn 自动配对 & 命令一键入终端 & 引用追问（v2.6.72）** | 内置 `java-decompiler` MCP 原生支持 Android `.apk` / `.dex`（多 DEX、JNI `native` 高亮、Dalvik 指令反编译），Pwn 同目录 `ELF + libc + ld` 自动生成 `patchelf` 对齐指引；`toolparse` 兼容裸键名/注释/`<|tool_call_start|>` 且 Anthropic 协议兼容非流式 JSON；Shell 代码块一键填入底部终端，AI 回复支持框选引用追问，Flag 播报支持 `‹/›` 步进翻看。 |
 | **内置 JAR/Java 反编译 MCP & 舒缓清晰 Flag 播报 & 本机并行工具修复（v2.6.71）** | 内置免 GUI `java-decompiler` MCP（默认启用），直读 `.jar`/`.war`/`.class` 及 Spring Boot `BOOT-INF/classes` 反编译代码与漏洞热点，彻底告别乱开 `jadx-gui`；顶栏与看板 Flag 实时播报大幅放慢并支持单条/适宽自动静止、悬停暂停与滚轮翻看；修复 Ollama/LM Studio 并行 `tool_calls` `index:0` 碰撞并统一实时测速；源码预览支持行内搜词与点击行号 `@文件:行号` 引用，对话支持 `Alt+↑/↓` 跳轮次与 `Alt+C` 一键折展过程组。 |
 | **CTF 首轮全品类分诊 & 本机 KV 加速 & 编程 Diff 审查 & 快捷键/跳报错（v2.6.70）** | 自动扫描 Web 源码/Dockerfile/Solidity/AES/格密码漏洞热点；本机模型启用 `cache_prompt` KV 前缀加速、主 Agent 原生兼容非流式 JSON 与 `<thought>/<reasoning>/<seed:think>`；「改动」面板支持一键复制 Diff、AI 审查与跑测试；新增 `Ctrl+/` 快捷键速查、对话聚焦筛选与 `Alt+E` 秒跳报错。 |

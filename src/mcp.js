@@ -1083,8 +1083,13 @@ export const BUILTIN_MCP = [
     },
     {
         name: 'java-decompiler', label: 'JAR / Java 反编译', defaultOn: true,
-        description: '免 GUI 直接反编译和审计 .jar / .war / .ear / .class（含 Spring Boot BOOT-INF/classes）：列业务类、一键扫路由与漏洞 Sink（RCE/反序列化/JNDI/SpEL/SSTI/XXE/SQLi）、全局搜字符串与调用点、直接读反编译 Java 源码与配置资源（自动对接 CFR / Vineflower / Procyon / javap，无 JDK 时自带纯 JS 字节码反编译兜底），无需折腾 jadx-gui。',
+        description: '免 GUI 直接反编译和审计 .jar / .war / .ear / .class（含 Spring Boot BOOT-INF/classes）及 Android .apk / .dex：列业务类、一键扫路由与漏洞 Sink（RCE/反序列化/JNDI/SpEL/SSTI/XXE/SQLi/JNI native）、全局搜字符串与调用点、直接读反编译源码与配置资源，无需折腾 jadx-gui。',
         source: 'JANUS 独立实现（可选按需下载 CFR MIT 反编译器）',
+    },
+    {
+        name: 'sapper-kb', label: 'Sapper 离线知识库与事实图', defaultOn: true,
+        description: '融合 N1nEmAn/sapper-v2（MIT）核心能力：内置 56 条离线 CTF/渗透实战知识库（含版本→CVE→nuclei 速查、绕过、提权、AI/云/域/不出网后利用，支持 kb_add 持续进化到 ~/.solo/sapper-kb/），以及按项目隔离的三层分层事实意图图（标题 / 摘要 / 离上下文证据文档）、防提示注入围栏、跨题情报复用与零 token 盲点审计。',
+        source: '融合自 N1nEmAn/sapper-v2（MIT License）',
     },
     {
         name: 'sequential-thinking', label: '分步思考', defaultOn: false,
