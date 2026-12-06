@@ -1,5 +1,26 @@
 # 版本说明
 
+## 2.6.74 · 可修订证据图、能力依赖门禁、多视角探索评分、独立三元组复核与首页隐私脱敏 · 2026-12-06
+
+> 架构设计参考了 [`moyunseclab/Gatyusha`](https://github.com/moyunseclab/Gatyusha)（GNU AGPLv3-only）公开 README 的安全推理思想；**为严格遵守许可边界，未读取、未复制其任何源码或提示词，亦未引入其遥测回传接口**，全部为 JANUS 纯 Node 零依赖干净室原创实现（详见 `docs/agent-integration-sources.md`）。
+
+- **可修订版本化证据图 + 能力依赖与级联传播**（`src/reasoning-engine.js`、`mcp/sapper-kb-lib.mjs`、`mcp/sapper-kb.mjs`）：
+  - 事实节点新增 `version`、`status`（`valid`/`revised`/`invalidated`/`contested`）、`context`（`{ app, principal, env, tenant }`）与 `revisionHistory[]`；新增 **`graph_revise`** 工具，保留原始版本历史并沿依赖链自动向能力、意图、安全发现传播 `needsRecheck`（事实失效时自动撤销关联能力、将已验证发现降级为 `needs_evidence`、并撤回引用该事实的用户经验条目 `ukb*`）；
+  - 新增 **`graph_capability`**（`auth`/`role`/`tenant`/`crypto`/`route`/`exec`/`pivot`），支持意图声明 `requires: ["c001@v1"]` 能力与版本前提；`auditGraph` 扩展检出 `recheck_required`、`blocked_by_capability`、`contradictory_facts` 与 `unverified_finding`。
+- **多视角公平调度 + 探索价值 vs 执行成本可解释评分**（`src/reasoning-engine.js`、`graph_schedule`）：
+  - `graph_intent` 新增 `perspective`（`explore`/`bizlogic`/`counter`）、`falsify_condition`、`stop_condition`、`unlocks_capability`、`attempts`、`spent_minutes`；
+  - 只读工具 **`graph_schedule`** 综合有效事实前提、已就绪能力、能力解锁、可证伪条件、上游待重核、多视角配额均衡补偿、等待防饿死补偿与重复尝试/耗时衰减输出逐项加减分因子（明确标注启发式调度分 ≠ 漏洞概率，不构成新证据）。
+- **独立三元组复核闭环（禁止发现自证）**（`graph_finding`、`graph_verify_finding`）：
+  - 发现登记与独立复核状态分离（`draft`/`needs_evidence`/`verified`/`not_reproduced`/`invalidated`）；服务端硬拦截同意图自证（`verifier_intent_id !== origin_intent_id`）与同事实自证（`proof_fact_id !== origin_fact_id`），判定 `verified` 必须引用三条互异且有效的**基线 + 证明 + 负对照**事实 ID。
+- **有来源、适用条件与撤回机制的跨任务经验复用**（`kb_add`、`kb_feedback`）：
+  - 用户经验 `ukb*` 新增 `preconditions`、`successCriteria`、`failureCriteria`、`provenance` 与 `status`（`candidate`/`active`/`caution`/`retracted`）；新增 **`kb_feedback`**（`effective`/`inapplicable`/`doubtful`/`contradicted` 或显式 `retract`），存疑自动降权、连续矛盾或来源事实失效自动撤回并从默认检索隐藏；内置 56 条 `kb001..kb056` 保持只读。
+- **新子 Agent、技能与桌面端第 3 标签「推理验证与调度」**（`src/agents.js`、`skills/reasoning-verify/SKILL.md`、`desktop/renderer/src/sapper-kb-modal.js`、`desktop/main/main.js`、`desktop/main/services.js`）：
+  - 新增 `bizlogic`（业务建模师）与严格只读 `counter`（反向规划师）子 Agent 及 `reasoning-verify` 技能；
+  - 新增 `/verify`、`/bizlogic`、`/counter` 斜杠指令、只读 `sapper.reasoning` IPC 与「推理验证与调度」标签页（发现三元组状态、一键派独立复核、评分队列因子条、能力注册表、修订与矛盾校准、`ukb*` 状态徽标）。
+- **公开仓库隐私脱敏**（`docs/images/workbench.png`、`permissions.png`、`providers.png`、`README.md`、`DISCLAIMER.md`、`LICENSE`）：
+  - 无痕移除首页截图 `workbench.png` 中的个人用户名问候语并重新居中标题，将左下角字母缩写头像替换为通用极简人像图标，加强弹窗背景角标虚化，并统一清理首页/免责声明/许可文本中的个人用户名。
+- **测试**：新增 `test/janus-2674.test.mjs`（覆盖修订级联、防自证拦截、多视角评分、经验撤回、17 工具 live stdio MCP 与隐私脱敏检查），`JANUS-public` 160/160 全部通过。
+
 ## 2.6.73 · 深度融合 sapper-v2：56 条离线知识库、三层事实-意图图 MCP、军团子 Agent 与零 Token 盲点审计 · 2026-12-06
 
 > 本版融合并致谢开源项目 [`N1nEmAn/sapper-v2`](https://github.com/N1nEmAn/sapper-v2)（MIT License，完整许可附于 `data/sapper-kb/LICENSE-sapper-v2.txt`）。

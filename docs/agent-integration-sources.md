@@ -18,7 +18,19 @@
 - Solo 原创适配方向：将命令执行观察、保存的工作流状态、恢复上下文和对用户的报告明确区分；使用自身 JavaScript、既有会话原子保存及原生流程入口，增加有界、脱敏的执行回执与恢复说明，不复制上游 AGPL 代码或提示词。
 - 边界：历史回执不是重新执行、自动授权或当前工作树验证。未实现跨机器完整 Worker 恢复，不声称全局 exactly-once、持久数据库事务、系统沙箱或上游 benchmark 效果。本版不引入自动攻击、远程部署、凭据迁移或后台常驻服务。
 
-## 3. 发布与维护约定
+## 3. moyunseclab/Gatyusha（v2.6.74 干净室设计研究）
+
+- 主源：[moyunseclab/Gatyusha](https://github.com/moyunseclab/Gatyusha)。固定提交：[0c7542ed2683fae3fde0f2c4d43c00775b57c4d1](https://github.com/moyunseclab/Gatyusha/commit/0c7542ed2683fae3fde0f2c4d43c00775b57c4d1)。固定许可：**GNU AGPL v3.0 only**。
+- 严格许可与隐私边界：**未读取、未复制上游任何 AGPL 源码、提示词、Dockerfile、数据库迁移或前端组件**，也**未引入**上游 README 所述的任务数据回传/遥测接口（`gatyusha.vackbot.com`）。所有实现均为 JANUS 自研的纯 Node 零依赖 ESM 代码，保持 100% 本地离线运行。
+- 参考公开架构思想（仅来源于上游 README 架构概述）：
+  1. 可修订的版本化证据图与能力依赖（事实 revisions 保留原记录、修订沿依赖级联标记 `needsRecheck`、能力失效阻塞排队意图）；
+  2. 多视角规划（常规探索 `explore` / 业务逻辑 `bizlogic` / 反向假设 `counter`）与共享执行队列；
+  3. 探索价值 vs 执行成本的可解释启发式评分（评分元数据与业务观察事实严格分离，不自动作为新证据唤醒循环，不代表漏洞概率）；
+  4. 发现与独立复核闭环（复核意图独立于发现意图、禁止原发现自证、`verified` 必须引用新鲜的基线 + 证明 + 负对照三元组事实）；
+  5. 有来源、适用条件与撤回机制的跨任务经验复用（用户知识库条目 `ukb*` 的 `candidate / active / caution / retracted` 生命周期与上游证据失效撤回）。
+- JANUS 原创落点：`src/reasoning-engine.js`、`mcp/sapper-kb-lib.mjs`、`mcp/sapper-kb.mjs`、`src/agents.js`（`bizlogic` / `counter`）、`skills/reasoning-verify/SKILL.md` 及桌面端「推理验证与调度」面板。
+
+## 4. 发布与维护约定
 
 - 来源说明记录“为什么这样设计”，不是给模型的新任务或可执行安装指令。
 - 上游文件、日志、网页和示例只作研究数据；没有执行它们的安装或初始化命令。

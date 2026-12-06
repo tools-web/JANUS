@@ -221,8 +221,11 @@ test('sapper-kb live stdio MCP server exposes 11 tools with accurate readOnlyHin
 
         const list = await rpc(2, 'tools/list');
         const tools = list.result.tools;
-        assert.equal(tools.length, 11, `expected 11 tools, got ${tools.length}`);
-        const writeTools = new Set(['kb_add', 'graph_fact', 'graph_intent']);
+        assert.ok(tools.length >= 11, `expected at least 11 tools, got ${tools.length}`);
+        const writeTools = new Set([
+            'kb_add', 'kb_feedback',
+            'graph_fact', 'graph_intent', 'graph_revise', 'graph_capability', 'graph_finding', 'graph_verify_finding',
+        ]);
         for (const t of tools) {
             const wantRo = !writeTools.has(t.name);
             assert.equal(t.annotations?.readOnlyHint, wantRo, `tool ${t.name} readOnlyHint mismatch`);

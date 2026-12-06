@@ -1145,6 +1145,9 @@ const BUILTIN_COMMANDS = [
     { name: 'blindspot', description: '零模型消耗审计当前会话 Notes 与事实图盲点 / 跨题凭证复用', builtin: true },
     { name: 'scout', description: '派 4 分钟限时侦察兵（scout）快速摸底定级并查离线知识库', builtin: true },
     { name: 'legion', description: '启动 Sapper 军团指挥官模式（先扫简单题 → 逐级升级 → 跨题复用）', builtin: true },
+    { name: 'verify', description: '打开推理验证与调度台（能力依赖、评分队列与三元组独立复核）', builtin: true },
+    { name: 'bizlogic', description: '派业务建模师（bizlogic）梳理角色、租户、对象越权与状态机不变量', builtin: true },
+    { name: 'counter', description: '派只读反向规划师（counter）提交可证伪反例与负对照检查方案', builtin: true },
     { name: 'clear', description: '开始新会话', builtin: true },
     { name: 'plan', description: '切换到计划模式', builtin: true },
     { name: 'goal', description: '设定目标：每轮结束检查，没达成就自动接着做', builtin: true },
@@ -1160,6 +1163,8 @@ export const BUILTIN_PROMPTS = {
     commit: 'Look at the current changes (git status / git diff), then stage the relevant files and create a git commit with a concise, conventional commit message that explains why. Do not push.',
     scout: '使用 Task 派出 scout（侦察兵，4 分钟限时摸底）对目标做指纹/版本/附件分诊、先查 mcp__sapper-kb__kb_search 离线知识库、把事实写入 Notes 与 graph_fact，并给出 easy/medium/hard 定级与下一步分派建议，禁止深挖。',
     legion: '请先加载 sapper-commander 技能，按 Sapper 军团六大制度协同作战：Easy-first 快扫 → 并行派 scout 4 分钟定级 → 按难度分派 solver / 类别专家 / general → 用 Notes 与 mcp__sapper-kb__* 三层事实图外置状态 → 每获立足点立刻重枚举并跨题复用凭证/情报。',
+    bizlogic: '请使用 Task 派出 bizlogic（业务建模师）梳理目标的角色/租户能力边界、核心对象归属（IDOR/BOLA）与状态机不变量，登记 graph_capability 并提交 perspective="bizlogic" 的待验证意图（附停止条件）。',
+    counter: '请使用 Task 派出只读的 counter（反向规划师），针对当前结论/卡点独立提出 2–4 条相反假设、显式可证伪条件（falsify_condition）与负对照实验设计，排查确认偏误与同上下文矛盾事实。',
 };
 export function listCommands(loc) {
     const cmds = [...BUILTIN_COMMANDS, ...loadCommands(localDir(loc)).map(c => ({ name: c.name, description: c.description, builtin: false }))];

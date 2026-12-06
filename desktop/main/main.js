@@ -72,9 +72,9 @@ import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-p
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
 import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
 import { auditNotesBlindspots } from '../../src/notes.js';
-import { auditGraph, getKbEntry, listKbEntries, listKbTags, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
+import { auditGraph, getKbEntry, getReasoningOverview, listKbEntries, listKbTags, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.6.73';
+const VERSION = '2.6.74';
 const CODE_LANG_FILENAME = {
     py: 'snippet.py', python: 'snippet.py', python3: 'snippet.py',
     js: 'snippet.js', javascript: 'snippet.js', mjs: 'snippet.mjs', cjs: 'snippet.cjs',
@@ -1827,15 +1827,46 @@ async function start() {
             const total = listKbEntries().length;
             return { total, tags };
         },
-        'sapper.kbSearch': ({ query = '', tag = '', limit = 40 } = {}) => {
+        'sapper.kbSearch': ({ query = '', tag = '', limit = 40, includeRetracted = false } = {}) => {
             const q = String(query ?? '').trim();
             const t = String(tag ?? '').trim();
+            const inc = Boolean(includeRetracted);
             const items = q
-                ? searchKb(q, { tag: t, limit: Math.max(1, Math.min(60, Number(limit) || 40)) })
-                : listKbEntries({ tag: t }).slice(0, Math.max(1, Math.min(80, Number(limit) || 60)));
-            return { items, total: listKbEntries().length };
+                ? searchKb(q, { tag: t, includeRetracted: inc, limit: Math.max(1, Math.min(60, Number(limit) || 40)) })
+                : listKbEntries({ tag: t, includeRetracted: inc }).slice(0, Math.max(1, Math.min(80, Number(limit) || 60)));
+            return { items, total: listKbEntries({ includeRetracted: inc }).length };
         },
         'sapper.kbGet': (id) => getKbEntry(id),
+        'sapper.reasoning': async ({ sessionId = '', cwd = '' } = {}) => {
+            let effectiveCwd = String(cwd || '').trim();
+            let remote = false;
+            let sessionTitle = '';
+            if (sessionId) {
+                const snap = await manager.writeupSnapshot(sessionId).catch(() => null);
+                if (snap) {
+                    sessionTitle = snap.title || '';
+                    remote = Boolean(snap.remote);
+                    if (!effectiveCwd && snap.cwd) effectiveCwd = snap.cwd;
+                }
+            }
+            const canRead = Boolean(effectiveCwd && !remote && !isRemoteLoc(effectiveCwd) && fs.existsSync(effectiveCwd));
+            if (!canRead) {
+                return {
+                    exists: false,
+                    sessionTitle,
+                    cwd: '',
+                    factCount: 0,
+                    intentCount: 0,
+                    capabilities: [],
+                    findings: [],
+                    revisedFacts: [],
+                    contradictions: [],
+                    schedule: { heuristicOnly: true, caveat: '调度评分仅用于排队启发式与视角配额均衡，不代表漏洞存在概率，也不构成新的有效业务证据。', rankedCount: 0, blockedCount: 0, ranked: [], blocked: [], spentByPerspective: { explore: 0, bizlogic: 0, counter: 0 } },
+                    coverage: { perspectiveCounts: { explore: 0, bizlogic: 0, counter: 0 }, uncoveredPerspectives: ['explore', 'bizlogic', 'counter'], principals: [], topicCount: 0, activeCapCount: 0, revokedCapCount: 0, findingStats: { total: 0, verified: 0, pending: 0, notReproduced: 0, invalidated: 0 }, byTopic: [] },
+                };
+            }
+            return { sessionTitle, cwd: effectiveCwd, ...getReasoningOverview(effectiveCwd) };
+        },
         'sapper.blindspot': async ({ sessionId = '', cwd = '' } = {}) => {
             let noteItems = [];
             let effectiveCwd = String(cwd || '').trim();

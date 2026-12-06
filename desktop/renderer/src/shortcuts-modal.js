@@ -46,6 +46,7 @@ export const SHORTCUT_GROUPS = [
             { keys: ['/ctf'], label: '赛题投放与 CTF 平台自动爬题', action: 'challengeHub' },
             { keys: ['/kb'], label: 'Sapper 离线攻防知识库（56+ 条实战卡）', action: 'sapperKb' },
             { keys: ['/blindspot'], label: '零 Token 盲点审计与跨题凭证复用', action: 'sapperBlindspot' },
+            { keys: ['/verify'], label: '推理验证台（能力表 · 调度评分 · 独立复核）', action: 'sapperReasoning' },
             { keys: ['/prune'], label: '零模型消耗清理早期超大工具输出', action: 'prune' },
             { keys: ['/compact'], label: '压缩当前对话历史为结构化摘要', action: 'compact' },
             { keys: ['/diff'], label: '打开右侧「改动」面板审查代码', action: 'diff' },
