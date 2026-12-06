@@ -1070,6 +1070,7 @@ function showShortcuts() {
         challengeHub: () => openChallengeHub(challengeHubHooks, 'drop'),
         sapperKb: () => openSapperModal('kb'),
         sapperBlindspot: () => openSapperModal('blindspot'),
+        sapperReasoning: () => openSapperModal('reasoning'),
         prune: () => void pruneTools(),
         compact: () => void compact(),
         diff: () => togglePanel('changes', true),
@@ -2155,6 +2156,20 @@ async function send(text, atts) {
         if (cmd[1] === 'blindspot' || cmd[1] === 'bs') {
             return void openSapperModal('blindspot');
         }
+        if (cmd[1] === 'verify' && !arg.trim()) {
+            return void openSapperModal('reasoning');
+        }
+        if (cmd[1] === 'verify' && arg.trim()) {
+            text = `请先加载 \`reasoning-verify\` 技能，对目标发现/结论执行独立三元组复核：${arg.trim()}\n硬性要求：1) 新建不同于原发现意图的独立复核意图；2) 独立采集三条互异且有效的事实——正常基线（baseline）、新鲜复现证明（禁止复用原发现事实自证）、负对照边界（negative control）；3) 调用 \`mcp__sapper-kb__graph_verify_finding\` 落盘结论。`;
+        }
+        if (cmd[1] === 'bizlogic') {
+            const target = arg.trim() || '当前目标系统与接口（见上文）';
+            text = `请使用 Task 派出 \`bizlogic\`（业务建模师）对以下目标做角色/租户边界与状态机建模：${target}\n要求：1) 将已验证登录态/角色/租户登记为 \`mcp__sapper-kb__graph_capability\`；2) 梳理对象归属（IDOR/BOLA）与状态跳步/并发幂等不变量；3) 以 \`perspective="bizlogic"\` 提交带停止条件的意图进队列。`;
+        }
+        if (cmd[1] === 'counter') {
+            const target = arg.trim() || '当前主流假设与已排除方向（见上文）';
+            text = `请使用 Task 派出只读的 \`counter\`（反向规划师）审视：${target}\n要求：独立提交 2–4 条与主流方向相反的替代假设，每条必须附带显式可证伪条件（\`falsify_condition\`）、负对照实验设计与停止边界，并检查是否存在同上下文矛盾事实或未重核前提。`;
+        }
         if (cmd[1] === 'scout') {
             const target = arg.trim() || '当前题目/工作区目标（见上文）';
             text = `请使用 Task 派出 \`scout\`（侦察兵，4 分钟限时摸底，严禁深挖）快速侦察：${target}\n要求：1) 识别指纹、精确版本/端口或附件类型；2) 先调 \`mcp__sapper-kb__kb_search\` 检索离线知识库；3) 将已确认事实写入 \`Notes\` 与 \`graph_fact\`；4) 给出 \`easy / medium / hard\` 定级与下一步最合适的兵种分派建议。`;
@@ -2839,6 +2854,7 @@ function paletteCommands() {
         ...(v ? [{ label: '一键导出某个题目 Writeup (WP)…', icon: 'book', hint: '/wp · 选定单题秒出或 AI 精修', run: () => openChallengeWriteupModal(v.sid) }] : []),
         { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 56+ 条实战卡与现成命令', run: () => openSapperModal('kb') },
         { label: '盲点审计与跨题情报复用…', icon: 'shield', hint: '/blindspot · 零 Token 体检', run: () => openSapperModal('blindspot') },
+        { label: '推理验证与多视角调度台…', icon: 'target', hint: '/verify · 能力依赖与独立复核', run: () => openSapperModal('reasoning') },
         { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
         { label: '显示/隐藏侧边栏', icon: 'sidebar', keys: 'Ctrl+B', run: () => setSidebar(!sidebarShown()) },
         { label: '深度探索…', icon: 'map', hint: '目标、步骤与证据', run: () => (S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration()) },

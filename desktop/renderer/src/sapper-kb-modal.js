@@ -17,6 +17,27 @@ const TOPIC_STATUS_LABEL = {
     noted: '已记录',
 };
 
+const KB_STATUS_META = {
+    candidate: { label: '候选经验', cls: 'cand' },
+    active: { label: '已验证可用', cls: 'ok' },
+    caution: { label: '存疑/注意', cls: 'warn' },
+    retracted: { label: '已撤回', cls: 'bad' },
+};
+
+const PERSP_META = {
+    explore: { label: '常规探索', cls: 'exp' },
+    bizlogic: { label: '业务逻辑', cls: 'biz' },
+    counter: { label: '反向假设', cls: 'cnt' },
+};
+
+const FINDING_STATUS_META = {
+    draft: { label: '待独立复核', cls: 'med' },
+    needs_evidence: { label: '需补证/重核', cls: 'med' },
+    verified: { label: '已独立验证', cls: 'ok' },
+    not_reproduced: { label: '未复现', cls: 'low' },
+    invalidated: { label: '已失效', cls: 'high' },
+};
+
 function formatEntryForAi(entry) {
     const lines = [
         `参考 Sapper 离线知识库条目 [${entry.id}] ${entry.title}`,
@@ -53,7 +74,7 @@ export function openSapperKbModal({
 } = {}) {
     let closeDlg = null;
     let closed = false;
-    let activeTab = tab === 'blindspot' ? 'blindspot' : 'kb';
+    let activeTab = tab === 'blindspot' ? 'blindspot' : tab === 'reasoning' ? 'reasoning' : 'kb';
     let currentQuery = String(query ?? '').trim();
     let activeTag = '';
     let selectedId = '';
@@ -61,11 +82,13 @@ export function openSapperKbModal({
     let allTags = [];
     let kbTotal = 0;
     let auditData = null;
+    let reasoningData = null;
     let searchSeq = 0;
     let detailSeq = 0;
 
     const kbCountBadge = h('span', { class: 'skb-badge' }, '…');
     const bsCountBadge = h('span', { class: 'skb-badge' }, '0');
+    const rsCountBadge = h('span', { class: 'skb-badge' }, '0');
     const tabKbBtn = h('button', {
         type: 'button',
         class: `skb-tab ${activeTab === 'kb' ? 'on' : ''}`,
@@ -76,7 +99,12 @@ export function openSapperKbModal({
         class: `skb-tab ${activeTab === 'blindspot' ? 'on' : ''}`,
         onclick: () => switchTab('blindspot'),
     }, icon('shield'), '盲点审计与情报复用', bsCountBadge);
-    const tabBar = h('div', { class: 'skb-tabs', role: 'tablist' }, tabKbBtn, tabBsBtn);
+    const tabRsBtn = h('button', {
+        type: 'button',
+        class: `skb-tab ${activeTab === 'reasoning' ? 'on' : ''}`,
+        onclick: () => switchTab('reasoning'),
+    }, icon('target'), '推理验证与调度', rsCountBadge);
+    const tabBar = h('div', { class: 'skb-tabs', role: 'tablist' }, tabKbBtn, tabBsBtn, tabRsBtn);
 
     // ─── Tab 1: 离线知识库 ───
     const searchInput = h('input', {
@@ -137,14 +165,50 @@ export function openSapperKbModal({
     const bsToolbar = h('div', { class: 'skb-bs-bar' }, bsSummary, h('div', { class: 'skb-bs-acts' }, refreshAuditBtn, copyHandoverBtn, dispatchAuditorBtn));
     const bsView = h('div', { class: 'skb-pane', hidden: activeTab !== 'blindspot' }, bsToolbar, bsBody);
 
+    // ─── Tab 3: 推理验证与调度（可修订证据图 / 能力依赖 / 评分队列 / 独立三元组复核） ───
+    const rsSummary = h('div', { class: 'skb-bs-summary' });
+    const rsBody = h('div', { class: 'skb-bs-body' }, h('div', { class: 'skb-empty' }, '正在加载能力表、多视角调度队列与发现复核状态…'));
+    const refreshRsBtn = h('button', {
+        type: 'button',
+        class: 'btn sm ghost',
+        onclick: () => void loadReasoning(),
+    }, '刷新状态');
+    const dispatchBizBtn = h('button', {
+        type: 'button',
+        class: 'btn sm ghost',
+        disabled: typeof onSendPrompt !== 'function',
+        onclick: () => {
+            if (typeof onSendPrompt !== 'function') return;
+            closeDlg?.();
+            onSendPrompt('请使用 Task 派出 bizlogic（业务建模师）梳理当前目标的角色/租户边界、对象归属（IDOR/BOLA）与状态机不变量，登记 mcp__sapper-kb__graph_capability 并提交 perspective="bizlogic" 的待验证意图（附停止条件）。');
+        },
+    }, '派业务建模师');
+    const dispatchCounterBtn = h('button', {
+        type: 'button',
+        class: 'btn sm primary',
+        disabled: typeof onSendPrompt !== 'function',
+        onclick: () => {
+            if (typeof onSendPrompt !== 'function') return;
+            closeDlg?.();
+            onSendPrompt('请使用 Task 派出只读的 counter（反向规划师），针对当前主流判断独立提出 2–4 条相反假设、显式可证伪条件（falsify_condition）与负对照实验设计，排查确认偏误与同上下文矛盾事实。');
+        },
+    }, icon('spark'), '派反向规划师');
+    const rsToolbar = h('div', { class: 'skb-bs-bar' }, rsSummary, h('div', { class: 'skb-bs-acts' }, refreshRsBtn, dispatchBizBtn, dispatchCounterBtn));
+    const rsView = h('div', { class: 'skb-pane', hidden: activeTab !== 'reasoning' }, rsToolbar, rsBody);
+
     function switchTab(next) {
         activeTab = next;
         tabKbBtn.classList.toggle('on', next === 'kb');
         tabBsBtn.classList.toggle('on', next === 'blindspot');
+        tabRsBtn.classList.toggle('on', next === 'reasoning');
         kbView.hidden = next !== 'kb';
         bsView.hidden = next !== 'blindspot';
+        rsView.hidden = next !== 'reasoning';
         if (next === 'blindspot' && !auditData) {
             void loadBlindspot();
+        }
+        else if (next === 'reasoning' && !reasoningData) {
+            void loadReasoning();
         }
         else if (next === 'kb') {
             setTimeout(() => searchInput.focus(), 20);
@@ -187,6 +251,9 @@ export function openSapperKbModal({
             h('div', { class: 'skb-item-top' },
                 h('span', { class: `skb-id ${it.origin === 'user' ? 'user' : ''}` }, it.id),
                 it.origin === 'user' ? h('span', { class: 'skb-origin' }, '自定义') : null,
+                it.origin === 'user' && it.status && it.status !== 'active' && KB_STATUS_META[it.status]
+                    ? h('span', { class: `skb-r-kbst ${KB_STATUS_META[it.status].cls}` }, KB_STATUS_META[it.status].label)
+                    : null,
                 typeof it.score === 'number' && currentQuery ? h('span', { class: 'skb-score' }, `${Math.round(it.score * 100)}%`) : null),
             h('div', { class: 'skb-item-title' }, it.title),
             it.description ? h('div', { class: 'skb-item-desc' }, it.description) : null,
@@ -248,6 +315,21 @@ export function openSapperKbModal({
                     : null,
                 entry.description ? h('p', { class: 'skb-detail-desc' }, entry.description) : null,
             );
+            if (entry.origin === 'user' && (entry.preconditions?.length || entry.provenance || entry.retractReason || entry.feedback?.length || (entry.status && entry.status !== 'active'))) {
+                const km = KB_STATUS_META[entry.status || 'active'] || KB_STATUS_META.active;
+                const provBox = h('div', { class: 'skb-r-prov' },
+                    h('div', { class: 'skb-bs-head' },
+                        h('span', { class: `skb-r-kbst ${km.cls}` }, km.label),
+                        entry.provenance?.evidenceRefs?.length
+                            ? h('span', { class: 'skb-src-tag' }, `证据引用: ${entry.provenance.evidenceRefs.join(', ')}`)
+                            : null,
+                        entry.feedback?.length
+                            ? h('span', { class: 'skb-src-tag' }, `反馈 ${entry.feedback.length} 条`)
+                            : null),
+                    entry.retractReason ? h('div', { class: 'skb-bs-detail' }, `撤回原因：${entry.retractReason}`) : null,
+                    entry.preconditions?.length ? h('div', { class: 'skb-bs-detail' }, `适用前提：${entry.preconditions.join('；')}`) : null);
+                detailPane.append(provBox);
+            }
             if (entry.commands?.length) {
                 const cmdWrap = h('div', { class: 'skb-cmds' }, h('h4', null, `现成命令 / Payload（${entry.commands.length}）`));
                 for (const cmd of entry.commands) {
@@ -431,6 +513,167 @@ export function openSapperKbModal({
         }
     }
 
+    async function loadReasoning() {
+        clear(rsBody);
+        rsBody.append(h('div', { class: 'skb-empty' }, '正在读取 .janus-graph/ 能力依赖、评分队列与独立复核闭环…'));
+        try {
+            const data = await call('sapper.reasoning', { sessionId, cwd });
+            if (closed) return;
+            reasoningData = data;
+            const cov = data?.coverage || {};
+            const fs = cov.findingStats || { total: 0, verified: 0, pending: 0 };
+            const sch = data?.schedule || { ranked: [], blocked: [] };
+            const pendingCount = (fs.pending || 0) + (sch.blocked?.length || 0) + (data?.contradictions?.length || 0);
+            rsCountBadge.textContent = String((sch.ranked?.length || 0) + (fs.total || 0));
+            rsCountBadge.classList.toggle('warn', (data?.contradictions?.length || 0) > 0 || (fs.pending || 0) > 0);
+
+            clear(rsSummary);
+            const pc = cov.perspectiveCounts || { explore: 0, bizlogic: 0, counter: 0 };
+            rsSummary.append(
+                h('span', { class: 'skb-stat' }, `能力 ${cov.activeCapCount || 0} 活跃 / ${cov.revokedCapCount || 0} 失效`),
+                h('span', { class: `skb-stat ${fs.pending ? 'med' : ''}` }, `发现 ${fs.verified || 0} 已验证 / ${fs.pending || 0} 待复核`),
+                h('span', { class: `skb-stat ${(data?.contradictions?.length || 0) ? 'high' : ''}` }, `矛盾 ${data?.contradictions?.length || 0}`),
+                h('span', { class: 'skb-stat' }, `视角 探${pc.explore} · 业${pc.bizlogic} · 反${pc.counter}`),
+            );
+
+            clear(rsBody);
+            if (!data?.exists) {
+                rsBody.append(h('div', { class: 'skb-bs-ok' },
+                    h('strong', null, '当前工作区尚未初始化 .janus-graph/ 推理图'),
+                    h('p', null, '可发送 /bizlogic、/counter 或让 Agent 调用 mcp__sapper-kb__graph_fact / graph_capability / graph_intent / graph_finding 建立可修订的版本化证据图。所有数据 100% 本地保存在工作区 .janus-graph/，无任何外传。')));
+                return;
+            }
+
+            if (sch.caveat) {
+                rsBody.append(h('div', { class: 'skb-r-note' }, sch.caveat));
+            }
+
+            // 1. 发现与独立三元组复核闭环
+            const findings = Array.isArray(data.findings) ? data.findings : [];
+            const fSec = h('div', { class: 'skb-bs-sec' }, h('h4', null, `发现与独立复核闭环（${findings.length}）`));
+            if (!findings.length) {
+                fSec.append(h('div', { class: 'skb-r-muted' }, '暂无登记发现；使用 graph_finding 登记候选发现后，需经不同意图采集「基线 + 证明 + 负对照」三元组方可标为 verified（禁止自证）。'));
+            }
+            else {
+                const fl = h('div', { class: 'skb-bs-list' });
+                for (const d of findings) {
+                    const fm = FINDING_STATUS_META[d.status] || FINDING_STATUS_META.draft;
+                    const v = d.verification || {};
+                    fl.append(h('div', { class: `skb-bs-card sev-${fm.cls === 'ok' ? 'low' : fm.cls}` },
+                        h('div', { class: 'skb-bs-head' },
+                            h('span', { class: 'skb-id' }, d.id),
+                            h('span', { class: `skb-sev ${fm.cls === 'ok' ? 'ok' : fm.cls}` }, fm.label),
+                            h('span', { class: 'skb-src-tag' }, String(d.severity || 'medium').toUpperCase()),
+                            d.topic ? h('span', { class: 'skb-topic-tag' }, `《${d.topic}》`) : null,
+                            h('span', { class: 'skb-bs-title' }, d.title),
+                            typeof onSendPrompt === 'function' && (d.status === 'draft' || d.status === 'needs_evidence')
+                                ? h('button', {
+                                    type: 'button',
+                                    class: 'btn sm ghost skb-r-right',
+                                    onclick: () => {
+                                        closeDlg?.();
+                                        onSendPrompt(`请对候选发现 [${d.id}] "${d.title}" 执行独立复核：1) 新建一条不同于 ${d.originIntentId || '原发现'} 的复核意图；2) 独立采集三条互异且有效的事实——正常基线（baseline）、新鲜复现证明（禁止复用 ${d.originFactId || '原发现事实'}）、负对照边界（negative control）；3) 调用 mcp__sapper-kb__graph_verify_finding 写入最终结论。`);
+                                    },
+                                }, '派独立复核')
+                                : null),
+                        d.summary ? h('div', { class: 'skb-bs-detail' }, d.summary) : null,
+                        h('div', { class: 'skb-r-triad' },
+                            h('span', { class: `skb-r-chip ${v.baselineFactId ? 'on' : ''}` }, `基线: ${v.baselineFactId || '缺'}`),
+                            h('span', { class: `skb-r-chip ${v.proofFactId ? 'on' : ''}` }, `证明: ${v.proofFactId || '缺'}`),
+                            h('span', { class: `skb-r-chip ${v.negativeControlFactId ? 'on' : ''}` }, `负对照: ${v.negativeControlFactId || '缺'}`),
+                            v.verifierIntentId ? h('span', { class: 'skb-src-tag' }, `复核意图: ${v.verifierIntentId}`) : null,
+                            d.needsRecheck ? h('span', { class: 'skb-sev high' }, `待重核: ${d.recheckReason || '上游修订'}`) : null)));
+                }
+                fSec.append(fl);
+            }
+            rsBody.append(fSec);
+
+            // 2. 探索价值 vs 执行成本调度队列
+            const qAll = [...(sch.ranked || []), ...(sch.blocked || [])];
+            const qSec = h('div', { class: 'skb-bs-sec' },
+                h('h4', null, `探索价值-成本调度队列（就绪 ${sch.ranked?.length || 0} · 阻塞 ${sch.blocked?.length || 0}）`));
+            if (!qAll.length) {
+                qSec.append(h('div', { class: 'skb-r-muted' }, '暂无待执行或挂起意图。'));
+            }
+            else {
+                const ql = h('div', { class: 'skb-bs-list' });
+                for (const it of qAll.slice(0, 24)) {
+                    const pm = PERSP_META[it.perspective] || PERSP_META.explore;
+                    ql.append(h('div', { class: `skb-bs-card ${it.ready ? (it.needsRecheck ? 'sev-med' : 'sev-low') : 'sev-high'}` },
+                        h('div', { class: 'skb-bs-head' },
+                            h('span', { class: 'skb-id' }, it.id),
+                            h('span', { class: `skb-r-persp ${pm.cls}` }, pm.label),
+                            h('span', { class: 'skb-src-tag' }, it.status),
+                            it.topic ? h('span', { class: 'skb-topic-tag' }, `《${it.topic}》`) : null,
+                            h('span', { class: 'skb-bs-title' }, it.title),
+                            h('span', { class: 'skb-r-score' }, `${it.score >= 0 ? '+' : ''}${it.score}`)),
+                        !it.ready && it.blockedReasons?.length
+                            ? h('div', { class: 'skb-bs-detail skb-r-bad' }, `已阻塞：${it.blockedReasons.join('；')}`)
+                            : null,
+                        it.falsifyCondition
+                            ? h('div', { class: 'skb-bs-detail' }, `证伪条件：${it.falsifyCondition}`)
+                            : null,
+                        it.factors?.length
+                            ? h('div', { class: 'skb-r-factors' }, ...it.factors.map(f =>
+                                h('span', { class: `skb-r-fac ${f.delta > 0 ? 'pos' : 'neg'}` }, `${f.label} ${f.delta > 0 ? '+' : ''}${f.delta}`)))
+                            : null));
+                }
+                qSec.append(ql);
+            }
+            rsBody.append(qSec);
+
+            // 3. 能力依赖注册表
+            const caps = Array.isArray(data.capabilities) ? data.capabilities : [];
+            if (caps.length) {
+                const tbl = h('table', { class: 'skb-table' },
+                    h('thead', null, h('tr', null,
+                        h('th', null, 'ID'),
+                        h('th', null, '能力名'),
+                        h('th', null, '类型'),
+                        h('th', null, '主体'),
+                        h('th', null, '版本'),
+                        h('th', null, '来源事实'),
+                        h('th', null, '状态'))),
+                    h('tbody', null, ...caps.map(c => h('tr', null,
+                        h('td', null, c.id),
+                        h('td', null, c.name),
+                        h('td', null, c.kind || 'auth'),
+                        h('td', null, c.principal || '—'),
+                        h('td', null, `v${c.version || 1}`),
+                        h('td', null, c.factId ? `${c.factId}@v${c.factVersion || 1}` : '—'),
+                        h('td', null, h('span', { class: `skb-tstat ${c.status === 'active' ? 'st-solved' : 'st-flag_open'}` }, c.status || 'active'))))));
+                rsBody.append(h('div', { class: 'skb-bs-sec' }, h('h4', null, `能力依赖注册表（${caps.length}）`), tbl));
+            }
+
+            // 4. 矛盾断言与已修订事实
+            const rev = Array.isArray(data.revisedFacts) ? data.revisedFacts : [];
+            const con = Array.isArray(data.contradictions) ? data.contradictions : [];
+            if (con.length || rev.length) {
+                const rl = h('div', { class: 'skb-intel-list' });
+                for (const c of con) {
+                    rl.append(h('div', { class: 'skb-intel-row' },
+                        h('span', { class: 'skb-sev high' }, '矛盾'),
+                        h('span', { class: 'skb-intel-text' }, c.reason)));
+                }
+                for (const r of rev) {
+                    rl.append(h('div', { class: 'skb-intel-row' },
+                        h('span', { class: 'skb-src-tag' }, `${r.id} v${r.version} · ${r.status}`),
+                        h('span', { class: 'skb-intel-text' }, `${r.title}${r.reason ? `（${r.reason}）` : ''}`)));
+                }
+                rsBody.append(h('div', { class: 'skb-bs-sec' }, h('h4', null, `事实修订与矛盾校准（${con.length + rev.length}）`), rl));
+            }
+
+            if (pendingCount === 0 && cov.uncoveredPerspectives?.length) {
+                rsBody.append(h('div', { class: 'skb-r-muted' }, `未覆盖规划视角：${cov.uncoveredPerspectives.map(p => PERSP_META[p]?.label || p).join('、')}`));
+            }
+        }
+        catch (e) {
+            if (closed) return;
+            clear(rsBody);
+            rsBody.append(h('div', { class: 'skb-empty' }, `读取推理验证状态失败：${e?.message || String(e)}`));
+        }
+    }
+
     const debouncedSearch = debounce(() => void runKbSearch(), 140);
     searchInput.addEventListener('input', () => {
         currentQuery = searchInput.value.trim();
@@ -438,18 +681,18 @@ export function openSapperKbModal({
     });
 
     const foot = h('div', { class: 'skb-foot' },
-        h('span', { class: 'skb-attr' }, '内置 56 条离线知识库与三层事实图融合自 N1nEmAn/sapper-v2 (MIT) · Agent 可调 mcp__sapper-kb__kb_add 持续沉淀'),
+        h('span', { class: 'skb-attr' }, '离线知识库源自 sapper-v2 (MIT) · 可修订证据图/调度/三元组复核为 JANUS 纯 Node 原创实现，100% 本地无遥测'),
         h('button', { type: 'button', class: 'btn sm ghost', onclick: () => closeDlg?.() }, icon('x'), '关闭'));
 
     closeDlg = openDialog({
-        title: 'Sapper 离线知识库与盲点审计',
-        message: '零模型消耗检索离线实战卡与现成命令，或实时体检当前会话 Notes / .janus-graph 盲点与跨题凭证复用机会。',
+        title: 'Sapper 离线知识库 · 盲点审计 · 推理验证台',
+        message: '零模型消耗检索离线实战卡，审计 Notes / .janus-graph 盲点，或查看能力依赖、多视角评分队列与独立三元组复核闭环。',
         wide: true,
-        body: h('div', { class: 'skb-modal' }, tabBar, kbView, bsView, foot),
+        body: h('div', { class: 'skb-modal' }, tabBar, kbView, bsView, rsView, foot),
         onClose: () => { closed = true; },
     });
 
-    // 异步初始化标签、知识库与盲点计数
+    // 异步初始化标签、知识库、盲点与推理计数
     void call('sapper.kbTags').then(res => {
         if (closed) return;
         allTags = Array.isArray(res?.tags) ? res.tags : [];
@@ -459,6 +702,7 @@ export function openSapperKbModal({
     }).catch(() => { });
     void runKbSearch();
     void loadBlindspot();
+    void loadReasoning();
     if (activeTab === 'kb') setTimeout(() => searchInput.focus(), 30);
 
     return closeDlg;

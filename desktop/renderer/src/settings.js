@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.73（2026-12-06）'),
+        ...section('本版更新 · 2.6.74（2026-12-06）'),
+        group(
+            row('可修订版本化证据图 + 能力依赖注册表（MCP 17 工具，纯 Node 干净室原创）', '事实节点新增 version / status / context 与 revisionHistory 完整历史；graph_revise 修订或失效事实时，自动向依赖能力、排队意图、安全发现与关联用户经验条目（ukb*）级联标记 needsRecheck / 撤销 / 撤回；graph_capability 支持版本门禁（如 c001@v1），能力失效自动阻塞排队意图。'),
+            row('多视角公平调度 + 探索价值 vs 执行成本可解释评分（graph_schedule）', '意图支持 explore / bizlogic / counter 三视角及显式 falsify_condition / stop_condition；graph_schedule 提供逐项加减分拆解、低份额视角均衡补偿与等待防饿死补偿，并严格将启发式调度分与有效业务证据分离。'),
+            row('独立三元组复核闭环（禁止发现自证）+ 可撤回条件经验（kb_feedback）', '新增 graph_finding 与 graph_verify_finding：强制要求复核意图不同于原发现意图、证明事实不得复用原发现事实，判定 verified 须提供互异且有效的「基线 + 证明 + 负对照」三元组；ukb* 经验新增 candidate / active / caution / retracted 生命周期与证据失效自动撤回。'),
+            row('新子 Agent（bizlogic / counter）、/verify 推理验证台与首页截图隐私脱敏', '新增 bizlogic（业务建模师）与只读 counter（反向规划师）子 Agent、reasoning-verify 技能与 /verify /bizlogic /counter 指令；知识库弹窗新增第 3 标签「推理验证与调度」；彻底脱敏 README 截图与公开文档中的个人用户名信息，100% 本地离线无任何遥测。'),
+        ),
+        ...section('2.6.73（2026-12-06）'),
         group(
             row('深度融合 sapper-v2：内置 56 条离线攻防知识库 & 三层事实-意图图 MCP（默认启用）', '融合开源项目 N1nEmAn/sapper-v2（MIT License）核心架构：内置 sapper-kb MCP（11 个工具，读工具严格只读），提供 56 条可演进离线实战卡（支持中英文/CVE 检索与 kb_add 沉淀到 ~/.solo/sapper-kb/）以及 .janus-graph/ 三层分层事实-意图图（标题 / 摘要 / 离境 Layer-3 Markdown 懒加载文档 + UNTRUSTED 防注入围栏）。'),
             row('冠军军团子 Agent & 六大制度指挥官技能', '新增 scout（侦察兵，fast 模型 4 分钟限时摸底定级）、general（攻坚将军，旗舰多阶段链与立足点重枚举）与只读并行 blindspot（盲点审计员）；新增 skills/sapper-commander/SKILL.md 沉淀 Easy-First 快扫、逐级升级、跨题凭证/手法复用与每获立足点重枚举铁律。'),
