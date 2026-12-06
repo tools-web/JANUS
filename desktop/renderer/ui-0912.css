@@ -1,0 +1,126 @@
+/*
+ * 0.99.12 布局重排（最后加载；删掉 index.html 里这一行即回到旧布局的样式）
+ * 一行五块：左侧全局图标栏 │ 会话侧栏 │ 主区 │ 工作台 │ 右侧工作台图标栏
+ * 原则：全局入口只在左栏出现一次；侧栏只放会话；工作台一页一个图标；首页和会话里输入框的控件位置一致；不放常驻的免责声明。
+ */
+/* 两条图标栏一共占 84px：侧栏相应收窄（导航都搬走了，只剩会话标题），主区宽度和以前差不多 */
+:root { --rail-w: 44px; --wb-rail-w: 40px; --sidebar-w: 232px; }
+
+/* ---------- 1. 左侧全局图标栏 ---------- */
+.rail {
+  width: var(--rail-w); flex: none; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 10px 0;
+  background: var(--side);
+  border-right: 1px solid var(--line-soft);
+}
+.rail .grow { flex: 1; }
+.rail-logo {
+  width: 34px; height: 34px; margin-bottom: 4px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 9px; background: none; cursor: pointer;
+}
+.rail-logo .brand-mark { width: 24px; height: 24px; border-radius: 7px; }
+.rail-logo:hover { background: var(--hover); }
+.rail-btn, .wb-rail-btn {
+  position: relative;
+  width: 34px; height: 34px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 9px;
+  background: none; color: var(--faint);
+  cursor: pointer;
+  transition: background var(--t, 140ms) var(--ease, ease), color var(--t, 140ms) var(--ease, ease);
+}
+.rail-btn .i, .wb-rail-btn .i { width: 18px; height: 18px; }
+.rail-btn:hover, .wb-rail-btn:hover { background: var(--hover); color: var(--ink); }
+.rail-btn.on, .wb-rail-btn.on { background: var(--active); color: var(--ink); }
+.rail-btn.on::before {
+  content: ""; position: absolute; left: -5px; top: 9px; bottom: 9px;
+  width: 2px; border-radius: 2px; background: var(--accent);
+}
+.rail-btn:focus-visible, .wb-rail-btn:focus-visible, .rail-logo:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 「会话」按钮表示侧栏开着：只把图标提亮，不和「当前页面」的选中样式抢 */
+.rail-btn[data-rail="sessions"].on { background: none; color: var(--ink); }
+.rail-btn[data-rail="sessions"].on::before { content: none; }
+.rail-btn[data-rail="sessions"].on:hover { background: var(--hover); }
+.rail-sep, .wb-rail-sep { width: 20px; height: 1px; margin: 6px 0; background: var(--line); flex: none; }
+.rail-avatar {
+  width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center;
+  font: 600 10.5px/1 var(--mono); letter-spacing: 0.02em;
+  color: var(--accent-ink); background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.rail-dot {
+  position: absolute; top: 7px; right: 7px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--side);
+}
+.rail-dot[hidden] { display: none; }
+
+/* ---------- 2. 会话侧栏：只放会话 ---------- */
+.side-title { font-size: 12.5px; font-weight: 600; color: var(--ink-2, var(--ink)); letter-spacing: 0.02em; }
+.side-foot:not(:has(.side-update:not([hidden]))) { display: none; }
+.side-act-row { margin-top: 2px; }
+
+/* ---------- 3. 顶栏：侧栏收起时不再补按钮（左栏都有）；「工作台」按钮由右侧图标栏取代 ---------- */
+.lead-btns, .topbar .panel-toggle { display: none !important; }
+
+/* ---------- 4. 右侧工作台图标栏 + 一行标题的面板 ---------- */
+.wb-rail {
+  width: var(--wb-rail-w); flex: none; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 0;
+  background: var(--side);
+  border-left: 1px solid var(--line-soft);
+}
+.wb-rail[hidden] { display: none; }
+.wb-rail-btn.on::after {
+  content: ""; position: absolute; left: -3px; top: 9px; bottom: 9px;
+  width: 2px; border-radius: 2px; background: var(--accent);
+}
+.wb-rail-badge {
+  position: absolute; right: 1px; bottom: 2px;
+  min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+  font: 600 9.5px/15px var(--mono); text-align: center;
+  color: var(--ink); background: var(--raised, var(--surface));
+  border: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+.wb-rail-badge[hidden] { display: none; }
+/* Windows / Linux 右上角是系统窗口按钮（约 138×44）：图标栏从按钮下面开始，标题栏的右侧留白扣掉图标栏的 40px */
+.win .wb-rail, .linux .wb-rail { padding-top: 48px; }
+.win .layout:not(.panel-open):has(> .wb-rail:not([hidden])) .topbar,
+.linux .layout:not(.panel-open):has(> .wb-rail:not([hidden])) .topbar { padding-right: 108px; }
+.win .layout.panel-open:has(> .wb-rail:not([hidden])) .panel-head,
+.linux .layout.panel-open:has(> .wb-rail:not([hidden])) .panel-head { padding-right: 108px; }
+/* 两层标签（页签 + 过程子页切换条）不要了：页面切换全在右侧图标栏 */
+.panel .panel-tabs.workbench-nav, .panel .proc-subbar { display: none !important; }
+.panel-head .panel-title::before { content: none !important; }
+.panel-head .panel-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+.panel-head .panel-head-ic { display: none; }
+
+/* ---------- 5. 首页：问候 + 领域切换 + 输入框 + 紧凑的快速开始 ---------- */
+/* 内容在可视区稍偏上居中（旧规则 margin-top:auto 会把变矮的首页压到底部） */
+.home-inner { margin: auto !important; padding-bottom: 6vh; }
+.home-hero h1 { font-size: 26px !important; margin: 0 0 16px !important; letter-spacing: -0.01em; }
+.home-hero { margin-bottom: 4px; }
+.home-deck-head:not(:has(> :nth-child(2))) .wspick { margin-right: auto; }
+.home-actions-grid { gap: 8px !important; }
+.home-action-card { padding: 9px 12px !important; gap: 11px !important; border-radius: 10px !important; }
+.home-action-card .hac-ic { width: 30px !important; height: 30px !important; border-radius: 8px !important; flex: none; }
+.home-action-card .hac-ic .i { width: 16px; height: 16px; }
+.home-action-card .hac-copy { min-width: 0; }
+.home-action-card .hac-copy b { font-size: 13px; }
+.home-action-card .hac-copy small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+
+/* ---------- 6. 输入框下面没有提示时不占地方 ---------- */
+.dock .hint:empty { display: none; }
+
+/* ---------- 7. 窄窗口：先收会话侧栏的宽度，图标栏不动；保留工作台拖拽调宽 ---------- */
+.panel:not(.closed) { width: var(--panel-w, 400px); min-width: 300px; max-width: min(880px, calc(100vw - 360px)); }
+.panel > * { min-width: 0; }
+.panel.closed { width: 0; min-width: 0; }
+@media (max-width: 1100px) {
+  :root { --sidebar-w: 216px; }
+}

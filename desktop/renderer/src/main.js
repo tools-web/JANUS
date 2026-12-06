@@ -1,0 +1,3449 @@
+import { PromptSnapshotReads, addPendingCard } from './prompt-snapshot.js';
+import { sessionProgress, mergeLiveProgress } from './session-progress.js';
+import { call, onEvent } from './api.js';
+import { currentRunTool, recordVisibleUpdate, runObservation } from './run-observation.js';
+import { S, currentLoc, currentView, emit, makeView, on } from './state.js';
+import { ago, clear, debounce, dismiss, enter, enterEach, fmtElapsed, fmtTokens, greeting, h, icon, iconBtn, isRemote, locLabel, locName, logo, modelLabel } from './dom.js';
+import { Transcript, draftVerb, renderDiff, toolName, toolVerb } from './transcript.js';
+import { Composer, MODES } from './composer.js';
+import { Sidebar } from './sidebar.js';
+import { Panel } from './panel.js';
+import { Terminal } from './terminal.js';
+import { applyAppearance, closeSettings, openSettings, settingsOpen, setDraftExportPreparation } from './settings.js';
+import { editInstructions, renderProjects, renderTasks } from './pages.js';
+import { loadAgents, renderWorkflows, runDialog } from './workflows.js';
+import { workspaceMenu } from './remote.js';
+import { confirmDialog, copyText, errorToast, openDialog, promptDialog, showMenu, toast } from './ui.js';
+import { goalDialog, parseGoalArg, renderGoalBar } from './goal.js';
+import { WORKBENCH_DOMAINS, mergeDomainDraft } from './workbench-domains.js';
+import { CHAT_HOME_CARDS, WORK_DOMAIN_MODES, normalizeWorkDomain, normalizeWorkspaceMode } from './workspace-mode.js';
+import { mountSplash } from './splash.js';
+import { createDraftSync } from './draft-sync.js';
+import { mountDraftNotice } from './draft-notice.js';
+import { isLocalProfile, subagentsStayLocal } from './workflow-mode.js';
+import { writingTemplateInfo, loadPinnedWorkflows, sortWorkflowsWithPins } from './workflow-catalog.js';
+import { ExplorationPanel } from './exploration-panel.js';
+import { openToolSetupWizard } from './tool-setup-wizard.js';
+import { Rail } from './rail.js';
+import { createTypingTracker, focusedPermAnswer, permKeyAllowed } from './perm-keys.js';
+import { createSentinelHubView } from './sentinel-panel.js';
+import { ChatFlagTicker } from './chat-flag-ticker.js';
+/** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
+let splashFx = null;
+// ───────── 布局 ─────────
+const app = document.getElementById('app');
+const layout = h('div', { class: 'layout' });
+const showSideBtn = iconBtn('sidebar', '显示侧边栏（Ctrl+B）', () => setSidebar(true));
+// 侧边栏收起时，顶栏左侧放“显示侧边栏”和“新建会话”
+const leadBtns = h('span', { class: 'lead-btns no-drag', hidden: true }, showSideBtn, iconBtn('compose', '新建会话（Ctrl+N）', () => void newSession()));
+const titleBtn = h('button', { class: 'ttl no-drag', title: '会话菜单' });
+const domainPill = h('button', { class: 'top-domain-pill no-drag', hidden: true });
+const wsBtn = h('button', { class: 'ws no-drag' });
+const crumbSep = h('span', { class: 'top-crumb-sep no-drag', hidden: true, 'aria-hidden': 'true' }, '/');
+// 0.80 UI：点步骤胶囊弹出整份执行计划（参考 Agent UI 的 Plan 卡），不用先开工作台
+const stepsPill = h('button', { class: 'steps-pill no-drag', hidden: true, onclick: () => planMenu() });
+// 0.80 UI：运行状态（参考 Agent UI 的 Run 状态区）——在做什么 · 跑了多久；需要你处理时变琥珀色
+const runPill = h('button', { class: 'run-pill no-drag', hidden: true });
+const shareBtn = h('button', { class: 'icon-btn sm top-icon no-drag', hidden: true, title: '分享 / 导出会话', 'aria-label': '分享或导出会话' }, icon('share'));
+/** 0.20 对话视图：标准 / 详细 / 精简（Ctrl+O 轮换） */
+const VIEWS = [
+    { id: 'normal', label: '标准', icon: 'list', sub: '步骤多时收起，关键改动展开' },
+    { id: 'verbose', label: '详细', icon: 'layers', sub: '全部展开：思考过程、命令输出、子 Agent' },
+    { id: 'summary', label: '精简', icon: 'compress', sub: '只看结论：步骤收成一行，隐藏思考和旁白' },
+];
+const viewBtn = h('button', { class: 'pillbtn view-btn no-drag', hidden: true });
+const panelBadge = h('span', { class: 'panel-badge', hidden: true });
+const panelBtn = h('button', { class: 'pillbtn panel-toggle no-drag', hidden: true, title: '工作台（Ctrl+J）', 'aria-label': '切换工作台面板', 'aria-pressed': 'false', onclick: () => togglePanel() }, icon('panel'), h('span', { class: 'lbl' }, '工作台'), panelBadge);
+const termBtn = iconBtn('terminal', '终端（Ctrl+`）', () => toggleTerminal(), 'sm no-drag top-icon');
+termBtn.hidden = true;
+termBtn.setAttribute('aria-pressed', 'false');
+const topSep = h('span', { class: 'top-sep', hidden: true });
+const topDock = h('div', { class: 'top-dock no-drag', hidden: true }, shareBtn, termBtn, panelBtn);
+// 顶部状态条（只在顶栏保留独有的项目/案件上下文，和输入框重复的字段隐藏）
+const EFFORT_LABEL = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
+const statusBar = h('div', { class: 'statusbar no-drag', hidden: true });
+const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), stepsPill, viewBtn, topSep, topDock);
+const scroller = h('div', { class: 'scroller' });
+const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
+const queueEl = h('div', { class: 'queue', hidden: true });
+const hintEl = h('div', { class: 'hint' });
+const runObservationCopy = h('span', {class:'run-observation-copy',style:'flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.45'});
+const runObservationStop = h('button', {type:'button',class:'btn sm ghost run-observation-stop',onclick:() => {
+    const v = currentView();
+    if (!runObservationEl.hidden && v?.sid === runObservationEl.dataset.sid && busy(v)) stopCurrent();
+}}, '停止本轮');
+const runObservationEl = h('div', {class:'offline-bar run-observation',hidden:true,'aria-label':'运行观察'}, icon('clock'), runObservationCopy, runObservationStop);
+// 目标模式：输入框上方的目标栏
+const goalEl = h('div', { class: 'goal-bar', hidden: true });
+/** 0.86：会话只能看记录（服务器连不上 / 项目目录没了）或正在后台连接时，输入框上方的提示条 */
+const offlineEl = h('div', { class: 'offline-bar', hidden: true });
+// 往上翻看历史时出现“回到底部”；有新内容时带一个小圆点
+const toBottomBtn = h('button', { class: 'to-bottom no-drag', title: '回到底部', 'aria-label': '回到底部' }, icon('arrow-down'));
+const dockInner = h('div', { class: 'dock-inner' }, toBottomBtn);
+const dock = h('div', { class: 'dock' }, dockInner);
+const transcript = new Transcript({
+    cwd: () => currentView()?.state.cwd,
+    editResend: (ts, text) => void editResend(ts, text),
+    rewind: ts => void rewind(ts),
+    fork: ts => void fork(S.current, ts),
+    compactTo: ts => void compactTo(ts),
+    undoTurn: ts => void rewind(ts, true),
+    showChanges: file => togglePanel('changes', true, file),
+    approvePlan: (id, mode) => void act(() => call('chat.approvePlan', S.current, id, mode)),
+    revisePlan: id => {
+        void call('chat.revisePlan', S.current, id);
+        composer.setText('方案需要调整：');
+    },
+    isRunning: () => busy(currentView()),
+    stopAgent: callId => S.current && void act(async () => {
+        await call('chat.stopAgent', S.current, callId);
+        toast('已停止该子 Agent（其余并行子 Agent 继续运行）', 'info', 2200);
+    }),
+    retry: () => S.current && void act(() => call('chat.retry', S.current)),
+    stopWorkflow: () => stopCurrent(),
+    resumeWorkflow: (opts) => S.current && void act(() => call('workflows.resume', S.current, opts)),
+    skipWorkflowStep: async () => {
+        if (!S.current)
+            return;
+        if (await confirmDialog({ title: '跳过当前步骤？', message: '当前步骤会标记为「跳过」，工作流将从下一步继续运行。', ok: '跳过并继续' }))
+            void act(() => call('workflows.resume', S.current, { action: 'skip' }));
+    },
+    runWorkflowFrom: async (i) => {
+        if (!S.current)
+            return;
+        const stepTitle = currentView()?.state.workflow?.steps?.[i]?.title ?? `第 ${i + 1} 步`;
+        const note = await promptDialog({
+            title: `从第 ${i + 1} 步「${stepTitle}」重新运行`,
+            message: '可选：补充给这一步的额外说明（留空直接按原流程重跑）。',
+            placeholder: '例如：换用方案 B，或跳过集成测试只跑单元测试…',
+            ok: '开始运行',
+            multiline: true,
+        });
+        if (note === null)
+            return;
+        void act(() => call('workflows.resume', S.current, { fromIndex: i, ...(note.trim() ? { guidance: note.trim() } : {}) }));
+    },
+    resumeWorkflowWithGuidance: async () => {
+        if (!S.current)
+            return;
+        const note = await promptDialog({
+            title: '补充说明并继续工作流',
+            message: '说明你希望 JANUS 在当前步骤调整什么，提交后立即继续执行。',
+            placeholder: '例如：只修复 src/auth.js，不要改数据库脚本…',
+            ok: '继续运行',
+            multiline: true,
+        });
+        if (!note?.trim())
+            return;
+        void act(() => call('workflows.resume', S.current, { guidance: note.trim() }));
+    },
+    rerunWorkflow: async (run) => {
+        const loc = currentLoc();
+        const list = await call('workflows.list', loc).catch(() => []);
+        const w = list.find(x => x.id === run.id);
+        if (!w)
+            return toast('找不到对应的工作流模板');
+        runDialog(w, wfHooks, loc || undefined, { initialInputs: run.inputs });
+    },
+});
+/** 会话忙：模型在回复，或者工作流在跑 */
+function busy(v) {
+    return Boolean(v && (v.state.running || v.state.workflow?.active));
+}
+const stoppingSids = new Set();
+function stopCurrent() {
+    const v = currentView();
+    if (!v)
+        return;
+    pausedQueues.add(v.sid);
+    stopEpochs.set(v.sid, (stopEpochs.get(v.sid) ?? 0) + 1);
+    const alreadyStopping = stoppingSids.has(v.sid);
+    stoppingSids.add(v.sid);
+    if (alreadyStopping)
+        toast('正在强制中止当前运行和后台任务…', 'info', 2000, 'stop');
+    renderDock(v);
+    if (v.state.workflow?.active && !alreadyStopping)
+        void act(() => call('workflows.stop', v.sid));
+    else
+        void call('chat.stop', v.sid, alreadyStopping).catch(errorToast);
+}
+async function stopBackgroundTasks(sid) {
+    if (!sid)
+        return;
+    await act(async () => {
+        const r = await call('chat.stopBackground', sid);
+        const total = (r?.stoppedAgents ?? 0) + (r?.stoppedCommands ?? 0);
+        toast(total ? '已停止后台任务' : '当前没有运行中的后台任务', 'info', 2000, 'stop-bg');
+    });
+}
+const composer = new Composer({
+    send: (text, atts) => void send(text, atts),
+    enqueue: (text, atts) => void enqueue(text, atts),
+    flushQueue: () => void flushQueue(),
+    queueLen: () => inputQueue().length,
+    editLastQueued: () => editLastQueued(),
+    stop: () => stopCurrent(),
+    cwd: () => currentLoc(),
+    state: () => currentView()?.state ?? null,
+    compact: () => void compact(),
+    pruneTools: () => void pruneTools(),
+    continueNew: () => { if (S.current) void continueNew(S.current); },
+    setOptions: async (o) => {
+        const id = await ensureSession();
+        await call('chat.options', id, o);
+    },
+    openSettings: page => openSettings(page),
+    // 0.99.9：润色草稿（首页还没开会话时 sid 为空，用默认模型、不带上下文）
+    enhance: text => call('chat.enhance', S.screen === 'session' ? currentView()?.sid ?? null : null, text, currentLoc()),
+    enhanceCancel: () => call('chat.enhanceCancel', S.screen === 'session' ? currentView()?.sid ?? null : null, currentLoc()),
+    openWorkflowPicker: () => void openWorkflowPicker(),
+    // 0.99.12：目标 / 探索从首页输入框上方挪进「+」菜单，首页和会话里位置一致
+    goal: () => goalDialog(currentView()?.state.goal, goalHooks),
+    canExplore: () => currentWorkspaceMode() !== 'chat',
+    explore: () => S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration(),
+    runRecommendedWorkflow: (rec, current) => void runRecommendedWorkflow(rec, current),
+    history: () => {
+        const out = [];
+        for (const it of currentView()?.items ?? []) {
+            if (it.kind === 'user' && !it.step && it.text.trim() && out[out.length - 1] !== it.text)
+                out.push(it.text);
+        }
+        return out;
+    },
+});
+/** 0.99.10：打开会话的序号，见 openSession */
+let openSeq = 0;
+// 每条会话（和首屏）各自保留输入框里没发出的草稿
+const drafts = new Map();
+let draftKey = 'home';
+const pausedQueues = new Set();
+const stopEpochs = new Map();
+const detachedQueues = new Map();
+let draftEditRevision = 0;
+let draftSync = null, refreshDraftNotice = null;
+function collectDrafts() {
+    if (!draftSync) return;
+    draftSync.stageEditor(draftKey, composer.ta.value);
+    for (const [key, d] of drafts) draftSync.stageEditor(key, d?.text ?? '');
+}
+function persistDrafts(extra = {}) {
+    if (!draftSync) return;
+    for (const [key, value] of Object.entries(extra)) draftSync.stageEditor(key, value);
+    collectDrafts();
+    return draftSync.flush();
+}
+const persistDraftsSoon = debounce(persistDrafts, 1200);
+composer.ta.addEventListener('input', () => {
+    draftEditRevision++;
+    draftSync?.stageEditor(draftKey, composer.ta.value);
+    persistDraftsSoon();
+});
+setInterval(() => persistDrafts(), 2000);
+window.addEventListener('pagehide', () => persistDrafts());
+async function startDrafts() {
+    let paint = () => {};
+    draftSync = createDraftSync({
+        read: () => call('drafts.read'), write: changes => call('drafts.write', changes),
+        preserve: (key, text) => call('drafts.preserveConflict', key, text),
+        changed: () => paint(),
+    });
+    const restore = async () => {
+        // A user may start typing or switch sessions while the read is pending.
+        collectDrafts();
+        if (!await draftSync.load()) return;
+        const saved = draftSync.text(draftKey);
+        if (saved && !composer.ta.value) composer.restore({ text: saved, atts: composer.atts });
+        paint();
+        await draftSync.flush();
+    };
+    paint = refreshDraftNotice = mountDraftNotice(composer, draftSync, () => draftKey, async () => {
+        if (!draftSync.status(draftKey).ready) return restore();
+        collectDrafts();
+        await draftSync.flush(true);
+    });
+    await restore();
+}
+async function flushForClose(id) {
+    try { await persistDrafts(); }
+    finally {
+        // A failed or late save is still protected by beforeunload. The main
+        // process ignores receipts for a previous close or a destroyed window.
+        await call('drafts.closeReady', id).catch(() => {});
+    }
+}
+function inputQueue(key = draftKey) {
+    const view = S.views.get(key);
+    if (view)
+        return view.queue;
+    if (!detachedQueues.has(key))
+        detachedQueues.set(key, []);
+    return detachedQueues.get(key);
+}
+function inputOwner() {
+    return { key: draftKey, revision: draftEditRevision, text: composer.ta.value, atts: composer.atts, stopEpoch: stopEpochs.get(draftKey) ?? 0 };
+}
+function preserveUnsent(owner, text, atts) {
+    const active = owner.key === draftKey;
+    const unchanged = active && owner.revision === draftEditRevision && owner.text === composer.ta.value && owner.atts === composer.atts;
+    if (unchanged && !composer.ta.value.trim() && !composer.atts.length && !composer.pendingAttachments() && !composer.failedAttachments?.()) {
+        composer.setText(text, atts);
+        return;
+    }
+    if (!active && !drafts.has(owner.key)) {
+        drafts.set(owner.key, { text, atts });
+        return;
+    }
+    // Never overwrite a newer draft. Reuse the existing queue/edit/Up-arrow recovery UI.
+    inputQueue(owner.key).unshift({ text, atts });
+    pausedQueues.add(owner.key);
+    if (active) {
+        const view = currentView();
+        if (view)
+            renderDock(view);
+        else
+            composer.updateSend();
+    }
+    toast('未发送的输入已保留在原会话消息队列；可点击队列，或清空输入后按 ↑ 恢复');
+}
+function swapDraft(next) {
+    if (next === draftKey)
+        return;
+    const originalText = composer.ta.value;
+    const d = composer.takeDraft() ?? (originalText ? { text: originalText, atts: [] } : null);
+    if (d)
+        drafts.set(draftKey, d);
+    else
+        drafts.delete(draftKey);
+    // 切走的这条会话：草稿清空了就把存档也删掉，免得下次打开又“复活”
+    const leaving = { [draftKey]: d?.text ?? '' };
+    draftKey = next;
+    // 这次启动里没碰过的会话：用存在本机的草稿
+    const saved = drafts.has(next) ? null : draftSync?.text(next);
+    composer.restore(drafts.get(next) ?? (saved ? { text: saved, atts: [] } : undefined));
+    drafts.delete(next);
+    persistDrafts(leaving);
+    refreshDraftNotice?.();
+}
+const sidebar = new Sidebar({
+    afterRender: () => rail.render(),
+    open: id => void openSession(id),
+    newSession: loc => void newSession(loc),
+    newWorktree: loc => void newWorktree(loc),
+    pickProject: () => void pickProject(),
+    search: () => openSearch(),
+    go: screen => go(screen),
+    settings: page => openSettings(page),
+    rename: id => void rename(id),
+    pin: id => void pin(id),
+    fork: id => void fork(id),
+    exportMd: id => void exportMd(id),
+    archive: id => void archive(id),
+    remove: id => void removeSession(id),
+    reveal: loc => void call('shell.open', loc),
+    editor: loc => void act(() => call('shell.editor', loc)),
+    forget: loc => void act(async () => {
+        S.prefs = await call('project.forget', loc);
+        renderAll();
+    }),
+    toggleTheme: () => void act(async () => {
+        const dark = document.documentElement.dataset.dark === '1';
+        S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' });
+    }),
+    hide: () => setSidebar(false),
+    restart: () => void restartForUpdate(),
+    setGroupBy: g => void act(async () => {
+        S.prefs = await call('prefs.set', { groupBy: g });
+        sidebar.render();
+    }),
+    setWorkspaceMode: m => void setWorkspaceMode(m),
+    onResize: (w, save) => applySidebarWidth(w, save),
+    onResizing: active => layout.classList.toggle('resizing', Boolean(active)),
+});
+// 侧栏的构造函数不调 render，所以 rail 放在它后面声明是安全的（afterRender 第一次触发时 rail 已经有了）
+// 0.99.12：最左边的常驻图标栏（全局入口），侧栏只放会话
+const rail = new Rail({
+    home: () => void newSession(),
+    newSession: () => void newSession(),
+    toggleSidebar: () => setSidebar(!sidebarShown()),
+    sidebarShown: () => sidebarShown(),
+    go: screen => go(screen),
+    settings: page => openSettings(page),
+    toggleTheme: () => void act(async () => {
+        const dark = document.documentElement.dataset.dark === '1';
+        S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' });
+    }),
+    meMenu: anchor => sidebar.meMenu(anchor, { beside: true }),
+    toolSetup: () => void openToolSetupWizard({ domain: currentWorkspaceMode() === 'chat' ? 'daily' : (currentWorkDomain() === 'auto' ? 'all' : currentWorkDomain()) }),
+});
+function currentWorkspaceMode() {
+    return normalizeWorkspaceMode(S.prefs?.workspaceMode);
+}
+function currentWorkDomain() {
+    return normalizeWorkDomain(S.prefs?.workDomain);
+}
+function syncComposerModePlaceholder() {
+    if (!composer?.ta)
+        return;
+    if (currentWorkspaceMode() === 'chat') {
+        composer.ta.placeholder = '聊聊日常事务、写周报/邮件、总结文档、提炼视频字幕或整理表格…';
+        return;
+    }
+    const meta = WORK_DOMAIN_MODES.find(m => m.id === currentWorkDomain()) ?? WORK_DOMAIN_MODES[0];
+    composer.ta.placeholder = meta.placeholder;
+}
+async function setWorkDomain(domain) {
+    const next = normalizeWorkDomain(domain);
+    const meta = WORK_DOMAIN_MODES.find(m => m.id === next) ?? WORK_DOMAIN_MODES[0];
+    S.prefs = { ...S.prefs, workDomain: next, workspaceMode: 'work' };
+    document.documentElement.dataset.wmode = 'work';
+    document.documentElement.dataset.wdomain = next;
+    syncComposerModePlaceholder();
+    syncTopDomainPill();
+    sidebar.render();
+    if (S.screen === 'home')
+        renderHome();
+    const extra = next === 'forensics'
+        ? '（已开启原始检材只读写保护护栏）'
+        : next === 'ir'
+            ? '（已开启 NIST 800-61r3 遏制审批与防删日志护栏）'
+            : next === 'security'
+                ? (S.prefs?.securityScope ? `（RoE 靶标范围：${S.prefs.securityScope}）` : '（可用 /scope 设定授权靶标范围）')
+                : '';
+    toast(`已切换到 ${meta.tag}${extra}`, 'info', 2200, 'wdomain');
+    try {
+        S.prefs = await call('prefs.set', { workspaceMode: 'work', workDomain: next });
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+async function setSecurityScope(raw) {
+    const val = String(raw ?? '').trim();
+    const clear = /^(clear|none|off|清空|清除|取消)$/i.test(val);
+    const next = clear ? '' : val;
+    S.prefs = { ...S.prefs, securityScope: next };
+    syncTopDomainPill();
+    if (S.screen === 'home')
+        renderHome();
+    toast(next ? `攻防授权靶标范围（RoE）已设为：${next}` : '已清空攻防授权靶标范围限制', 'info', 2400, 'scope');
+    try {
+        S.prefs = await call('prefs.set', { securityScope: next });
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+async function openSecurityScopeDialog() {
+    const cur = S.prefs?.securityScope || '';
+    const v = await promptDialog({
+        title: '设置攻防授权靶标范围（RoE Scope）',
+        message: '填写允许探测/访问的 IP、CIDR 或域名（逗号或空格分隔，如 10.10.0.0/16, *.ctf.local, ctf2.dasctf.com）。留空表示取消范围限制；本机 localhost/127.0.0.1 始终放行。',
+        value: cur,
+        placeholder: '10.10.0.0/16, *.ctf.local, target.example.com',
+        ok: '保存范围',
+    });
+    if (v === null)
+        return;
+    await setSecurityScope(v);
+}
+async function setWorkspaceMode(mode) {
+    const next = normalizeWorkspaceMode(mode);
+    if (next === currentWorkspaceMode() && document.documentElement.dataset.wmode === next)
+        return;
+    S.prefs = { ...S.prefs, workspaceMode: next };
+    document.documentElement.dataset.wmode = next;
+    syncComposerModePlaceholder();
+    syncTopDomainPill();
+    sidebar.render();
+    if (S.screen === 'home')
+        renderHome();
+    else if (S.screen === 'automation' && S.autoTab !== 'tasks')
+        renderAutomation();
+    toast(next === 'chat' ? '已切换到 Chat 日常助手模式' : '已切换到 Work 工作台模式', 'info', 1800, 'wmode');
+    try {
+        S.prefs = await call('prefs.set', { workspaceMode: next });
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+const pageHooks = {
+    newSession: loc => void newSession(loc),
+    openSession: id => void openSession(id),
+    newWorktree: loc => void newWorktree(loc),
+    pickProject: () => void pickProject(),
+    addServer: () => openSettings('connections'),
+    editor: loc => void act(() => call('shell.editor', loc)),
+    reveal: loc => void call('shell.open', loc),
+    forget: loc => void act(async () => {
+        S.prefs = await call('project.forget', loc);
+        renderAll();
+    }),
+};
+const wfHooks = {
+    opened: sid => refreshSessions().then(() => openSession(sid)).catch(errorToast),
+    addServer: () => openSettings('connections'),
+    openSentinel: tab => go('sentinel', tab),
+};
+let panel = null;
+function syncPanelBtn() {
+    const open = Boolean(panel?.isOpen);
+    panelBtn.classList.toggle('on', open);
+    panelBtn.setAttribute('aria-pressed', String(open));
+    panelBadge.hidden = open || !panelBadge.textContent;
+}
+function compactBadge(text) {
+    const s = String(text || '');
+    if (!s)
+        return '';
+    const m = s.match(/^(\d+)\/(\d+)$/);
+    if (m && s.length > 6) {
+        const a = Number(m[1]), b = Number(m[2]);
+        const fmt = n => (n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(n));
+        return `${fmt(a)}/${fmt(b)}`;
+    }
+    return s;
+}
+function syncPanelBadge(text) {
+    const raw = String(text || '');
+    panelBadge.textContent = compactBadge(raw);
+    panelBadge.title = raw;
+    panelBtn.title = raw ? `工作台（Ctrl+J）· ${raw}` : '工作台（Ctrl+J）';
+    panelBadge.hidden = Boolean(panel?.isOpen) || !raw;
+}
+function applyPanelWidth(width, save = false) {
+    const w = Math.max(300, Math.min(880, Math.round(Number(width) || 400)));
+    layout.style.setProperty('--panel-w', `${w}px`);
+    if (save)
+        void call('prefs.set', { panelWidth: w });
+}
+function applySidebarWidth(width, save = false) {
+    const w = Math.max(180, Math.min(420, Math.round(Number(width) || 232)));
+    layout.style.setProperty('--sidebar-w', `${w}px`);
+    if (save)
+        void call('prefs.set', { sidebarWidth: w });
+}
+panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+const terminal = new Terminal(() => currentLoc(), () => toggleTerminal(false), {
+    sendToChat: text => {
+        composer.insert(text);
+        composer.focus();
+        toast('已将终端输出填入输入框');
+    },
+});
+const chatFlagTicker = new ChatFlagTicker({ reveal: id => transcript.reveal(id) });
+const refreshChatFlagTickerSoon = debounce(() => chatFlagTicker.update(currentView(), S.screen === 'session'), 90);
+const main = h('div', { class: 'main' }, topbar, chatFlagTicker.el, scroller, dock, terminal.el);
+async function act(fn) {
+    try {
+        await fn();
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+const sidebarShown = () => !layout.classList.contains('no-sidebar');
+function setSidebar(show) {
+    layout.classList.toggle('no-sidebar', !show);
+    sidebar.el.inert = !show;
+    // 0.99.12：侧栏收起后左边图标栏还在（新建 / 会话都在上面），顶栏不再补这两个按钮
+    leadBtns.hidden = true;
+    rail.render();
+    void call('prefs.set', { sidebarHidden: !show });
+}
+// ───────── 页面切换 ─────────
+let tasksRefresh = null;
+/** 记下当前显示的是哪个界面；换了界面才返回 true（同一界面里的刷新不重放进场动画） */
+let shownKey = '';
+function shown(key) {
+    const changed = key !== shownKey;
+    shownKey = key;
+    return changed;
+}
+/** 0.25：工作流 + 定时任务 + 全链哨兵合并成「自动化」页签区 */
+let autoTab = 'workflows';
+let workflowInitFilter = 'all';
+let sentinelInitTab = 'traffic';
+let sentinelDispose = null;
+function cleanupSentinelView() {
+    if (typeof sentinelDispose === 'function') {
+        try { sentinelDispose(); } catch { }
+        sentinelDispose = null;
+    }
+}
+function go(screen, filter) {
+    cleanupSentinelView();
+    if (screen === 'workflows' || screen === 'tasks' || screen === 'sentinel') {
+        autoTab = screen;
+        if (screen === 'workflows')
+            workflowInitFilter = filter || 'all';
+        if (screen === 'sentinel')
+            sentinelInitTab = filter || 'traffic';
+        screen = 'automation';
+    }
+    S.autoTab = autoTab;
+    if (screen === 'session' && !S.current)
+        screen = 'home';
+    S.screen = screen;
+    tasksRefresh = null;
+    if (screen === 'home') {
+        chatFlagTicker.hide();
+        renderHome();
+    }
+    else if (screen === 'session')
+        renderSession(currentView());
+    else if (screen === 'automation') {
+        chatFlagTicker.hide();
+        renderAutomation();
+    }
+    else {
+        chatFlagTicker.hide();
+        renderTopForPage('');
+        dock.hidden = true;
+        const holder = h('div');
+        scroller.replaceChildren(holder);
+        if (shown('projects'))
+            enter(holder);
+        renderProjects(holder, pageHooks);
+    }
+    sidebar.render();
+}
+function renderAutomation() {
+    renderTopForPage('');
+    dock.hidden = true;
+    const TABS = [['workflows', '工作流', 'flow'], ['tasks', '定时任务', 'clock'], ['sentinel', '全链哨兵', 'shield-check']];
+    const ind = h('i', { class: 'atab-ind' });
+    const btns = TABS.map(([id, label, ic]) => h('button', { class: 'atab', role: 'tab', 'data-t': id }, icon(ic), h('span', null, label)));
+    const bar = h('div', { class: 'atabs', role: 'tablist', 'aria-label': '自动化' }, ind, btns);
+    const body = h('div', { class: 'auto-body' });
+    const page = h('div', { class: 'auto-page' }, h('div', { class: 'atabs-row' }, bar), body);
+    // 指示条滑到选中的标签下面；第一次摆放不播动画
+    const place = (animate) => {
+        const on = btns.find(b => b.dataset.t === autoTab);
+        if (!on)
+            return;
+        if (!animate)
+            ind.style.transition = 'none';
+        ind.style.width = `${on.offsetWidth}px`;
+        ind.style.transform = `translateX(${on.offsetLeft}px)`;
+        if (!animate) {
+            void ind.offsetWidth;
+            ind.style.transition = '';
+        }
+    };
+    const show = (id, first) => {
+        if (!first && id === autoTab)
+            return;
+        cleanupSentinelView();
+        autoTab = id;
+        S.autoTab = id;
+        tasksRefresh = null;
+        for (const b of btns) {
+            b.classList.toggle('on', b.dataset.t === id);
+            b.setAttribute('aria-selected', String(b.dataset.t === id));
+        }
+        if (!first)
+            sidebar.render();
+        place(!first);
+        const holder = h('div');
+        body.replaceChildren(holder);
+        if (!first)
+            enter(holder);
+        if (id === 'workflows')
+            void renderWorkflows(holder, wfHooks, { initialFilter: workflowInitFilter });
+        else if (id === 'sentinel')
+            sentinelDispose = createSentinelHubView(holder, {
+                initialTab: sentinelInitTab,
+                projectId: currentLoc() || '',
+                onOpenGoal: (_sid, g) => goalDialog(g, goalHooks),
+            });
+        else
+            void renderTasks(holder, pageHooks).then(r => (tasksRefresh = r));
+    };
+    for (const b of btns)
+        b.addEventListener('click', () => show(b.dataset.t));
+    scroller.replaceChildren(page);
+    if (shown('automation'))
+        enter(page);
+    show(autoTab, true);
+}
+function renderAll() {
+    sidebar.render();
+    if (S.screen === 'projects' || S.screen === 'automation')
+        go(S.screen);
+}
+const DOMAIN_SUBS = {
+    code: '需求实现与测试验收',
+    ctf: '题目分析与 Flag 核验',
+    awdp: '防守修复与健康检查',
+    forensics: '检材分析与证据链',
+};
+// ───────── 首屏（0.92.0 极简旗舰命令工作台） ─────────
+function renderHome() {
+    S.screen = 'home';
+    renderTopForPage('');
+    dock.hidden = true;
+    const loc = S.homeCwd;
+    const wsPick = h('button', { class: 'wspick', title: loc ? locLabel(loc) : '选择项目' }, icon(isRemote(loc) ? 'server' : 'folder'), h('span', null, loc ? locName(loc) : '选择项目…'), icon('down'));
+    wsPick.addEventListener('click', () => workspaceMenu(wsPick, {
+        current: loc,
+        pick: l => {
+            S.homeCwd = l;
+            renderHome();
+            void composer.refreshCommands();
+        },
+        openFolder: () => void pickProject(true),
+        addServer: () => openSettings('connections'),
+    }));
+    const wmode = currentWorkspaceMode();
+    const wdom = currentWorkDomain();
+    const wdomMeta = WORK_DOMAIN_MODES.find(m => m.id === wdom) ?? WORK_DOMAIN_MODES[0];
+    const isChat = wmode === 'chat';
+    const recent = S.sessions.filter(s => s.cwd === loc && !s.archivedAt).slice(0, 1);
+    const user = S.boot.user && S.boot.user.length <= 16 ? `，${S.boot.user}` : '';
+    swapDraft('home');
+    // Work 领域模式切换条（自动 / 编程 / 攻防 / 取证）
+    const workDomainBar = !isChat
+        ? h('div', { class: 'wdom-seg', role: 'radiogroup', 'aria-label': 'Work 领域工作模式' },
+            WORK_DOMAIN_MODES.map(m => h('button', {
+                type: 'button',
+                class: `m-${m.id}${wdom === m.id ? ' on' : ''}`,
+                title: m.title,
+                'aria-pressed': String(wdom === m.id),
+                onclick: () => void setWorkDomain(m.id),
+            }, icon(m.icon), h('span', null, m.label))))
+        : null;
+    // 领域确定性护栏状态胶囊（攻防 RoE Scope / 取证 Write-Blocker / 应急遏制 HITL）
+    const workGuardPill = !isChat && wdom === 'security'
+        ? h('button', {
+            type: 'button',
+            class: `wdom-guard-pill is-security${S.prefs?.securityScope ? ' armed' : ''}`,
+            title: S.prefs?.securityScope ? `当前攻防授权范围（RoE）：${S.prefs.securityScope}（点击修改）` : '点击设定攻防授权靶标范围（RoE Scope）',
+            onclick: () => void openSecurityScopeDialog(),
+        }, h('i', { class: 'gp-dot' }), icon('shield'), h('span', null, S.prefs?.securityScope ? `RoE: ${S.prefs.securityScope}` : '设 RoE 范围'))
+        : !isChat && wdom === 'forensics'
+            ? h('span', { class: 'wdom-guard-pill is-forensics armed', title: '电子取证只读护栏已生效：禁止直接覆写/篡改原始检材文件' }, h('i', { class: 'gp-dot' }), icon('shield-check'), h('span', null, '只读写保护'))
+            : !isChat && wdom === 'ir'
+                ? h('button', {
+                    type: 'button',
+                    class: 'wdom-guard-pill is-ir armed',
+                    title: '应急响应遏制护栏已生效（NIST SP 800-61r3）：杀进程 / 防火墙封禁 / 禁用账号 / 停服务 / 重启等高影响动作强制人工审批，严禁清空日志与证据',
+                    onclick: () => openSettings('ir'),
+                }, h('i', { class: 'gp-dot' }), icon('pulse'), h('span', null, '遏制审批 HITL'))
+                : null;
+    // 0.99.12：只留项目和领域护栏；工具箱在左边图标栏「扩展」，目标 / 探索在输入框「+」菜单（会话里也一样能用）
+    const deckHead = h('div', { class: 'home-deck-head' },
+        wsPick,
+        workGuardPill);
+    // 领域自适应 2×2 聚焦行动卡（零重复、零截断）
+    const activeCards = isChat ? CHAT_HOME_CARDS : (wdomMeta.cards ?? WORK_DOMAIN_MODES[0].cards);
+    const actionGrid = h('div', { class: `home-actions-grid${isChat ? ' is-chat' : ''}`, 'aria-label': isChat ? '按日常场景开始' : '快速开始' },
+        activeCards.map(c => h('button', {
+            type: 'button',
+            class: `home-action-card tone-${c.tone || (isChat ? 'chat' : wdom)}`,
+            title: c.sub,
+            onclick: () => {
+                if (c.workflowId)
+                    void runWorkflowByName(c.workflowId, c.domain);
+                else if (c.prompt) {
+                    composer.setText(c.prompt, composer.atts);
+                    composer.focus();
+                }
+            },
+        },
+        h('span', { class: 'hac-ic' }, icon(c.icon)),
+        h('span', { class: 'hac-copy' },
+            h('b', null, c.label),
+            h('small', null, c.sub)),
+        icon('right', 'hac-go'))));
+    // 底部极简一行元信息条：1-click 继续最近会话（或快捷键提示） + 全部工作流入口
+    const lastSession = recent[0];
+    const metaRow = h('div', { class: 'home-meta-row' },
+        lastSession
+            ? h('button', { type: 'button', class: 'home-resume', title: `继续最近会话：${lastSession.title || '新会话'}`, onclick: () => void openSession(lastSession.id) },
+                icon('history', 'hr-ic'),
+                h('span', { class: 'hr-lbl' }, '继续'),
+                h('span', { class: 'hr-ttl' }, lastSession.title || '新会话'),
+                h('span', { class: 'hr-age' }, ago(lastSession.updated)),
+                icon('right', 'hr-go'))
+            : h('div', { class: 'home-keys', 'aria-hidden': 'true' },
+                h('span', null, h('kbd', null, 'Ctrl K'), ' 命令'),
+                h('span', null, h('kbd', null, '/'), ' 斜杠指令'),
+                h('span', null, h('kbd', null, '@'), ' 引用文件')),
+        h('span', { class: 'grow' }),
+        h('button', { type: 'button', class: 'home-wf-link', onclick: () => go('workflows', isChat ? 'chat' : (wdom === 'auto' ? 'work' : wdom)) },
+            h('span', null, isChat ? '全部日常工作流' : (wdom === 'auto' ? '浏览全部工作流' : `${wdomMeta.label}工作流`)),
+            icon('right')));
+    const homeEl = h('div', { class: 'home' },
+        h('div', { class: 'home-aura', 'aria-hidden': 'true' }),
+        h('div', { class: 'home-inner' },
+            // 0.99.12：去掉和侧栏 Work / Chat 重复的模式徽章、宣传副标题；问候 + 领域切换就够了
+            h('header', { class: 'home-hero' },
+                h('h1', null, logo(), `JANUS · ${greeting()}${user}`),
+                workDomainBar),
+            h('section', { class: 'home-deck', 'aria-label': '命令输入台' },
+                deckHead,
+                composer.el),
+            h('section', { class: 'home-starters', 'aria-label': '快速开始' },
+                actionGrid,
+                metaRow)));
+    scroller.replaceChildren(homeEl);
+    // 回到首页时工作台跟着换成首页状态（不再停留在上一条会话的内容）
+    panel.drawTabs();
+    if (panel.isOpen)
+        void panel.render();
+    const first = shown('home');
+    if (first)
+        enterEach(homeEl.querySelector('.home-inner')?.children ?? []);
+    // 0.92.0：移除字符雨 Canvas，改用柔和领域氛围光晕（CSS .home-aura）
+    splashFx?.dispose();
+    splashFx = null;
+    composer.sync();
+    syncComposerModePlaceholder();
+    composer.focus();
+}
+// ───────── 顶栏 ─────────
+// Only a displayed page changes the recovery location. A background peek,
+// a failed open or a late response must not move it.
+let reportedLocation;
+function reportLocation(sid) {
+    if (reportedLocation === sid) return;
+    reportedLocation = sid;
+    void call('session.visible',sid).catch(() => {
+        if (reportedLocation === sid) reportedLocation = undefined;
+    });
+}
+function renderTopForPage(title) {
+    reportLocation(null);
+    refreshPlanMenu(null, null);
+    openSeq++;
+    statusBar.hidden = true;
+    titleBtn.hidden = !title;
+    titleBtn.replaceChildren(h('span', null, title));
+    titleBtn.onclick = null;
+    wsBtn.hidden = true;
+    crumbSep.hidden = true;
+    for (const el of [domainPill, stepsPill, viewBtn, shareBtn, runPill, topSep, termBtn, panelBtn, topDock])
+        el.hidden = true;
+    if (panel.isOpen) {
+        panel.hide({ silent: true });
+        layout.classList.remove('panel-open');
+    }
+    syncPanelBtn();
+    syncRunTimer(false);
+}
+/** 顶栏运行状态：等你确认 / 回答优先；运行中显示当前动作和已运行时间。点一下跳到对应位置 */
+function paintRunObservation(v) {
+    const info = runObservation(v);
+    runObservationEl.hidden = !info;
+    if (!info) return;
+    runObservationEl.dataset.sid = v.sid;
+    runObservationEl.title = info.detail;
+    if (runObservationCopy.textContent !== info.text) runObservationCopy.textContent = info.text;
+    const label = stoppingSids.has(v.sid) ? '再次点击强制停止' : v.state.workflow?.active ? '停止工作流' : '停止本轮';
+    if (runObservationStop.textContent !== label) runObservationStop.textContent = label;
+}
+function paintRun(v) {
+    paintRunObservation(v);
+    const waiting = v ? v.perms.length + v.questions.length : 0;
+    runPill.hidden = !waiting && !busy(v);
+    if (runPill.hidden)
+        return syncRunTimer(false);
+    if (waiting) {
+        runPill.className = 'run-pill no-drag wait';
+        clear(runPill, h('i', { class: 'rp-dot' }), h('span', { class: 'rp-what' }, v.perms.length ? '等你确认' : '等你回答'), waiting > 1 ? h('span', { class: 'rp-t' }, String(waiting)) : null);
+        runPill.title = '有操作在等你处理——点击跳到输入框上方的确认卡片';
+        runPill.onclick = () => toBottom();
+    }
+    else {
+        const cur = currentRunTool(v.items);
+        const wf = v.state.workflow?.active ? v.state.workflow : null;
+        const wfStep = wf ? wf.steps?.[wf.index] : null;
+        const wfPhase = typeof (wf?.phase ?? wf?.status) === 'string' ? String(wf.phase ?? wf.status).trim().toLowerCase() : '';
+        const wfResumed = Boolean(wf && (['resumed','resuming'].includes(wfPhase) || ['resumed','resuming'].includes(wfStep?.status)));
+        const wfStarting = Boolean(wf && (wfPhase === 'starting' || (!wfResumed && wf.steps?.length && wf.steps.every(s => !s.status || s.status === 'pending' || s.status === 'starting'))));
+        // 0.99.8：模型还在写长参数时，顶栏和草稿卡说同一件事
+        const wfWhat = wfStarting
+            ? '正在启动工作流'
+            : wfResumed
+                ? `断点恢复${wfStep?.title ? ` · ${wfStep.title}` : ''}`
+                : wfStep?.title ? `工作流 · ${wfStep.title}` : '工作流运行中';
+        const what = cur ? toolVerb(cur.name) ?? `正在使用${toolName(cur.name)}` : v.draft ? draftVerb(v.draft.name) : wf ? wfWhat : v.state.running ? (v.state.status || '会话运行中') : '工作流运行中';
+        runPill.className = 'run-pill no-drag';
+        clear(runPill, h('i', { class: 'rp-dot' }), h('span', { class: 'rp-what' }, what), v.started ? h('span', { class: 'rp-t' }, fmtElapsed(Date.now() - v.started)) : null);
+        runPill.title = cur?.label ? `${what}：${cur.label}` : what;
+        runPill.onclick = cur ? () => transcript.reveal(cur.id) : () => toBottom();
+    }
+    syncRunTimer(true);
+}
+let runTimer = 0;
+function syncRunTimer(on) {
+    if (on && !runTimer)
+        runTimer = setInterval(() => paintRun(currentView()), 1000);
+    else if (!on && runTimer) {
+        clearInterval(runTimer);
+        runTimer = 0;
+    }
+}
+/** 计划卡：订阅当前视图的快照，不把普通会话推进当作恢复工作流。 */
+let livePlan = null;
+const planIcons = {'完成':'check','进行中':'play','启动中':'play','恢复中':'refresh','等待确认':'pin','失败':'x','已停止':'stop','已取消':'stop','已暂停':'stop','已中断':'stop','已跳过':'right'};
+function planItems(p) {
+    const details = () => togglePanel('tasks', true);
+    return [{header:p.header},
+        ...(p.kind === 'activity' ? [{header:p.note}] : []),
+        ...p.rows.map(r => ({label:r.text, icon:planIcons[r.word] || 'dot', desc:r.word, onClick:details})),
+        ...(p.note && p.kind !== 'activity' ? [{sep:true},{header:p.note}] : []),
+        {sep:true}, {label:'在工作台查看过程', icon:'panel', desc:'Ctrl+J', onClick:details}];
+}
+function refreshPlanMenu(v, p) {
+    if (!livePlan) return;
+    if (!livePlan.popup.el.isConnected) { livePlan=null; return; }
+    if (!p || v.sid!==livePlan.sid) { livePlan.popup.close(); livePlan=null; return; }
+    const key = JSON.stringify([p.header,p.rows,p.note]);
+    if (key !== livePlan.key) { livePlan.popup.update(planItems(p)); livePlan.key=key; }
+}
+function planMenu() {
+    const v = currentView(), p = v && sessionProgress(v.state, v.items);
+    if (!p) return void togglePanel('tasks', true);
+    const popup = showMenu(stepsPill, planItems(p), {width:360, alignRight:true});
+    livePlan = {sid:v.sid, popup, key:JSON.stringify([p.header,p.rows,p.note])};
+}
+function syncViewBtn() {
+    const cur = VIEWS.find(x => x.id === (S.prefs.view ?? 'normal')) ?? VIEWS[0];
+    viewBtn.replaceChildren(icon(cur.icon), h('span', { class: 'lbl' }, cur.label));
+    viewBtn.title = `对话视图：${cur.label}（Ctrl+O 切换）`;
+    viewBtn.classList.toggle('on', cur.id !== 'normal');
+}
+function viewMenu() {
+    const cur = S.prefs.view ?? 'normal';
+    showMenu(viewBtn, [
+        { header: '对话视图' },
+        ...VIEWS.map(x => ({ label: x.label, sub: x.sub, icon: x.icon, checked: x.id === cur, onClick: () => void setView(x.id) })),
+        { sep: true },
+        { label: '轮换', icon: 'refresh', desc: 'Ctrl+O', onClick: () => void setView() },
+    ], { width: 300, alignRight: true });
+}
+/** 切换对话视图；不传参数时按 标准 → 详细 → 精简 轮换 */
+async function setView(view) {
+    const cur = S.prefs.view ?? 'normal';
+    const next = view ?? VIEWS[(VIEWS.findIndex(x => x.id === cur) + 1) % VIEWS.length].id;
+    const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    S.prefs = { ...S.prefs, view: next };
+    applyAppearance(S.prefs);
+    syncViewBtn();
+    if (S.screen === 'session') {
+        transcript.applyView();
+        if (atBottom)
+            toBottom();
+    }
+    if (!view)
+        toast(`对话视图：${VIEWS.find(x => x.id === next)?.label}`, 'info', 1600, 'view');
+    try {
+        S.prefs = await call('prefs.set', { view: next });
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+function syncTopDomainPill() {
+    if (S.screen !== 'session' || !currentView()) {
+        domainPill.hidden = true;
+        return;
+    }
+    const wmode = currentWorkspaceMode();
+    const wdom = currentWorkDomain();
+    const meta = WORK_DOMAIN_MODES.find(m => m.id === wdom) ?? WORK_DOMAIN_MODES[0];
+    const scope = S.prefs?.securityScope?.trim() || '';
+    domainPill.hidden = false;
+    if (wmode === 'chat') {
+        domainPill.title = '当前为 Chat 日常助手模式（点击切换模式或打开效率工具箱）';
+        clear(domainPill, h('i', { class: 'tdp-dot' }), h('span', { class: 'tdp-lbl' }, 'Chat 日常'), icon('down'));
+    }
+    else {
+        const guardTag = wdom === 'forensics'
+            ? ' · 只读'
+            : wdom === 'ir'
+                ? ' · 遏制保护'
+                : wdom === 'security'
+                    ? (scope ? ' · RoE' : '')
+                    : '';
+        domainPill.title = wdom === 'forensics'
+            ? 'Work · 电子取证模式（原始检材只读写保护已生效，点击切换模式或打开工具箱）'
+            : wdom === 'ir'
+                ? 'Work · 应急响应模式（NIST 800-61r3 遏制前人工审批与防删日志护栏已生效，点击切换模式或打开工具箱）'
+                : wdom === 'security'
+                    ? (scope ? `Work · 攻防安全模式（RoE 范围：${scope}，点击修改或切换）` : 'Work · 攻防安全模式（点击设定 RoE 靶标范围或切换）')
+                    : `${meta.tag}（点击在会话中热切换领域模式）`;
+        clear(domainPill, h('i', { class: 'tdp-dot' }), h('span', { class: 'tdp-lbl' }, `${meta.label}${guardTag}`), icon('down'));
+    }
+    domainPill.onclick = () => {
+        const curMode = currentWorkspaceMode();
+        const curDom = currentWorkDomain();
+        const curScope = S.prefs?.securityScope?.trim() || '';
+        const items = [
+            { header: '会话内热切换 Work 领域模式（不失效静态缓存）' },
+            ...WORK_DOMAIN_MODES.map(m => ({
+                label: m.tag,
+                icon: m.icon,
+                checked: curMode === 'work' && curDom === m.id,
+                onClick: () => void setWorkDomain(m.id),
+            })),
+            { label: 'Chat · 日常助手', icon: 'spark', checked: curMode === 'chat', onClick: () => void setWorkspaceMode('chat') },
+            { sep: true },
+            { header: '当前方向快捷能力' },
+        ];
+        if (curMode === 'chat') {
+            items.push({ label: '打开 Chat 效率工具箱（MarkItDown / Typst / Whisper）', icon: 'spark', onClick: () => openSettings('daily') });
+        }
+        else if (curDom === 'security') {
+            items.push(
+                { label: curScope ? `修改 RoE 授权范围（当前：${curScope}）` : '设置攻防授权靶标范围（RoE Scope）…', icon: 'shield', onClick: () => void openSecurityScopeDialog() },
+                { label: '打开攻防安全工具箱（Nmap / Nuclei / SQLMap / Trivy）', icon: 'target', onClick: () => openSettings('security') },
+            );
+        }
+        else if (curDom === 'forensics') {
+            items.push(
+                { label: '原始检材只读写保护已激活（禁止覆写原件）', icon: 'shield-check', disabled: true, onClick() { } },
+                { label: '打开电子取证工具箱（EZTools / 检材检索库 / 挂载）', icon: 'shield', onClick: () => openSettings('forensics') },
+            );
+        }
+        else if (curDom === 'ir') {
+            items.push(
+                { label: 'NIST 800-61r3 遏制前人工审批护栏已生效', icon: 'pulse', disabled: true, onClick() { } },
+                { label: '打开应急响应工具箱（osquery / Sigma / Zircolite / Loki）', icon: 'pulse', onClick: () => openSettings('ir') },
+            );
+        }
+        else {
+            items.push(
+                { label: '新建隔离 Git Worktree 会话…', icon: 'branch', desc: '/worktree', onClick: () => void newWorktree(currentLoc()) },
+                { label: '打开编程开发工具箱（Rust 引擎 / Biome / Semgrep）', icon: 'code', onClick: () => openSettings('coding') },
+            );
+        }
+        showMenu(domainPill, items, { width: 320 });
+    };
+}
+function renderTop(v) {
+    const st = v.state;
+    titleBtn.hidden = false;
+    titleBtn.replaceChildren(h('span', null, st.title), icon('down'));
+    titleBtn.onclick = () => sessionMenu();
+    syncTopDomainPill();
+    // 工作位置：项目名 / 服务器、分支
+    wsBtn.hidden = false;
+    crumbSep.hidden = false;
+    wsBtn.title = `${locLabel(st.cwd)}${st.remote ? `\n${st.remote.label} · ${st.remote.connected ? '已连接' : '未连接'}` : ''}`;
+    clear(wsBtn, st.remote ? h('span', { class: `st ${st.remote.connected ? 'on' : ''}` }) : null, icon(st.remote ? 'server' : 'folder'), h('span', null, st.remote ? `${st.remote.name}:${locName(st.cwd)}` : locName(st.cwd)), st.branch ? h('span', { class: 'br' }, icon('branch'), st.branch) : null);
+    wsBtn.onclick = () => wsMenu(st);
+    // 进度：使用和菜单相同的来源，不再让暂停快照盖住会话的新计划。
+    const progress = sessionProgress(st, v.items);
+    refreshPlanMenu(v, progress);
+    stepsPill.hidden = !progress;
+    const w = progress?.kind === 'workflow' ? progress.wf : null;
+    stepsPill.classList.toggle('wf', Boolean(w?.active));
+    stepsPill.classList.toggle('wf-resumed', w?.title === '恢复中');
+    stepsPill.classList.toggle('wf-failed', w?.title === '失败');
+    stepsPill.classList.toggle('wf-stopped', Boolean(w && !w.active && !w.finished && w.title !== '失败'));
+    if (progress) {
+        const glyph = w ? (w.active ? 'flow' : w.finished ? 'check' : w.title === '失败' ? 'alert' : 'stop') : progress.kind === 'activity' ? 'pulse' : 'list';
+        stepsPill.replaceChildren(icon(glyph), h('span', {class:'long',style:'max-width:min(25vw,360px);overflow:hidden;text-overflow:ellipsis'}, progress.label), h('span', {class:'short'}, progress.short),
+            ...(progress.total ? [h('span', {class:'mini'}, h('i', {style:`width:${progress.done/progress.total*100}%`}))] : []));
+        stepsPill.title = progress.hint;
+        stepsPill.setAttribute('aria-label', progress.hint);
+    }
+    paintRun(v);
+    // 联网
+    topDock.hidden = false;
+    shareBtn.hidden = false;
+    shareBtn.onclick = () => shareMenu(v);
+    viewBtn.hidden = false;
+    viewBtn.onclick = () => viewMenu();
+    syncViewBtn();
+    topSep.hidden = false;
+    termBtn.hidden = false;
+    termBtn.classList.toggle('on', !terminal.el.hidden);
+    termBtn.setAttribute('aria-pressed', String(!terminal.el.hidden));
+    panelBtn.hidden = false;
+    syncPanelBtn();
+    // 顶部状态条：模型 · 上下文占用 · 自主度 · 思考力度
+    statusBar.hidden = false;
+    const modeInfo = MODES.find(m => m.id === st.mode);
+    const pct = st.contextWindow ? Math.round(((st.lastContext ?? 0) / st.contextWindow) * 100) : null;
+    const effL = st.effort ? (EFFORT_LABEL[st.effort] ?? st.effort) : null;
+    statusBar.replaceChildren(...[h('span', { class: 'sb-seg', title: `模型：${st.model ?? '未设置'}` }, icon('spark'), h('span', null, modelLabel(st.model))), pct != null ? h('span', { class: `sb-seg${pct > 70 ? ' hot' : ''}`, title: `上下文 ${fmtTokens(st.lastContext ?? 0)} / ${fmtTokens(st.contextWindow)}（${pct}%）` }, h('i', { class: 'sb-dot' }), h('span', null, `上下文 ${pct}%`)) : null, modeInfo ? h('span', { class: 'sb-seg', title: `自主度：${modeInfo.label}` }, icon(modeInfo.icon), h('span', null, modeInfo.short)) : null, st.caseName ? h('span', { class: 'sb-seg', title: `当前案件：${st.caseDir}` }, icon('target'), h('span', null, `案件 ${st.caseName}`)) : null, effL ? h('span', { class: 'sb-seg', title: `思考力度：${effL}` }, h('span', { class: 'sb-k' }, '思考'), h('span', null, effL)) : null].filter(node => node != null));
+}
+/** 上下文的组成（类似 Claude Code 的 /context） */
+function wsMenu(st) {
+    const remote = Boolean(st.remote);
+    showMenu(wsBtn, [
+        { header: locLabel(st.cwd) },
+        ...(st.remote ? [{ label: st.remote.connected ? `已连接 ${st.remote.label}` : `未连接 ${st.remote.label}`, icon: 'server', disabled: true, onClick() { } }] : []),
+        { label: '在这个项目里新建会话', icon: 'plus', onClick: () => void newSession(st.cwd) },
+        { label: '编辑项目说明（SOLO.md）…', icon: 'file', onClick: () => void editInstructions(st.cwd) },
+        { sep: true },
+        ...(remote ? [] : [{ label: '在资源管理器中打开', icon: 'folder', onClick: () => void call('shell.open', st.cwd) }]),
+        { label: remote ? '用编辑器打开（Remote-SSH）' : '用编辑器打开', icon: 'code', onClick: () => void act(() => call('shell.editor', st.cwd)) },
+        { label: '打开终端', icon: 'terminal', desc: 'Ctrl+`', onClick: () => toggleTerminal(true) },
+    ], { width: 290 });
+}
+function shareMenu(v) {
+    showMenu(shareBtn, [
+        { label: '复制为 Markdown', icon: 'copy', onClick: () => void act(async () => copyText(await call('session.markdown', v.sid))) },
+        { label: '复核此会话的行动…', icon: 'history', onClick: () => openSettings('audit', { sessionId: v.sid }) },
+        { label: '导出会话…', icon: 'download', onClick: () => void exportMd(v.sid) },
+        { label: '分叉为新会话', icon: 'fork', onClick: () => void fork(v.sid) },
+    ], { width: 220 });
+}
+// ───────── 底部 ─────────
+/** 确认改文件时先给你看要改成什么样（Edit：删掉 / 加上的内容；Write：新文件的开头） */
+function permPreview(p) {
+    const inp = (p.input ?? {});
+    const lines = [];
+    let truncated = false;
+    const edits = p.tool === 'Edit' && Array.isArray(inp.edits) ? inp.edits : null;
+    if (edits?.length) {
+        // 一次改多处：每处之间空一行
+        edits.forEach((e, i) => {
+            if (i)
+                lines.push({ t: '…', s: '' });
+            for (const s of String(e.old_string ?? '').split('\n'))
+                lines.push({ t: '-', s });
+            for (const s of String(e.new_string ?? '').split('\n'))
+                lines.push({ t: '+', s });
+        });
+    }
+    else if (p.tool === 'Edit' && typeof inp.old_string === 'string') {
+        for (const s of inp.old_string.split('\n'))
+            lines.push({ t: '-', s });
+        for (const s of String(inp.new_string ?? '').split('\n'))
+            lines.push({ t: '+', s });
+    }
+    else if (p.tool === 'Write' && typeof inp.content === 'string') {
+        const all = inp.content.split('\n');
+        truncated = all.length > 40;
+        for (const s of all.slice(0, 40))
+            lines.push({ t: '+', s });
+    }
+    else
+        return null;
+    if (lines.length > 120) {
+        lines.length = 120;
+        truncated = true;
+    }
+    const added = lines.filter(l => l.t === '+').length;
+    return h('div', { class: 'ask-diff' }, renderDiff({ path: String(inp.file_path ?? ''), added, removed: lines.length - added, lines, truncated }, { head: false }));
+}
+function renderDock(v) {
+    if (v && v === currentView())
+        paintRun(v);
+    // 待确认的权限、模型的提问（同一张卡片原地保留：后台子 Agent 刷新状态时，你打到一半的字和焦点不会被冲掉）
+    syncAsks(v);
+    // 消息队列（参考 Codex）：运行中 Enter 入队，点一条放回输入框改、✕ 删除，这一轮结束后按顺序自动发送
+    renderQueueAndHints(v);
+}
+/** 0.81：确认 / 提问卡片按 id 复用，只在卡片增减时动 DOM（替换节点会让正在输入的框失焦、内容丢失） */
+const askCards = new Map();
+const promptReads = new PromptSnapshotReads();
+const readPromptSnapshot = (method,sid) => promptReads.read(sid,()=>call(method,sid));
+// 只保存当前窗口、同一待答问题的文字。视图被回收时一起释放；授权卡不参与。
+const questionDrafts = new WeakMap();
+const cardDrafts = new WeakMap();
+function reconcileQuestionDrafts(v, previous = v) {
+    if (!v) return;
+    const old = previous?.sid === v.sid ? questionDrafts.get(previous) : null;
+    const drafts = new Map();
+    for (const q of v.questions ?? []) {
+        // 快照可能只更新倒计时。题干、选项或提示变化则视为新问题。
+        const signature = JSON.stringify([q.question, q.options, q.placeholder]);
+        const prior = old?.get(q.qid);
+        drafts.set(q.qid, prior?.signature === signature ? prior : { signature, text: '' });
+    }
+    questionDrafts.set(v, drafts);
+    return drafts;
+}
+function syncAsks(v) {
+    const drafts = reconcileQuestionDrafts(v);
+    const want = [...(v?.perms ?? []).map(p => [`p:${v.sid}:${p.pid}`, () => permCard(v, p)]),
+        ...(v?.questions ?? []).map(q => [`q:${v.sid}:${q.qid}`, () => questionCard(v, q), drafts.get(q.qid)])];
+    const keys = new Set(want.map(([k]) => k));
+    for (const [k, el] of askCards)
+        if (!keys.has(k)) {
+            el.remove();
+            askCards.delete(k);
+        }
+    let prev = null;
+    for (const [k, make, draft] of want) {
+        let el = askCards.get(k);
+        if (!el || cardDrafts.get(el) !== draft) {
+            el?.remove();
+            el = make();
+            if (draft) {
+                cardDrafts.set(el, draft);
+                const input = el.querySelector('input');
+                input.value = draft.text; // 不触发 input、倒计时暂停、聚焦或提交
+                input.addEventListener('input', () => {
+                    if (askCards.get(k) === el) draft.text = input.value;
+                });
+            }
+            askCards.set(k, el);
+        }
+        const slot = prev ? prev.nextSibling : asksEl.firstChild;
+        if (el !== slot)
+            asksEl.insertBefore(el, slot);
+        prev = el;
+    }
+}
+/** 0.99.17：每张确认卡片第一次显示出来的时间（快捷键防误触用；卡片可能从事件或重新同步两条路进来，按显示时间算才准） */
+const permShownAt = new Map();
+function permCard(v, p) {
+    if (!permShownAt.has(`${v.sid}:${p.pid}`))
+        permShownAt.set(`${v.sid}:${p.pid}`, Date.now());
+    if (permShownAt.size > 500)
+        permShownAt.delete(permShownAt.keys().next().value);
+    {
+        const fb = h('input', { class: 'input', placeholder: '或者告诉 JANUS 该怎么做（回车发送）' });
+        const sid = v.sid, pid = p.pid, rule = p.alwaysRule;
+        let reviewOpen = false;
+        const live = () => {
+            const current = currentView();
+            return S.screen === 'session' && current?.sid === sid && card.isConnected
+                && askCards.get(`p:${sid}:${pid}`) === card
+                && typeof rule === 'string' && rule.trim() && current.perms.some(x => x.pid === pid && x.alwaysRule === rule);
+        };
+        const closeReview = (restoreFocus = false) => {
+            if (!reviewOpen) return;
+            reviewOpen = false; review.hidden = true;
+            delete card.dataset.scopeReview;
+            openRule.setAttribute('aria-expanded', 'false');
+            if (restoreFocus && card.isConnected) openRule.focus();
+        };
+        const answer = (a) => {
+            submitAskReply('p', sid, pid, card, () => {
+                closeReview();
+                return call('chat.permission', sid, pid, a);
+            });
+        };
+        const openRule = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-open',
+            'aria-expanded': 'false', title: '先查看匹配规则，再确认是否授权本会话',
+            onclick: () => {
+                if (reviewOpen || card.dataset.permAnswered || !live()
+                    || document.querySelector('.ask.perm[data-scope-review="open"]')) return;
+                reviewOpen = true; review.hidden = false; card.dataset.scopeReview = 'open';
+                openRule.setAttribute('aria-expanded', 'true'); cancel.focus();
+            } }, '本次会话都允许');
+        const cancel = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-cancel',
+            onclick: () => closeReview(true) }, '取消');
+        const confirm = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-confirm',
+            onclick: () => {
+                if (!reviewOpen || card.dataset.permAnswered || !live()) { closeReview(); return; }
+                answer('always');
+            } }, '确认本会话规则');
+        const review = h('div', { hidden: true, role: 'group', 'aria-label': '核对本会话授权范围', 'data-testid': 'perm-scope-review' },
+            h('p', null, '仅限本会话：匹配此规则的待处理和后续请求可能不再逐次询问。'),
+            h('pre', { 'data-testid': 'perm-scope-rule' }, typeof rule === 'string' ? rule : ''),
+            cancel, confirm);
+        fb.addEventListener('keydown', e => {
+            if (e.key === 'Enter' && !e.isComposing && fb.value.trim())
+                answer({ feedback: fb.value.trim() });
+        });
+        const verb = p.tool === 'Edit' || p.tool === 'Write' ? '修改文件' : p.tool === 'Bash' || p.tool === 'PowerShell' ? '运行命令' : p.tool === 'WebFetch' ? '访问网页' : p.tool === 'Browser' ? '操作浏览器' : `使用 ${p.tool}`;
+        const allowOnce = h('button', { class: 'btn primary sm', 'data-once-answer': 'yes', onclick: () => answer('yes') }, '允许', h('span', { class: 'kbd' }, 'Y'));
+        const denyOnce = h('button', { class: 'btn sm ghost', 'data-once-answer': 'no', onclick: () => answer('no') }, '拒绝', h('span', { class: 'kbd' }, 'N'));
+        const progress = replyProgress();
+        const card = h('div', { class: 'ask perm', tabindex: '0', role: 'group', 'aria-label': '权限确认：' + (p.label || p.tool) + '。聚焦卡片后按 Y 允许一次，N 拒绝。', 'aria-keyshortcuts': 'Y N', 'data-sid': v.sid, 'data-pid': p.pid }, h('div', { class: 'ask-title' }, icon('shield'), `允许 JANUS ${verb}？`, v?.state.remote ? h('span', { class: 'badge' }, `在 ${v.state.remote.name} 上`) : null), h('div', { class: 'ask-label' }, p.label || p.tool), p.note ? h('div', { class: 'ask-note' }, icon('shield-check'), p.note) : null, permPreview(p), p.danger ? h('div', { class: 'danger' }, icon('alert'), `注意：${p.danger}`) : null, h('details', null, h('summary', null, '显示完整输入'), h('pre', null, JSON.stringify(p.input, null, 2))), h('div', { class: 'actions' }, allowOnce, openRule, denyOnce, h('span', { class: 'rule' }, '聚焦卡片后可按 Y / N。', p.alwaysRule)), review, h('div', { class: 'fb' }, fb), progress);
+        bindReplyControls(card, `p:${sid}:${pid}`, progress, [allowOnce, denyOnce, openRule, cancel, confirm, fb]);
+        return card;
+    }
+}
+// A pending ID keeps its own manual reply even if the dock is redrawn or the tab is
+// left and revisited. No answer is generated here and no choice is reused for another ID.
+const repliesInFlight = new Map();
+const replyControls = new WeakMap();
+function replyProgress() {
+    return h('div', {class:'ask-note', hidden:true, role:'status'}, '已选择，正在等待确认…');
+}
+function bindReplyControls(card, key, progress, controls) {
+    const paint = busy => {
+        progress.hidden = !busy;
+        card.setAttribute('aria-busy', busy ? 'true' : 'false');
+        for (const el of controls) if (el) el.disabled=busy;
+        if (busy) card.dataset.permAnswered='true'; else delete card.dataset.permAnswered;
+    };
+    replyControls.set(card,paint);
+    paint(repliesInFlight.has(key));
+}
+function submitAskReply(kind,sid,id,card,send) {
+    const key=`${kind}:${sid}:${id}`, v=currentView();
+    if (S.screen!=='session' || v?.sid!==sid || !card.isConnected || askCards.get(key)!==card ||
+        repliesInFlight.has(key) || !(kind==='p' ? v.perms?.some(r=>r.pid===id) : v.questions?.some(r=>r.qid===id))) return;
+    const token={}; repliesInFlight.set(key,token); replyControls.get(card)?.(true);
+    void act(async()=>{
+        try { await send(); }
+        catch(e) {
+            if (repliesInFlight.get(key)!==token) return; // already closed, or no longer our attempt
+            repliesInFlight.delete(key);
+            const mounted=askCards.get(key);
+            if (mounted) replyControls.get(mounted)?.(false);
+            if (currentView()?.sid===sid) throw e;
+        }
+    });
+}
+function questionCard(v, q) {
+    {
+        const free = h('input', { class: 'input', placeholder: q.placeholder ?? '或者直接写你的回答（回车发送）' });
+        const sid=v.sid, qid=q.qid;
+        const answer = (t) => submitAskReply('q',sid,qid,card,()=>call('chat.answer',sid,qid,t));
+        free.addEventListener('keydown', e => {
+            if (e.key === 'Enter' && !e.isComposing && free.value.trim())
+                answer(free.value.trim());
+        });
+        // 0.99.7（参考 ZCode「AskUserQuestion 五分钟自动继续」）：倒计时胶囊；打字或点它就这一次不再自动继续
+        let pill = null;
+        if (q.auto && !q.auto.snoozed) {
+            const snooze = () => {
+                if (!pill)
+                    return;
+                pill.remove();
+                pill = null;
+                void call('chat.questionSnooze', v.sid, q.qid).catch(() => { });
+            };
+            pill = autoContinuePill(q.auto, snooze);
+            free.addEventListener('input', snooze, { once: true });
+        }
+        const opts = q.options.map((o, i) => h('button', { class: 'opt', onclick: () => answer(o) }, h('span', { class: 'n' }, String(i + 1)), o));
+        const progress=replyProgress();
+        const card=h('div', { class:'ask', 'data-qid':qid, role:'group', 'aria-label':'任务选择：'+q.question },
+            h('div',{class:'ask-title'},icon('info'),h('span',{class:'badge',title:'这是任务选项，不是权限申请'},'任务选择'),q.question,pill),
+            h('div',{class:'opts'},opts), h('div',{class:'fb'},free), progress);
+        bindReplyControls(card,`q:${sid}:${qid}`,progress,[...opts,free,pill]);
+        return card;
+    }
+}
+/** 提问自动继续的倒计时：visibleAt 之前不显示；之后填充按剩余时间收缩，最后一分钟显示秒数 */
+function autoContinuePill(auto, onSnooze) {
+    const fill = h('span', { class: 'auto-fill' });
+    const time = h('span', { class: 'auto-time' });
+    const el = h('button', { class: 'auto-pill', type: 'button', hidden: true, title: '5 分钟没人回答，JANUS 会按最佳判断继续。点一下：这次不自动继续，等你回答', onclick: (e) => { e.stopPropagation(); onSnooze(); } }, fill, h('span', { class: 'auto-label' }, '没人回答会自动继续'), time);
+    const total = Math.max(1, auto.deadlineAt - auto.visibleAt);
+    const tick = () => {
+        if (!el.isConnected && el.dataset.started)
+            return clearInterval(iv);
+        el.dataset.started = '1';
+        const now = Date.now();
+        if (now < auto.visibleAt) {
+            el.hidden = true;
+            return;
+        }
+        el.hidden = false;
+        const left = Math.max(0, auto.deadlineAt - now);
+        fill.style.width = `${(left / total) * 100}%`;
+        time.textContent = left <= 60_000 ? `${Math.ceil(left / 1000)} 秒` : `${Math.ceil(left / 60_000)} 分钟`;
+    };
+    const iv = setInterval(tick, 1000);
+    tick();
+    return el;
+}
+function renderQueueAndHints(v) {
+    const qq = v?.queue ?? [];
+    queueEl.hidden = !qq.length;
+    if (qq.length) {
+        queueEl.replaceChildren(h('div', { class: 'q-head' }, icon('clock'), h('span', null, `消息队列 · ${qq.length} 条 · ${pausedQueues.has(v.sid) ? '已暂停自动发送，按 Enter 继续' : '轮末自动发，按 Enter 立刻发'}`)), ...qq.map((q, i) => h('div', { class: 'qrow' }, h('button', { class: 'q-edit', title: '点击放回输入框编辑', onclick: () => editQueued(v, i) }, q.atts?.length ? h('span', { class: 'q-att', title: `${q.atts.length} 个附件` }, icon('file')) : null, h('span', { class: 'q-t' }, q.text || '（空）')), h('button', { class: 'q-x', title: '删除', onclick: () => { v.queue.splice(i, 1); renderDock(v); } }, icon('x')))));
+    }
+    else
+        queueEl.replaceChildren();
+    renderGoalBar(goalEl, v?.state.goal, goalHooks);
+    renderOffline(v);
+    if (!v?.state.running && !v?.state.workflow?.active && (v?.state.bgAgents || v?.state.bgCommands)) {
+        const msg = v.state.bgAgents
+            ? `${v.state.bgAgents} 个后台子 Agent 运行中，做完后 JANUS 会自动接着处理 · 可以在活动面板里查看`
+            : `${v.state.bgCommands} 个后台命令运行中，结束后 JANUS 会看到结果${v.state.autoResume === false ? '（下次发消息时）' : '并自动接着处理'}`;
+        hintEl.replaceChildren(document.createTextNode(msg), h('button', { class: 'hint-stop', type: 'button', onclick: () => void stopBackgroundTasks(v.sid) }, '停止后台'));
+    }
+    else {
+        hintEl.textContent = v?.state.workflow?.active
+            ? `工作流「${v.state.workflow.name}」运行中 · Esc 停止工作流${v.state.taskId ? ' · 定时任务：需要确认的操作会被自动拒绝' : ''}`
+            : v?.state.taskId
+                ? '定时任务创建的会话：无人值守运行，需要确认的操作会被自动拒绝'
+                : v?.state.running
+                    ? `Esc / Ctrl+. 停止${v.state.bgAgents ? ` · ${v.state.bgAgents} 个后台子 Agent 运行中` : ''}${v.state.bgCommands ? ` · ${v.state.bgCommands} 个后台命令运行中` : ''}`
+                    : '';
+    }
+    composer.sync();
+}
+/** 0.86：只读查看 / 后台连接中的提示条 */
+function renderOffline(v) {
+    const st = v?.state;
+    if (v?.connecting) {
+        offlineEl.hidden = false;
+        offlineEl.className = 'offline-bar connecting';
+        clear(offlineEl, h('i', { class: 'ob-dot' }), h('span', { class: 'ob-t' }, `正在连接 ${st?.remote?.name ?? '服务器'}…记录先给你看着，连上就能接着做`));
+        return;
+    }
+    if (!v?.offline) {
+        offlineEl.hidden = true;
+        offlineEl.className = 'offline-bar';
+        offlineEl.replaceChildren();
+        return;
+    }
+    offlineEl.hidden = false;
+    offlineEl.className = 'offline-bar';
+    const fingerprint = /指纹变了/.test(v.offline);
+    const reason = v.offline.replace(/。.*$/s, '').replace(/（之前 [^）]*）/, '');
+    clear(offlineEl, icon('alert'), h('span', { class: 'ob-t', title: v.offline }, h('b', null, '只能看记录'), h('span', null, `${reason}${st?.remote ? ' · 发消息时会再试着连接' : ''}`)), fingerprint ? h('button', { class: 'btn sm', onclick: () => void retrustHost(v) }, '重新确认指纹') : null, h('button', { class: 'btn sm', onclick: () => void reconnect(v.sid) }, st?.remote ? '重新连接' : '重试'));
+}
+/** 服务器指纹变了（靶机 / 服务器重装后很常见）：确认后忘掉旧指纹再连，连接时仍会弹出新指纹让你核对 */
+async function retrustHost(v) {
+    const name = v.state.remote?.name;
+    if (!name)
+        return;
+    if (!(await confirmDialog({ title: `重新确认 ${name} 的指纹`, message: '服务器的指纹和上次记下的不一样。通常是靶机或服务器重装了；如果不是你预料中的，可能有人在中间拦截连接，先别继续。\n\n继续会忘掉旧指纹并重新连接，连接时会把新指纹给你核对，确认后才信任。', ok: '忘掉旧指纹并重连' })))
+        return;
+    try {
+        S.config = await call('ssh.forget', name);
+    }
+    catch (e) {
+        return errorToast(e);
+    }
+    await reconnect(v.sid);
+}
+/** 会话停在只读查看时，再试一次真正打开（远程会话就是重新连服务器） */
+async function reconnect(id) {
+    const v = S.views.get(id);
+    if (v) {
+        v.offline = undefined;
+        v.connecting = true;
+        if (v === currentView())
+            renderDock(v);
+    }
+    return connectSession(id, Boolean(v));
+}
+/** 状态行：运行中且没有在等你确认时显示 */
+function syncStatus(v) {
+    transcript.setStatus(v.state.status, v.state.running && !v.perms.length && !v.questions.length, v.started);
+    if (!v.state.running)
+        v.draft = null;
+    transcript.setDraft(v.draft ?? null);
+}
+function renderSession(v) {
+    S.screen = 'session';
+    const dockWasHidden = dock.hidden;
+    dock.hidden = false;
+    swapDraft(v.sid);
+    reportLocation(v.sid);
+    dockInner.replaceChildren(toBottomBtn, asksEl, queueEl, goalEl, offlineEl, runObservationEl, composer.el, hintEl);
+    if (S.prefs.panelOpen && !panel.isOpen && !panel.userClosed?.has(v.sid) && window.innerWidth >= 1024) {
+        panel.show();
+        layout.classList.add('panel-open');
+    }
+    renderTop(v);
+    chatFlagTicker.update(v, true);
+    transcript.reset(v.items, !busy(v) && !v.perms.length && !v.questions.length && !v.connecting);
+    syncStatus(v);
+    transcript.setActions(!busy(v), Boolean(v.state.failed));
+    scroller.replaceChildren(transcript.el);
+    if (shown(`s:${v.sid}`)) {
+        enter(transcript.el, 'fade');
+        if (dockWasHidden)
+            enter(dock);
+    }
+    renderDock(v);
+    toBottom();
+    requestAnimationFrame(toBottom);
+}
+// ───────── 会话操作 ─────────
+/** 界面里最多保留的会话视图（每个都带着完整的对话流）；运行中、等确认、有排队消息的不算 */
+const MAX_VIEWS = 10;
+function pruneViews() {
+    let extra = S.views.size - MAX_VIEWS;
+    for (const [id, v] of S.views) {
+        if (extra <= 0)
+            break;
+        if (id === S.current || busy(v) || v.queue.length || v.perms.length || v.questions.length)
+            continue;
+        S.views.delete(id);
+        extra--;
+    }
+}
+async function refreshSessions() {
+    S.sessions = await call('session.list');
+    sidebar.render();
+}
+const refreshSessionsSoon = debounce(() => void refreshSessions(), 150);
+/**
+ * 0.82：重启到新版本。有会话在跑先问一句；把当前会话和输入框里没发的字记进 prefs，重启后由 resumeAfterRestart 恢复。
+ * 主进程走正常退出流程（先保存所有会话）再自动重新打开。
+ */
+async function restartForUpdate() {
+    const expected = S.boot.update;
+    // 以主进程的判断为准（侧栏的运行标记可能还没刷新），只在这里确认一次
+    const preview = await call('app.restart', { dryRun: true }).catch(errorToast);
+    if (!preview) return;
+    const { running = 0, titles = [] } = preview;
+    const names = titles.slice(0, 3).map(t => `「${t.slice(0, 24)}」`).join('、') + (titles.length > 3 ? ` 等 ${titles.length} 个` : '');
+    if (running && !(await confirmDialog({ title: `有 ${running} 个会话正在运行`, message: `${names}还在运行，重启会中断它们。会话内容都会保留，重启后可以让它接着做。现在重启吗？`, ok: '重启' })))
+        return;
+    // A replacement may have been removed while the confirmation was open.
+    const state = await call('update.status').catch(() => null);
+    if (!expected || expected !== S.boot.update || state?.diskPending !== expected) {
+        toast('磁盘更新状态已变化或无法核对，未重启。请到「关于与更新」查看。');
+        return;
+    }
+    // The close gate flushes all drafts and handles a failed save. Do not
+    // create another plaintext, truncated copy in desktop preferences.
+    toast('正在重启 JANUS…', 'info', 4000);
+    await call('app.restart', {version:expected}).catch(errorToast);
+}
+/** 重启后回到原位置。正文只由草稿存储恢复；用户已经操作时不再抢走当前页面。 */
+async function resumeAfterRestart(startSeq, startEdit) {
+    const {target:r,legacy} = S.boot.recovery ?? {};
+    if (legacy === 'copy')
+        toast('旧版重启时留下的文字已保存在「草稿冲突副本」，可能不完整，未覆盖输入框。', 'info', 12000);
+    if (legacy === 'failed')
+        toast('旧版恢复记录暂时无法安全转存或清除，原记录已保留。请检查磁盘空间和写入权限，重新打开后再试。', 'error', 15000);
+    if (!r) return;
+    const untouched = openSeq === startSeq && draftEditRevision === startEdit && S.screen === 'home';
+    let location = '';
+    if (r.sid && untouched) {
+        if (!S.sessions.some(s => s.id === r.sid)) location = '原会话不在列表中，请手动查找。';
+        else {
+            try { await openSession(r.sid, startEdit); }
+            catch { location = '原会话打开失败，请从会话列表重试。'; }
+            if (!location && !viewingNow(r.sid)) location = '未切回原会话，已保留当前页面。';
+        }
+    } else if (r.sid) location = '已保留你当前的页面。';
+    if (r.reason === 'crash')
+        toast('界面已重新打开。'+location+'请核对草稿和任务状态，尚未保存的修改可能丢失。','info',10000);
+    else {
+        const version = r.version && r.version !== S.boot.version
+            ? '未切换到预期版本 '+r.version+'，当前为 '+S.boot.version+'。'
+            : 'JANUS 已重新打开，当前版本 '+S.boot.version+'。';
+        toast(version+location,'info',6500);
+    }
+}
+/** 把主进程给的会话内容放进视图缓存（保留排队消息等界面状态） */
+function storeView(id, o) {
+    const v = makeView(id, o.state, o.items, o.permissions, o.questions);
+    const old = S.views.get(id);
+    reconcileQuestionDrafts(v, old);
+    if (old) {
+        v.queue = old.queue;
+        v.started = old.started;
+        v.lastVisibleUpdate = old.lastVisibleUpdate;
+    }
+    if (detachedQueues.has(id)) {
+        v.queue.push(...detachedQueues.get(id));
+        detachedQueues.delete(id);
+    }
+    if (v.state.running)
+        v.started ??= Date.now();
+    S.views.delete(id); // 重新插入：Map 的顺序就是最近打开的顺序
+    S.views.set(id, v);
+    return v;
+}
+function showView(id, o) {
+    const v = storeView(id, o);
+    pruneViews();
+    S.current = id;
+    S.homeCwd = o.state.cwd;
+    S.unread.delete(id);
+    S.screen = 'session';
+    renderSession(v);
+    sidebar.render();
+    void composer.refreshCommands();
+    panel.update();
+    if (panel.isOpen)
+        void panel.render();
+    composer.focus();
+    return v;
+}
+const viewingNow = (id) => S.current === id && S.screen === 'session';
+/** 会话已被删除：这种打不开就是打不开；其他原因（服务器连不上、项目目录没了）仍然可以只读查看记录 */
+const sessionGone = (e) => /会话不存在|会话正在删除|已被删除|晚到加载/.test(String(e?.message ?? e));
+const removingSessionIds = new Set();
+function sameItemSnapshot(a, b) {
+    if (!a || !b || a.id !== b.id || a.kind !== b.kind)
+        return false;
+    if (a.text !== b.text || a.status !== b.status || a.done !== b.done || a.output !== b.output || a.display !== b.display)
+        return false;
+    if (a.kind === 'workflow') {
+        const ra = a.run, rb = b.run;
+        if (ra?.id !== rb?.id || ra?.started !== rb?.started || ra?.phase !== rb?.phase ||
+            ra?.steps?.length !== rb?.steps?.length || ra?.steps?.some((s,i) => s.status !== rb.steps[i].status || s.visits !== rb.steps[i].visits || s.note !== rb.steps[i].note) ||
+            ra?.active !== rb?.active || ra?.result !== rb?.result || ra?.index !== rb?.index || (ra?.execution?.receipts?.length ?? 0) !== (rb?.execution?.receipts?.length ?? 0))
+            return false;
+    }
+    return true;
+}
+/**
+ * 真正打开会话（远程会话要连服务器）。shown：记录已经先显示出来了。
+ * 成功返回 true；失败时会话留在“只能看记录”的状态，提示条里说明原因并可以重连。
+ */
+async function connectSession(id, shown, stillWanted = () => true) {
+    if (removingSessionIds.has(id))
+        return false;
+    try {
+        const before = S.views.get(id)?.state;
+        const raw = await readPromptSnapshot('session.open', id);
+        const o = mergeLiveProgress(raw, before, S.views.get(id));
+        const cur = S.views.get(id);
+        if (shown && cur && viewingNow(id) && cur.items.length === o.items.length && cur.items.every((x, i) => sameItemSnapshot(x, o.items[i]))) {
+            // 先显示的记录和实时的一致：原地换上实时状态，不重画对话流（你往上翻着看的位置不会被拉回底部）
+            cur.state = o.state;
+            cur.perms = o.permissions;
+            cur.questions = o.questions;
+            reconcileQuestionDrafts(cur);
+            cur.connecting = false;
+            cur.offline = undefined;
+            if (cur.state.running)
+                cur.started ??= Date.now();
+            renderTop(cur);
+            syncStatus(cur);
+            transcript.setActions(!busy(cur), Boolean(cur.state.failed));
+            renderDock(cur);
+            panel.update();
+            return true;
+        }
+        // 连接期间切到了别的会话：只更新缓存，不把人拽回来（0.99.10：没先显示过的，也要确认这次点击还是最新的那次）
+        if (shown ? viewingNow(id) : stillWanted())
+            showView(id, o);
+        else
+            storeView(id, o);
+        return true;
+    }
+    catch (e) {
+        if (sessionGone(e)) {
+            if (!removingSessionIds.has(id) && stillWanted())
+                errorToast(e);
+            void refreshSessions();
+            return false;
+        }
+        let v = shown ? S.views.get(id) : null;
+        if (!v) {
+            const p = await readPromptSnapshot('session.peek', id).catch(() => null);
+            if (!p) {
+                if (stillWanted())
+                    errorToast(e);
+                void refreshSessions();
+                return false;
+            }
+            v = stillWanted() ? showView(id, p) : storeView(id, p);
+        }
+        v.connecting = false;
+        v.offline = String(e?.message ?? e);
+        if (v === currentView())
+            renderDock(v);
+        return false;
+    }
+}
+/**
+ * 0.99.10（参考 Tian Pan《Non-Blocking AI》的乱序响应规则）：每次点开会话领一个序号（openSeq，声明在文件开头），
+ * 只有最新那次点击能把会话显示出来。以前快速连点 A、B 时，A 的记录读得慢、晚到，就会把屏幕又切回 A；
+ * 现在晚到的只进缓存，下次点 A 秒开。切到首页 / 其他页面（renderTopForPage）也会让还在路上的打开作废。
+ */
+async function openSession(id, recoveryEdit = null) {
+    if (removingSessionIds.has(id))
+        return;
+    const seq = ++openSeq;
+    // A slow automatic restore must yield to typing on the home page, even
+    // if navigation was still untouched when the request started.
+    const latest = () => seq === openSeq && !removingSessionIds.has(id)
+        && (recoveryEdit === null || draftEditRevision === recoveryEdit && S.screen === 'home');
+    const prev = currentView();
+    if (prev && prev.sid !== id && !prev.items.length && !prev.state.running) {
+        // 没说过话的空会话，切走就丢掉
+        const dropId = prev.sid;
+        S.views.delete(dropId);
+        removingSessionIds.add(dropId);
+        void call('session.remove', dropId).catch(() => { }).finally(() => removingSessionIds.delete(dropId));
+    }
+    // 0.92：所有已有会话（本机 & 远程）均先秒开存盘记录，再在后台连接运行时与 MCP（避免离线 MCP 或慢网络卡死在首屏）
+    if (S.sessions.some(s => s.id === id)) {
+        const before = S.views.get(id)?.state;
+        const raw = await readPromptSnapshot('session.peek', id).catch(() => null);
+        const quick = mergeLiveProgress(raw, before, S.views.get(id));
+        if (!latest()) {
+            if (quick && !S.views.has(id))
+                storeView(id, quick);
+            return;
+        }
+        if (quick && !quick.offline) {
+            showView(id, quick);
+            return;
+        }
+        if (quick) {
+            const v = showView(id, quick);
+            v.connecting = true;
+            renderDock(v);
+            await connectSession(id, true);
+            return;
+        }
+    }
+    await connectSession(id, false, latest);
+}
+async function newSession(loc) {
+    const dir = loc ?? currentLoc();
+    if (dir)
+        S.homeCwd = dir;
+    const prev = currentView();
+    if (prev && !prev.items.length && !prev.state.running) {
+        S.views.delete(prev.sid);
+        void call('session.remove', prev.sid);
+    }
+    S.current = null;
+    renderHome();
+    sidebar.render();
+    void composer.refreshCommands();
+}
+async function ensureSession() {
+    const v = currentView();
+    if (v)
+        return v.sid;
+    if (!S.homeCwd)
+        throw new Error('先选择一个项目文件夹');
+    const id = await createSessionAt(S.homeCwd);
+    S.prefs = { ...S.prefs, recentProjects: [S.homeCwd, ...S.prefs.recentProjects.filter(x => x !== S.homeCwd)] };
+    await openSession(id);
+    void refreshSessions();
+    return id;
+}
+/**
+ * 0.99.11：最近项目的文件夹不在了（被移走、改名或删掉；日志里有过 Downloads\didctf 这样的）。
+ * 以前只弹一句“目录不存在”，现在问一下：就地新建，还是换一个文件夹。取消就照旧不发，草稿留着。
+ */
+async function createSessionAt(loc) {
+    try {
+        return await call('session.create', loc);
+    }
+    catch (e) {
+        if (isRemote(loc) || !/^目录不存在/.test(String(e?.message ?? '')))
+            throw e;
+        const pick = await confirmDialog({
+            title: '项目文件夹不在了',
+            message: `${loc}\n可能被移动、改名或删掉了。你的消息还没有发出去。`,
+            choices: [
+                { value: 'create', label: '新建这个文件夹', desc: '建一个空文件夹，在里面开始' },
+                { value: 'pick', label: '换一个文件夹', desc: '这个路径会从最近项目里去掉' },
+            ],
+            ok: '继续',
+        });
+        if (pick === 'create') {
+            await call('project.mkdir', loc);
+            return await call('session.create', loc);
+        }
+        if (pick === 'pick') {
+            const dir = await call('project.pick');
+            if (dir) {
+                await call('project.forget', loc).catch(() => { });
+                S.prefs.recentProjects = [dir, ...S.prefs.recentProjects.filter(x => x !== dir && x !== loc)];
+                S.homeCwd = dir;
+                return await call('session.create', dir);
+            }
+        }
+        throw new Error(`没有发送：项目文件夹不存在（${loc}）`);
+    }
+}
+async function pickProject(stayHome = false) {
+    await act(async () => {
+        const dir = await call('project.pick');
+        if (!dir)
+            return;
+        S.prefs.recentProjects = [dir, ...S.prefs.recentProjects.filter(x => x !== dir)];
+        S.homeCwd = dir;
+        if (stayHome || S.screen !== 'session')
+            renderHome();
+        else
+            await newSession(dir);
+        void composer.refreshCommands();
+    });
+}
+async function newWorktree(loc, branchArg) {
+    if (!loc || isRemote(loc))
+        return toast('仅本机 Git 项目支持隔离工作树');
+    const branch = (branchArg ?? '').trim() || (await promptDialog({ title: '在独立工作树中新建会话', message: `会新建一个 Git 分支和工作树目录（在项目旁边），这次的改动不会影响当前分支。${S.prefs.branchPrefix ? `\n分支名会加上前缀「${S.prefs.branchPrefix}」。` : ''}`, placeholder: 'feature-login', ok: '创建' }))?.trim();
+    if (!branch)
+        return;
+    await act(async () => {
+        const dir = await call('project.worktree', loc, branch);
+        toast(`已创建工作树：${locLabel(dir)}`);
+        await newSession(dir);
+    });
+}
+const BUILTIN_LOCAL = new Set(['prune', 'compact', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
+/** 运行中 Enter 把消息放进消息队列，这一轮结束后自动按顺序发送（参考 Codex）；若其实已空闲就直接发 */
+async function enqueue(text, atts) {
+    const owner = inputOwner();
+    try {
+        const id = await ensureSession();
+        if (owner.key === 'home')
+            owner.key = id;
+        const v = S.views.get(id);
+        if (!v)
+            throw new Error('原会话已关闭，输入尚未发送');
+        if (!busy(v))
+            return void send(text, atts);
+        v.queue.push({ text, atts });
+        if (id === S.current) {
+            renderDock(v);
+            toBottom();
+        }
+    }
+    catch (e) {
+        errorToast(e);
+        preserveUnsent(owner, text, atts);
+        if (owner.key === draftKey && /API Key|模型服务/.test(String(e.message)))
+            openSettings('providers', String(e.message));
+    }
+}
+/** 点队列里的某一条：从队列移除、放回输入框编辑（改完 Enter 再入队 / 发送） */
+function editQueued(v, i) {
+    const q = v.queue[i];
+    if (!q)
+        return;
+    if (composer.pendingAttachments() || composer.failedAttachments?.() || composer.mismatchedAttachments?.()) {
+        toast('请先处理当前草稿中的附件，再编辑队列消息');
+        return;
+    }
+    v.queue.splice(i, 1);
+    renderDock(v);
+    composer.setText(q.text, q.atts ?? []);
+}
+/** 输入框为空时按 ↑：把队列最后一条取出来放回输入框编辑（参考 Codex 的 history-up 编辑队列） */
+function editLastQueued() {
+    const v = currentView();
+    const queue = inputQueue();
+    if (!queue.length)
+        return null;
+    if (composer.pendingAttachments() || composer.failedAttachments?.() || composer.mismatchedAttachments?.()) {
+        toast('请先处理当前草稿中的附件，再编辑队列消息');
+        return null;
+    }
+    const q = queue.pop();
+    if (v)
+        renderDock(v);
+    else
+        composer.updateSend();
+    return q;
+}
+/** 立刻发送队列（双击 Enter / 点发送）：运行中把每条插进当前这一轮（steer），空闲就第一条开跑、其余留队列接力 */
+async function flushQueue() {
+    const v = currentView();
+    const stopEpoch = stopEpochs.get(v?.sid) ?? 0;
+    const queue = inputQueue();
+    if (!queue.length)
+        return;
+    if (!v) {
+        const first = queue.shift();
+        await send(first.text, first.atts);
+        composer.updateSend();
+        return;
+    }
+    if (busy(v)) {
+        const items = v.queue.splice(0, v.queue.length);
+        renderDock(v);
+        const keep = [];
+        for (const it of items) {
+            if ((stopEpochs.get(v.sid) ?? 0) !== stopEpoch) {
+                keep.push(it);
+                continue;
+            }
+            if (!(await call('chat.steer', v.sid, it.text, it.atts).catch(() => false)))
+                keep.push(it); // 插不进当前轮的（/命令等）留着，轮末自动发
+            else if ((stopEpochs.get(v.sid) ?? 0) === stopEpoch)
+                pausedQueues.delete(v.sid);
+        }
+        if (keep.length)
+            v.queue.push(...keep);
+        if (currentView() === v) {
+            renderDock(v);
+            toBottom();
+        }
+    }
+    else {
+        const first = v.queue.shift();
+        renderDock(v);
+        await send(first.text, first.atts);
+    }
+}
+async function send(text, atts) {
+    persistDraftsSoon(); // 发出去的字从草稿存档里拿掉
+    const owner = inputOwner();
+    // “# 内容”：快速记到项目说明（SOLO.md）
+    const mem = !atts.length && text.match(/^#\s+([^\n]+)$/);
+    if (mem) {
+        const loc = currentLoc();
+        if (!loc)
+            return toast('先选择一个项目');
+        try {
+            const file = await call('memory.append', loc, mem[1].trim());
+            toast(`已记到 ${file.split(/[\\/]/).pop()}：${mem[1].trim().slice(0, 40)}`);
+        }
+        catch (e) {
+            errorToast(e);
+            preserveUnsent(owner, text, atts);
+        }
+        return;
+    }
+    const cmd = text.match(/^\/([\w.-]+)\s*([\s\S]*)$/);
+    if (cmd && BUILTIN_LOCAL.has(cmd[1])) {
+        const arg = cmd[2].trim();
+        if (cmd[1] === 'clear')
+            return void newSession(currentLoc());
+        if (cmd[1] === 'memory')
+            return openSettings('personal');
+        if (cmd[1] === 'agents')
+            return openSettings('agents');
+        if (cmd[1] === 'workflows')
+            return go('workflows');
+        if (cmd[1] === 'workflow' || cmd[1] === 'wf')
+            return void (arg ? runWorkflowByName(arg) : openWorkflowPicker());
+        if (cmd[1] === 'goal')
+            return void goalCommand(arg);
+        if (cmd[1] === 'agent') {
+            const m = arg.match(/^(\S+)\s+([\s\S]+)$/);
+            if (!m)
+                return toast('用法：/agent 名字 要做的事，例如 /agent reviewer 审查最近的改动');
+            if (!S.agents.length)
+                await loadAgents();
+            const a = S.agents.find(x => x.name === m[1] || x.label === m[1]);
+            if (!a)
+                return toast(`没有叫「${m[1]}」的子 Agent（/agents 查看）`);
+            text = `请用 Task 工具把下面的任务交给子 Agent「${a.name}」完成，然后告诉我结果：\n\n${m[2]}`;
+        }
+        if (cmd[1] === 'doctor') {
+            text = `请立即调用 \`AgentDoctor(action="diagnose")\` 对我当前的 JANUS 运行状态做一次全面体检（包含当前会话轨迹与 KV 缓存命中率、审计账本高频工具报错与慢调用热点、MCP 安全与配置、Rust 加速栈及自定义 Skills / SOLO.md 健康度）：\n1. 若存在冗余超大旧工具输出（prunableTokensEst >= 1500），直接调用 \`AgentDoctor(action="prune_context")\` 释放上下文；\n2. 针对诊断出的高频报错、重复踩坑或缺失经验，主动调用 \`evolve_rule\` 或 \`upsert_skill\`（或直接修复对应项目/脚本问题）完成闭环优化；\n3. 用简洁清晰的条目总结发现的问题与已落实的优化项。${arg ? `\n\n额外重点：${arg}` : ''}`;
+        }
+        if (cmd[1] === 'learn')
+            return void learnCommand(arg);
+        if (cmd[1] === 'lesson')
+            return void lessonCommand(arg);
+        if (cmd[1] === 'handoff') {
+            if (!S.current)
+                return toast('先选择一个有内容的会话再进行新会话交接');
+            return void continueNew(S.current, arg);
+        }
+        if (cmd[1] === 'worktree')
+            return void newWorktree(currentLoc(), arg);
+        if (cmd[1] === 'diff') {
+            if (!currentView())
+                return toast('先打开一个会话再查看改动 Diff');
+            return void togglePanel('changes', true, arg || undefined);
+        }
+        if (cmd[1] === 'forensics')
+            return openSettings('forensics');
+        if (cmd[1] === 'ir')
+            return openSettings('ir');
+        if (cmd[1] === 'mode') {
+            if (!arg) {
+                const curMeta = WORK_DOMAIN_MODES.find(m => m.id === currentWorkDomain()) ?? WORK_DOMAIN_MODES[0];
+                const curLabel = currentWorkspaceMode() === 'chat' ? 'Chat · 日常助手' : curMeta.tag;
+                return toast(`当前工作模式：${curLabel}；用法：/mode auto | coding | security | forensics | ir（或 编程 / 攻防 / 取证 / 应急 / chat）`, 'info', 3400);
+            }
+            if (/^(chat|daily|日常|聊天)$/i.test(arg))
+                return void setWorkspaceMode('chat');
+            return void setWorkDomain(arg);
+        }
+        if (cmd[1] === 'scope') {
+            if (!arg)
+                return void openSecurityScopeDialog();
+            return void setSecurityScope(arg);
+        }
+        if (cmd[1] === 'tries') {
+            const mm = arg.match(/^(\d+)?\s*([\s\S]*)$/);
+            const n = Math.min(Math.max(Number(mm?.[1]) || 3, 2), 8);
+            const task = (mm?.[2] || '').trim() || '当前这道题（见上文）';
+            // 0.91：当前用本地模型（且没设置把子 Agent 交给云端）时不开子 Agent，改成自己一条一条试
+            const tryProfile = S.config?.profiles?.find(p => p.name === (currentView()?.state.provider ?? S.config?.provider));
+            if (isLocalProfile(tryProfile) && subagentsStayLocal(S.config))
+                text = `请对下面的任务试 ${n} 条不同的路，再核验结果，不要只走一条路（现在用的是本地模型，不开子 Agent，你自己一条一条试）：\n1. 先想出 ${n} 种互不相同的思路（不同的切入点、工具或假设），一句话各写一条。\n2. 按顺序一条一条试：每条做到有结论（确认 / 推测 / 走不通）就记进 Notes 再换下一条；某条已经确认拿到答案，剩下的就不必都做完。\n3. 挑出最像答案的结果，换个角度自己独立核验——只找证据和反例；flag 必须能从原始数据重新得出或被校验器接受。\n4. 把已确认的结论和证据记进 Notes 笔记本，然后把最终答案告诉我；核验没过就说明卡在哪、下一步怎么办。\n任务：${task}`;
+            else
+            text = `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：\n1. 先想出 ${n} 种互不相同的思路（不同的切入点、工具或假设），一句话各写一条。\n2. 用 Task 在同一条回复里并行派出 ${n} 个子 agent，每个只负责一条思路：CTF 题按思路选 recon / forensics / exploit / crypto，普通任务用 worker。要求每个在报告末尾给出“状态断言”（确认 / 推测 / 未完成）。\n3. 收齐后挑出最像答案的结果，用 Task 再派一个 verifier（核验员）独立核验——它不投票，只找证据和反例；flag 必须能从原始数据重新得出或被校验器接受。\n4. 把已确认的结论和证据记进 Notes 笔记本，然后把最终答案告诉我；核验没过就说明卡在哪、下一步怎么办。\n任务：${task}`;
+        }
+        if (!currentView())
+            return;
+        if (cmd[1] === 'prune')
+            return void pruneTools();
+        if (cmd[1] === 'compact')
+            return void compact(arg);
+        if (cmd[1] === 'plan')
+            return void act(() => call('chat.options', S.current, { mode: 'plan' }));
+        if (cmd[1] === 'undo') {
+            const v = currentView();
+            const last = [...v.items].reverse().find(i => i.kind === 'user' && i.ts);
+            if (!last?.ts)
+                return toast('没有可以撤销的内容');
+            return void rewind(last.ts, true);
+        }
+    }
+    // Strata 保留图片语义；最终发送前由主进程校验能力并恢复被拒绝的输入。
+    if (atts.some(a => a.image)) {
+        const st = currentView()?.state;
+        const prof = S.config?.profiles.find(p => p.name === (st?.provider ?? S.config?.provider));
+        if (prof?.integration === 'strata') {
+            if (prof.vision === false)
+                toast('当前 Strata 模型被设为不支持图片；图片不会替换成文字。发送被拒绝时会保留草稿和附件，请换模型或开启视觉。');
+            else if (prof.vision !== true)
+                toast('Strata 图片能力尚未确认，将保留图片原样尝试；服务拒绝时会显示错误，不会静默删图。');
+        }
+        else if (prof && !prof.vision)
+            toast(`当前模型（${st?.model ?? prof.model}）不能看图，图片会换成文字说明。需要看图可以换模型，或在 MCP 插件里添加「智谱视觉理解」`);
+    }
+    try {
+        const id = await ensureSession();
+        if (owner.key === 'home')
+            owner.key = id;
+        let v = S.views.get(id);
+        if (!v)
+            throw new Error('原会话已关闭，输入尚未发送');
+        // 只读查看 / 还在连接：先把会话真正打开（连服务器），连不上就把输入留着
+        if (v.offline || v.connecting) {
+            if (!(await reconnect(id)) || !(v = S.views.get(id)) || v.offline) {
+                preserveUnsent(owner, text, atts);
+                return toast('会话还打不开（原因见输入框上方），消息没有发出去，已放回输入框');
+            }
+        }
+        if (v.state.workflow?.active) {
+            preserveUnsent(owner, text, atts);
+            return toast('工作流正在运行，等它跑完或先停止工作流');
+        }
+        if (v.state.running) {
+            // 运行中：直接插进这一轮，下一步就交给模型；插不进的（/命令、Skill）才排队到这一轮结束
+            if (await call('chat.steer', id, text, atts).catch(() => false)) {
+                if ((stopEpochs.get(id) ?? 0) === owner.stopEpoch)
+                    pausedQueues.delete(id);
+                return toBottom();
+            }
+            v.queue.push({ text, atts });
+            renderDock(v);
+            return;
+        }
+        toBottom();
+        await call('chat.send', id, text, atts);
+        if ((stopEpochs.get(id) ?? 0) === owner.stopEpoch)
+            pausedQueues.delete(id);
+    }
+    catch (e) {
+        errorToast(e);
+        preserveUnsent(owner, text, atts);
+        if (owner.key === draftKey && /API Key|模型服务/.test(String(e.message)))
+            openSettings('providers', String(e.message));
+    }
+}
+/** /workflow 名字：按名字或 id 找工作流，弹出运行对话框 */
+async function runWorkflowByName(q, domain) {
+    const loc = currentLoc();
+    const originDraftKey = draftKey;
+    try {
+        const list = await call('workflows.list', loc);
+        const key = q.trim().toLowerCase();
+        const w = key ? list.find(x => x.id.toLowerCase() === key || x.name.toLowerCase() === key) ?? list.find(x => x.name.toLowerCase().includes(key) || x.id.toLowerCase().includes(key)) : undefined;
+        if (!w) {
+            if (key)
+                toast(`没有找到工作流「${q}」`);
+            return go('workflows');
+        }
+        const checkContext = () => {
+            if (draftKey !== originDraftKey) throw new Error('当前会话已切换，请重新打开任务模板');
+              if (currentLoc() !== loc) throw new Error('当前项目已切换，请重新打开任务模板');
+        };
+        if (domain) checkContext();
+        runDialog(w, wfHooks, loc || undefined, domain ? {
+            domain, checkContext,
+            hasAttachments: () => composer.atts.length > 0,
+            prepare: (task, selectedLoc) => {
+                checkContext();
+                if (draftKey !== 'home' && JSON.stringify(selectedLoc) !== JSON.stringify(currentLoc()))
+                    throw new Error('项目已改变，请在该项目的新会话中填写任务');
+                const draft = mergeDomainDraft({ text: composer.ta.value, atts: composer.atts }, task);
+                composer.setText(draft.text, draft.atts);
+                if (draftKey === 'home') { S.homeCwd = selectedLoc; renderHome(); }
+                toast('任务已填入，草稿和附件已保留；检查后发送');
+            },
+        } : {});
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+async function runRecommendedWorkflow(rec, current = () => true) {
+    if (!rec?.id)
+        return;
+    const loc = currentLoc();
+    try {
+        const list = await call('workflows.list', loc);
+        if (!current()) return;
+        const w = list.find(x => x.id === rec.id);
+        if (!w)
+            return toast(`没有找到工作流「${rec.name || rec.id}」`);
+        runDialog(w, wfHooks, loc || undefined, rec.inputs && Object.keys(rec.inputs).length ? { initialInputs: rec.inputs } : {});
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+async function openWorkflowPicker() {
+    const loc = currentLoc();
+    let list = [];
+    try {
+        list = await call('workflows.list', loc);
+    }
+    catch (e) {
+        return errorToast(e);
+    }
+    if (!list.length) {
+        toast('还没有可用的工作流');
+        return go('workflows');
+    }
+    const pins = loadPinnedWorkflows();
+    const pinSet = new Set(pins);
+    list = sortWorkflowsWithPins(list, pins);
+    const input = h('input', { placeholder: '搜索工作流名称、说明或步骤…' });
+    const results = h('div', { class: 'results' });
+    let sel = 0;
+    let shownList = [];
+    const match = (w, q) => {
+        if (!q)
+            return true;
+        const hay = `${w.name} ${w.id} ${w.description ?? ''} ${(w.steps ?? []).map(s => s.title).join(' ')}`.toLowerCase();
+        return q.split(/\s+/).every(word => hay.includes(word));
+    };
+    const draw = () => {
+        const q = input.value.trim().toLowerCase();
+        shownList = list.filter(w => match(w, q));
+        sel = Math.min(sel, Math.max(0, shownList.length - 1));
+        results.replaceChildren(...(shownList.length ? shownList.map((w, i) => h('button', {
+            class: `res cmd ${i === sel ? 'sel' : ''}`,
+            onclick: () => pick(w),
+        }, h('div', { class: 't' }, icon(w.icon || 'flow'), h('span', { class: 'l' }, w.name), pinSet.has(w.id) ? h('span', { class: 'wf-pick-star', title: '常用收藏' }, icon('star')) : null, h('span', { class: 'w' }, writingTemplateInfo(w)?.label ?? `${w.steps.length} 步`)), w.description ? h('div', { class: 's' }, w.description) : null)) : [h('div', { class: 'empty', style: 'padding:12px' }, '没有匹配的工作流')]));
+        results.querySelector('.res.sel')?.scrollIntoView({ block: 'nearest' });
+    };
+    const close = () => dismiss(ov);
+    const pick = (w) => {
+        close();
+        runDialog(w, wfHooks, loc || undefined);
+    };
+    input.addEventListener('input', () => {
+        sel = 0;
+        draw();
+    });
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Escape')
+            close();
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (!shownList.length)
+                return;
+            sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + shownList.length) % shownList.length;
+            draw();
+        }
+        else if (e.key === 'Enter' && !e.isComposing && shownList[sel])
+            pick(shownList[sel]);
+    });
+    const foot = h('div', { class: 'pal-foot' }, h('span', null, h('b', null, '↑↓'), ' 选择'), h('span', null, h('b', null, 'Enter'), ' 填写运行'), h('span', null, h('b', null, 'Esc'), ' 关闭'));
+    const ov = h('div', { class: 'overlay', onmousedown: (e) => e.target === ov && close() }, h('div', { class: 'palette' }, h('div', { class: 'pin' }, icon('flow'), input), results, foot));
+    document.body.appendChild(ov);
+    draw();
+    input.focus();
+}
+/** 回滚到某条消息之前；后面改过文件时问要不要一起还原 */
+async function rewind(ts, undoTurn = false) {
+    const v = currentView();
+    if (!v || busy(v))
+        return null;
+    const changedAfter = transcript.changeTs.some(t => t >= ts);
+    const laterTurns = v.items.filter(i => i.kind === 'user' && (i.ts ?? 0) > ts).length;
+    const choice = await confirmDialog({
+        title: undoTurn ? '撤销这一轮？' : '回滚到这条消息之前？',
+        message: `${laterTurns ? `这一轮和之后的 ${laterTurns} 轮对话会被删除。` : '这一轮对话会被删除。'}消息内容会放回输入框，可以修改后重发。`,
+        ok: undoTurn ? '撤销' : '回滚',
+        choices: changedAfter
+            ? [{ value: 'both', label: '代码和对话一起回滚', desc: 'JANUS 改过的文件恢复原样（包括它运行的命令改动、新建、删除的项目文件）' }, { value: 'chat', label: '只回滚对话', desc: '磁盘上的文件保持现状' }]
+            : undefined,
+    });
+    if (!choice)
+        return null;
+    const apply = async (restore) => {
+        const r = await call('chat.rewind', v.sid, ts, restore);
+        composer.setText(r.text, r.images.map((img, i) => ({ name: `图片 ${i + 1}`, image: img })));
+        if (r.files.length)
+            toast(`已还原 ${r.files.length} 个文件`);
+        return r;
+    };
+    try {
+        return await apply(choice !== 'chat');
+    }
+    catch (e) {
+        // 0.99.7：有文件在 solo 改完后又被动过——什么都没写，问要不要只回滚对话
+        const msg = String(e?.message ?? e).replace(/^[\s\S]*?Error: (?=这些文件)/, '');
+        if (choice !== 'chat' && msg.includes('没有还原任何文件')) {
+            const ok = await confirmDialog({ title: '有文件之后被改过，没有还原', message: msg, ok: '只回滚对话（文件保持现状）' });
+            if (!ok)
+                return null;
+            try {
+                return await apply(false);
+            }
+            catch (e2) {
+                errorToast(e2);
+                return null;
+            }
+        }
+        errorToast(e);
+        return null;
+    }
+}
+async function editResend(ts, text) {
+    const r = await rewind(ts);
+    if (!r)
+        return;
+    composer.setText('');
+    await send(text, r.images.map((image, i) => ({ name: `图片 ${i + 1}`, image })));
+}
+async function fork(id, ts) {
+    await act(async () => {
+        const nid = await call('session.fork', id, ts);
+        await refreshSessions();
+        await openSession(nid);
+        toast('已分叉出新会话');
+    });
+}
+/** 新会话续接 / 交接：带着改动文件、最后进展与笔记开一条干净的会话接着做 */
+async function continueNew(id, focus) {
+    await act(async () => {
+        const nid = await call('chat.continueNew', id, focus?.trim() || undefined);
+        await refreshSessions();
+        await openSession(nid);
+        toast('已开干净新会话交接继续');
+    });
+}
+/** /lesson：把一条踩坑经验或项目规范记进 SOLO.md，后续会话自动遵守 */
+async function lessonCommand(arg) {
+    const loc = currentLoc();
+    if (!loc)
+        return toast('先选择一个项目');
+    let rule = (arg ?? '').trim();
+    if (!rule) {
+        rule = (await promptDialog({
+            title: '记录一条经验到 SOLO.md',
+            message: '写下刚才踩过的坑、禁止事项或项目约定，后续对话里 JANUS 会自动读取并遵守。',
+            placeholder: '例如：修改 UI 样式时不要动 shell-gradient.css；运行单测请用 node --test',
+            ok: '写入 SOLO.md',
+            multiline: true,
+        }))?.trim() ?? '';
+    }
+    if (!rule)
+        return;
+    try {
+        const file = await call('memory.append', loc, rule);
+        toast(`已记入 ${file.split(/[\\/]/).pop()}：${rule.slice(0, 44)}`);
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+async function learnCommand(arg) {
+    const v = currentView();
+    if (!v)
+        return toast('先选择一个会话');
+    toast('正在从这次会话提炼技能…');
+    try {
+        const r = await call('chat.learn', v.sid, arg.trim() || undefined);
+        if (r.skipped)
+            toast(`没有提炼出可复用的技能：${r.skipped}`);
+        else
+            toast(`已${r.merged ? '更新' : '学会'}技能「${r.name}」`);
+    }
+    catch (e) {
+        errorToast(e);
+    }
+}
+async function compact(focus) {
+    const v = currentView();
+    if (!v)
+        return;
+    if (busy(v))
+        return toast('运行中不能压缩');
+    if (!(await confirmDialog({ title: '压缩上下文？', message: 'JANUS 会把之前的对话总结成摘要，释放上下文空间。之前的消息仍然可以回看，但不能再回滚到压缩之前。', ok: '压缩' })))
+        return;
+    await act(() => call('chat.compact', v.sid, focus));
+}
+async function pruneTools() {
+    const v = currentView();
+    if (!v)
+        return;
+    if (busy(v))
+        return toast('运行中不能清理工具输出');
+    await act(async () => {
+        const r = await call('chat.pruneTools', v.sid);
+        if (r?.cleared)
+            toast(`已清理 ${r.cleared} 条旧工具输出，释放约 ${fmtTokens(r.saved ?? 0)} tokens`);
+        else
+            toast('暂无可清理的旧工具输出');
+    });
+}
+const goalHooks = {
+    set: async (g) => {
+        const id = g ? await ensureSession() : S.current;
+        if (!id)
+            return;
+        if (g)
+            toBottom();
+        await call('chat.goal', id, g);
+    },
+    running: () => Boolean(currentView()?.state.running),
+};
+/** /goal：不带参数打开对话框；/goal clear 取消；/goal 条件 --check 命令 直接设定并开始 */
+async function goalCommand(arg) {
+    const p = parseGoalArg(arg);
+    const cur = currentView()?.state.goal;
+    if (p.action === 'dialog')
+        return goalDialog(cur, goalHooks);
+    if (p.action === 'clear')
+        return void act(() => goalHooks.set(null));
+    if (!p.goal.text)
+        return goalDialog(cur, goalHooks, p.goal);
+    try {
+        await goalHooks.set(p.goal);
+    }
+    catch (e) {
+        errorToast(e);
+        composer.setText(`/goal ${arg}`);
+    }
+}
+/** 压缩到这里：这条消息之前的对话写成摘要，从这条开始原样保留 */
+async function compactTo(ts) {
+    const v = currentView();
+    if (!v)
+        return;
+    if (busy(v))
+        return toast('运行中不能压缩');
+    const ok = await confirmDialog({
+        title: '压缩到这里？',
+        message: '这条消息之前的对话会总结成一份摘要，从这条消息开始的内容原样保留。适合前面在摸索、走了弯路，后面才是正事的会话。之前的消息仍然可以回看，但不能再回滚到这条之前。',
+        ok: '压缩',
+    });
+    if (ok)
+        await act(() => call('chat.compactTo', v.sid, ts));
+}
+async function rename(id) {
+    const s = S.sessions.find(x => x.id === id);
+    const t = await promptDialog({ title: '重命名会话', value: s?.title ?? '' });
+    if (t === null)
+        return;
+    await act(() => call('session.rename', id, t));
+}
+async function pin(id) {
+    const s = S.sessions.find(x => x.id === id);
+    await act(async () => {
+        await call('session.pin', id, !s?.pinned);
+        await refreshSessions();
+    });
+}
+async function exportMd(id) {
+    const meta = S.sessions.find(x => x.id === id);
+    const defaultDomain = currentWorkspaceMode() === 'chat'
+        ? 'daily'
+        : (currentWorkDomain() === 'auto' ? 'coding' : currentWorkDomain());
+    let domain = defaultDomain;
+    let format = 'html';
+    let scope = 'full';
+    const titleInp = h('input', {
+        class: 'input',
+        value: meta?.customTitle || meta?.title || 'JANUS 任务报告',
+        placeholder: '输入报告标题',
+    });
+
+    const domains = [
+        ['ir', '应急响应报告', 'pulse'],
+        ['forensics', '电子取证报告', 'shield'],
+        ['security', '攻防安全报告', 'target'],
+        ['coding', '代码工程审计', 'code'],
+        ['daily', '调研与纪要', 'spark'],
+    ];
+    const formats = [
+        ['html', '独立 HTML 报告', '现代排版 + 打印即 PDF + SHA-256 校验章'],
+        ['docx', '富文本 Word (.docx)', '支持标题、加粗、表格、代码块与引用'],
+        ['pdf', 'PDF 文档 (.pdf)', 'Chromium A4 排版直出'],
+        ['md', 'Markdown (.md)', '纯文本结构化报告（含元信息表）'],
+        ['xlsx', 'Excel (.xlsx)', '按行结构化表格存档'],
+    ];
+    const scopes = [
+        ['full', '完整过程版（含提问与证据）'],
+        ['conclusions', '精简结论版（仅助手关键结论）'],
+    ];
+
+    const body = h('div', { class: 'exp-body' });
+    let closeDlg = null;
+
+    const renderBody = () => {
+        body.replaceChildren(
+            h('label', { class: 'fld' }, h('span', null, '报告标题'), titleInp),
+            h('div', { class: 'exp-sec' },
+                h('div', { class: 'exp-lbl' }, '领域封面模板'),
+                h('div', { class: 'exp-seg' },
+                    ...domains.map(([val, lbl, ic]) => h('button', {
+                        type: 'button',
+                        class: `exp-chip${domain === val ? ' on' : ''}`,
+                        onclick: () => { domain = val; renderBody(); },
+                    }, icon(ic), lbl)))),
+            h('div', { class: 'exp-sec' },
+                h('div', { class: 'exp-lbl' }, '导出格式'),
+                h('div', { class: 'exp-grid' },
+                    ...formats.map(([val, lbl, desc]) => h('button', {
+                        type: 'button',
+                        class: `exp-card${format === val ? ' on' : ''}`,
+                        onclick: () => { format = val; renderBody(); },
+                    }, h('b', null, lbl), h('small', null, desc))))),
+            h('div', { class: 'exp-sec' },
+                h('div', { class: 'exp-lbl' }, '内容范围'),
+                h('div', { class: 'exp-seg' },
+                    ...scopes.map(([val, lbl]) => h('button', {
+                        type: 'button',
+                        class: `exp-chip${scope === val ? ' on' : ''}`,
+                        onclick: () => { scope = val; renderBody(); },
+                    }, lbl)))),
+            h('div', { class: 'actions', style: 'margin-top:14px' },
+                h('button', { type: 'button', class: 'btn ghost', onclick: () => closeDlg?.() }, '取消'),
+                h('button', {
+                    type: 'button',
+                    class: 'btn primary',
+                    onclick: async (e) => {
+                        const btn = e.currentTarget;
+                        btn.disabled = true;
+                        try {
+                            const res = await call('session.exportReport', id, {
+                                domain,
+                                format,
+                                scope,
+                                title: titleInp.value.trim(),
+                            });
+                            if (res?.path) {
+                                closeDlg?.();
+                                toast(`报告已导出：${res.path}（SHA-256 ${res.sha256.slice(0, 12)}…）`);
+                            }
+                        }
+                        catch (err) {
+                            errorToast(err);
+                        }
+                        finally {
+                            btn.disabled = false;
+                        }
+                    },
+                }, icon('download'), '选择保存位置并导出')));
+    };
+
+    renderBody();
+    closeDlg = openDialog({
+        title: '导出专业报告',
+        message: '自动套用领域封面元信息并附加正文 SHA-256 完整性校验章，支持 HTML / 富文本 Word / PDF / Markdown / Excel。',
+        wide: true,
+        body,
+    });
+}
+async function archive(id) {
+    await act(async () => {
+        await call('session.archive', id, true);
+        S.views.delete(id);
+        if (S.current === id) {
+            S.current = null;
+            renderHome();
+        }
+        toast('已归档（设置 → 已归档 里可以恢复）');
+        await refreshSessions();
+    });
+}
+async function removeSession(id) {
+    const s = S.sessions.find(x => x.id === id);
+    if (!(await confirmDialog({ title: `删除「${s?.title ?? '会话'}」？`, message: '对话记录会被删除，项目里的文件不受影响。', ok: '删除', danger: true })))
+        return;
+    await act(async () => {
+        removingSessionIds.add(id);
+        if (S.current === id) {
+            openSeq++;
+            S.current = null;
+            renderHome();
+        }
+        try {
+            await call('session.remove', id);
+            S.views.delete(id);
+        }
+        finally {
+            removingSessionIds.delete(id);
+        }
+        await refreshSessions();
+    });
+}
+function sessionMenu() {
+    const v = currentView();
+    if (!v)
+        return;
+    const pinnedNow = Boolean(S.sessions.find(x => x.id === v.sid)?.pinned);
+    showMenu(titleBtn, [
+        { label: pinnedNow ? '取消置顶' : '置顶', icon: 'pin', onClick: () => void pin(v.sid) },
+        { label: '重命名', icon: 'edit', onClick: () => void rename(v.sid) },
+        { label: '分叉为新会话', icon: 'fork', onClick: () => void fork(v.sid) },
+        { label: '复核此会话的行动…', icon: 'history', onClick: () => openSettings('audit', { sessionId: v.sid }) },
+        { label: '导出会话…', icon: 'download', onClick: () => void exportMd(v.sid) },
+        { label: '压缩上下文', icon: 'zap', onClick: () => void compact() },
+        { sep: true },
+        { label: '归档', icon: 'archive', onClick: () => void archive(v.sid) },
+        { label: '删除会话', icon: 'trash', danger: true, onClick: () => void removeSession(v.sid) },
+    ], { width: 220 });
+}
+function openHomeExploration() {
+    const host = h('div', { class: 'exploration-host exploration-dialog-host' });
+    let close = () => { };
+    let closed = false;
+    const openLoc = currentLoc();
+    const exp = new ExplorationPanel({
+        container: host,
+        getContext: () => (closed ? null : { sid: undefined, loc: openLoc, view: null }),
+        onOpenSession: async (id) => {
+            await refreshSessions();
+            await openSession(id);
+            close();
+            togglePanel('exploration', true);
+        },
+    });
+    close = openDialog({
+        title: '深度探索',
+        wide: true,
+        body: host,
+        onClose: () => {
+            closed = true;
+            exp.destroy();
+        },
+    });
+    exp.update({ sid: undefined, loc: openLoc, view: null, state: null });
+}
+function togglePanel(tab, force, file) {
+    if (S.screen !== 'session') {
+        if (tab === 'exploration' && force !== false)
+            openHomeExploration();
+        else if (force !== false)
+            toast('打开一条会话后即可展开工作台', 'info', 2000);
+        if (panel.isOpen) {
+            panel.hide({ silent: true });
+            layout.classList.remove('panel-open');
+            syncPanelBtn();
+        }
+        return;
+    }
+    const open = force ?? (!panel.isOpen || (tab !== undefined && tab !== S.panelTab));
+    if (open)
+        panel.show(tab, file);
+    else
+        panel.hide();
+    layout.classList.toggle('panel-open', panel.isOpen);
+    syncPanelBtn();
+    void call('prefs.set', { panelOpen: panel.isOpen });
+}
+function toggleTerminal(force) {
+    const open = force ?? terminal.el.hidden;
+    if (open)
+        terminal.show();
+    else
+        terminal.hide();
+    termBtn.classList.toggle('on', !terminal.el.hidden);
+    termBtn.setAttribute('aria-pressed', String(!terminal.el.hidden));
+}
+function paletteCommands() {
+    const v = currentView();
+    const dark = document.documentElement.dataset.dark === '1';
+    const list = [
+        { label: '新建会话', icon: 'plus', keys: 'Ctrl+N', run: () => void newSession() },
+        { label: '打开项目文件夹…', icon: 'folder', keys: 'Ctrl+Shift+O', run: () => void pickProject(S.screen !== 'session') },
+        { label: '快速运行工作流…', icon: 'flow', hint: '/wf', run: () => void openWorkflowPicker() },
+        { label: '工作流', icon: 'flow', hint: '模板、我的工作流', run: () => go('workflows') },
+        { label: '定时任务', icon: 'calendar', run: () => go('tasks') },
+        { label: '项目', icon: 'folder', run: () => go('projects') },
+        { label: '子 Agent', icon: 'bot', hint: '内置和自定义的子 Agent', run: () => openSettings('agents') },
+        { label: '设置', icon: 'settings', keys: 'Ctrl+,', run: () => openSettings('general') },
+        { label: '模型服务', icon: 'spark', hint: 'API Key、模型', run: () => openSettings('providers') },
+        { label: 'SSH 连接', icon: 'server', run: () => openSettings('connections') },
+        { label: 'MCP 插件', icon: 'plug', run: () => openSettings('mcp') },
+        { label: 'Skills', icon: 'book', run: () => openSettings('skills') },
+        { label: '项目说明与记忆', icon: 'user', hint: 'SOLO.md、自定义指令', run: () => openSettings('personal') },
+        { label: '记录经验到 SOLO.md…', icon: 'book', hint: '/lesson', run: () => void lessonCommand('') },
+        { label: 'Agent 全面自检与自优化…', icon: 'pulse', hint: '/doctor', run: () => void send('/doctor', []) },
+        { label: '从当前会话提炼可复用技能…', icon: 'spark', hint: '/learn', run: () => void learnCommand('') },
+        { label: '新建隔离 Git Worktree 会话…', icon: 'branch', hint: '/worktree', run: () => void newWorktree(currentLoc()) },
+        { label: '一键化安装模块环境（软件 / MCP / Skills）…', icon: 'zap', hint: '选盘符 + 进度条', run: () => void openToolSetupWizard({ domain: currentWorkspaceMode() === 'chat' ? 'daily' : (currentWorkDomain() === 'auto' ? 'all' : currentWorkDomain()) }) },
+        { label: '检查在线更新与自动升级配置…', icon: 'download', hint: 'GitHub / latest.json', run: () => openSettings('about') },
+        { label: '行动复核：查看时间线与导出…', icon: 'shield-check', hint: '审计账本 / SHA-256', run: () => openSettings('audit') },
+        { label: '编程开发工具箱…', icon: 'code', hint: 'Work 编程', run: () => openSettings('coding') },
+        { label: '攻防安全工具箱…', icon: 'target', hint: 'Work 攻防', run: () => openSettings('security') },
+        { label: '电子取证与检材检索库…', icon: 'shield', hint: '/forensics · Work 取证', run: () => openSettings('forensics') },
+        { label: '应急响应工具箱（IR / SOC）…', icon: 'pulse', hint: '/ir · Work 应急', run: () => openSettings('ir') },
+        { label: 'Chat 效率工具箱（日常事务）…', icon: 'spark', hint: 'Chat 日常', run: () => openSettings('daily') },
+        { label: currentWorkspaceMode() === 'chat' ? '切换到 Work 工作台模式' : '切换到 Chat 日常助手模式', icon: 'layers', run: () => void setWorkspaceMode(currentWorkspaceMode() === 'chat' ? 'work' : 'chat') },
+        ...WORK_DOMAIN_MODES.map(m => ({ label: `Work 领域模式：${m.tag}`, icon: m.icon, hint: `/mode ${m.id}`, run: () => void setWorkDomain(m.id) })),
+        { label: '设置攻防授权靶标范围（RoE Scope）…', icon: 'shield', hint: S.prefs?.securityScope || '/scope', run: () => void openSecurityScopeDialog() },
+        { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
+        { label: '显示/隐藏侧边栏', icon: 'sidebar', keys: 'Ctrl+B', run: () => setSidebar(!sidebarShown()) },
+        { label: '深度探索…', icon: 'map', hint: '目标、步骤与证据', run: () => (S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration()) },
+        { label: '工作台面板', icon: 'panel', keys: 'Ctrl+J', run: () => togglePanel() },
+        { label: '终端', icon: 'terminal', keys: 'Ctrl+`', run: () => toggleTerminal() },
+        { label: '键盘快捷键', icon: 'keyboard', run: () => openSettings('shortcuts') },
+        ...VIEWS.filter(x => x.id !== (S.prefs.view ?? 'normal')).map(x => ({ label: `对话视图：${x.label}`, icon: x.icon, hint: x.sub, keys: 'Ctrl+O', run: () => void setView(x.id) })),
+    ];
+    if (v) {
+        const sid = v.sid;
+        const pinnedNow = Boolean(S.sessions.find(x => x.id === sid)?.pinned);
+        const modes = [['plan', '计划模式'], ['ask', '逐个确认'], ['edits', '自动接受编辑'], ['auto', '自动模式（AI 审核）'], ['yolo', '跳过权限']];
+        list.push(...modes.filter(([m]) => m !== v.state.mode).map(([m, l]) => ({ label: `权限模式：${l}`, icon: 'shield', run: () => void act(() => call('chat.options', sid, { mode: m })) })), { label: v.state.web ? '关闭联网' : '开启联网', icon: 'globe', run: () => void act(() => call('chat.options', sid, { web: !v.state.web })) }, { label: '清理旧工具输出', icon: 'compress', hint: '/prune', run: () => void pruneTools() }, { label: '压缩上下文', icon: 'zap', hint: '/compact', run: () => void compact() }, { label: '整理并巩固长期记忆（Dream）', icon: 'spark', hint: '/dream', run: () => void act(() => call('chat.send', sid, '/dream', [])) }, { label: '刷新持久化进度账本（Progress）', icon: 'book', hint: '/progress', run: () => void act(() => call('chat.send', sid, '/progress', [])) }, { label: '新会话交接（重置上下文）', icon: 'fork', hint: '/handoff', run: () => void continueNew(sid) }, { label: '查看当前改动 Diff', icon: 'file-edit', hint: '/diff', run: () => togglePanel('changes', true) }, { label: v.state.goal ? '修改目标…' : '设定目标…', icon: 'target', hint: '/goal：做到达成为止', run: () => goalDialog(v.state.goal, goalHooks) }, ...(v.state.goal ? [{ label: '取消目标', icon: 'x', run: () => void act(() => goalHooks.set(null)) }] : []), { label: pinnedNow ? '取消置顶当前会话' : '置顶当前会话', icon: 'pin', run: () => void pin(sid) }, { label: '分叉当前会话', icon: 'fork', run: () => void fork(sid) }, { label: '导出当前会话…', icon: 'download', run: () => void exportMd(sid) }, { label: '重命名当前会话', icon: 'edit', run: () => void rename(sid) });
+        if (busy(v))
+            list.unshift({ label: v.state.workflow?.active ? '停止工作流' : '停止生成', icon: 'stop', keys: 'Esc', run: () => stopCurrent() });
+        else if (v.state.bgAgents || v.state.bgCommands)
+            list.unshift({ label: '停止后台任务', icon: 'stop', keys: 'Ctrl+.', run: () => void stopBackgroundTasks(v.sid) });
+    }
+    return list;
+}
+function openSearch() {
+    // Repeated Ctrl+K belongs to this search, not a second overlay.
+    const active = [...document.querySelectorAll('.session-palette')].find(n => !n.classList.contains('leaving'));
+    if (active) { active.querySelector('input')?.focus(); return; }
+    const opener = document.activeElement;
+    const input = h('input', { placeholder: '搜索会话，或输入要执行的操作（如：工作流、深色、终端）…' });
+    const results = h('div', { class: 'results' });
+    let sel = 0, navigated = false;
+    let rows = [];
+    let sessions = [];
+    let cmds = paletteCommands();
+    // 工作流也作为操作：“运行工作流：X”
+    void call('workflows.list', currentLoc()).then(list => {
+        if (closed || !ov.isConnected) return;
+        cmds = [...cmds, ...list.map(w => ({ label: `运行工作流：${w.name}`, icon: w.icon || 'flow', hint: [writingTemplateInfo(w)?.label, w.description].filter(Boolean).join(' · '), run: () => runDialog(w, wfHooks, currentLoc() || undefined) }))];
+        refresh();
+    }).catch(() => { });
+    const match = (text, q) => {
+        if (!q)
+            return true;
+        const t = text.toLowerCase();
+        return q.split(/\s+/).every(w => t.includes(w));
+    };
+    const draw = () => {
+        const out = [];
+        let lastKind = '';
+        rows.forEach((r, i) => {
+            if (r.kind !== lastKind) {
+                out.push(h('div', { class: 'pal-h' }, r.kind === 'cmd' ? '操作' : '会话'));
+                lastKind = r.kind;
+            }
+            out.push(r.kind === 'cmd'
+                ? h('button', { class: `res cmd ${i === sel ? 'sel' : ''}`, onclick: () => pick(r) }, h('div', { class: 't' }, icon(r.cmd.icon), h('span', { class: 'l' }, r.cmd.label), r.cmd.hint ? h('span', { class: 'hint-i' }, r.cmd.hint) : null, r.cmd.keys ? h('span', { class: 'w kbd' }, r.cmd.keys) : null))
+                : h('button', { class: `res ${i === sel ? 'sel' : ''}`, onclick: () => pick(r) }, h('div', { class: 't' }, icon('history'), h('span', { class: 'l' }, r.title || '新会话'), h('span', { class: 'w' }, `${locName(r.cwd)} · ${ago(r.updated)}`)), r.snippet && r.snippet !== r.title ? h('div', { class: 's' }, r.snippet) : null));
+        });
+        if (!rows.length)
+            out.push(h('div', { class: 'empty', style: 'padding:12px' }, '没有找到'));
+        results.replaceChildren(...out);
+        results.querySelector('.res.sel')?.scrollIntoView({ block: 'nearest' });
+    };
+    const refresh = () => {
+        if (closed || editing()) return;
+        // A late history or command response must not move an explicit keyboard
+        // selection onto a different action at the same numeric index.
+        const selected = navigated ? rows[sel] : null;
+        const q = input.value.trim().toLowerCase();
+        const c = cmds.filter(x => match(`${x.label} ${x.hint ?? ''}`, q)).slice(0, q ? 12 : 8);
+        rows = [...c.map(cmd => ({ kind: 'cmd', cmd })), ...sessions];
+        if (selected) {
+            const index = rows.findIndex(r => r.kind === selected.kind &&
+                (r.kind === 'cmd' ? r.cmd === selected.cmd : r.id === selected.id));
+            sel = index < 0 ? 0 : index;
+            navigated = index >= 0;
+        } else sel = 0;
+        draw();
+    };
+    const local = () => {
+        const q = input.value.trim().toLowerCase();
+        sessions = S.sessions.filter(s => !s.archivedAt && match(s.title, q)).slice(0, q ? 20 : 8).map(s => ({ kind: 'ses', id: s.id, title: s.title, snippet: '', cwd: s.cwd, updated: s.updated }));
+        navigated = false;
+        sel = 0;
+        refresh();
+    };
+    let searchRevision = 0, closed = false;
+    const deep = debounce(async revision => {
+        const current = () => !closed && ov.isConnected && revision === searchRevision;
+        const q = input.value.trim();
+        if (!q || !current()) return;
+        let more;
+        try {
+            more = await call('session.search', q);
+        } catch {
+            return; // The immediate local title matches remain usable.
+        }
+        if (!current() || q !== input.value.trim()) return;
+        // A history hit can match both title and body. Keep one row per session
+        // in local-first order, with the first matching history snippet.
+        const hits = new Map();
+        for (const hit of more) if (!hits.has(hit.id)) hits.set(hit.id, hit);
+        sessions = sessions.map(row => {
+            const hit = hits.get(row.id);
+            hits.delete(row.id);
+            return hit ? { ...row, ...hit, kind: 'ses' } : row;
+        });
+        for (const hit of hits.values()) sessions.push({ ...hit, kind: 'ses' });
+        refresh();
+    }, 220);
+    const close = (restore = true) => {
+        if (closed) return;
+        closed = true;
+        dismiss(ov);
+        if (restore && opener?.isConnected && !opener.closest?.('.leaving'))
+            opener.focus?.({ preventScroll: true });
+    };
+    const pick = (r) => {
+        if (closed || editing() || !rows.includes(r)) return;
+        close(false);
+        if (r.kind === 'cmd')
+            r.cmd.run();
+        else
+            void openSession(r.id);
+    };
+    const editing = bindCommittedSearch(input, () => {
+        if (closed) return;
+        local();
+        deep(searchRevision);
+    }, () => { ++searchRevision; });
+    input.addEventListener('keydown', e => {
+        if (closed || e.defaultPrevented) return;
+        if (editing(e)) { e.stopPropagation?.(); return; }
+        if (e.key === 'Escape') {
+            e.preventDefault?.();
+            e.stopPropagation?.();
+            close();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault?.();
+            if (!rows.length) return;
+            navigated = true;
+            sel = Math.max(0, Math.min(rows.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1)));
+            draw();
+        } else if (e.key === 'Enter' && rows[sel]) {
+            e.preventDefault?.();
+            e.stopPropagation?.();
+            pick(rows[sel]);
+        }
+    });
+    const foot = h('div', { class: 'pal-foot' }, h('span', null, h('b', null, '↑↓'), ' 选择'), h('span', null, h('b', null, 'Enter'), ' 打开'), h('span', null, h('b', null, 'Esc'), ' 关闭'));
+    const ov = h('div', { class: 'overlay session-palette', onmousedown: e => { if (e.target === ov) { e.preventDefault(); close(); } } }, h('div', { class: 'palette' }, h('div', { class: 'pin' }, icon('search'), input), results, foot));
+    document.body.appendChild(ov);
+    local();
+    input.focus();
+}
+// Invalidate outstanding lookups as soon as composition begins, but never
+// search unfinished text. Chromium can emit a final input after compositionend.
+function bindCommittedSearch(input, commit, invalidate = () => {}) {
+    let composing = false, pending = false, last = input.value;
+    const begin = () => {
+        if (!pending) invalidate();
+        pending = true;
+    };
+    const finish = () => {
+        composing = false;
+        if (!pending && input.value === last) return;
+        if (!pending) invalidate();
+        pending = false;
+        last = input.value;
+        commit();
+    };
+    input.addEventListener('compositionstart', () => { composing = true; begin(); });
+    input.addEventListener('compositionend', finish);
+    input.addEventListener('input', e => {
+        if (composing || e.isComposing) begin();
+        else finish();
+    });
+    // Some IMEs omit compositionend when the field loses focus. Reconcile on
+    // return, not while a closing dialog is losing focus.
+    input.addEventListener('blur', () => { composing = false; });
+    input.addEventListener('focus', () => { if (pending && !composing) finish(); });
+    return e => composing || pending || !!e?.isComposing || e?.keyCode === 229;
+}
+let findBar = null;
+// Do not reuse a number when the bar is closed and opened again.
+let findRequestSerial = 0;
+function openFind() {
+    if (findBar) {
+        const field = findBar.querySelector('input');
+        field.focus();
+        field.select();
+        return;
+    }
+    const opener = document.activeElement;
+    const input = h('input', { placeholder: '在对话中查找', 'aria-label': '在对话中查找' });
+    const count = h('span', { class: 'count', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+    const number = h('span', { inert: true });
+    count.appendChild(number);
+    let caret = null;
+    const rememberCaret = () => document.activeElement === input
+        ? [input.selectionStart, input.selectionEnd, input.selectionDirection] : null;
+    const restoreCaret = saved => {
+        if (!saved || findBar !== bar || editing()) return;
+        if (document.activeElement === document.body) input.focus({ preventScroll: true });
+        if (document.activeElement === input) input.setSelectionRange?.(...saved);
+    };
+    let activeId = null;
+    const showCount = (text, description, busy = false) => {
+        count.setAttribute('aria-busy', String(busy));
+        count.title = description;
+        count.setAttribute('aria-label', description);
+        number.textContent = text;
+    };
+    const reset = () => {
+        activeId = null;
+        showCount('', '');
+    };
+    const current = id => findBar === bar && activeId !== null && id === activeId && input.value && !editing();
+    const go = async (forward, next) => {
+        if (findBar !== bar || !input.value || editing()) return;
+        caret = rememberCaret();
+        const id = activeId = ++findRequestSerial;
+        showCount('', '正在查找', true);
+        try {
+            // Refocusing the editable field creates a selection that would
+            // restart native Find at the caret instead of the current hit.
+            if (document.body.moveBefore && document.body.lastChild !== bar) document.body.moveBefore(bar, null);
+            if (next) document.getSelection?.()?.removeAllRanges();
+            await call('win.find', input.value, forward, next, id);
+        } catch {
+            if (current(id)) {
+                activeId = null;
+                showCount('失败', '查找失败，请重试');
+            }
+        }
+    };
+    const stop = () => {
+        const saved = rememberCaret();
+        void call('win.stopFind').then(() => {
+            if (!input.value) restoreCaret(saved);
+        }).catch(() => {});
+    };
+    const close = () => {
+        if (findBar !== bar) return;
+        reset();
+        stop();
+        tail?.disconnect();
+        bar.remove();
+        findBar = null;
+        if (opener?.isConnected && !opener.closest?.('.leaving')) opener.focus?.({ preventScroll: true });
+    };
+    const editing = bindCommittedSearch(input, () => {
+        if (findBar !== bar) return;
+        if (input.value) void go(true, false);
+        else stop();
+    }, reset);
+    input.addEventListener('keydown', e => {
+        if (e.defaultPrevented) return;
+        if (editing(e)) { e.stopPropagation?.(); return; }
+        if (e.key !== 'Enter' && e.key !== 'Escape') return;
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (e.key === 'Escape') close();
+        else go(!e.shiftKey, true);
+    });
+    const bar = h('div', { class: 'findbar' }, input, count, iconBtn('up', '上一个', () => go(false, true)), iconBtn('down', '下一个', () => go(true, true)), iconBtn('x', '关闭', close));
+    bar.setCount = (matches, active, id) => {
+        if (!current(id)) return;
+        const total = Number.isInteger(matches) && matches >= 0 ? matches : null;
+        if (total === null) return;
+        const position = Number.isInteger(active) && active > 0 && active <= total ? active : 0;
+        const text = !total ? '0' : position ? position + '/' + total : String(total);
+        const description = !total ? '没有匹配项' : position ? '第 ' + position + ' 项，共 ' + total + ' 项' : '共 ' + total + ' 项';
+        showCount(text, description);
+        restoreCaret(caret);
+    };
+    findBar = bar;
+    // Keep the editable field last in Chromium's find order. moveBefore
+    // preserves focus and the IME when sibling overlays are added.
+    document.body.appendChild(bar);
+    const tail = document.body.moveBefore && typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            if (findBar === bar && bar.parentNode === document.body && document.body.lastChild !== bar)
+                document.body.moveBefore(bar, null);
+        }) : null;
+    tail?.observe(document.body, { childList: true });
+    input.focus();
+}
+// ───────── 事件 ─────────
+// 贴底滚动：用户没往上翻时，内容变高（流式输出、卡片展开、输入区变高）都自动滚到底
+let pinned = true;
+// scrollTop can be fractional. A rounding pixel is not a request to follow
+// from several lines above the bottom.
+const atBottom = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
+let returnFrame = 0, followedTop = null;
+function stopReturn() {
+    if (returnFrame) cancelAnimationFrame(returnFrame);
+    returnFrame = 0;
+}
+function followEnd() {
+    scroller.scrollTop = scroller.scrollHeight;
+    followedTop = scroller.scrollTop;
+}
+function toBottom() {
+    stopReturn();
+    pinned = true;
+    followEnd();
+    syncToBottom();
+}
+function syncToBottom() {
+    const show = S.screen === 'session' && !pinned && !atBottom();
+    toBottomBtn.classList.toggle('show', show);
+    if (!show)
+        toBottomBtn.classList.remove('fresh');
+}
+toBottomBtn.addEventListener('click', () => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return toBottom();
+    stopReturn();
+    pinned = true;
+    syncToBottom();
+    const start = scroller.scrollTop, began = performance.now();
+    // Track a moving end while replies stream in. Intermediate scroll events
+    // are not manual scrolls; an explicit gesture can still interrupt the trip.
+    const step = now => {
+        if (!pinned || S.screen !== 'session') { returnFrame = 0; return; }
+        const t = Math.max(0, Math.min(1, (now - began) / 200));
+        if (t >= 1) { returnFrame = 0; toBottom(); return; }
+        const end = scroller.scrollHeight - scroller.clientHeight;
+        scroller.scrollTop = start + (end - start) * (1 - (1 - t) ** 3);
+        returnFrame = requestAnimationFrame(step);
+    };
+    returnFrame = requestAnimationFrame(step);
+});
+scroller.addEventListener('scroll', () => {
+    // A queued event from our own write may arrive after the next chunk grew
+    // the transcript. Do not mistake that for the reader scrolling up.
+    if (!returnFrame && !(pinned && scroller.scrollTop === followedTop && !atBottom())) {
+        pinned = atBottom();
+        followedTop = pinned ? scroller.scrollTop : null;
+    }
+    topbar.classList.toggle('scrolled', scroller.scrollTop > 4);
+    syncToBottom();
+});
+function interruptReturn() {
+    if (!returnFrame) return;
+    stopReturn();
+    pinned = atBottom();
+    followedTop = null;
+    syncToBottom();
+}
+scroller.addEventListener('pointerdown', interruptReturn, { passive: true });
+scroller.addEventListener('keydown', e => {
+    if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) interruptReturn();
+});
+scroller.addEventListener('wheel', e => {
+    if (e.ctrlKey || e.defaultPrevented || e.deltaY >= 0) return;
+    // Let an inner scrollable region consume its own wheel events.
+    for (let el = e.target; el && el !== scroller; el = el.parentElement) {
+        if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
+    }
+    interruptReturn();
+    if (scroller.scrollTop > 0) pinned = false;
+}, { passive: true });
+let followRaf = 0;
+let followTimer = 0;
+function flushFollowBottom() {
+    if (followRaf) {
+        cancelAnimationFrame(followRaf);
+        followRaf = 0;
+    }
+    if (followTimer) {
+        clearTimeout(followTimer);
+        followTimer = 0;
+    }
+    if (pinned && !returnFrame && S.screen === 'session')
+        followEnd();
+}
+function scheduleFollowBottom() {
+    if (!followRaf)
+        followRaf = requestAnimationFrame(flushFollowBottom);
+    if (!followTimer)
+        followTimer = setTimeout(flushFollowBottom, 80);
+}
+const follow = new ResizeObserver(() => {
+    if (S.screen !== 'session') return;
+    if (!pinned && atBottom()) {
+        pinned = true;
+        followedTop = scroller.scrollTop;
+        syncToBottom();
+    }
+    if (pinned && !returnFrame) scheduleFollowBottom();
+});
+follow.observe(scroller);
+follow.observe(transcript.el);
+function applyEvent(ev) {
+    if (typeof promptReads !== 'undefined')
+        promptReads.observe(ev);
+    if (ev.type === 'update-ready') {
+        S.boot.update = ev.version || null;
+        sidebar.setUpdate(S.boot.update);
+        rail.setUpdate(Boolean(S.boot.update));
+        return;
+    }
+    if (ev.type === 'remote-update-available')
+        return void sidebar.setRemoteUpdate(ev.version);
+    if (ev.type === 'sessions')
+        return refreshSessionsSoon();
+    if (ev.type === 'tasks')
+        return void tasksRefresh?.();
+    if (ev.type === 'terminal')
+        return terminal.onEvent(ev.tid, ev.chunk, ev.exit);
+    if (ev.type === 'focus-session')
+        return void openSession(ev.sid);
+    if (ev.type === 'open-settings')
+        return openSettings(ev.page);
+    if (ev.type === 'theme') {
+        document.documentElement.dataset.dark = ev.dark ? '1' : '0';
+        return sidebar.render();
+    }
+    if (ev.type === 'find')
+        return findBar?.setCount?.(ev.matches, ev.active, ev.requestId);
+    if (ev.type === 'mcp')
+        return;
+    // 0.19.0：后台拉到新的模型列表后，重新读配置，模型菜单就能看到
+    if (ev.type === 'config')
+        return void call('config.get').then(c => {
+            if (c) {
+                S.config = c;
+                emit('config');
+            }
+        }).catch(() => { });
+    if (ev.type==='permission-done') repliesInFlight.delete(`p:${ev.sid}:${ev.pid}`);
+    if (ev.type==='question-done') repliesInFlight.delete(`q:${ev.sid}:${ev.qid}`);
+    const v = S.views.get(ev.sid);
+    if (!v) {
+        // 没打开过的会话（例如定时任务）在后台完成：侧边栏标记
+        if (ev.type === 'state' && !ev.state.running && !ev.state.workflow?.active) {
+            S.unread.add(ev.sid);
+            refreshSessionsSoon();
+        }
+        return;
+    }
+    const isCur = ev.sid === S.current && S.screen === 'session';
+    switch (ev.type) {
+        case 'item': {
+            const existing = v.byId.get(ev.item.id);
+            if (existing) {
+                Object.assign(existing, ev.item);
+                if (isCur) {
+                    transcript.patch(ev.item.id, ev.item);
+                    if (typeof chatFlagTicker !== 'undefined')
+                        chatFlagTicker.update(v, true);
+                }
+            }
+            else {
+                v.items.push(ev.item);
+                v.byId.set(ev.item.id, ev.item);
+                if (isCur) {
+                    transcript.add(ev.item);
+                    if (typeof chatFlagTicker !== 'undefined')
+                        chatFlagTicker.update(v, true);
+                }
+            }
+            break;
+        }
+        case 'patch': {
+            const it = v.byId.get(ev.id);
+            if (it)
+                Object.assign(it, ev.patch);
+            if (isCur) {
+                transcript.patch(ev.id, ev.patch);
+                if (typeof chatFlagTicker !== 'undefined')
+                    chatFlagTicker.update(v, true);
+            }
+            break;
+        }
+        case 'delta': {
+            const it = v.byId.get(ev.id);
+            if (it)
+                it[ev.field] = (it[ev.field] ?? '') + ev.delta;
+            if (isCur) {
+                transcript.delta(ev.id, ev.field);
+                if (typeof ev.delta === 'string' && ev.delta.includes('}')) {
+                    if (typeof chatFlagTicker !== 'undefined')
+                        chatFlagTicker.update(v, true);
+                }
+                else if (typeof refreshChatFlagTickerSoon === 'function') {
+                    refreshChatFlagTickerSoon();
+                }
+                // 若末帧增量在会话结束事件之后到达，立即同步冲刷，避免等待下一帧或丢末段
+                if (!busy(v))
+                    transcript.flushPending?.();
+            }
+            break;
+        }
+        // 0.99.8：模型还在写工具参数时的草稿卡（只预览）
+        case 'tool-draft': {
+            const changed = Boolean(v.draft) !== Boolean(ev.draft) || v.draft?.name !== ev.draft?.name;
+            v.draft = ev.draft;
+            if (isCur) {
+                transcript.setDraft(ev.draft);
+                if (changed)
+                    paintRun(v);
+            }
+            break;
+        }
+        case 'state': {
+            const was = busy(v);
+            const wasRunning = v.state.running;
+            v.state = ev.state;
+            v.lastPushedState = ev.state;
+            const now = busy(v);
+            if (!now)
+                stoppingSids.delete(v.sid);
+            if (!wasRunning && v.state.running)
+                v.started = Date.now();
+            else if (!v.state.running)
+                v.started = undefined;
+            if (isCur) {
+                if (!now)
+                    transcript.finishStreams?.();
+                renderTop(v);
+                syncStatus(v);
+                transcript.setActions(!now, Boolean(v.state.failed));
+                renderDock(v);
+                if (typeof chatFlagTicker !== 'undefined')
+                    chatFlagTicker.update(v, true);
+                panel.update();
+                if (was && !now)
+                    panel.turnEnded();
+            }
+            else if (was && !now)
+                S.unread.add(v.sid);
+            // 一轮结束：发出排队的消息
+            if (was && !now && v.queue.length && !v.perms.length && !pausedQueues.has(v.sid)) {
+                const q = v.queue.shift();
+                if (isCur)
+                    renderDock(v);
+                void call('chat.send', v.sid, q.text, q.atts).catch(error => {
+                    v.queue.unshift(q);
+                    pausedQueues.add(v.sid);
+                    errorToast(error);
+                    if (currentView()?.sid === v.sid)
+                        renderDock(currentView());
+                });
+            }
+            updateSidebarRow(v.state);
+            break;
+        }
+        case 'permission':
+            if (!addPendingCard(v.perms, ev.req, 'pid')) break;
+            if (isCur) {
+                renderDock(v);
+                syncStatus(v);
+                toBottom();
+            }
+            break;
+        case 'permission-done':
+            v.perms = v.perms.filter(p => p.pid !== ev.pid);
+            if (isCur) {
+                renderDock(v);
+                syncStatus(v);
+            }
+            break;
+        case 'question':
+            if (!addPendingCard(v.questions, ev.q, 'qid')) break;
+            if (isCur) {
+                renderDock(v);
+                syncStatus(v);
+                toBottom();
+            }
+            break;
+        case 'question-done':
+            v.questions = v.questions.filter(q => q.qid !== ev.qid);
+            questionDrafts.get(v)?.delete(ev.qid);
+            if (isCur) {
+                renderDock(v);
+                syncStatus(v);
+            }
+            break;
+        case 'reset': {
+            const before = v.state;
+            void readPromptSnapshot('session.open', ev.sid).then(raw => {
+                if (S.views.get(ev.sid) !== v) return;
+                const o = mergeLiveProgress(raw, before, v);
+                const nv = makeView(ev.sid, o.state, o.items, o.permissions, o.questions);
+                reconcileQuestionDrafts(nv, v);
+                nv.queue = v.queue;
+                nv.started = v.started;
+                nv.lastVisibleUpdate = v.lastVisibleUpdate;
+                S.views.set(ev.sid, nv);
+                if (ev.sid === S.current && S.screen === 'session')
+                    renderSession(nv);
+            });
+            break;
+        }
+    }
+    if (isCur && v.state.running && v.state.workflow && !v.state.workflow.active && !v.state.todos?.length &&
+        ((ev.type === 'item' && ev.item.kind === 'tool') ||
+         (ev.type === 'patch' && (ev.patch.status || ev.patch.label) && v.byId.get(ev.id)?.kind === 'tool'))) {
+        // Tool start/finish can arrive without a state event. Never infer workflow steps from it.
+        renderTop(v);
+        if (panel.isOpen && S.panelTab === 'tasks') panel.update();
+    }
+    if (isCur && pinned) {
+        if (ev.type === 'state' && !busy(v))
+            toBottom();
+        else
+            scheduleFollowBottom();
+    }
+    else if (isCur && (ev.type === 'item' || ev.type === 'delta'))
+        toBottomBtn.classList.add('fresh');
+}
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && S.screen === 'session') {
+        transcript.flushPending?.();
+        if (pinned)
+            flushFollowBottom();
+    }
+});
+window.addEventListener('focus', () => {
+    if (S.screen === 'session')
+        transcript.flushPending?.();
+});
+function updateSidebarRow(st) {
+    const s = S.sessions.find(x => x.id === st.id);
+    if (s && (s.running !== st.running || s.waiting !== st.waiting || s.title !== st.title)) {
+        s.running = st.running;
+        s.waiting = st.waiting;
+        s.title = st.title;
+        sidebar.render();
+    }
+}
+// ───────── 快捷键 ─────────
+const typingTracker = createTypingTracker();
+document.addEventListener('keydown', e => {
+    const typingBefore = typingTracker.note(e);
+    const mod = e.ctrlKey || e.metaKey;
+    const inField = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    const v = currentView();
+    const pendingRule = document.querySelector('.ask.perm[data-scope-review="open"]');
+    if (pendingRule && e.key === 'Escape') {
+        if (!e.isComposing && e.keyCode !== 229 && !document.querySelector('.overlay, .settings-ov, .dialog, .menu')) {
+            e.preventDefault(); pendingRule.querySelector('[data-testid="perm-scope-cancel"]')?.click();
+        }
+        return;
+    }
+    if (pendingRule && !mod && !e.altKey && /^[yna]$/i.test(e.key)) return;
+    if (mod && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        closeSettings();
+        void newSession();
+    }
+    else if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openSearch();
+    }
+    else if (mod && e.key === ',') {
+        e.preventDefault();
+        if (settingsOpen())
+            closeSettings();
+        else
+            openSettings('general');
+    }
+    else if (mod && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        openFind();
+    }
+    else if (mod && e.key === '`') {
+        e.preventDefault();
+        toggleTerminal();
+    }
+    else if (mod && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        togglePanel();
+    }
+    else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm' && !settingsOpen()) {
+        // 0.85：快速切换模型（打开输入框里的模型菜单；只用 Ctrl，不占 macOS 的 Cmd+M 最小化）
+        e.preventDefault();
+        composer.modelMenu();
+    }
+    else if (mod && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setSidebar(!sidebarShown());
+    }
+    else if (mod && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        void pickProject(S.screen !== 'session');
+    }
+    else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        void setView();
+    }
+    else if (mod && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        void call('win.zoom', 0.5);
+    }
+    else if (mod && e.key === '-') {
+        e.preventDefault();
+        void call('win.zoom', -0.5);
+    }
+    else if (mod && e.key === '0') {
+        e.preventDefault();
+        void call('win.zoom', 0);
+    }
+    else if (mod && e.key === '.' && (busy(v) || v?.state.bgAgents || v?.state.bgCommands)) {
+        e.preventDefault();
+        if (busy(v))
+            stopCurrent();
+        else
+            void stopBackgroundTasks(v.sid);
+    }
+    else if (e.key === 'Escape' && busy(v) && !document.querySelector('.overlay, .menu, .settings-ov, .dialog') && !inField) {
+        stopCurrent();
+    }
+    else if (!mod && v?.perms.length) {
+        // 确认卡片的快捷键（0.99.17：卡片刚冒出来、或者正在打字时不算回答，见 perm-keys.js）
+        const p = v.perms[0];
+        if (S.screen !== 'session' || document.querySelector('.overlay, .settings-ov, .dialog, .menu')) return;
+        const card = askCards.get(`p:${v.sid}:${p.pid}`);
+        const a = !card?.dataset.permAnswered && focusedPermAnswer(e, { card, active: document.activeElement, sid: v.sid, pid: p.pid });
+        if (a && permKeyAllowed({ shownAt: permShownAt.get(`${v.sid}:${p.pid}`) ?? p.shownAt ?? 0 }, { typingBefore })) {
+            e.preventDefault();
+            // Share the exact same per-request pending guard with mouse and feedback input.
+            card.querySelector(`[data-once-answer="${a}"]`)?.click();
+        }
+
+    }
+    else if (!inField && !mod && e.key.length === 1 && (S.screen === 'session' || S.screen === 'home') && !document.querySelector('.overlay, .settings-ov, .menu')) {
+        composer.focus();
+    }
+});
+// 文件拖到窗口任意位置（会话或首屏）都交给输入框
+const canDrop = () => (S.screen === 'session' || S.screen === 'home') && !settingsOpen() && !document.querySelector('.overlay');
+let dragDepth = 0;
+window.addEventListener('dragenter', e => {
+    if (!e.dataTransfer?.types.includes('Files') || !canDrop())
+        return;
+    dragDepth++;
+    composer.el.classList.add('drop');
+});
+window.addEventListener('dragleave', () => {
+    if (dragDepth && --dragDepth === 0)
+        composer.el.classList.remove('drop');
+});
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => {
+    e.preventDefault();
+    dragDepth = 0;
+    composer.el.classList.remove('drop');
+    if (canDrop() && !composer.el.contains(e.target))
+        void composer.dropFiles([...(e.dataTransfer?.files ?? [])]);
+});
+// ───────── 启动 ─────────
+async function boot() {
+    S.boot = await call('app.bootstrap');
+    S.prefs = S.boot.prefs;
+    S.homeCwd = S.boot.defaultCwd;
+    const plat = S.boot.platform === 'win32' ? 'win' : S.boot.platform === 'darwin' ? 'mac' : 'linux';
+    document.documentElement.classList.add(plat);
+    document.documentElement.dataset.dark = S.boot.dark ? '1' : '0';
+    document.documentElement.dataset.wmode = currentWorkspaceMode();
+    document.documentElement.dataset.wdomain = currentWorkDomain();
+    applyAppearance(S.prefs);
+    if (Number.isFinite(S.prefs.panelWidth))
+        applyPanelWidth(S.prefs.panelWidth, false);
+    if (Number.isFinite(S.prefs.sidebarWidth))
+        applySidebarWidth(S.prefs.sidebarWidth, false);
+    layout.append(rail.el, sidebar.el, main, panel.el, panel.railEl);
+    // 启动时恢复侧边栏 / 面板状态不播放动画
+    layout.classList.add('no-anim');
+    app.replaceChildren(layout);
+    setTimeout(() => layout.classList.remove('no-anim'), 300);
+    onEvent(ev => {
+        if (ev.type === 'draft-flush-before-close') return void flushForClose(ev.id).catch(errorToast);
+        if (ev.sid && (ev.type === 'item' || ev.type === 'patch' || ev.type === 'delta'))
+            recordVisibleUpdate(S.views.get(ev.sid), ev);
+        return applyEvent(ev);
+    });
+    let lastView = S.prefs.view ?? 'normal';
+    on('prefs', () => {
+        applyAppearance(S.prefs);
+        document.documentElement.dataset.wmode = currentWorkspaceMode();
+        document.documentElement.dataset.wdomain = currentWorkDomain();
+        syncTopDomainPill();
+        sidebar.render();
+        if (S.screen === 'home')
+            renderHome();
+        // 设置页里改了对话视图：顶栏按钮和对话记录跟着变
+        if ((S.prefs.view ?? 'normal') !== lastView) {
+            lastView = S.prefs.view ?? 'normal';
+            syncViewBtn();
+            if (S.screen === 'session')
+                transcript.applyView();
+        }
+    });
+    on('config', () => {
+        composer.sync();
+        sidebar.render();
+        void loadAgents();
+    });
+    on('sessions', () => void refreshSessions());
+    S.config = await call('config.get').catch(() => null);
+    await refreshSessions();
+    setSidebar(!S.prefs.sidebarHidden);
+    renderHome();
+    const recoverySeq = openSeq, recoveryEdit = draftEditRevision;
+    await startDrafts();
+    setDraftExportPreparation(async () => {
+        await persistDrafts();
+        const state = draftSync.status(draftKey);
+        return state.ready && !state.dirty && S.boot.recovery?.legacy !== 'failed';
+    });
+    sidebar.setUpdate(S.boot.update);
+    rail.setUpdate(Boolean(S.boot.update));
+    // 2.6.2：桌面设置文件坏了 / 读不了时用默认设置启动，说一声（原文件另存在哪）
+    if (S.boot.prefsRecovery)
+        toast(`桌面设置文件${S.boot.prefsRecovery.reason}，这次用默认设置打开。${S.boot.prefsRecovery.aside ? `原文件另存为 ${S.boot.prefsRecovery.aside}` : '原文件没动'}`, 'error', 12000);
+    // 2.6.2：config.json 坏了时窗口照常打开，但模型 / MCP / SSH 设置都没加载 —— 说清楚，且原文件不会被覆盖
+    const ce = S.boot.configError;
+    if (ce)
+        toast(`配置文件 ${ce.file} 坏了（${ce.message}），模型、MCP、SSH 设置这次都没加载。原文件没动，也不会被覆盖：用编辑器修好后重启 JANUS${ce.backups?.length ? `，或用同目录的备份 ${ce.backups[0]} 替换它` : ''}。`, 'error', 30000);
+    await resumeAfterRestart(recoverySeq, recoveryEdit).catch(errorToast);
+    void composer.refreshCommands();
+    void loadAgents();
+    // Do not spend the start screen on an empty task panel; retain the saved preference.
+    if (S.current && S.prefs.panelOpen)
+        togglePanel(undefined, true);
+    if (S.boot.needsSetup) {
+        openSettings('providers', '欢迎使用 JANUS！先添加一个模型服务（Claude 官方 API、中转站或 OpenAI 兼容服务都可以），保存后就能开始。');
+    }
+    else if (!S.prefs.forensicsEnvNotified) {
+        void call('forensics.startupCheck').then(r => {
+            if (!r?.coreMissing?.length)
+                return;
+            const names = r.coreMissing.slice(0, 3).map(x => x.label).join('、');
+            const more = r.coreMissing.length > 3 ? ` 等 ${r.coreMissing.length} 项` : '';
+            const card = h('div', { class: 'dfir-env-notice', role: 'status' },
+                h('div', { class: 'dfir-en-body' },
+                    h('b', null, `工具箱环境自检：已自动就绪 ${r.readyCount}/${r.totalCount} 项工具`),
+                    h('small', null, `另有 ${r.coreMissing.length} 项推荐扩展未安装（如 ${names}${more}），可按需从官网下载并一键识别。`)),
+                h('div', { class: 'dfir-en-acts' },
+                    h('button', { class: 'btn sm primary', onclick: () => {
+                        card.remove();
+                        void call('prefs.set', { forensicsEnvNotified: true }).catch(() => { });
+                        void openToolSetupWizard({ domain: 'all' });
+                    } }, icon('zap'), '一键化安装'),
+                    h('button', { class: 'btn sm', onclick: () => {
+                        card.remove();
+                        void call('prefs.set', { forensicsEnvNotified: true }).catch(() => { });
+                        openSettings('forensics', '已自动探测本机四大方向工具环境：下方与左侧「编程开发 / 攻防安全 / 效率工具箱」中均提供一键安装与官网下载链接。');
+                    } }, '查看详情'),
+                    h('button', { class: 'btn sm ghost', onclick: () => {
+                        card.remove();
+                        void call('prefs.set', { forensicsEnvNotified: true }).catch(() => { });
+                    } }, '稍后')));
+            document.body.appendChild(card);
+        }).catch(() => { });
+    }
+    emit('sessions');
+}
+window.addEventListener('beforeunload', event => {
+    persistDrafts();
+    if (draftSync?.status(draftKey).dirty) {
+        event.preventDefault();
+        event.returnValue = false;
+        return;
+    }
+    closeSettings();
+});
+void boot().catch(e => {
+    app.replaceChildren(h('div', { class: 'home' }, h('div', { class: 'home-inner' }, h('h1', null, 'JANUS 启动失败'), h('p', { class: 'hint' }, String(e?.message ?? e)))));
+});

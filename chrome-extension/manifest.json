@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "solo 浏览器控制",
+  "version": "0.1.0",
+  "description": "让 solo agent 操控这个 Chrome（读页面、点击、输入、截图、切标签）。需要在 solo 里开启「Chrome 控制」并把配对码填进扩展。",
+  "permissions": ["tabs", "scripting", "activeTab", "storage", "alarms", "debugger"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "solo 浏览器控制" }
+}

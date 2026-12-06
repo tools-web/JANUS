@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; connect-src 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JANUS · 行动复核</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="audit-review.css">
+  <link rel="stylesheet" href="sentinel.css">
+</head>
+<body class="ar-standalone">
+  <a class="ar-skip" href="#review">跳到复核内容</a>
+  <main>
+    <aside aria-label="运行状态">
+      <div><strong id="mode">只读复核</strong><p id="reason"></p><small id="source"></small></div>
+      <button type="button" class="btn sm" id="choose">选择账本目录</button>
+    </aside>
+    <p id="source-status" role="status" aria-atomic="true"></p>
+    <section id="review" tabindex="-1" aria-label="行动复核内容"></section>
+  </main>
+  <script type="module" src="src/review-only.js"></script>
+</body>
+</html>

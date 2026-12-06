@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { font: 13px -apple-system, system-ui, "Segoe UI", sans-serif; width: 290px; padding: 14px; margin: 0; color: #1f1e1d; }
+  h1 { font-size: 14px; margin: 0 0 4px; }
+  p.hint { margin: 0 0 10px; color: #777; font-size: 11.5px; line-height: 1.4; }
+  label { display: block; margin: 9px 0 3px; color: #444; font-size: 12px; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 7px 8px; border: 1px solid #ccc; border-radius: 7px; font: inherit; }
+  .row { display: flex; align-items: center; gap: 7px; margin-top: 11px; }
+  .row label { margin: 0; }
+  button { margin-top: 12px; width: 100%; padding: 8px; border: 0; border-radius: 7px; background: #1f7a5c; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+  button:hover { background: #1a6b50; }
+  .st { margin-top: 10px; font-size: 12px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #bbb; margin-right: 5px; vertical-align: middle; }
+  .dot.on { background: #24a148; }
+</style>
+<h1>solo 浏览器控制</h1>
+<p class="hint">在 solo 里打开 设置 → 浏览器 → Chrome 控制，开启开关并复制配对码，粘贴到下面。</p>
+<label>solo 地址</label>
+<input type="text" id="base" placeholder="http://127.0.0.1:8777">
+<label>配对码</label>
+<input type="text" id="token" placeholder="从 solo 设置里复制">
+<div class="row"><input type="checkbox" id="enabled"><label for="enabled">启用（允许 solo 操控这个 Chrome）</label></div>
+<button id="save">保存并连接</button>
+<div class="st"><span class="dot" id="dot"></span><span id="stt">未连接</span></div>
+<script src="popup.js"></script>

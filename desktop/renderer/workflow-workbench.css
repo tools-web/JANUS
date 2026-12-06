@@ -1,0 +1,195 @@
+/* Local workflow library and run evidence only; preserve the shell and its theme. */
+.workflow-catalog { margin: 12px 0 18px; min-width: 0; }
+.workflow-catalog-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.workflow-catalog-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; }
+.workflow-catalog-query { flex: 1 1 240px; }
+.workflow-catalog-source { width: auto; min-width: 160px; max-width: 100%; }
+.workflow-catalog-clear { min-height: 34px; }
+.workflow-catalog-count { margin-top: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.workflow-catalog-empty { padding: 22px 16px; border: 1px dashed var(--line-strong); border-radius: 10px; color: var(--muted); overflow-wrap: anywhere; }
+.workflow-catalog-empty[hidden], .workflow-library .wf-grid[hidden] { display: none; }
+.workflow-library .wf-grid { grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); }
+.workflow-library .wf-card:focus-within .top .icon-btn { opacity: 1; }
+.workflow-catalog :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.wfrun .workflow-execution { min-width: 0; margin-top: 12px; border-top: 1px solid var(--line); font-size: 12px; }
+.workflow-execution > summary { width: fit-content; max-width: 100%; padding: 9px 0; cursor: pointer; color: var(--ink-2); overflow-wrap: anywhere; }
+.workflow-execution :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.workflow-execution-body { min-width: 0; padding-bottom: 4px; }
+.workflow-execution-note, .workflow-execution-empty { margin: 3px 0 9px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.workflow-execution-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
+.workflow-execution-tools .hint { flex: 1 1 180px; }
+.workflow-report-copy { min-height: 32px; flex-shrink: 0; }
+.workflow-receipts { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; max-height: min(420px, 48vh); overflow: auto; overscroll-behavior: contain; }
+.workflow-receipt { min-width: 0; border: 1px solid var(--line); background: var(--sunken); padding: 10px; border-radius: 8px; }
+.workflow-receipt-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.workflow-receipt-meta { margin-top: 4px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.workflow-receipt-command, .workflow-receipt-output { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; margin: 8px 0 0; color: var(--ink); }
+.workflow-receipt-output { max-height: 180px; overflow: auto; }
+@media (max-width: 600px) {
+  .workflow-catalog-query { flex-basis: 100%; }
+  .workflow-library .page-tools { flex-wrap: wrap; }
+}
+
+/* v0.63: history is local, readonly and intentionally separate from Run. */
+.workflow-library .wf-card .foot { flex-wrap: wrap; }
+.workflow-history-button { min-height: 32px; }
+.workflow-history { min-width: 0; }
+.workflow-history-note, .workflow-history-context, .workflow-history-status { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.workflow-history-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.workflow-history-controls label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12px; }
+.workflow-history-controls .select { width: auto; max-width: 100%; min-height: 34px; }
+.workflow-history :focus-visible, .workflow-history-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.workflow-history-error { color: var(--red); font-size: 12px; line-height: 1.5; }
+.workflow-history-error[hidden] { display: none; }
+.workflow-history-list { list-style: none; margin: 0; padding: 0 4px 0 0; display: grid; gap: 10px; max-height: 48vh; overflow: auto; overscroll-behavior: contain; }
+.workflow-history-row { min-width: 0; border: 1px solid var(--line); background: var(--sunken); padding: 12px; border-radius: 9px; }
+.workflow-history-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; font-size: 13px; }
+.workflow-history-head time, .workflow-history-meta, .workflow-history-project { color: var(--muted); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.workflow-history-meta { margin-top: 5px; }
+.workflow-history-steps { margin: 8px 0; font-size: 12px; }
+.workflow-history-steps summary { cursor: pointer; width: fit-content; max-width: 100%; padding: 4px 0; }
+.workflow-history-steps ul { list-style: none; padding: 0; margin: 6px 0; }
+.workflow-history-steps li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; overflow-wrap: anywhere; }
+.workflow-history-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.workflow-history-row-actions .hint { flex: 1 1 180px; overflow-wrap: anywhere; }
+.workflow-history-open { min-height: 32px; }
+.workflow-history-empty { color: var(--muted); padding: 20px 10px; font-size: 13px; line-height: 1.6; }
+@media (max-width: 600px) { .workflow-history-controls label { flex: 1 1 160px; } .workflow-history-controls .select { width: 100%; } }
+
+/* v0.64: readonly startup diagnostics; no styles escape the run dialog panel. */
+.workflow-preflight { margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); min-width: 0; }
+.workflow-preflight[hidden] { display: none; }
+.workflow-preflight-status { margin: 0 0 8px; color: var(--ink); font-weight: 600; }
+.workflow-preflight-context, .workflow-preflight-note { margin: 5px 0; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-preflight-issues { margin: 8px 0; padding-left: 20px; }
+.workflow-preflight-issue { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.workflow-preflight-issue.error { color: var(--red); }
+.workflow-preflight-commands { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; max-height: 40vh; overflow: auto; overscroll-behavior: contain; }
+.workflow-preflight-command { min-width: 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.workflow-preflight-command > strong, .workflow-preflight-command > span { display: block; }
+.workflow-preflight-command-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); color: var(--ink); }
+.workflow-preflight-check:focus-visible, .workflow-preflight :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* Run-dialog step summary is not the sticky editor graph. */
+.wf-preview.workflow-run-steps { position: static; top: auto; height: auto; max-height: 20vh; overflow: auto; }
+
+/* Read-only check discovery stays beside its input, using the existing theme tokens. */
+.workflow-check-discovery { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); min-width: 0; }
+.workflow-check-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.workflow-check-body > * { min-width: 0; max-width: 100%; }
+.workflow-check-body > label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; font-size: 12px; color: var(--muted); }
+.workflow-check-script, .workflow-check-manager { width: 100%; min-width: 0; max-width: 100%; }
+.workflow-check-status { margin: 0; color: var(--ink); font-size: 12px; line-height: 1.6; }
+.workflow-check-status[role="alert"] { color: var(--red); }
+.workflow-check-source, .workflow-check-warning { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-check-script-body, .workflow-check-command { margin: 0; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: 12px/1.6 var(--mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
+.workflow-check-body > .workflow-check-replacement { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); }
+.workflow-check-replacement[hidden] { display: none; }
+.workflow-check-replace { flex-shrink: 0; }
+.workflow-check-apply { justify-self: start; }
+.workflow-check-discovery :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* 2.6.36: full workflow lifecycle states & stdout/stderr split command receipts. */
+.badge.wf-badge-starting { background: color-mix(in srgb, var(--blue) 14%, var(--sunken)); color: var(--blue); }
+.badge.wf-badge-resumed { background: color-mix(in srgb, var(--blue) 16%, var(--accent-soft)); color: var(--blue); }
+.badge.wf-badge-cancelled { background: var(--amber-soft); color: var(--amber); }
+.badge.wf-badge-stopped { background: var(--sunken); color: var(--muted); }
+.card.wfrun[data-wf-state="starting"] { border-color: color-mix(in srgb, var(--blue) 36%, var(--line)); }
+.card.wfrun[data-wf-state="resumed"] { border-color: color-mix(in srgb, var(--blue) 42%, var(--accent)); }
+.card.wfrun[data-wf-state="failed"] { border-color: color-mix(in srgb, var(--red) 44%, var(--line)); }
+.card.wfrun[data-wf-state="cancelled"] { border-color: color-mix(in srgb, var(--amber) 44%, var(--line)); }
+.card.wfrun[data-wf-state="done"] { border-color: color-mix(in srgb, var(--accent) 34%, var(--line)); }
+.wf-status-banner { display: flex; align-items: flex-start; gap: 9px; margin: 10px 0 4px; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--sunken); font-size: 12.5px; line-height: 1.5; min-width: 0; }
+.wf-status-banner > .i { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+.wf-sb-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.wf-sb-copy b { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; word-break: break-word; }
+.wf-sb-copy span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; word-break: break-word; }
+.wf-status-banner.s-starting { border-color: color-mix(in srgb, var(--blue) 28%, var(--line)); background: color-mix(in srgb, var(--blue) 7%, var(--sunken)); }
+.wf-status-banner.s-starting > .i { color: var(--blue); }
+.wf-status-banner.s-resumed { border-color: color-mix(in srgb, var(--blue) 32%, var(--accent-soft)); background: color-mix(in srgb, var(--blue) 8%, var(--sunken)); }
+.wf-status-banner.s-resumed > .i { color: var(--blue); }
+.wf-status-banner.s-running { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent-soft) 55%, var(--sunken)); }
+.wf-status-banner.s-running > .i { color: var(--accent); }
+.wf-status-banner.s-waiting { border-color: color-mix(in srgb, var(--amber) 34%, var(--line)); background: var(--amber-soft); }
+.wf-status-banner.s-waiting > .i, .wf-status-banner.s-waiting .wf-sb-copy b { color: var(--amber); }
+.wf-status-banner.s-failed { border-color: color-mix(in srgb, var(--red) 38%, var(--line)); background: var(--red-soft); }
+.wf-status-banner.s-failed > .i, .wf-status-banner.s-failed .wf-sb-copy b { color: var(--red); }
+.wf-status-banner.s-cancelled { border-color: color-mix(in srgb, var(--amber) 34%, var(--line)); background: var(--amber-soft); }
+.wf-status-banner.s-cancelled > .i, .wf-status-banner.s-cancelled .wf-sb-copy b { color: var(--amber); }
+.wf-status-banner.s-stopped { border-color: var(--line-strong); background: var(--sunken); }
+.wf-status-banner.s-stopped > .i { color: var(--muted); }
+.wf-status-banner.s-done { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent-soft) 45%, var(--sunken)); }
+.wf-status-banner.s-done > .i { color: var(--accent); }
+
+.wf-t.s-starting .st { border-color: var(--blue); color: var(--blue); }
+.wf-t.s-resumed .st { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 14%, var(--surface)); color: var(--blue); }
+.wf-t.s-cancelled .st { border-color: var(--amber); color: var(--amber); background: var(--amber-soft); }
+.wf-t.s-cancelled .note { color: var(--amber); }
+.wf-t.s-resumed .note, .wf-t.s-starting .note { color: var(--blue); }
+.wf-t.s-skipped .t { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.wf-t .t { flex: 0 1 auto; min-width: 76px; }
+.wf-t .note { flex: 0 1 auto; max-width: 34%; min-width: 0; }
+.wf-t .wf-step-jump { max-width: 0; padding-inline: 0; overflow: hidden; border-width: 0; margin-left: -6px; }
+.wf-t:hover .wf-step-jump, .wf-t:focus-within .wf-step-jump { max-width: 96px; padding-inline: 7px; border-width: 1px; margin-left: 0; }
+.wf-t .wf-visits { flex: none; padding: 0 5px; border-radius: 999px; background: var(--sunken); border: 1px solid var(--line); color: var(--muted); font: 10.5px/16px var(--mono); font-variant-numeric: tabular-nums; }
+
+.workflow-receipt[data-has-stderr="1"] { border-color: color-mix(in srgb, var(--red) 34%, var(--line)); }
+.workflow-receipt-outcome { font-size: 11.5px; font-weight: 550; }
+.workflow-receipt-outcome.o-passed { color: var(--accent-ink); }
+.workflow-receipt-outcome.o-failed { color: var(--red); }
+.workflow-receipt-outcome.o-aborted, .workflow-receipt-outcome.o-cancelled, .workflow-receipt-outcome.o-canceled, .workflow-receipt-outcome.o-timeout { color: var(--amber); }
+.workflow-receipt-streams { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; min-width: 0; }
+.workflow-receipt-stream { min-width: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); padding: 7px 9px; }
+.workflow-receipt-stream.is-stderr { border-color: color-mix(in srgb, var(--red) 42%, var(--line)); border-left: 3px solid var(--red); background: color-mix(in srgb, var(--red-soft) 68%, var(--bg)); }
+.workflow-receipt-stream-label { display: inline-flex; align-items: center; gap: 4px; font: 600 10.5px/1.3 var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.workflow-receipt-stream-label .i { width: 12px; height: 12px; }
+.workflow-receipt-stream.is-stderr .workflow-receipt-stream-label { color: var(--red); }
+.workflow-receipt-stream .workflow-receipt-output { margin-top: 5px; }
+.workflow-receipt-stderr { color: var(--red); }
+
+.workflow-history-head-badges { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.workflow-history-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--surface); color: var(--ink-2); border: 1px solid var(--line); }
+.workflow-history-badge.r-done { background: var(--add-bg); color: var(--add-ink); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.workflow-history-badge.r-failed { background: var(--red-soft); color: var(--red); border-color: color-mix(in srgb, var(--red) 32%, transparent); }
+.workflow-history-badge.r-cancelled { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 32%, transparent); }
+.workflow-history-badge.r-stopped { background: var(--surface); color: var(--muted); }
+.workflow-history-resumed { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 550; background: color-mix(in srgb, var(--blue) 14%, var(--surface)); color: var(--blue); }
+.workflow-history-step-state { flex: none; font-variant-numeric: tabular-nums; }
+.workflow-history-step-state.s-done { color: var(--accent-ink); }
+.workflow-history-step-state.s-failed { color: var(--red); }
+.workflow-history-step-state.s-cancelled, .workflow-history-step-state.s-waiting { color: var(--amber); }
+.workflow-history-step-state.s-starting, .workflow-history-step-state.s-resumed, .workflow-history-step-state.s-running { color: var(--blue); }
+
+.wf-panel-status { margin: 4px 0 8px; padding: 6px 9px; border-radius: 7px; font-size: 11.8px; line-height: 1.45; border: 1px solid var(--line); background: var(--sunken); color: var(--ink-2); overflow-wrap: anywhere; word-break: break-word; }
+.wf-panel-status[hidden] { display: none; }
+.wf-panel-status.s-failed { border-color: color-mix(in srgb, var(--red) 38%, var(--line)); background: var(--red-soft); color: var(--red); }
+.wf-panel-status.s-cancelled, .wf-panel-status.s-waiting { border-color: color-mix(in srgb, var(--amber) 34%, var(--line)); background: var(--amber-soft); color: var(--amber); }
+.wf-panel-status.s-resumed { border-color: color-mix(in srgb, var(--blue) 32%, var(--line)); background: color-mix(in srgb, var(--blue) 9%, var(--sunken)); color: var(--blue); }
+.wf-step-list .wf-li-copy { min-width: 0; overflow-wrap: anywhere; }
+.wf-step-list .wf-li-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; line-height: 16px; background: var(--sunken); color: var(--muted); }
+.wf-step-list .wf-li-tag.s-cancelled, .wf-step-list .wf-li-tag.s-waiting { background: var(--amber-soft); color: var(--amber); }
+.wf-step-list .wf-li-tag.s-starting, .wf-step-list .wf-li-tag.s-resumed { background: color-mix(in srgb, var(--blue) 14%, var(--sunken)); color: var(--blue); }
+.wf-step-list .wf-li-note { font-size: 11px; color: var(--muted); }
+.wf-step-list .wf-li-note.s-failed { color: var(--red); }
+.wf-step-list .wf-li-note.s-cancelled, .wf-step-list .wf-li-note.s-waiting { color: var(--amber); }
+
+.fn.s-starting, .fn.s-resumed { border-color: var(--blue); }
+.fn.s-starting .fn-st, .fn.s-resumed .fn-st, .fn.s-resumed .fn-s, .fn.s-starting .fn-s { color: var(--blue); }
+.fn.s-cancelled { border-color: var(--amber); }
+.fn.s-cancelled .fn-st, .fn.s-cancelled .fn-s { color: var(--amber); }
+.fn.s-stopped { border-color: var(--line-strong); }
+.fn.s-stopped .fn-st, .fn.s-stopped .fn-s { color: var(--muted); }
+.fn.s-skipped { opacity: 0.56; }
+.fn.pill.fail { color: var(--red); border-color: var(--red); background: var(--red-soft); }
+.fn.pill.stop { color: var(--amber); border-color: var(--amber); background: var(--amber-soft); }
+.flow-mini .mn.stop { fill: var(--amber); opacity: 0.85; }
+.flow-mini .mn.wait { fill: var(--amber); opacity: 0.9; }
+.steps-pill.wf-failed { color: var(--red); border-color: color-mix(in srgb, var(--red) 42%, var(--line)); background: color-mix(in srgb, var(--red-soft) 65%, transparent); }
+.steps-pill.wf-failed .i { color: var(--red); }
+.steps-pill.wf-stopped { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 42%, var(--line)); background: color-mix(in srgb, var(--amber-soft) 65%, transparent); }
+.steps-pill.wf-stopped .i { color: var(--amber); }
+.steps-pill.wf-resumed { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 42%, var(--line)); }
+.steps-pill.wf-resumed .i { color: var(--blue); }
+.io-streams { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 4px; }
+.io.io-stderr .io-h { color: var(--red); }
+.io.io-stderr pre { border-left: 3px solid var(--red); background: color-mix(in srgb, var(--red-soft) 55%, var(--sunken)); color: var(--red); }
