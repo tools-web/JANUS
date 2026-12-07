@@ -51,7 +51,8 @@ const TASK_RULES = `- Sub-agents can't see this conversation: the prompt must be
 - Put several Task calls in ONE response to run them in parallel (e.g. explore different areas, or review from different angles). Don't run parallel sub-agents that edit the same files.
 - Use sub-agents for broad research, independent subtasks and second opinions; do small, quick things yourself. Delegating also keeps your own context small: prefer it for searches that would read many files or produce long output.
 - run_in_background: true starts the sub-agent and returns immediately; you are notified with its report automatically when it finishes. Use it only for independent work while you continue with something else that does not touch the same files. Do not poll, sleep or wait for it — if there is nothing else to do, tell the user what is running and end your reply.
-- Every result includes an agent_id. To follow up with the same sub-agent (it keeps everything it already read and found), call Task again with resume set to that id and a new prompt — cheaper than starting over.`;
+- Every result includes an agent_id. To follow up with the same sub-agent (it keeps everything it already read and found), call Task again with resume set to that id and a new prompt — cheaper than starting over.
+- Users can directly open and chat with any spawned sub-agent (while it is running or after it finishes) to refine requirements. When a delegated task has open requirements that the user wants to refine directly with the sub-agent before edits happen, set interactive_refine: true (the sub-agent will propose a breakdown + clarifying questions and pause in awaiting_user status for the user to chat with it directly).`;
 /** Task 工具：派子 agent 去做一件独立的事，拿回报告。几个 Task 放在同一条回复里会并行执行。 */
 export function makeTaskTool(agents, defaultAgent = 'explore') {
     const names = agents.map(a => a.name);
@@ -68,13 +69,14 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
                 subagent_type: { type: 'string', enum: names, description: `Which sub-agent to use (default ${defaultAgent}; ignored when resuming)` },
                 run_in_background: { type: 'boolean', description: 'Run in the background and get notified when it finishes (default false)' },
                 resume: { type: 'string', description: 'agent_id of an earlier sub-agent to continue with its full context' },
+                interactive_refine: { type: 'boolean', description: 'If true, have the sub-agent first analyze and propose clarifying questions, then pause in awaiting_user status so the user can directly chat with it to refine requirements before execution' },
                 timeout_seconds: { type: 'integer', description: 'Optional wall-clock budget in seconds (60..3600; default 900 foreground / 1800 background)' },
             },
             required: ['description', 'prompt'],
         },
         // 派出子 agent 本身不需要确认（它的每个工具调用各自走权限检查），并且可以和其他 Task 并行
         readOnly: true,
-        label: i => String(i.description ?? '') + (i.run_in_background ? '  (后台)' : '') + (i.resume ? `  (续用 ${i.resume})` : ''),
+        label: i => String(i.description ?? '') + (i.interactive_refine ? '  (待细化)' : '') + (i.run_in_background ? '  (后台)' : '') + (i.resume ? `  (续用 ${i.resume})` : ''),
         async run(input, ctx) {
             const rawSec = Number(input.timeout_seconds);
             const timeoutMs = Number.isFinite(rawSec) && rawSec > 0
@@ -85,14 +87,23 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
                 description: String(input.description ?? 'task'),
                 agentType: input.resume ? undefined : String(input.subagent_type || defaultAgent),
                 background: input.run_in_background === true,
+                interactiveRefine: input.interactive_refine === true,
                 resume: typeof input.resume === 'string' && input.resume.trim() ? input.resume.trim() : undefined,
                 ...(timeoutMs !== undefined ? { timeoutMs } : {}),
             });
             if (r.background) {
                 return {
-                    content: `Started sub-agent ${r.agentId} in the background. You will be notified automatically with its report when it finishes.\nDo NOT sleep, poll, or duplicate its work, and avoid the files and topics it is working on. Continue with other independent work, or briefly tell the user what is running and end your reply.`,
-                    display: '后台运行中',
+                    content: `Started sub-agent ${r.agentId} in the background. You will be notified automatically with its report when it finishes.${input.interactive_refine ? ' The user can open this sub-agent directly to chat and refine requirements once its scoping questions appear.' : ' The user can also chat with it directly at any time to steer or refine requirements.'}\nDo NOT sleep, poll, or duplicate its work, and avoid the files and topics it is working on. Continue with other independent work, or briefly tell the user what is running and end your reply.`,
+                    display: input.interactive_refine ? '后台拟定细化问题…' : '后台运行中',
                     pending: true,
+                };
+            }
+            if (r.status === 'awaiting_user') {
+                const note = `\n\n(agent_id: ${r.agentId} — status: awaiting_user; the sub-agent prepared initial requirement questions for direct user refinement. Invite the user to click 「对话」 on this sub-agent card to refine requirements with it, or call Task with resume: "${r.agentId}" once the user replies here.)`;
+                return {
+                    content: (r.text || '(sub-agent is waiting for the user to refine requirements)') + note,
+                    display: '待你细化需求',
+                    isError: false,
                 };
             }
             const note = `\n\n(agent_id: ${r.agentId} — to follow up with this sub-agent and keep everything it already knows, call Task with resume: "${r.agentId}")`;

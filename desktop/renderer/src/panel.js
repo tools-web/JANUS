@@ -2338,7 +2338,7 @@ export class Panel {
                     : `请重新派发刚才失败的子 Agent「${desc}」（subagent_type="${subType}"）：\n${String(input.prompt ?? '').slice(0, 1200)}`;
                 await dispatchSubagentPrompt(msg, `已请求续跑「${desc}」`);
             };
-            const detail = h('div', { class: 'ag-detail', hidden: !open }, h('div', { class: 'sec' }, `交给${a.label}的任务`), h('div', { class: 'card-text' }, input.prompt ?? ''), kids.length ? h('div', { class: 'sec' }, `过程 · ${kids.length} 步`) : null, h('div', { class: 'substeps' }, kids.map(k => h('div', { class: `sub ${k.status}` }, h('b', null, toolName(k.name)), h('span', { class: 'label' }, k.label)))), t.output ? h('div', { class: 'sec' }, '报告') : null, t.output ? h('div', { class: 'md report', style: 'font-size:13px', html: markdown(t.output) }) : null, h('div', { style: 'display:flex; gap:6px; margin-top:8px' }, h('button', { class: 'btn sm ghost', onclick: () => {
+            const detail = h('div', { class: 'ag-detail', hidden: !open }, h('div', { class: 'sec' }, `交给${a.label}的任务`), h('div', { class: 'card-text' }, input.prompt ?? ''), kids.length ? h('div', { class: 'sec' }, `过程 · ${kids.length} 步`) : null, h('div', { class: 'substeps' }, kids.map(k => h('div', { class: `sub ${k.status}` }, h('b', null, toolName(k.name)), h('span', { class: 'label' }, k.label)))), t.output ? h('div', { class: 'sec' }, '报告') : null, t.output ? h('div', { class: 'md report', style: 'font-size:13px', html: markdown(t.output) }) : null, h('div', { style: 'display:flex; flex-wrap:wrap; gap:6px; margin-top:8px' }, this.hooks?.chatAgent ? h('button', { class: `btn sm ${t.subStatus === 'awaiting_user' ? 'primary' : ''}`, onclick: (ev) => { ev.stopPropagation(); this.hooks.chatAgent(t); } }, icon('message'), t.subStatus === 'awaiting_user' ? '立即细化需求' : t.status === 'running' ? '对话 / 插话' : t.userTurns ? `继续对话（${t.userTurns} 轮）` : '对话 / 细化需求') : null, h('button', { class: 'btn sm ghost', onclick: () => {
                     const el = document.querySelector(`.act-row[data-id="${t.id}"]`);
                     el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
                     el?.classList.add('flash');
@@ -2346,6 +2346,12 @@ export class Panel {
                 } }, icon('right'), '在对话中定位'), isFailed ? h('button', { class: 'btn sm primary', onclick: retrySingle }, icon('refresh'), resumeId ? '断点续跑' : '重新派发') : null));
             const secs = t.ms ? `${Math.max(1, Math.round(t.ms / 1000))} 秒` : '';
             const bg = t.input?.run_in_background === true;
+            const subWaiting = t.subStatus === 'awaiting_user';
+            const subTurns = Number(t.userTurns ?? 0);
+            const openChat = (ev) => {
+                ev?.stopPropagation?.();
+                this.hooks?.chatAgent?.(t);
+            };
             const stopSub = async (ev) => {
                 ev?.stopPropagation?.();
                 await call('chat.stopAgent', v.sid, t.id);
@@ -2354,14 +2360,15 @@ export class Panel {
             if (t.status === 'running') {
                 detail.append(h('div', { style: 'display:flex; gap:6px; margin-top:6px' }, h('button', { class: 'btn sm', onclick: stopSub }, icon('stop'), '停止此子 Agent')));
             }
-            return h('div', { class: `bgrow agrow ${t.status}` }, h('div', { class: 'ag-head', onclick: () => {
+            const pillNode = subWaiting ? h('span', { class: 'badge sc-pill-wait' }, '待细化') : statusPill(t.status);
+            return h('div', { class: `bgrow agrow ${subWaiting ? 'awaiting' : t.status}` }, h('div', { class: 'ag-head', onclick: () => {
                     const open = Boolean(detail.hidden);
                     slide(detail, open);
                     if (open)
                         this.openAgents.add(t.id);
                     else
                         this.openAgents.delete(t.id);
-                } }, h('div', { class: 'ag-l1' }, h('b', { class: 'd' }, input.description || t.label || '子 Agent'), statusPill(t.status)), h('div', { class: 'ag-l2' }, h('span', { class: `achip ag-${a.color}` }, h('i'), a.label), bg ? h('span', { class: 'badge', title: '后台运行：主 Agent 不用等它，做完会自动收到报告' }, '后台') : null, h('span', { class: 'ag-sub' }, t.status === 'running' && kids.length ? `${toolName(kids[kids.length - 1].name)} ${kids[kids.length - 1].label}` : `${kids.length} 步`), h('span', { class: 'grow' }), secs ? h('span', { class: 'ag-t' }, secs) : null, isFailed ? h('button', { class: 'btn sm ghost', type: 'button', title: resumeId ? `用 agent_id (${resumeId}) 无损断点续跑` : '重新派发此子 Agent', onclick: retrySingle }, icon('refresh'), '续跑') : null, t.status === 'running' ? h('button', { class: 'btn sm ghost', type: 'button', title: '仅停止这个子 Agent，不影响其他并行子 Agent 和主会话', onclick: stopSub }, icon('stop'), '停止') : null)), detail);
+                } }, h('div', { class: 'ag-l1' }, h('b', { class: 'd' }, input.description || t.label || '子 Agent'), pillNode), h('div', { class: 'ag-l2' }, h('span', { class: `achip ag-${a.color}` }, h('i'), a.label), bg ? h('span', { class: 'badge', title: '后台运行：主 Agent 不用等它，做完会自动收到报告' }, '后台') : null, subTurns ? h('span', { class: 'badge', title: `你已直接与该子 Agent 对话 ${subTurns} 轮` }, `已细化 ${subTurns} 轮`) : null, t.pendingSync ? h('span', { class: 'badge sc-pill-wait', title: '有新的细化结果尚未同步给主 Agent' }, '待同步') : null, h('span', { class: 'ag-sub' }, t.status === 'running' && kids.length ? `${toolName(kids[kids.length - 1].name)} ${kids[kids.length - 1].label}` : `${kids.length} 步`), h('span', { class: 'grow' }), secs ? h('span', { class: 'ag-t' }, secs) : null, this.hooks?.chatAgent ? h('button', { class: `btn sm ${subWaiting ? 'sc-btn-wait' : 'ghost'}`, type: 'button', title: t.status === 'running' ? '直接向运行中的子 Agent 插话或细化需求' : '保留原上下文直接与子 Agent 多轮对话细化需求', onclick: openChat }, icon('message'), subWaiting ? '细化' : '对话') : null, isFailed ? h('button', { class: 'btn sm ghost', type: 'button', title: resumeId ? `用 agent_id (${resumeId}) 无损断点续跑` : '重新派发此子 Agent', onclick: retrySingle }, icon('refresh'), '续跑') : null, t.status === 'running' ? h('button', { class: 'btn sm ghost', type: 'button', title: '仅停止这个子 Agent，不影响其他并行子 Agent 和主会话', onclick: stopSub }, icon('stop'), '停止') : null)), detail);
         }));
     }
     async background(isCurrent) {

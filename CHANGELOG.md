@@ -1,5 +1,18 @@
 # 版本说明
 
+## 2.7.0 · 交互式子 Agent 直接对话与需求细化、仿 ZCode 顶栏快捷打开工作区文件夹 · 2026-12-07
+
+- **交互式子 Agent 直接对话与需求细化（大版本更新）**（`src/subagent-chat.js`、`src/agent.js`、`src/runtime.js`、`src/tools/agent.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/subagent-chat.js`、`transcript.js`、`panel.js`、`main.js`、`zcode-design.css`）：
+  - **独立流式对话流，不污染主会话**：`subUI` 支持可选 `onSubEvent` 观察者钩子，将子 Agent 自身的思考过程、流式正文与工具步骤完整接入专属对话抽屉（主进程 40ms delta 合并防卡顿），主对话流保持简洁；
+  - **运行中实时插话 & 空闲后原上下文多轮续聊**：新增 `Agent.chatWithSubagent` / `listSubagents` / `getSubagentHistory` / `buildSubagentSyncBrief` / `markSubagentSynced` 及 IPC 通道 `subagent.list/history/send/stop/sync`。子 Agent 运行中发消息直接注入其 `steerQueue` 在下一步生效；完成、停止、超时、失败或待细化时保留完整 `messages`/`readState` 独立续聊，不阻塞也不唤醒主 Agent；
+  - **需求细化模式与 `Task(interactive_refine)` 互动派发**：抽屉输入框内置「细化并执行 / 仅细化需求（不改文件）」双模式切换与快捷芯片；`Task` 工具新增可选 `interactive_refine: true` 参数，子 Agent 先只读拆解并提出澄清问题，停在 `awaiting_user`（「待你细化」，不判错）等待用户直接确认；
+  - **双向闭环同步回主 Agent**：运行中经用户插话的子 Agent 回报结果时自动附带用户细化要点提示，防止主 Agent 回退假设；抽屉顶栏提供一键「同步给主 Agent ▾」（支持「仅记入主 Agent 上下文」与「同步并让主 Agent 立即继续」）；
+  - **多入口直达 & 跨重启保留**：主对话 `Task` 卡片行内/展开栏、右侧工作台「子 Agent」面板与顶栏状态胶囊均支持一键打开抽屉并多标签切换；裁剪后的对话历史 `chatLog`、初始需求与细化轮次随 `subArtifacts` 持久化，重启或旧会话历史 `Task` 卡片同样支持恢复续聊。
+- **仿 ZCode 顶栏快捷「打开工作区文件夹」分裂按钮**（`desktop/main/main.js`、`desktop/renderer/src/main.js`、`desktop/renderer/zcode-design.css`）：
+  - 会话与首页顶栏右侧新增琥珀黄双色文件夹分裂按钮（`ws-open-split`）：左键单击直接在系统文件资源管理器打开当前工作区目录（远程 SSH 自动调用 Remote-SSH 编辑器）；
+  - 右侧下拉箭头支持一键打开外部系统终端（新增 `shell.terminal` IPC，优先 Windows Terminal / PowerShell）、打开内置底部终端（`Ctrl+\``）、按已安装编辑器直开（`shell.editor` 支持显式传入 `editorId`：VS Code / Cursor / Windsurf / Trae / Zed / Sublime Text 等）、复制工作区路径与在此目录新建会话/切换工作区。
+- **测试**：新增 `test/janus-2700.test.mjs`，覆盖 `subUI` 流隔离、运行中实时插话、`interactive_refine` + `refineOnly` 多轮细化、跨重启 `subArtifacts` 恢复、结构化同步回传、历史卡片兜底与顶栏/IPC 接线检查。
+
 ## 2.6.79 · 融合 DSH v0.2.3 运行时与交互优化、Instincts 本能记忆、交付物清单、gstack 护栏与 MCP Rug-Pull 钉扎 · 2026-12-07
 
 - **DSH `v0.2.3-alpha.4` 运行时可靠性与错误传播加固**（`src/providers/common.js`、`src/agent.js`、`src/context.js`）：

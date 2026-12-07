@@ -36,6 +36,7 @@ import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-w
 import { openContextHudModal } from './context-hud-modal.js';
 import { openSapperKbModal } from './sapper-kb-modal.js';
 import { openShortcutsModal } from './shortcuts-modal.js';
+import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
 // ───────── 布局 ─────────
@@ -91,11 +92,115 @@ const termBtn = iconBtn('terminal', '终端（Ctrl+`）', () => toggleTerminal()
 termBtn.hidden = true;
 termBtn.setAttribute('aria-pressed', 'false');
 const topSep = h('span', { class: 'top-sep', hidden: true });
+// 2.7.0：子 Agent 待细化 / 对话快捷胶囊（有子 Agent 处于 awaiting_user 或运行/待同步时显示）
+const subagentsPill = h('button', {
+    class: 'pillbtn sc-top-pill no-drag',
+    hidden: true,
+    title: '打开子 Agent 对话抽屉，直接与子 Agent 对话并细化需求',
+    onclick: () => openSubagentChat(),
+});
+// 2.7.0：仿 ZCode 顶栏快捷「打开工作区文件夹」分裂按钮（左键直开资源管理器，右侧箭头下拉选终端/编辑器/复制路径）
+function zcodeFolderSvg() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'ws-folder-svg');
+    svg.setAttribute('aria-hidden', 'true');
+    const back = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    back.setAttribute('class', 'wf-back');
+    back.setAttribute('d', 'M3 6.5A2.5 2.5 0 0 1 5.5 4h4.2c.66 0 1.3.26 1.77.73L12.7 6h5.8A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11z');
+    const front = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    front.setAttribute('class', 'wf-front');
+    front.setAttribute('d', 'M3 9.5A1.5 1.5 0 0 1 4.5 8h15A1.5 1.5 0 0 1 21 9.5v8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-8z');
+    svg.append(back, front);
+    return svg;
+}
+const wsOpenMain = h('button', {
+    type: 'button',
+    class: 'ws-open-main',
+    'aria-label': '打开当前工作区文件夹',
+}, zcodeFolderSvg());
+const wsOpenDrop = h('button', {
+    type: 'button',
+    class: 'ws-open-drop',
+    title: '更多打开方式（终端 / 编辑器 / 复制路径）',
+    'aria-label': '更多工作区打开方式',
+    'aria-haspopup': 'menu',
+}, icon('down'));
+const wsOpenSplit = h('div', { class: 'ws-open-split no-drag', hidden: true, role: 'group', 'aria-label': '打开工作区文件夹' }, wsOpenMain, wsOpenDrop);
+let cachedEditors = null;
+async function getInstalledEditors() {
+    if (cachedEditors)
+        return cachedEditors;
+    try {
+        const list = await call('shell.editors');
+        cachedEditors = Array.isArray(list) ? list : [];
+    }
+    catch {
+        cachedEditors = [];
+    }
+    return cachedEditors;
+}
+function syncWsOpenSplit(loc, remote = false, isSession = false) {
+    const clean = String(loc || '').trim();
+    wsOpenSplit.hidden = !clean;
+    if (!clean)
+        return;
+    const label = locLabel(clean);
+    wsOpenSplit.classList.toggle('is-remote', Boolean(remote));
+    wsOpenMain.title = remote
+        ? `用编辑器打开远程工作区（Remote-SSH）\n${label}`
+        : `在资源管理器中打开工作区文件夹\n${label}`;
+    wsOpenMain.onclick = () => {
+        if (remote)
+            void act(() => call('shell.editor', clean));
+        else
+            void call('shell.open', clean).catch(errorToast);
+    };
+    wsOpenDrop.onclick = async () => {
+        const editors = (await getInstalledEditors()).filter(e => e && e.id !== 'system');
+        const items = [
+            { header: label },
+            ...(remote ? [] : [
+                { label: '在文件资源管理器中打开', icon: 'folder', onClick: () => void call('shell.open', clean).catch(errorToast) },
+                { label: '在外部终端中打开', icon: 'terminal', onClick: () => void act(() => call('shell.terminal', clean)) },
+            ]),
+            ...(isSession ? [{ label: '打开内置底部终端', icon: 'cmd', desc: 'Ctrl+`', onClick: () => toggleTerminal(true) }] : []),
+        ];
+        if (editors.length) {
+            items.push({ sep: true });
+            for (const ed of editors) {
+                items.push({
+                    label: remote ? `用 ${ed.label} 打开（Remote-SSH）` : `用 ${ed.label} 打开`,
+                    icon: 'code',
+                    onClick: () => void act(() => call('shell.editor', clean, ed.id)),
+                });
+            }
+        }
+        else if (remote) {
+            items.push({ label: '用默认编辑器打开（Remote-SSH）', icon: 'code', onClick: () => void act(() => call('shell.editor', clean)) });
+        }
+        items.push(
+            { sep: true },
+            {
+                label: '复制工作区路径',
+                icon: 'copy',
+                onClick: () => {
+                    copyText(label);
+                    toast('已复制工作区路径', 'info', 1600);
+                },
+            },
+            isSession
+                ? { label: '在此目录新建会话', icon: 'plus', onClick: () => void newSession(clean) }
+                : { label: '切换工作区文件夹…', icon: 'folder2', onClick: () => void pickProject(true) },
+        );
+        showMenu(wsOpenSplit, items, { width: 290, align: 'right' });
+    };
+}
 const topDock = h('div', { class: 'top-dock no-drag', hidden: true }, shareBtn, termBtn, panelBtn);
 // 顶部状态条（只在顶栏保留独有的项目/案件上下文，和输入框重复的字段隐藏）
 const EFFORT_LABEL = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
 const statusBar = h('div', { class: 'statusbar no-drag', hidden: true });
-const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, topSep, topDock);
+const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), subagentsPill, challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, topSep, wsOpenSplit, topDock);
 const scroller = h('div', { class: 'scroller' });
 const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
 const queueEl = h('div', { class: 'queue', hidden: true });
@@ -146,6 +251,7 @@ const transcript = new Transcript({
         await call('chat.stopAgent', S.current, callId);
         toast('已停止该子 Agent（其余并行子 Agent 继续运行）', 'info', 2200);
     }),
+    chatAgent: taskItem => openSubagentChat(taskItem),
     retry: () => S.current && void act(() => call('chat.retry', S.current)),
     stopWorkflow: () => stopCurrent(),
     resumeWorkflow: (opts) => S.current && void act(() => call('workflows.resume', S.current, opts)),
@@ -581,7 +687,50 @@ function applySidebarWidth(width, save = false) {
     if (save)
         void call('prefs.set', { sidebarWidth: w });
 }
-panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+const subagentChat = new SubagentChatDrawer({
+    locateTask: id => transcript.reveal(id),
+});
+function openSubagentChat(taskOrRef = null) {
+    const sid = S.current;
+    if (!sid)
+        return toast('请先进入一个会话');
+    if (taskOrRef && typeof taskOrRef === 'object') {
+        const fb = fallbackFromTaskItem(taskOrRef);
+        const ref = fb?.agentId || taskOrRef.id || '';
+        return void subagentChat.open(sid, ref, fb);
+    }
+    return void subagentChat.open(sid, typeof taskOrRef === 'string' ? taskOrRef : '');
+}
+function syncSubagentsPill(v) {
+    const sum = v?.state?.subagentsSummary;
+    const taskCount = v ? v.items.filter(i => i.kind === 'tool' && i.name === 'Task').length : 0;
+    const total = Math.max(sum?.total ?? 0, taskCount);
+    if (!total) {
+        subagentsPill.hidden = true;
+        return;
+    }
+    const awaiting = sum?.awaitingUser ?? 0;
+    const running = sum?.running ?? 0;
+    const pendingSync = sum?.pendingSync ?? 0;
+    subagentsPill.hidden = false;
+    subagentsPill.classList.toggle('is-wait', awaiting > 0);
+    subagentsPill.classList.toggle('is-sync', awaiting === 0 && pendingSync > 0);
+    const label = awaiting > 0
+        ? `${awaiting} 个待细化`
+        : running > 0
+            ? `子 Agent (${running} 运行)`
+            : pendingSync > 0
+                ? `子 Agent · 待同步`
+                : `子 Agent (${total})`;
+    subagentsPill.replaceChildren(
+        awaiting > 0 ? h('i', { class: 'sc-top-dot' }) : running > 0 ? h('span', { class: 'spinner' }) : icon('message'),
+        h('span', { class: 'lbl' }, label),
+    );
+    subagentsPill.title = awaiting > 0
+        ? `${awaiting} 个子 Agent 正在等你直接对话细化需求，点击立即沟通`
+        : `共 ${total} 个子 Agent${running ? `（${running} 个运行中）` : ''}${pendingSync ? `，${pendingSync} 个有未同步细化结果` : ''} — 点击直接对话`;
+}
+panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), chatAgent: taskItem => openSubagentChat(taskItem), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
 const challengeHubHooks = {
     dispatchToCurrent: async (prompt, atts = []) => {
         await send(prompt, atts);
@@ -921,6 +1070,7 @@ function renderHome() {
     splashFx = null;
     composer.sync();
     syncComposerModePlaceholder();
+    syncWsOpenSplit(loc, isRemote(loc), false);
     composer.focus();
 }
 // ───────── 顶栏 ─────────
@@ -944,7 +1094,8 @@ function renderTopForPage(title) {
     titleBtn.onclick = null;
     wsBtn.hidden = true;
     crumbSep.hidden = true;
-    for (const el of [domainPill, challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, termBtn, panelBtn, topDock])
+    subagentChat.onSessionSwitch(null);
+    for (const el of [domainPill, subagentsPill, challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, wsOpenSplit, termBtn, panelBtn, topDock])
         el.hidden = true;
     if (panel.isOpen) {
         panel.hide({ silent: true });
@@ -1245,6 +1396,8 @@ function renderTop(v) {
     }
     paintRun(v);
     // 联网
+    syncSubagentsPill(v);
+    syncWsOpenSplit(st.cwd, Boolean(st.remote), true);
     topDock.hidden = false;
     shareBtn.hidden = false;
     shareBtn.onclick = () => shareMenu(v);
@@ -1619,6 +1772,7 @@ function syncStatus(v) {
 }
 function renderSession(v) {
     S.screen = 'session';
+    subagentChat.onSessionSwitch(v.sid);
     const dockWasHidden = dock.hidden;
     dock.hidden = false;
     swapDraft(v.sid);
@@ -3306,6 +3460,8 @@ function applyEvent(ev) {
         return void tasksRefresh?.();
     if (ev.type === 'terminal')
         return terminal.onEvent(ev.tid, ev.chunk, ev.exit);
+    if (ev.type === 'subagent')
+        return subagentChat.onEvent(ev);
     if (ev.type === 'focus-session')
         return void openSession(ev.sid);
     if (ev.type === 'open-settings')
@@ -3349,6 +3505,8 @@ function applyEvent(ev) {
                         chatFlagTicker.update(v, true);
                     if (ev.item.kind === 'user' && typeof turnNav !== 'undefined')
                         turnNav.update(v, true);
+                    if (ev.item.kind === 'tool' && ev.item.name === 'Task')
+                        syncSubagentsPill(v);
                 }
             }
             else {
@@ -3360,6 +3518,8 @@ function applyEvent(ev) {
                         chatFlagTicker.update(v, true);
                     if (ev.item.kind === 'user' && typeof turnNav !== 'undefined')
                         turnNav.update(v, true);
+                    if (ev.item.kind === 'tool' && ev.item.name === 'Task')
+                        syncSubagentsPill(v);
                 }
             }
             break;
@@ -3372,6 +3532,10 @@ function applyEvent(ev) {
                 transcript.patch(ev.id, ev.patch);
                 if (typeof chatFlagTicker !== 'undefined')
                     chatFlagTicker.update(v, true);
+                if (it?.name === 'Task' && ('subStatus' in (ev.patch ?? {}) || 'userTurns' in (ev.patch ?? {}) || 'pendingSync' in (ev.patch ?? {}))) {
+                    syncSubagentsPill(v);
+                    panel.update();
+                }
             }
             break;
         }

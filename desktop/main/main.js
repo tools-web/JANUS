@@ -74,7 +74,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.6.79';
+const VERSION = '2.7.0';
 const CODE_LANG_FILENAME = {
     py: 'snippet.py', python: 'snippet.py', python3: 'snippet.py',
     js: 'snippet.js', javascript: 'snippet.js', mjs: 'snippet.mjs', cjs: 'snippet.cjs',
@@ -581,10 +581,17 @@ function availableEditors() {
     ];
     return editorCache;
 }
-/** 用编辑器打开项目；SSH 项目用 VS Code / Cursor 的 Remote-SSH 打开 */
-function openEditor(loc) {
+/** 用编辑器打开项目；2.7.0 支持显式指定 editorId（用于顶栏文件夹下拉直开）；SSH 项目用 VS Code / Cursor 的 Remote-SSH 打开 */
+function openEditor(loc, editorId) {
     const { host, cwd } = parseLoc(loc);
-    const want = prefs.editor && prefs.editor !== 'auto' ? [prefs.editor] : EDITORS.map(e => e.id);
+    const explicit = typeof editorId === 'string' && editorId.trim() ? editorId.trim() : '';
+    if (explicit === 'system') {
+        if (host)
+            throw new Error('远程 SSH 目录无法在本地文件资源管理器中打开');
+        void shell.openPath(cwd);
+        return;
+    }
+    const want = explicit ? [explicit] : (prefs.editor && prefs.editor !== 'auto' ? [prefs.editor] : EDITORS.map(e => e.id));
     const list = availableEditors().map(e => e.id);
     for (const id of want) {
         const ed = EDITORS.find(e => e.id === id);
@@ -604,9 +611,47 @@ function openEditor(loc) {
         p.unref();
         return;
     }
+    if (explicit)
+        throw new Error(host ? `编辑器「${explicit}」不支持远程 SSH 目录或未安装` : `未检测到编辑器「${explicit}」`);
     if (host)
         throw new Error('远程项目需要 VS Code、Cursor 或 Windsurf（安装 Remote-SSH 扩展）才能在编辑器里打开');
     void shell.openPath(cwd);
+}
+/** 2.7.0：在系统外部终端中打开本地工作区目录（Windows Terminal → PowerShell → cmd） */
+function openExternalTerminal(loc) {
+    const { host, cwd } = parseLoc(loc);
+    if (host)
+        throw new Error('远程 SSH 目录请使用内置底部终端（Ctrl+`）或 Remote-SSH 编辑器打开');
+    if (!cwd || !fs.existsSync(cwd))
+        throw new Error(`工作区目录不存在：${cwd || '(空)'}`);
+    const launch = (cmd, args, extra = {}) => {
+        const p = spawn(cmd, args, { cwd, detached: true, stdio: 'ignore', ...extra });
+        p.on('error', e => log('terminal', e));
+        p.unref();
+    };
+    if (process.platform === 'win32') {
+        if (hasCommand('wt')) {
+            launch('wt.exe', ['-d', cwd]);
+            return 'wt';
+        }
+        if (hasCommand('pwsh')) {
+            launch('pwsh.exe', ['-NoExit', '-WorkingDirectory', cwd]);
+            return 'pwsh';
+        }
+        launch('powershell.exe', ['-NoExit', '-Command', `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}'`]);
+        return 'powershell';
+    }
+    if (process.platform === 'darwin') {
+        launch('open', ['-a', 'Terminal', cwd]);
+        return 'terminal';
+    }
+    for (const [bin, args] of [['x-terminal-emulator', ['--working-directory', cwd]], ['gnome-terminal', ['--working-directory', cwd]], ['konsole', ['--workdir', cwd]], ['alacritty', ['--working-directory', cwd]], ['kitty', ['--directory', cwd]]]) {
+        if (hasCommand(bin)) {
+            launch(bin, args);
+            return bin;
+        }
+    }
+    throw new Error('未检测到可用的系统终端程序');
 }
 // ───────────────────────── 会话列表 ─────────────────────────
 function listAll() {
@@ -1255,6 +1300,11 @@ async function start() {
         'chat.stop': (id, force) => manager.stop(id, { force: Boolean(force) }),
         'chat.stopAgent': (id, callId) => manager.stopAgent(id, callId),
         'chat.stopBackground': id => manager.stopBackgroundAll(id),
+        'subagent.list': id => manager.listSubagents(id),
+        'subagent.history': (id, ref, fallback) => manager.subagentHistory(id, ref, fallback),
+        'subagent.send': (id, ref, text, opts) => manager.chatSubagent(id, ref, text, opts),
+        'subagent.stop': (id, ref) => manager.stopAgent(id, ref),
+        'subagent.sync': (id, ref, mode, fallback) => manager.syncSubagent(id, ref, mode, fallback),
         'chat.permission': (id, pid, answer) => manager.answerPermission(id, pid, answer),
         'chat.answer': (id, qid, text) => manager.answerQuestion(id, qid, text),
         // 0.99.7：你碰了提问卡片 → 这一次不再自动继续
@@ -1970,7 +2020,19 @@ async function start() {
             return runTerminal(terminalHost(h, prefs.terminalShell), cwd, command, emit);
         },
         'term.kill': tid => killTerminal(tid),
-        'shell.open': target => void shell.openPath(target),
+        'shell.open': async target => {
+            const { host: remoteHost, cwd } = parseLoc(String(target ?? ''));
+            if (remoteHost)
+                throw new Error('远程 SSH 目录无法在本地文件资源管理器中打开');
+            const clean = cwd || String(target ?? '');
+            if (!clean || !fs.existsSync(clean))
+                throw new Error(`路径不存在：${clean || '(空)'}`);
+            const err = await shell.openPath(clean);
+            if (err)
+                throw new Error(err);
+            return true;
+        },
+        'shell.terminal': loc => openExternalTerminal(loc),
         'file.saveCodeSnippet': async ({ code = '', lang = '', cwd = '' } = {}) => {
             const text = typeof code === 'string' ? code : String(code ?? '');
             const cleanLang = String(lang || '').trim().toLowerCase();
@@ -1994,7 +2056,7 @@ async function start() {
             if (/^https?:\/\//.test(url))
                 void shell.openExternal(url);
         },
-        'shell.editor': loc => openEditor(loc),
+        'shell.editor': (loc, editorId) => openEditor(loc, editorId),
         'shell.editors': () => availableEditors(),
         'shell.desktopShortcut': () => {
             if (process.platform !== 'win32')

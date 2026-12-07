@@ -1204,7 +1204,21 @@ export class Transcript {
         const sub = it.name === 'Task' ? agentInfo(String(it.input?.subagent_type || 'explore')) : null;
         const [doing, done] = sub ? [`${sub.label}正在处理`, `${sub.label}完成`] : (it.name === 'Browser' ? BROWSER_VERBS[String(it.input?.action)] : undefined) ?? VERBS[it.name] ?? ['正在调用', '已调用'];
         const unmet = goalUnmet(it);
-        const verb = unmet ? '目标未达成' : it.status === 'running' ? doing : it.status === 'denied' ? `${it.approval?.denied ? '自动模式拦下' : '已拒绝'} · ${toolName(it.name)}` : it.status === 'error' ? `${toolName(it.name)} 失败` : it.name.startsWith('mcp__') ? toolName(it.name) : done;
+        const verb = unmet
+            ? '目标未达成'
+            : sub && it.subStatus === 'awaiting_user'
+                ? `${sub.label}待你细化`
+                : sub && it.subStatus === 'running' && it.status !== 'running'
+                    ? `${sub.label}对话中`
+                    : it.status === 'running'
+                        ? doing
+                        : it.status === 'denied'
+                            ? `${it.approval?.denied ? '自动模式拦下' : '已拒绝'} · ${toolName(it.name)}`
+                            : it.status === 'error'
+                                ? `${toolName(it.name)} 失败`
+                                : it.name.startsWith('mcp__')
+                                    ? toolName(it.name)
+                                    : done;
         const lbl = this.label(it);
         const meta = this.metaFor(it);
         const detail = h('div', { class: 'act-detail', hidden: !open });
@@ -1232,7 +1246,33 @@ export class Transcript {
                 meta.append(h('span', { class: 'cur' }, `${VERBS[cur.name]?.[0] ?? '正在'} ${relPaths(cur.label, this.a.cwd?.())}`.slice(0, 48)));
             if (kids?.size)
                 meta.append(h('span', null, `${kids.size} 步`));
-            if (it.status === 'running' && this.a.stopAgent) {
+            if (this.a.chatAgent) {
+                const isLive = it.status === 'running' || it.subStatus === 'running';
+                const isWait = it.subStatus === 'awaiting_user';
+                const turns = Number(it.userTurns ?? 0);
+                const openChat = (ev) => {
+                    ev.stopPropagation();
+                    ev.preventDefault();
+                    this.a.chatAgent(it);
+                };
+                const lblTxt = isWait ? '细化需求' : turns > 0 ? `对话 · ${turns}` : isLive ? '对话' : '对话';
+                meta.append(h('span', {
+                    class: `badge sc-inline-btn${isWait ? ' is-wait' : it.pendingSync ? ' is-sync' : ''}`,
+                    role: 'button',
+                    tabindex: '0',
+                    title: isLive
+                        ? '打开子 Agent 对话抽屉（运行中可直接插话细化需求）'
+                        : isWait
+                            ? '该子 Agent 正在等你直接对话细化需求'
+                            : '打开子 Agent 对话抽屉（保留原上下文多轮细化需求）',
+                    onclick: openChat,
+                    onkeydown: (ev) => {
+                        if (ev.key === 'Enter' || ev.key === ' ')
+                            openChat(ev);
+                    },
+                }, icon('message'), lblTxt));
+            }
+            if ((it.status === 'running' || it.subStatus === 'running') && this.a.stopAgent) {
                 const stopOne = (ev) => {
                     ev.stopPropagation();
                     ev.preventDefault();
@@ -1353,6 +1393,20 @@ export class Transcript {
                 body.append(io(`交给${who.label}的任务`, String(input.prompt ?? '').slice(0, 4000)), h('div', { class: 'io-h' }, '过程'), subs);
                 if (it.output)
                     body.append(h('div', { class: 'io-h' }, it.status === 'error' ? '出错' : '报告'), h('div', { class: 'md report', html: markdown(it.output.replace(/\s*\(agent_id:[^)]*\)\s*$/, '')) }));
+                if (this.a.chatAgent) {
+                    const isLive = it.status === 'running' || it.subStatus === 'running';
+                    const isWait = it.subStatus === 'awaiting_user';
+                    const turns = Number(it.userTurns ?? 0);
+                    body.append(h('div', { class: 'sc-task-bar' },
+                        h('button', {
+                            type: 'button',
+                            class: `btn sm ${isWait ? 'sc-btn-wait' : 'ghost'}`,
+                            onclick: () => this.a.chatAgent(it),
+                        }, icon('message'), isWait ? '直接对话 · 细化需求' : isLive ? '与运行中的子 Agent 对话 / 插话' : turns ? `继续与子 Agent 对话（已聊 ${turns} 轮）` : '与子 Agent 对话 / 细化需求'),
+                        it.pendingSync ? h('span', { class: 'sc-pill wait' }, '有未同步细化结果') : null,
+                        it.agentId ? h('span', { class: 'sc-task-id' }, it.agentId) : null,
+                    ));
+                }
                 break;
             }
             case 'Read':

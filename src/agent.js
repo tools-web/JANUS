@@ -45,6 +45,7 @@ import { openInteractiveSummaries } from './interactive.js';
 import { validateServiceTier } from './service-tier.js';
 import { draftThrottle } from './tool-draft.js';
 import { TOOL_NAME_ALIASES, canonicalToolName, normToolName } from './tool-names.js';
+import { INTERACTIVE_REFINE_INSTRUCTION, MAX_CHAT_LOG_PERSISTED, MAX_CHAT_TEXT_PERSISTED, appendSubChatEntry, buildSubagentCompletionRefinementNote, buildSubagentRefinementBrief, formatDirectUserSubagentPrompt, nextSubChatId, normalizeSubagentChatLog, reconstructChatLog, recordUserRefinement } from './subagent-chat.js';
 const MAX_RESULT_CHARS = 80_000;
 /** 超过这么长的工具输出存成文件，上下文里只留开头和结尾 */
 const SPILL_CHARS = 30_000;
@@ -840,8 +841,9 @@ export class Agent {
             return false;
         let stopped = false;
         for (const e of this.subagents.values()) {
-            if (e.status === 'running' && (e.id === id || e.callId === id)) {
+            if (e.status === 'running' && (e.id === id || e.callId === id || e.callIds?.has(id))) {
                 e.userStopped = true;
+                try { e.agent?.interrupt?.(); } catch { }
                 e.abort?.abort();
                 stopped = true;
             }
@@ -1083,18 +1085,31 @@ export class Agent {
         const subTraceEntry = this._subTrace?.get?.(entry.id);
         const subNotesEntry = this._subNotes?.get?.(entry.id);
         this.subArtifacts.delete(entry.id);
+        const callIds = [...new Set([...(entry.callIds ?? []), entry.callId].filter(Boolean))];
+        const persistedChat = normalizeSubagentChatLog(entry.chatLog, {
+            maxEntries: MAX_CHAT_LOG_PERSISTED,
+            maxChars: MAX_CHAT_TEXT_PERSISTED,
+        });
         this.subArtifacts.set(entry.id, {
             id: entry.id,
             callId: entry.callId,
+            ...(callIds.length ? { callIds } : {}),
             type: entry.type,
             description: entry.description,
+            ...(entry.initialPrompt ? { initialPrompt: String(entry.initialPrompt).slice(0, 4000) } : {}),
             ...(entry.challengeTopic ? { challengeTopic: entry.challengeTopic } : {}),
+            ...(entry.interactiveRefine ? { interactiveRefine: true } : {}),
             status: entry.status,
             report: String(entry.result ?? '').slice(0, 6000),
             tail: String(entry.lastToolTail ?? '').slice(0, 2000),
             flags: sortedFlags.slice(0, 48),
             visualCalls,
             toolSnippets: prioritized,
+            ...(entry.userTurns ? { userTurns: entry.userTurns } : {}),
+            ...(entry.userRefinements?.length ? { userRefinements: entry.userRefinements.slice(-24) } : {}),
+            ...(entry.pendingSync ? { pendingSync: true } : {}),
+            ...(entry.salvagedFiles?.length ? { changedFiles: entry.salvagedFiles.slice(0, 16) } : {}),
+            ...(persistedChat.length ? { chatLog: persistedChat } : {}),
             ...(subTraceEntry ? { subTrace: subTraceEntry } : {}),
             ...(subNotesEntry ? { subNotes: subNotesEntry } : {}),
             started: entry.started,
@@ -3868,20 +3883,50 @@ export class Agent {
             throw new Error(LOCAL_NO_SUBAGENTS);
         if (this.root.shouldLoadSentinelTools?.())
             await this.root.maybeLoadSentinelTools();
+        const id = prev?.id ?? recovered?.id ?? newAgentId(type ?? 'agent', this.subagents);
+        const priorArt = !prev ? this.subArtifacts.get(id) : null;
+        const callIds = new Set([...(prev?.callIds ?? priorArt?.callIds ?? []), prev?.callId, priorArt?.callId, call?.id].filter(Boolean));
+        const interactiveRefine = Boolean(req.interactiveRefine);
+        const seedLog = prev?.chatLog
+            ? prev.chatLog
+            : priorArt?.chatLog?.length
+                ? normalizeSubagentChatLog(priorArt.chatLog, { maxEntries: 240, maxChars: 24_000 })
+                : [];
+        const entry = {
+            id,
+            callId: call.id,
+            callIds,
+            type: type ?? 'agent',
+            description: req.description,
+            initialPrompt: prev?.initialPrompt || priorArt?.initialPrompt || String(req.prompt ?? ''),
+            interactiveRefine,
+            agent: null,
+            background: false,
+            status: 'running',
+            started: Date.now(),
+            chatLog: seedLog,
+            userTurns: prev?.userTurns ?? priorArt?.userTurns ?? 0,
+            userRefinements: [...(prev?.userRefinements ?? priorArt?.userRefinements ?? [])],
+            pendingSync: Boolean(prev?.pendingSync ?? priorArt?.pendingSync),
+            liveStatus: null,
+            _hadExecUserTurn: false,
+        };
+        const subSink = this._createSubEventSink(entry);
         let sub;
         try {
-            sub = this.o.makeSubagent({ description: req.description, agentType: type, parentId: call.id });
+            sub = this.o.makeSubagent({ description: req.description, agentType: type, parentId: call.id, onSubEvent: subSink.handle });
         }
         catch (err) {
             if (correctedFrom) {
                 // 若纠偏后的角色在自定义配置中不存在，回退到原请求角色
                 type = correctedFrom;
+                entry.type = type ?? 'agent';
                 correctedFrom = '';
                 correctedReason = '';
-                sub = this.o.makeSubagent({ description: req.description, agentType: type, parentId: call.id });
+                sub = this.o.makeSubagent({ description: req.description, agentType: type, parentId: call.id, onSubEvent: subSink.handle });
             }
             else if (recovered?.type && !req.agentType)
-                sub = this.o.makeSubagent({ description: req.description, agentType: undefined, parentId: call.id });
+                sub = this.o.makeSubagent({ description: req.description, agentType: undefined, parentId: call.id, onSubEvent: subSink.handle });
             else
                 throw err;
         }
@@ -3917,10 +3962,10 @@ export class Agent {
         // 全链哨兵交接：带哨兵工具的安全测试子 Agent 第一次接任务时，把指挥官这边已知的事实（授权范围 / 业务模型 / 中枢已有 / 抓包情况）
         // 随首条消息带上；续用时不带（它已经有上下文了，也不用再占一份）
         const handoff = !prev && typeof sub.sentinelHandoff === 'string' ? `${sub.sentinelHandoff}\n\n---\n\n` : '';
-        const effectivePrompt = handoff + (triageNote ? `${basePrompt}\n\n${triageNote}` : basePrompt);
+        const refineAppendix = interactiveRefine ? `\n\n${INTERACTIVE_REFINE_INSTRUCTION}` : '';
+        const effectivePrompt = handoff + (triageNote ? `${basePrompt}\n\n${triageNote}` : basePrompt) + refineAppendix;
         sub.messages.push({ role: 'user', content: [{ type: 'text', text: effectivePrompt }] });
         const background = Boolean(req.background) && this.allowBackground;
-        const id = prev?.id ?? recovered?.id ?? newAgentId(type ?? 'agent', this.subagents);
         sub.subId = id;
         // 2.6.60：为 CTF 专家子 Agent 自动绑定准确赛题 topic，并自动在共享笔记中登记该题 goal（看板立刻完整显示所有并发题）
         const challengeTopic = prev?.challengeTopic
@@ -3956,13 +4001,32 @@ export class Agent {
             if (firstMsg?.type === 'text')
                 firstMsg.text += topicHint;
         }
-        const entry = { id, callId: call.id, type: type ?? 'agent', description: req.description, ...(challengeTopic ? { challengeTopic } : {}), agent: sub, background, status: 'running', started: Date.now() };
+        entry.agent = sub;
+        entry.background = background;
+        if (challengeTopic)
+            entry.challengeTopic = challengeTopic;
+        const delegateItem = appendSubChatEntry(entry, {
+            kind: 'delegate',
+            text: String(req.prompt ?? ''),
+            ts: entry.started,
+            ...(interactiveRefine ? { refineOnly: true } : {}),
+        });
         // 2.6.77：run() 收尾完（状态、进度都记好）时兑现；续跑刚停下的子 Agent 时等它
         let settle;
         entry.settled = new Promise(r => { settle = r; });
         this.subagents.delete(id);
         this.subagents.set(id, entry);
         this.pruneSubagents();
+        this.ui.toolPatch?.(call?.id, {
+            agentId: id,
+            subStatus: 'running',
+            ...(interactiveRefine ? { interactiveRefine: true } : {}),
+            ...(entry.userTurns ? { userTurns: entry.userTurns } : {}),
+            ...(entry.pendingSync ? { pendingSync: true } : {}),
+        });
+        if (delegateItem)
+            this._emitSubEvent({ kind: 'item', agentId: id, callId: call.id, item: delegateItem });
+        this._emitSubEvent({ kind: 'meta', agentId: id, callId: call.id, meta: this._subagentMeta(entry) });
         const ac = new AbortController();
         sub.abort = ac;
         entry.abort = ac;
@@ -4093,7 +4157,17 @@ export class Agent {
                     sub.messages.push({ role: 'user', kind: 'hook', content: [{ type: 'text', text: `[SubagentStop hook feedback: the task is not finished yet]\n${r.block}` }] });
                     outcome = await sub.loop(ac.signal);
                 }
-                entry.status = entry.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : sub.blockedReport ? 'blocked' : outcome === 'done' ? 'done' : 'limited';
+                entry.status = entry.timedOut
+                    ? 'timeout'
+                    : ac.signal.aborted
+                        ? 'stopped'
+                        : sub.blockedReport
+                            ? 'blocked'
+                            : outcome === 'done'
+                                ? (interactiveRefine && !entry._hadExecUserTurn ? 'awaiting_user' : 'done')
+                                : 'limited';
+                if (entry.status === 'awaiting_user')
+                    this.ui.info?.(`子 Agent「${entry.description}」已整理好待细化问题，点击卡片「对话」可直接与它沟通确认需求`);
             }
             catch (e) {
                 entry.status = entry.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : 'failed';
@@ -4121,9 +4195,17 @@ export class Agent {
                         wake();
                 }
                 entry.abort = sub.abort = undefined;
+                entry.liveStatus = null;
+                subSink.flush();
                 addUsage(this.usage, sub.usage);
                 entry.finished = Date.now();
                 entry.result = lastAssistantText(sub.messages);
+                this._ensureFinalAssistantLogged(entry, entry.result);
+                if (entry.status === 'failed' && entry.error) {
+                    const errItem = appendSubChatEntry(entry, { kind: 'notice', level: 'error', text: entry.error });
+                    if (errItem)
+                        this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: errItem });
+                }
                 // 全链哨兵收口：安全交付会话里，看这个子 Agent 运行期间漏洞中枢有没有新记录，附在交给主 Agent 的报告后面；
                 // 只在它正常做完时做（停掉 / 超时 / 失败的收口路径一字不动）
                 entry.closeout = '';
@@ -4134,6 +4216,8 @@ export class Agent {
                     catch { entry.closeout = ''; }
                 }
                 entry.lastToolTail = latestSubagentToolTail(sub.messages);
+                if (sub.turnChanges?.size && sub.turnChanges !== this.turnChanges)
+                    entry.salvagedFiles = [...sub.turnChanges.keys()].slice(0, 12);
                 this._recordSubArtifact(entry, sub);
                 const art = this.subArtifacts.get(entry.id);
                 if (art?.flags?.length)
@@ -4146,8 +4230,13 @@ export class Agent {
                 const subTraceItems = (Array.isArray(rawSubTrace) ? rawSubTrace : (rawSubTrace?.added ?? [])).filter(t => t.status === 'live');
                 if (subTraceItems.length)
                     entry.salvagedTraces = subTraceItems.slice(-8).map(t => `[${t.id}] ${t.host} ${t.loc}${t.purpose ? ` (${t.purpose})` : ''}`);
-                if (sub.turnChanges?.size && sub.turnChanges !== this.turnChanges)
-                    entry.salvagedFiles = [...sub.turnChanges.keys()].slice(0, 12);
+                this.ui.toolPatch?.(entry.callId, {
+                    agentId: entry.id,
+                    subStatus: entry.status,
+                    userTurns: entry.userTurns || 0,
+                    pendingSync: Boolean(entry.pendingSync),
+                });
+                this._emitSubEvent({ kind: 'meta', agentId: entry.id, callId: entry.callId, meta: this._subagentMeta(entry) });
                 settle();
             }
         };
@@ -4184,7 +4273,14 @@ export class Agent {
             }
             if (entry.status === 'failed')
                 throw new Error(formatSubagentNonDoneText(entry, Math.max(1, Math.round(((entry.finished ?? Date.now()) - entry.started) / 1000))));
-            return { text: entry.closeout ? `${entry.result ?? ''}\n\n${entry.closeout}` : (entry.result ?? ''), agentId: id, status: entry.status };
+            const baseOut = entry.closeout ? `${entry.result ?? ''}\n\n${entry.closeout}` : (entry.result ?? '');
+            const refineNote = entry.userTurns > 0 ? buildSubagentCompletionRefinementNote(entry) : '';
+            if (entry.userTurns > 0 && entry.status === 'done') {
+                entry.pendingSync = false;
+                this._recordSubArtifact(entry, sub);
+                this.ui.toolPatch?.(entry.callId, { pendingSync: false });
+            }
+            return { text: baseOut + refineNote, agentId: id, status: entry.status };
         }
         const changes = new Map();
         sub.turnChanges = changes;
@@ -4205,12 +4301,27 @@ export class Agent {
             }
         }
         const secs = Math.max(1, Math.round(((e.finished ?? Date.now()) - e.started) / 1000));
+        // 2.7.0：interactive_refine 后台子 Agent 完成初步拆解后进入 awaiting_user，不判失败
+        if (e.status === 'awaiting_user') {
+            const text = e.result || '(the sub-agent is waiting for the user to refine requirements directly)';
+            this.ui.toolEnd('Task', { content: text, isError: false, display: '待你细化需求' }, (e.finished ?? Date.now()) - e.started, call);
+            this.ui.toolPatch?.(call?.id, { agentId: e.id, subStatus: 'awaiting_user', interactiveRefine: true, userTurns: e.userTurns || 0 });
+            this.taskNotes.push(`<task-notification>\nThe background sub-agent "${e.description}" (agent_id: ${e.id}) drafted clarifying questions after ${secs}s and is now awaiting direct user refinement (status: awaiting_user). Let the user know they can click 「对话」 on this sub-agent to refine the requirements directly.\n${text}\n</task-notification>`);
+            this.onBackgroundDone?.();
+            return;
+        }
         // 0.99.54：修复子 Agent 第 1 步说过话后报错/超时时 e.result 把真实 Error 吞掉的问题——失败必须显式附带 Error 原因、最新工具输出尾巴与 resume 续跑提示
+        const refineNote = e.status === 'done' && e.userTurns > 0 ? buildSubagentCompletionRefinementNote(e) : '';
         const text = e.status === 'done'
-            ? (e.closeout ? `${e.result || '(the sub-agent returned no report)'}\n\n${e.closeout}` : (e.result || '(the sub-agent returned no report)'))
+            ? (e.closeout ? `${e.result || '(the sub-agent returned no report)'}\n\n${e.closeout}` : (e.result || '(the sub-agent returned no report)')) + refineNote
             : formatSubagentNonDoneText(e, secs);
+        if (e.status === 'done' && e.userTurns > 0) {
+            e.pendingSync = false;
+            this._recordSubArtifact(e, e.agent);
+        }
         const display = e.status === 'done' ? `后台完成 · ${text.length} 字报告` : e.status === 'stopped' ? '已停止' : e.status === 'timeout' ? '超时收口' : `失败 · ${(e.error || '').slice(0, 36) || '异常中断'}`;
         this.ui.toolEnd('Task', { content: text, isError: e.status !== 'done', display }, (e.finished ?? Date.now()) - e.started, call);
+        this.ui.toolPatch?.(call?.id, { agentId: e.id, subStatus: e.status, userTurns: e.userTurns || 0, pendingSync: Boolean(e.pendingSync) });
         if (e.status === 'stopped') {
             this.pendingNotes.push(`[The background sub-agent "${e.description}" (agent_id: ${e.id}) was stopped by the user before it finished. It kept its conversation and progress — if the user asks you to continue it, call Task with resume: "${e.id}" instead of starting the same work over.]`);
             this.onBackgroundDone?.();
@@ -4226,6 +4337,651 @@ export class Agent {
         const done = [...this.subagents.values()].filter(e => e.status !== 'running');
         for (const e of done.slice(0, Math.max(0, done.length - KEEP_SUBAGENTS)))
             this.subagents.delete(e.id);
+    }
+    // ───────────────────────── 2.7.0 交互式子 Agent 对话与需求细化 ─────────────────────────
+    _emitSubEvent(ev) {
+        if (!this.onSubagentEvent)
+            return;
+        try { this.onSubagentEvent(ev); } catch { }
+    }
+    _createSubEventSink(entry) {
+        let curText = null;
+        let curThink = null;
+        let streamIds = [];
+        const tools = new Map();
+        const closeText = () => {
+            if (!curText)
+                return;
+            curText.done = true;
+            this._emitSubEvent({ kind: 'patch', agentId: entry.id, callId: entry.callId, itemId: curText.id, patch: { done: true, text: curText.text } });
+            curText = null;
+        };
+        const closeThink = () => {
+            if (!curThink)
+                return;
+            curThink.done = true;
+            this._emitSubEvent({ kind: 'patch', agentId: entry.id, callId: entry.callId, itemId: curThink.id, patch: { done: true, text: curThink.text } });
+            curThink = null;
+        };
+        const flush = () => {
+            closeThink();
+            closeText();
+            streamIds = [];
+        };
+        const handle = (ev) => {
+            if (!ev || typeof ev !== 'object')
+                return;
+            switch (ev.type) {
+                case 'text': {
+                    const d = String(ev.delta ?? '');
+                    if (!d) return;
+                    if (!curText) {
+                        closeThink();
+                        curText = appendSubChatEntry(entry, { id: nextSubChatId('sa'), kind: 'assistant', text: '', done: false });
+                        if (curText) {
+                            streamIds.push(curText.id);
+                            this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...curText } });
+                        }
+                    }
+                    if (curText) {
+                        curText.text = (curText.text || '') + d;
+                        this._emitSubEvent({ kind: 'delta', agentId: entry.id, callId: entry.callId, itemId: curText.id, field: 'text', delta: d });
+                    }
+                    break;
+                }
+                case 'thinking': {
+                    const d = String(ev.delta ?? '');
+                    if (!d) return;
+                    if (!curThink) {
+                        closeText();
+                        curThink = appendSubChatEntry(entry, { id: nextSubChatId('st'), kind: 'thinking', text: '', done: false });
+                        if (curThink) {
+                            streamIds.push(curThink.id);
+                            this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...curThink } });
+                        }
+                    }
+                    if (curThink) {
+                        curThink.text = (curThink.text || '') + d;
+                        this._emitSubEvent({ kind: 'delta', agentId: entry.id, callId: entry.callId, itemId: curThink.id, field: 'text', delta: d });
+                    }
+                    break;
+                }
+                case 'endStream':
+                    flush();
+                    break;
+                case 'discardStream': {
+                    const drop = new Set(streamIds);
+                    flush();
+                    if (drop.size && Array.isArray(entry.chatLog)) {
+                        entry.chatLog = entry.chatLog.filter(it => !drop.has(it.id));
+                        this._emitSubEvent({ kind: 'reset', agentId: entry.id, callId: entry.callId });
+                    }
+                    break;
+                }
+                case 'toolStart': {
+                    flush();
+                    const tid = String(ev.call?.id || nextSubChatId('tx'));
+                    if (tools.has(tid))
+                        return;
+                    const row = appendSubChatEntry(entry, {
+                        id: nextSubChatId('sl'),
+                        kind: 'tool',
+                        toolId: tid,
+                        name: String(ev.name || 'Tool'),
+                        label: String(ev.label ?? ''),
+                        status: 'running',
+                    });
+                    if (row) {
+                        tools.set(tid, row);
+                        this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...row } });
+                    }
+                    break;
+                }
+                case 'toolEnd': {
+                    const tid = String(ev.call?.id || '');
+                    const row = tid ? tools.get(tid) : null;
+                    if (!row)
+                        return;
+                    const out = ev.out ?? {};
+                    const status = out.isError ? (out.display === '已拒绝' || ev.call?.approval?.denied ? 'denied' : 'error') : 'done';
+                    const rawOut = typeof out.content === 'string' ? out.content : JSON.stringify(out.content ?? '');
+                    row.status = status;
+                    row.display = String(out.display ?? '').slice(0, 240);
+                    row.output = rawOut.length > 4000 ? `${rawOut.slice(0, 2600)}\n…\n${rawOut.slice(-1200)}` : rawOut;
+                    row.ms = Number.isFinite(ev.ms) ? Math.max(0, Math.round(ev.ms)) : undefined;
+                    this._emitSubEvent({
+                        kind: 'patch',
+                        agentId: entry.id,
+                        callId: entry.callId,
+                        itemId: row.id,
+                        patch: { status: row.status, display: row.display, output: row.output, ms: row.ms },
+                    });
+                    break;
+                }
+                case 'status': {
+                    entry.liveStatus = ev.text || null;
+                    this._emitSubEvent({ kind: 'meta', agentId: entry.id, callId: entry.callId, meta: this._subagentMeta(entry) });
+                    break;
+                }
+                case 'notice': {
+                    if (ev.level === 'warn' || ev.level === 'error') {
+                        const row = appendSubChatEntry(entry, { kind: 'notice', level: ev.level, text: String(ev.text ?? '') });
+                        if (row)
+                            this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...row } });
+                    }
+                    break;
+                }
+            }
+        };
+        return { handle, flush };
+    }
+    _ensureFinalAssistantLogged(entry, text) {
+        const clean = String(text ?? '').trim();
+        if (!clean)
+            return;
+        const last = [...(entry.chatLog ?? [])].reverse().find(it => it.kind === 'assistant');
+        if (last && String(last.text ?? '').trim() === clean) {
+            last.done = true;
+            return;
+        }
+        const row = appendSubChatEntry(entry, { kind: 'assistant', text: clean, done: true });
+        if (row)
+            this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...row } });
+    }
+    findSubagent(ref) {
+        const key = String(ref ?? '').trim();
+        if (!key)
+            return { entry: null, artifact: null };
+        const direct = this.subagents.get(key);
+        if (direct)
+            return { entry: direct, artifact: this.subArtifacts.get(direct.id) ?? null };
+        for (const e of this.subagents.values()) {
+            if (e.callId === key || e.callIds?.has(key))
+                return { entry: e, artifact: this.subArtifacts.get(e.id) ?? null };
+        }
+        const artDirect = this.subArtifacts.get(key);
+        if (artDirect)
+            return { entry: null, artifact: artDirect };
+        for (const art of this.subArtifacts.values()) {
+            if (art.callId === key || (Array.isArray(art.callIds) && art.callIds.includes(key)))
+                return { entry: null, artifact: art };
+        }
+        return { entry: null, artifact: null };
+    }
+    _subagentMeta(src, live = true) {
+        const callIds = [...new Set([...(src.callIds ?? []), src.callId].filter(Boolean))];
+        const log = Array.isArray(src.chatLog) ? src.chatLog : [];
+        const lastAssistant = [...log].reverse().find(x => x.kind === 'assistant' && x.text);
+        const previewSource = lastAssistant?.text || src.result || src.report || src.error || '';
+        return {
+            id: src.id,
+            callId: src.callId || callIds[0] || '',
+            callIds,
+            type: src.type || 'agent',
+            description: src.description || '子 Agent',
+            initialPrompt: String(src.initialPrompt ?? ''),
+            status: src.status || 'done',
+            background: Boolean(src.background),
+            interactiveRefine: Boolean(src.interactiveRefine),
+            liveStatus: live ? (src.liveStatus || null) : null,
+            started: src.started ?? 0,
+            finished: src.finished ?? null,
+            userTurns: Number(src.userTurns ?? 0),
+            pendingSync: Boolean(src.pendingSync),
+            changedFiles: [...(src.salvagedFiles ?? src.changedFiles ?? [])].slice(0, 16),
+            error: src.error || undefined,
+            messageCount: log.length,
+            lastPreview: String(previewSource).replace(/\s+/g, ' ').trim().slice(0, 140),
+            live,
+        };
+    }
+    listSubagents() {
+        const byId = new Map();
+        for (const art of this.subArtifacts.values()) {
+            if (art?.id)
+                byId.set(art.id, this._subagentMeta(art, false));
+        }
+        for (const e of this.subagents.values()) {
+            byId.set(e.id, this._subagentMeta(e, true));
+        }
+        return [...byId.values()].sort((a, b) => (b.started ?? 0) - (a.started ?? 0));
+    }
+    subagentsSummary() {
+        const list = this.listSubagents();
+        let running = 0, awaitingUser = 0, pendingSync = 0, totalUserTurns = 0;
+        for (const s of list) {
+            if (s.status === 'running') running++;
+            else if (s.status === 'awaiting_user') awaitingUser++;
+            if (s.pendingSync) pendingSync++;
+            totalUserTurns += s.userTurns || 0;
+        }
+        return { total: list.length, running, awaitingUser, pendingSync, totalUserTurns };
+    }
+    getSubagentHistory(ref, fallback = null) {
+        const { entry, artifact } = this.findSubagent(ref);
+        if (entry) {
+            if (!entry.chatLog?.length) {
+                entry.chatLog = reconstructChatLog({
+                    initialPrompt: entry.initialPrompt || fallback?.prompt || '',
+                    report: entry.result || fallback?.output || '',
+                    messages: entry.agent?.messages,
+                    started: entry.started,
+                    finished: entry.finished ?? Date.now(),
+                });
+            }
+            return {
+                meta: this._subagentMeta(entry, true),
+                items: entry.chatLog.map(x => ({ ...x })),
+            };
+        }
+        if (artifact) {
+            const items = artifact.chatLog?.length
+                ? artifact.chatLog.map(x => ({ ...x }))
+                : reconstructChatLog({
+                    initialPrompt: artifact.initialPrompt || fallback?.prompt || '',
+                    report: artifact.report || fallback?.output || '',
+                    started: artifact.started,
+                    finished: artifact.finished ?? Date.now(),
+                });
+            return {
+                meta: this._subagentMeta({
+                    ...artifact,
+                    initialPrompt: artifact.initialPrompt || fallback?.prompt || '',
+                    chatLog: items,
+                }, false),
+                items,
+            };
+        }
+        if (fallback && typeof fallback === 'object') {
+            const id = String(fallback.agentId || ref || fallback.callId || 'subagent');
+            const items = reconstructChatLog({
+                initialPrompt: String(fallback.prompt ?? ''),
+                report: String(fallback.output ?? ''),
+                started: fallback.ts ?? Date.now(),
+                finished: fallback.ts ?? Date.now(),
+            });
+            return {
+                meta: {
+                    id,
+                    callId: String(fallback.callId || ref || ''),
+                    callIds: [String(fallback.callId || ref || '')].filter(Boolean),
+                    type: String(fallback.agentType || 'explore'),
+                    description: String(fallback.description || '子 Agent'),
+                    initialPrompt: String(fallback.prompt ?? ''),
+                    status: fallback.status === 'error' ? 'failed' : (fallback.status || 'done'),
+                    background: Boolean(fallback.background),
+                    interactiveRefine: Boolean(fallback.interactiveRefine),
+                    liveStatus: null,
+                    started: fallback.ts ?? Date.now(),
+                    finished: fallback.ts ?? Date.now(),
+                    userTurns: Number(fallback.userTurns ?? 0),
+                    pendingSync: Boolean(fallback.pendingSync),
+                    changedFiles: [],
+                    messageCount: items.length,
+                    lastPreview: String(fallback.output ?? '').replace(/\s+/g, ' ').trim().slice(0, 140),
+                    live: false,
+                    historicalOnly: true,
+                },
+                items,
+            };
+        }
+        return null;
+    }
+    /**
+     * 2.7.0：用户直接与指定子 Agent 对话（运行中实时插话 steer；空闲/已完成/已停止/待细化则原上下文独立续跑，不阻塞或打断主 Agent）。
+     */
+    async chatWithSubagent(ref, text, opts = {}) {
+        const clean = String(text ?? '').trim();
+        if (!clean)
+            throw new Error('请输入要发给子 Agent 的内容');
+        if (!this.o.makeSubagent)
+            throw new Error('当前环境不支持子 Agent 对话');
+        const refineOnly = Boolean(opts.refineOnly);
+        const fallback = opts.fallback && typeof opts.fallback === 'object' ? opts.fallback : null;
+        let { entry, artifact } = this.findSubagent(ref);
+        // 刚点停止、正在收尾的子 Agent：最多等 10 秒停稳再直接续聊
+        if (entry?.status === 'running' && entry.abort?.signal?.aborted && entry.settled) {
+            const giveUp = new AbortController();
+            try {
+                await Promise.race([entry.settled, sleep(10_000, giveUp.signal).catch(() => { })]);
+            }
+            finally {
+                giveUp.abort();
+            }
+        }
+        // 分支 1：子 Agent 正在运行中 → 直接向该子 Agent 注入实时插话（steerQueue）
+        if (entry?.status === 'running' && entry.agent) {
+            const framed = formatDirectUserSubagentPrompt(clean, { refineOnly, isSteer: true });
+            const steered = entry.agent.steer([{ type: 'text', text: framed }]);
+            if (steered) {
+                if (!refineOnly)
+                    entry._hadExecUserTurn = true;
+                recordUserRefinement(entry, clean, { refineOnly, steered: true });
+                const userItem = appendSubChatEntry(entry, {
+                    kind: 'user',
+                    text: clean,
+                    steered: true,
+                    ...(refineOnly ? { refineOnly: true } : {}),
+                });
+                this.ui.toolPatch?.(entry.callId, {
+                    agentId: entry.id,
+                    userTurns: entry.userTurns,
+                    pendingSync: true,
+                });
+                if (userItem)
+                    this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...userItem } });
+                this._emitSubEvent({ kind: 'meta', agentId: entry.id, callId: entry.callId, meta: this._subagentMeta(entry) });
+                return { ok: true, mode: 'steered', agentId: entry.id, callId: entry.callId, status: entry.status, userTurns: entry.userTurns };
+            }
+        }
+        // 分支 2：子 Agent 空闲 / 已完成 / 已停止 / 待细化 / 从 subArtifacts 或历史 Task 卡片恢复 → 原上下文独立续跑
+        if (this.o.subagentsOff?.() === true)
+            throw new Error(LOCAL_NO_SUBAGENTS);
+        const recovered = !entry ? (this._recoverEvictedSubagent(artifact?.id || String(ref ?? '')) || (fallback ? {
+            id: String(fallback.agentId || newAgentId(fallback.agentType || 'explore', this.subagents)),
+            type: fallback.agentType || 'explore',
+            summary: [
+                fallback.description ? `Task: ${fallback.description}` : '',
+                fallback.prompt ? `Original task assigned by main agent:\n${String(fallback.prompt).slice(0, 4000)}` : '',
+                fallback.output ? `Prior sub-agent report:\n${String(fallback.output).slice(0, 4000)}` : '',
+            ].filter(Boolean).join('\n\n'),
+        } : null)) : null;
+        if (!entry && !recovered)
+            throw new Error(`找不到对应的子 Agent（${ref}）`);
+        if (this.root.shouldLoadSentinelTools?.())
+            await this.root.maybeLoadSentinelTools();
+        const id = entry?.id ?? artifact?.id ?? recovered.id;
+        const type = entry?.type ?? artifact?.type ?? recovered?.type ?? fallback?.agentType ?? 'explore';
+        const description = entry?.description ?? artifact?.description ?? fallback?.description ?? '子 Agent';
+        const callId = entry?.callId ?? artifact?.callId ?? fallback?.callId ?? String(ref || id);
+        const callIds = new Set([...(entry?.callIds ?? artifact?.callIds ?? []), callId].filter(Boolean));
+        const initialPrompt = entry?.initialPrompt || artifact?.initialPrompt || String(fallback?.prompt ?? '');
+        const priorLog = entry?.chatLog?.length
+            ? entry.chatLog
+            : artifact?.chatLog?.length
+                ? normalizeSubagentChatLog(artifact.chatLog, { maxEntries: 240, maxChars: 24_000 })
+                : reconstructChatLog({
+                    initialPrompt,
+                    report: entry?.result || artifact?.report || fallback?.output || '',
+                    messages: entry?.agent?.messages,
+                    started: entry?.started ?? artifact?.started ?? fallback?.ts ?? Date.now(),
+                    finished: entry?.finished ?? artifact?.finished ?? Date.now(),
+                });
+        const prevAgent = entry?.agent ?? null;
+        const target = entry ?? {
+            id,
+            callId,
+            callIds,
+            type,
+            description,
+            initialPrompt,
+            interactiveRefine: Boolean(artifact?.interactiveRefine || fallback?.interactiveRefine),
+            ...(artifact?.challengeTopic ? { challengeTopic: artifact.challengeTopic } : {}),
+            agent: null,
+            background: true,
+            status: 'running',
+            started: artifact?.started ?? Date.now(),
+            chatLog: priorLog,
+            userTurns: Number(artifact?.userTurns ?? 0),
+            userRefinements: [...(artifact?.userRefinements ?? [])],
+            pendingSync: Boolean(artifact?.pendingSync),
+            salvagedFiles: [...(artifact?.changedFiles ?? [])],
+            liveStatus: null,
+        };
+        // 同步占位 running + AbortController，防止连点两次同时启动两个 loop() 竞态写 messages
+        const ac = new AbortController();
+        target.status = 'running';
+        target.timedOut = false;
+        target.userStopped = false;
+        target.error = undefined;
+        target.errorMeta = undefined;
+        target.abort = ac;
+        target.callIds = callIds;
+        target.chatLog = priorLog;
+        target._hadExecUserTurn = !refineOnly;
+        const subSink = this._createSubEventSink(target);
+        let sub;
+        try {
+            sub = this.o.makeSubagent({ description, agentType: type, parentId: callId, onSubEvent: subSink.handle });
+        }
+        catch (err) {
+            target.status = prevAgent ? 'done' : (artifact?.status || 'failed');
+            target.abort = undefined;
+            throw err;
+        }
+        if (isLocalRuntime(this.provider.r) && isLocalRuntime(sub.provider?.r)) {
+            target.status = prevAgent ? 'done' : (artifact?.status || 'done');
+            target.abort = undefined;
+            throw new Error(LOCAL_NO_SUBAGENTS);
+        }
+        if (prevAgent) {
+            sub.messages = prevAgent.messages;
+            sub.archived = prevAgent.archived ?? [];
+            sub.readState = prevAgent.readState;
+            sub.readHashes = prevAgent.readHashes;
+            sub.readCache = prevAgent.readCache;
+        }
+        else if (recovered?.summary) {
+            sub.messages.push({
+                role: 'user',
+                content: [{ type: 'text', text: `[Recovered context from earlier sub-agent ${id} (prior in-memory conversation was archived/restarted). Preserved task, findings, and prior dialogue summary:]\n${recovered.summary}` }],
+            });
+            sub.messages.push({
+                role: 'assistant',
+                content: [{ type: 'text', text: 'Understood. I have the prior task context and findings ready for the user\'s follow-up.' }],
+            });
+        }
+        sub.parent = this;
+        sub.subId = id;
+        sub.roleLabel = type;
+        sub.sessionRules = this.sessionRules;
+        sub.mode = this.mode;
+        sub.web = this.web;
+        sub.abort = ac;
+        if (target.challengeTopic)
+            sub.challengeTopic = target.challengeTopic;
+        const framed = formatDirectUserSubagentPrompt(clean, { refineOnly, isSteer: false });
+        sub.messages.push({ role: 'user', content: [{ type: 'text', text: framed }] });
+        target.agent = sub;
+        let settle;
+        target.settled = new Promise(r => { settle = r; });
+        this.subagents.delete(id);
+        this.subagents.set(id, target);
+        this.pruneSubagents();
+        recordUserRefinement(target, clean, { refineOnly, steered: false });
+        const userItem = appendSubChatEntry(target, {
+            kind: 'user',
+            text: clean,
+            ...(refineOnly ? { refineOnly: true } : {}),
+        });
+        this.ui.toolPatch?.(callId, {
+            agentId: id,
+            subStatus: 'running',
+            userTurns: target.userTurns,
+            pendingSync: true,
+        });
+        if (userItem)
+            this._emitSubEvent({ kind: 'item', agentId: id, callId, item: { ...userItem } });
+        this._emitSubEvent({ kind: 'meta', agentId: id, callId, meta: this._subagentMeta(target) });
+        const changes = new Map();
+        sub.turnChanges = changes;
+        const onLocalEngine = isLocalRuntime(sub.provider?.r);
+        const turnStarted = Date.now();
+        const runDirect = async () => {
+            let acquired = false;
+            let hardTimer;
+            try {
+                const cfgMax = typeof this.o.maxParallelAgents === 'function' ? this.o.maxParallelAgents() : this.o.maxParallelAgents;
+                const maxAll = cfgMax === 'unlimited' || cfgMax === Infinity
+                    ? Infinity
+                    : Number(cfgMax) > 0 ? Math.floor(Number(cfgMax)) : MAX_PARALLEL_SUBAGENTS;
+                const localFull = () => onLocalEngine && this.subRunningLocal >= 1;
+                while ((this.subRunning >= maxAll || localFull()) && !ac.signal.aborted) {
+                    sub.ui.status(localFull() ? '排队等待本机模型…' : '排队等待并发槽位…');
+                    await new Promise(r => {
+                        const wake = () => {
+                            const i = this.subWaiters.indexOf(wake);
+                            if (i >= 0) this.subWaiters.splice(i, 1);
+                            ac.signal.removeEventListener('abort', wake);
+                            r();
+                        };
+                        this.subWaiters.push(wake);
+                        ac.signal.addEventListener('abort', wake, { once: true });
+                    });
+                }
+                if (ac.signal.aborted)
+                    throw new Error('aborted');
+                sub.ui.status(null);
+                acquired = true;
+                this.subRunning++;
+                if (onLocalEngine)
+                    this.subRunningLocal++;
+                const rawTimeout = opts.timeoutMs !== undefined
+                    ? opts.timeoutMs
+                    : (typeof this.o.subagentTimeoutMs === 'function' ? this.o.subagentTimeoutMs() : this.o.subagentTimeoutMs);
+                const timeoutMs = rawTimeout !== undefined ? Number(rawTimeout) : (onLocalEngine ? 0 : SUBAGENT_FG_TIMEOUT_MS);
+                if (timeoutMs > 0) {
+                    hardTimer = setTimeout(() => {
+                        target.timedOut = true;
+                        ac.abort();
+                    }, timeoutMs);
+                    hardTimer.unref?.();
+                }
+                const outcome = await sub.loop(ac.signal);
+                target.status = target.timedOut
+                    ? 'timeout'
+                    : ac.signal.aborted
+                        ? 'stopped'
+                        : sub.blockedReport
+                            ? 'blocked'
+                            : outcome === 'done'
+                                ? (refineOnly ? 'awaiting_user' : 'done')
+                                : 'limited';
+            }
+            catch (e) {
+                target.status = target.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : 'failed';
+                target.error = formatFailureDetail(e, {
+                    aborted: ac.signal.aborted,
+                    timedOut: target.timedOut,
+                    defaultAbort: 'sub-agent stopped by user',
+                });
+            }
+            finally {
+                clearTimeout(hardTimer);
+                if (acquired) {
+                    this.subRunning--;
+                    if (onLocalEngine) this.subRunningLocal--;
+                    for (const wake of this.subWaiters.splice(0))
+                        wake();
+                }
+                target.abort = sub.abort = undefined;
+                target.liveStatus = null;
+                subSink.flush();
+                addUsage(this.usage, sub.usage);
+                target.finished = Date.now();
+                target.result = lastAssistantText(sub.messages);
+                this._ensureFinalAssistantLogged(target, target.result);
+                if (target.status === 'failed' && target.error) {
+                    const errItem = appendSubChatEntry(target, { kind: 'notice', level: 'error', text: target.error });
+                    if (errItem)
+                        this._emitSubEvent({ kind: 'item', agentId: id, callId, item: { ...errItem } });
+                }
+                else if (target.status === 'stopped') {
+                    const stopItem = appendSubChatEntry(target, { kind: 'notice', level: 'warn', text: '已停止本轮回复，上下文已保留，可继续对话。' });
+                    if (stopItem)
+                        this._emitSubEvent({ kind: 'item', agentId: id, callId, item: { ...stopItem } });
+                }
+                if (changes.size) {
+                    target.salvagedFiles = [...new Set([...(target.salvagedFiles ?? []), ...changes.keys()])].slice(0, 16);
+                    if (this.turnChanges) {
+                        for (const [p, before] of changes)
+                            if (!this.turnChanges.has(p))
+                                this.turnChanges.set(p, before);
+                    }
+                    else if (typeof this.saveCheckpoint === 'function') {
+                        const cp = this.saveCheckpoint(changes);
+                        void this.recordAfterState?.(cp, [...changes.keys()])?.catch?.(() => { });
+                    }
+                }
+                target.lastToolTail = latestSubagentToolTail(sub.messages);
+                target.pendingSync = true;
+                this._recordSubArtifact(target, sub);
+                const elapsed = Math.max(1, target.finished - turnStarted);
+                this.ui.toolPatch?.(callId, {
+                    agentId: id,
+                    subStatus: target.status,
+                    userTurns: target.userTurns,
+                    pendingSync: true,
+                    ...(target.status === 'awaiting_user' ? { display: `待你细化 · 已对话 ${target.userTurns} 轮` } : target.status === 'done' ? { display: `已细化 ${target.userTurns} 轮 · ${String(target.result ?? '').length} 字` } : {}),
+                    lastDirectMs: elapsed,
+                });
+                this._emitSubEvent({ kind: 'meta', agentId: id, callId, meta: this._subagentMeta(target) });
+                settle();
+                try { opts.onSettled?.(target); } catch { }
+            }
+        };
+        const done = runDirect();
+        return { ok: true, mode: 'resumed', agentId: id, callId, status: 'running', userTurns: target.userTurns, done };
+    }
+    buildSubagentSyncBrief(ref, fallback = null) {
+        const { entry, artifact } = this.findSubagent(ref);
+        const src = entry ?? artifact ?? (fallback ? {
+            id: String(fallback.agentId || ref || 'subagent'),
+            type: String(fallback.agentType || 'explore'),
+            description: String(fallback.description || '子 Agent'),
+            status: String(fallback.status || 'done'),
+            initialPrompt: String(fallback.prompt ?? ''),
+            result: String(fallback.output ?? ''),
+            userTurns: Number(fallback.userTurns ?? 0),
+            userRefinements: [],
+            changedFiles: [],
+        } : null);
+        if (!src)
+            throw new Error(`找不到对应的子 Agent（${ref}）`);
+        return {
+            agentId: src.id,
+            callId: src.callId || '',
+            description: src.description || '子 Agent',
+            brief: buildSubagentRefinementBrief({
+                id: src.id,
+                type: src.type,
+                description: src.description,
+                status: src.status,
+                initialPrompt: src.initialPrompt || fallback?.prompt || '',
+                userTurns: src.userTurns ?? 0,
+                userRefinements: src.userRefinements ?? [],
+                result: src.result ?? src.report ?? fallback?.output ?? '',
+                changedFiles: src.salvagedFiles ?? src.changedFiles ?? [],
+            }),
+        };
+    }
+    markSubagentSynced(ref, mode = 'note', fallback = null) {
+        const built = this.buildSubagentSyncBrief(ref, fallback);
+        if (mode === 'note')
+            this.pendingNotes.push(built.brief);
+        const { entry, artifact } = this.findSubagent(ref);
+        const noteText = mode === 'continue'
+            ? '已将细化需求与最新结论同步给主 Agent 并触发继续处理'
+            : '已将细化需求与最新结论记入主 Agent 上下文（下一轮生效）';
+        if (entry) {
+            entry.pendingSync = false;
+            const syncItem = appendSubChatEntry(entry, { kind: 'sync', mode, text: noteText });
+            this._recordSubArtifact(entry, entry.agent);
+            this.ui.toolPatch?.(entry.callId, { pendingSync: false });
+            if (syncItem)
+                this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...syncItem } });
+            this._emitSubEvent({ kind: 'meta', agentId: entry.id, callId: entry.callId, meta: this._subagentMeta(entry) });
+        }
+        else if (artifact) {
+            artifact.pendingSync = false;
+            artifact.chatLog = normalizeSubagentChatLog([
+                ...(artifact.chatLog ?? []),
+                { id: nextSubChatId('sy'), kind: 'sync', mode, text: noteText, ts: Date.now() },
+            ], { maxEntries: MAX_CHAT_LOG_PERSISTED, maxChars: MAX_CHAT_TEXT_PERSISTED });
+            this.ui.toolPatch?.(artifact.callId, { pendingSync: false });
+            this._emitSubEvent({ kind: 'meta', agentId: artifact.id, callId: artifact.callId, meta: this._subagentMeta(artifact, false) });
+        }
+        return built;
     }
     // ───────────────────────── 压缩 ─────────────────────────
     /**
