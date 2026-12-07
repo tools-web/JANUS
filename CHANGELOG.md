@@ -1,5 +1,27 @@
 # 版本说明
 
+## 2.6.79 · 融合 DSH v0.2.3 运行时与交互优化、Instincts 本能记忆、交付物清单、gstack 护栏与 MCP Rug-Pull 钉扎 · 2026-12-07
+
+- **DSH `v0.2.3-alpha.4` 运行时可靠性与错误传播加固**（`src/providers/common.js`、`src/agent.js`、`src/context.js`）：
+  - 新增 `formatFailureDetail`：规范化无 `message` 的取消/纯对象报错（彻底消除 `[object Object]`，明确返回 `tool call aborted`），递归展开最多 4 层嵌套 `Error.cause`（防环引用），并在子 Agent 失败结算时透传 HTTP 状态码、错误 `code` 与 `category`；
+  - 切小窗模型抗卡死：记录会话 `lastResponderProvider`，当从大窗模型切到小窗模型后首轮超限或执行 `/compact` 时，优先借用上一成功回答的更大窗口模型生成摘要，不可用时无缝回退当前模型分段压缩；
+  - 新增 `isInvalidToolArgsError`：DeepSeek / OpenAI Messages 返回无效工具调用参数 JSON（HTTP 400）时自动提醒并重试（最多 2 次），不再直接中止回合（与工具 Schema 拒收严格区分）；
+  - `LoopGuard` 引号外冗余空白归一化（识别仅多打空格的重复 Shell 命令，保留引号内字面量），并支持 `escalation` 分级提醒（第 4 次重复提示再重复 1 次将自动停步）。
+- **DSH `v0.2.3` 交互效率与断点续跑发现**（`desktop/renderer/src/command-fuzzy.js`、`composer.js`、`sidebar.js`、`main.js`、`src/session.js`）：
+  - 斜杠命令支持**有序子序列模糊 + 词首缩写 + 中文描述检索**（如输入 `/cpt` 命中 `/compact`、`/ctx` 命中 `/context`、`/wb` 命中 `/writeup-batch`、`/压缩` / `/记忆` / `/知识库` 直达对应命令）；
+  - 侧栏工作区右键菜单新增**「归档该工作区全部会话」**（自动跳过已置顶与运行中的会话，带二次确认弹窗，可在「设置 → 已归档」恢复）；
+  - 新增 `detectSessionInterruption` / `findInterruptedSessions`，确定性识别近期待完成工具调用、用户中断或活跃持续目标会话，供重启后显式确认续跑。
+- **确定性回合交付物清单**（`src/deliverables.js`、`src/tools/agent-doctor.js`）：
+  - 参考 DSH `packages/deliverables` 与 `bytedance/deer-flow`，零模型开销提取会话中真实成功的写入 / 编辑 / Shell 重定向输出文件及验证命令通过状态，支持磁盘存在性与字节数核验，防止摘要或报告引用幻觉路径。
+- **置信度驱动的程序性本能记忆（Instincts）**（`src/automem.js`、`src/runtime.js`）：
+  - 参考 `affaan-m/ECC` 与 2026 记忆研究（`arXiv:2512.13564`、`arXiv:2602.06052`、ToolMem / Hindsight），新增本地 `instincts.json`（`recordInstinct` / `reinforceInstinct` / `effectiveInstinctConfidence` / `recallInstincts` / `extractInstinctFromRecovery`）：支持密钥自动脱敏、7 天宽限期 + 30 天半衰期衰减、`promoted`（≥0.8）与 `demoted`（<0.25）生命周期、高置信度（≥0.7）静默注入 `# Memory` 及 `/dream` 晋升清理提示。
+- **`gstack` 破坏性命令护栏扩展**（`src/permissions.js`）：
+  - 补充拦截 `TRUNCATE TABLE`、无 `WHERE` 全表 `DELETE`、Redis `FLUSHALL/FLUSHDB`、`git branch -D` / `restore .` / `checkout -- .` / `stash clear`、`docker system prune -a` / `volume prune`、`kubectl delete` 关键资源、`terraform/tofu/pulumi destroy`、`aws s3 rm --recursive` / `rb --force`、`gh repo delete` 及 PowerShell `Clear-Disk` / `Stop-Computer`；复用 `NON_SQL_CLIENT_HEADS` 避免误拦 `curl` / `sqlmap` / `rg` 等授权探测命令。
+- **`AgentShield` 一体化审计与 MCP Rug-Pull 指纹钉扎**（`src/mcp-security.js`、`src/mcp.js`、`src/tools/agent-doctor.js`）：
+  - 新增 `fingerprintMcpTool` 与 `checkMcpToolPinDrift`（OWASP MCP04）：对外置 MCP 工具定义做规范化 SHA-256 指纹钉扎（`mcp-tool-pins.json`），重连发现 `description` 或 `inputSchema` 静默篡改时记录审计告警并在工具描述前注入醒目提示；
+  - 新增 `auditAgentShield` 统一体检 MCP + Hooks + 自定义 Skills 输出 0–100 安全评分与 A–F 等级，接入 `AgentDoctor`（同时修复 `agent-doctor.js` 原先误传整份 `cfg` 给 `auditMcpConfig` 的缺陷）。
+- **来源文档与测试**：更新 `docs/agent-integration-sources.md`（固定 commit 与 MIT 许可归因），新增 `test/janus-2679.test.mjs`。
+
 ## 2.6.78 · 覆盖升级保留便携知识库、安装包隐私路径彻底清理与构建门禁 · 2026-12-07
 
 - **覆盖升级完整保留用户 / Agent 沉淀的便携知识库**（`scripts/installer-transaction.cs`、`scripts/portable-baseline.ps1`、`scripts/build-installer.ps1`）：

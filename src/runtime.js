@@ -12,7 +12,7 @@ import { makeSkillTool } from './tools/skill.js';
 import { makeWebSearchTool } from './tools/websearch.js';
 import { localDirFor, makeLocalTools } from './tools/local.js';
 import { localHost } from './host.js';
-import { loadMemoryIndex, memoryDir, memoryPrompt } from './automem.js';
+import { loadMemoryIndex, memoryDir, memoryPrompt, recallInstincts } from './automem.js';
 import { Snapshots } from './snapshot.js';
 import { makeCompetitionTool } from './competition.js';
 import { PortableCheckTool } from './tools/portable.js';
@@ -613,7 +613,7 @@ export async function createRuntime(o) {
     // 项目记忆：存在本机。云服务器会话（能用本机时）也有，按“服务器 + 目录”分开，用 LocalWrite / LocalEdit 写
     const memKey = local ? o.cwd : `ssh://${encodeURIComponent(host.id ?? host.label)}${o.cwd.startsWith('/') ? o.cwd : `/${o.cwd}`}`;
     const memDir = (local || localAccess) && cfg.autoMemory !== false ? memoryDir(memKey) : undefined;
-    const autoMemory = memDir ? memoryPrompt(memDir, loadMemoryIndex(memDir), !local) : undefined;
+    const autoMemory = memDir ? memoryPrompt(memDir, loadMemoryIndex(memDir), !local, { instincts: recallInstincts(memDir, '', { minConfidence: 0.7, limit: 6 }) }) : undefined;
     const promptOpts = () => ({
         cwd: o.cwd, shell: host.shell, shellTool: shellTool.name, memory, skills, git,
         platform: host.platform, remote: local ? undefined : host.label, localDir,

@@ -5,6 +5,7 @@ import { S, emit } from './state.js';
 import { effectiveHomeOptions } from './home-options.js';
 import { clear, fmtTokens, h, icon, imgSrc, modelLabel } from './dom.js';
 import { confirmDialog, errorToast, promptDialog, skillPreviewDialog, showMenu, closeMenu, toast } from './ui.js';
+import { matchSlashCommands } from './command-fuzzy.js';
 /** 权限模式，按自主程度从低到高排（参考 Smashing Magazine 的「Autonomy Dial」：信任是一个刻度，不是开关） */
 export const MODES = [
     { id: 'plan', label: '计划模式', short: '计划模式', icon: 'map', desc: '只调研、出方案，不动任何文件；你批准后再动手', level: 1 },
@@ -1086,10 +1087,9 @@ export class Composer {
         // 0.99.28：快路径——长输入时绝不再对整个前缀做 slice + 正则匹配
         if (pos > 0 && v[0] === '/' && pos <= 64) {
             const before = v.slice(0, pos);
-            const slash = before.match(/^\/([\w.-]*)$/);
+            const slash = before.match(/^\/([\w.\-\u4e00-\u9fa5]*)$/);
             if (slash) {
-                const q = slash[1].toLowerCase();
-                const items = this.commands.filter(c => c.name.toLowerCase().startsWith(q)).map(c => ({ label: `/${c.name}`, desc: c.description, value: `/${c.name} ` }));
+                const items = matchSlashCommands(this.commands, slash[1]).map(c => ({ label: `/${c.name}`, desc: c.description, value: `/${c.name} ` }));
                 return this.openPopup({ kind: 'slash', items, sel: 0, start: 0 });
             }
         }

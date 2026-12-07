@@ -365,3 +365,63 @@ export function listSessions(cwd, limit = 20, host) {
         persistIndexSoon();
     return out.sort((a, b) => (toMs(b.updated, 0) - toMs(a.updated, 0))).slice(0, limit);
 }
+/**
+ * 2.6.79（对齐 dsh-v0.2.3-alpha.4 会话续跑发现能力）：
+ * 确定性判断一条已保存会话是否处于“上次运行被中断 / 等待工具完成 / 持续目标仍未收尾”的可续跑状态。
+ * 绝不自动发请求，只返回结构化诊断供界面或启动恢复提示用户显式确认继续。
+ */
+export function detectSessionInterruption(session) {
+    if (!session || typeof session !== 'object' || session.archivedAt)
+        return { interrupted: false, reason: '', pendingTools: 0, resumableSubagents: 0 };
+    const msgs = Array.isArray(session.messages) ? session.messages : [];
+    const last = msgs.length ? msgs[msgs.length - 1] : null;
+    const content = Array.isArray(last?.content) ? last.content : [];
+    const resumableSubagents = Array.isArray(session.subagents)
+        ? session.subagents.filter(sa => sa && (sa.status === 'stopped' || sa.status === 'running' || sa.status === 'timeout')).length
+        : 0;
+
+    if (last?.role === 'assistant') {
+        const pendingTools = content.filter(b => b?.type === 'tool_use').length;
+        if (pendingTools > 0)
+            return { interrupted: true, reason: 'pending_tool_use', pendingTools, resumableSubagents };
+    }
+    if (last?.role === 'user') {
+        const interruptedResults = content.filter(b => b?.type === 'tool_result'
+            && typeof b.content === 'string'
+            && /^Interrupted by user\./i.test(b.content.trim()));
+        if (interruptedResults.length > 0)
+            return { interrupted: true, reason: 'user_interrupted_tool', pendingTools: 0, resumableSubagents };
+        const texts = content.filter(b => b?.type === 'text').map(b => String(b.text || '').trim());
+        if (texts.some(t => /^\[Interrupted\b|^\[The previous turn was interrupted/i.test(t)))
+            return { interrupted: true, reason: 'interrupted_turn', pendingTools: 0, resumableSubagents };
+    }
+    if (session.lastOutcome?.status === 'aborted' || session.interrupted === true)
+        return { interrupted: true, reason: 'aborted_outcome', pendingTools: 0, resumableSubagents };
+    if (session.goal?.status === 'active')
+        return { interrupted: true, reason: 'active_goal', pendingTools: 0, resumableSubagents };
+    return { interrupted: false, reason: '', pendingTools: 0, resumableSubagents: 0 };
+}
+/** 从一组会话对象中筛选近期被中断、值得提示用户确认续跑的会话（按更新时间倒序） */
+export function findInterruptedSessions(sessions, { now = Date.now(), maxAgeMs = 48 * 3600_000, limit = 10 } = {}) {
+    const out = [];
+    for (const s of Array.isArray(sessions) ? sessions : []) {
+        if (!s || s.archivedAt)
+            continue;
+        const updated = toMs(s.updated, 0);
+        if (maxAgeMs > 0 && updated > 0 && (now - updated) > maxAgeMs)
+            continue;
+        const info = detectSessionInterruption(s);
+        if (!info.interrupted)
+            continue;
+        out.push({
+            id: s.id,
+            title: savedTitle(s),
+            cwd: s.cwd,
+            updated,
+            reason: info.reason,
+            pendingTools: info.pendingTools,
+            resumableSubagents: info.resumableSubagents,
+        });
+    }
+    return out.sort((a, b) => b.updated - a.updated).slice(0, limit);
+}

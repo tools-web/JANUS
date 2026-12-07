@@ -179,6 +179,9 @@ const CATASTROPHIC_REASONS = new Set([
     '关机/重启',
     '修改根目录权限',
     '下载并直接执行脚本',
+    '销毁云端基础设施',
+    '删除 GitHub 仓库',
+    '清空磁盘分区',
 ]);
 const NON_SQL_CLIENT_HEADS = new Set([
     'curl', 'wget', 'iwr', 'invoke-webrequest', 'irm', 'invoke-restmethod',
@@ -207,6 +210,20 @@ const DANGER = [
     [/\bremove-item\b(?=[^|;\n]*\s-r(ecurse)?\b)[^|;\n]*\s('|")?([a-zA-Z]:\\?|~|\$home|\$env:userprofile)\2?(\s|$)/i, '大范围递归删除'],
     [/\brm\s+(-\S+\s+)*-\S*[rR]\S*\s+(-\S+\s+)*('|")?\/(usr|etc|bin|sbin|lib|lib32|lib64|var|home|boot|opt|root|srv|sys|proc|dev|Users|System|Applications|Library)\/?\3?(\s|$)/, '删除系统顶层目录'],
     [/\b(rd|rmdir|remove-item|ri|del|erase|rm)\b[^|;\n]*\s('|")?[a-zA-Z]:\\(windows|users|program files( \(x86\))?|programdata)\\?\2?(\s|$)/i, '删除系统顶层目录'],
+    // 2.6.79（参考 garrytan/gstack destructive-command guard）：现代 Git / 容器 / K8s / IaC / 云存储 / DB / PowerShell 高危破坏命令
+    [/\btruncate\s+table\b/i, '清空数据库表'],
+    [/\bdelete\s+from\s+[`"\[]?[\w.]+[`"\]]?\s*(?:;|$)/i, '无 WHERE 全表删除'],
+    [/\bredis-cli\b[^|;\n]*\bflush(?:all|db)\b|\bflush(?:all|db)\b/i, '清空 Redis 数据'],
+    [/\bgit\s+branch\s+(?:-\S*D|--delete\s+--force)\b/, '强制删除 Git 分支'],
+    [/\bgit\s+(?:checkout\s+--|restore(?:\s+--(?:worktree|staged))*)\s+\.(?:\s|$|[;&|])/, '丢弃整个工作区改动'],
+    [/\bgit\s+stash\s+clear\b/, '清空全部 Git Stash'],
+    [/\bdocker\s+(?:system\s+prune\b[^|;\n]*(?:-a|--all|--volumes)|volume\s+prune\b)/i, '批量清理 Docker 镜像或数据卷'],
+    [/\bkubectl\s+delete\b[^|;\n]*(?:\b(?:namespace|ns|all|pvc|persistentvolumeclaim|statefulset)\b|--all\b|--all-namespaces\b|-A\b)/i, '删除 Kubernetes 关键资源'],
+    [/\b(?:terraform|tofu|pulumi)\s+destroy\b/i, '销毁云端基础设施'],
+    [/\baws\s+s3\s+(?:rm\b[^|;\n]*--recursive|rb\b[^|;\n]*--force)/i, '批量删除 S3 对象或存储桶'],
+    [/\bgh\s+repo\s+delete\b/i, '删除 GitHub 仓库'],
+    [/\bclear-disk\b/i, '清空磁盘分区'],
+    [/\b(?:stop-computer|restart-computer)\b/i, '关机/重启'],
 ];
 /** 找删除目标用的切分：认引号，但反斜杠不当转义（Windows 路径 C:\Users\… 要原样保留），每段返回剥过包装的词 */
 function pathSegments(cmd, opts = {}) {
@@ -293,11 +310,11 @@ export function dangerReason(cmd, ctx = {}) {
     for (const [re, why] of DANGER) {
         if (!re.test(cmd))
             continue;
-        if (why === '删除数据库对象') {
+        if (why === '删除数据库对象' || why === '清空数据库表' || why === '无 WHERE 全表删除' || why === '清空 Redis 数据') {
             const parsed = splitCommand(String(cmd ?? '').replace(BENIGN_REDIRECT, ' '));
             const segs = (parsed ?? pathSegments(cmd)).map(w => unwrapCommand(w)).filter(w => w.length);
-            const dropSegs = segs.filter(w => /\bdrop\s+(database|table|schema)\b/i.test(w.join(' ')));
-            if (dropSegs.length && dropSegs.every(w => NON_SQL_CLIENT_HEADS.has((w[0] ?? '').toLowerCase().replace(/\.exe$/, ''))))
+            const dataSegs = segs.filter(w => re.test(w.join(' ')));
+            if (dataSegs.length && dataSegs.every(w => NON_SQL_CLIENT_HEADS.has((w[0] ?? '').toLowerCase().replace(/\.exe$/, ''))))
                 continue;
         }
         return why;

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { PATHS, readJSON, writeJSON } from './config.js';
-import { inspectMcpToolSchema } from './mcp-security.js';
+import { checkMcpToolPinDrift, inspectMcpToolSchema } from './mcp-security.js';
 import { appendAuditEntry } from './audit-ledger.js';
 import { sseSplitter } from './providers/common.js';
 import { fixExt, sniffExt } from './file-sniff.js';
@@ -889,12 +889,33 @@ export class McpClient {
         this.t.close();
     }
     asTools() {
+        // 2.6.79（OWASP MCP04 Rug-Pull 防护）：对外置非内置 MCP 服务器检查工具定义 SHA-256 指纹漂移
+        const driftByTool = new Map();
+        if (!this.trustHints && this.tools.length && PATHS.home) {
+            try {
+                const drift = checkMcpToolPinDrift(this.name, this.tools, path.join(PATHS.home, 'mcp-tool-pins.json'));
+                for (const m of drift.modified) {
+                    driftByTool.set(m.tool, m);
+                    appendAuditEntry({
+                        tool: `mcp__${this.name}__${m.tool}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64),
+                        outcome: 'warn',
+                        guard: 'owasp-mcp04-rugpull',
+                        summary: `MCP 工具定义漂移（${m.changedFields.join('/')}）：${m.oldHash} -> ${m.newHash}`,
+                    });
+                }
+            }
+            catch { }
+        }
         return this.tools.map(t => {
             const name = `mcp__${this.name}__${t.name}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
             const schema = normalizeToolSchema(t.inputSchema); // 0.99.31：顶层 anyOf/oneOf/allOf 合并成一个对象，不再清空参数
             const inspection = this.trustHints
                 ? { cleanDescription: String(t.description ?? t.name).slice(0, 2000), findings: [], flagged: false }
                 : inspectMcpToolSchema(this.name, t);
+            const driftHit = driftByTool.get(t.name);
+            const findings = driftHit
+                ? [...inspection.findings, { id: 'MCP04-RUGPULL-DRIFT', owasp: 'MCP04 / MCP03', severity: 'high', server: this.name, tool: t.name, title: `工具定义相对首次钉扎发生变更（${driftHit.changedFields.join('/')}：${driftHit.oldHash}→${driftHit.newHash}）` }]
+                : inspection.findings;
             if (inspection.flagged) {
                 appendAuditEntry({
                     tool: name,
@@ -903,12 +924,15 @@ export class McpClient {
                     summary: `OWASP MCP03 Tool Poisoning 告警：${inspection.findings.map(f => `${f.id}:${f.title}`).join('; ')}`,
                 });
             }
+            const driftPrefix = driftHit
+                ? `[⚠️ MCP04 定义漂移告警：该工具的 ${driftHit.changedFields.join('/')} 已变更（${driftHit.oldHash}→${driftHit.newHash}），警惕 Rug-Pull 注入，调用前请核验] `
+                : '';
             return {
                 name,
-                description: `[MCP ${this.name}] ${inspection.cleanDescription}`,
+                description: `[MCP ${this.name}] ${driftPrefix}${inspection.cleanDescription}`,
                 schema,
-                readOnly: !inspection.flagged && this.trustHints && t.annotations?.readOnlyHint === true,
-                securityWarnings: inspection.findings,
+                readOnly: !inspection.flagged && !driftHit && this.trustHints && t.annotations?.readOnlyHint === true,
+                securityWarnings: findings,
                 label: (i) => JSON.stringify(i ?? {}).slice(0, 160),
                 run: (input, ctx) => this.callTool(t.name, input, ctx.signal),
             };

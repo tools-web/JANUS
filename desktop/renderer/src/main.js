@@ -395,6 +395,7 @@ const sidebar = new Sidebar({
     fork: id => void fork(id),
     exportMd: id => void exportMd(id),
     archive: id => void archive(id),
+    archiveWorkspace: (loc, ids) => void archiveWorkspace(loc, ids),
     remove: id => void removeSession(id),
     reveal: loc => void call('shell.open', loc),
     editor: loc => void act(() => call('shell.editor', loc)),
@@ -2727,6 +2728,36 @@ async function archive(id) {
             renderHome();
         }
         toast('已归档（设置 → 已归档 里可以恢复）');
+        await refreshSessions();
+    });
+}
+/** 2.6.79（对齐 dsh-v0.2.3-alpha.4）：一键归档指定工作区下全部未置顶、未运行的会话 */
+async function archiveWorkspace(loc, ids) {
+    const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
+    if (!list.length)
+        return;
+    const label = locLabel(loc);
+    if (!(await confirmDialog({
+        title: `归档「${label}」的 ${list.length} 个会话？`,
+        message: '已置顶和正在运行的会话不会被归档；归档后可在「设置 → 已归档」随时恢复，项目文件不受影响。',
+        ok: `归档 ${list.length} 个`,
+    })))
+        return;
+    await act(async () => {
+        let done = 0;
+        for (const id of list) {
+            try {
+                await call('session.archive', id, true);
+                S.views.delete(id);
+                if (S.current === id) {
+                    S.current = null;
+                    renderHome();
+                }
+                done++;
+            }
+            catch { }
+        }
+        toast(`已归档「${label}」的 ${done} 个会话（设置 → 已归档 可恢复）`);
         await refreshSessions();
     });
 }

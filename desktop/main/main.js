@@ -74,7 +74,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.6.78';
+const VERSION = '2.6.79';
 const CODE_LANG_FILENAME = {
     py: 'snippet.py', python: 'snippet.py', python3: 'snippet.py',
     js: 'snippet.js', javascript: 'snippet.js', mjs: 'snippet.mjs', cjs: 'snippet.cjs',

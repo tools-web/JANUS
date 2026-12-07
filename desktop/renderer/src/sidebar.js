@@ -17,6 +17,19 @@ function shortAge(t) {
         return `${Math.floor(s / 86400)}d`;
     return `${Math.floor(s / (86400 * 30))}mo`;
 }
+export function unarchivedWorkspaceSessionIds(sessions, loc, { runningIds, includePinned = false } = {}) {
+    const normLoc = (v) => {
+        const s = String(v ?? '').trim().replace(/[\\/]+$/, '');
+        return /^[a-zA-Z]:/.test(s) ? s.toLowerCase().replace(/\//g, '\\') : s;
+    };
+    const target = normLoc(loc);
+    if (!target)
+        return [];
+    const running = runningIds instanceof Set ? runningIds : new Set(Array.isArray(runningIds) ? runningIds : []);
+    return (Array.isArray(sessions) ? sessions : [])
+        .filter(s => s && !s.archivedAt && normLoc(s.cwd) === target && !running.has(s.id) && (includePinned || !s.pinned))
+        .map(s => s.id);
+}
 export function calcSidebarDragWidth({ clientX, leftEdge, viewportWidth, minWidth = 180, maxWidth = 420, minMainWidth = 420 } = {}) {
     const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1280;
     const edge = Number.isFinite(leftEdge) && leftEdge >= 0 ? leftEdge : 44;
@@ -376,6 +389,16 @@ export class Sidebar {
         if (!remote)
             items.push({ label: '在资源管理器中打开', icon: 'folder', onClick: () => this.hk.reveal(loc) });
         items.push({ label: remote ? '用编辑器打开（Remote-SSH）' : '用编辑器打开', icon: 'code', onClick: () => this.hk.editor(loc) });
+        const runningIds = new Set([...(S.views?.entries?.() ?? [])].filter(([, v]) => v?.busy).map(([id]) => id));
+        const archivable = unarchivedWorkspaceSessionIds(S.sessions, loc, { runningIds });
+        if (archivable.length && this.hk.archiveWorkspace) {
+            items.push({ sep: true }, {
+                label: `归档该工作区全部会话（${archivable.length}）`,
+                sub: '已置顶与运行中的会话会保留，可在「设置 → 已归档」恢复',
+                icon: 'archive',
+                onClick: () => this.hk.archiveWorkspace(loc, archivable),
+            });
+        }
         items.push({ sep: true }, { label: '从列表中移除', icon: 'x', onClick: () => this.hk.forget(loc) });
         showMenu(at, items, { width: 290 });
     }

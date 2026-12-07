@@ -297,6 +297,9 @@ export function analyzeAssociativeMemory(dir, { projectDir = '', query = '' } = 
 /** Anthropic / Letta Sleep-Time Compute & HippoRAG-2 "Dreaming" 记忆巩固提示词 */
 export function dreamPrompt(dir, report, projectDir = '') {
     const graph = analyzeAssociativeMemory(dir, { projectDir });
+    const instincts = loadInstincts(dir);
+    const promotedInstincts = instincts.filter(it => it.status === 'promoted');
+    const demotedInstincts = instincts.filter(it => it.status === 'demoted');
     const summaryParts = [];
     if (report) {
         summaryParts.push(`自动体检已完成：共 ${report.total} 条记忆文件（已清理死链 ${report.brokenRemoved}、去重 ${report.duplicatesRemoved}、补录孤儿 ${report.orphansIndexed}、脱敏误存密钥 ${report.secretsRedacted}）。`);
@@ -306,6 +309,12 @@ export function dreamPrompt(dir, report, projectDir = '') {
     }
     if (graph.consolidationPairs.length) {
         summaryParts.push(`🔗 HippoRAG 实体图发现 ${graph.consolidationPairs.length} 组高度重叠的候选合并记忆对：${graph.consolidationPairs.slice(0, 4).map(p => `${p.fileA} ↔ ${p.fileB}（共享：${p.sharedEntities.slice(0, 3).join('/')}）`).join('；')}。`);
+    }
+    if (promotedInstincts.length) {
+        summaryParts.push(`⭐ 程序性本能记忆（\`${INSTINCTS_FILE}\`）中有 ${promotedInstincts.length} 条高置信度经验（≥${INSTINCT_PROMOTE_AT}）可晋升写入 \`MEMORY.md\`：${promotedInstincts.slice(0, 4).map(i => `[${i.domain}] ${i.trigger.slice(0, 40)} → ${i.action.slice(0, 50)} (${i.confidence})`).join('；')}。`);
+    }
+    if (demotedInstincts.length) {
+        summaryParts.push(`🧹 程序性本能记忆中有 ${demotedInstincts.length} 条低置信度/已失效条目（<${INSTINCT_DEMOTE_AT}）建议清理。`);
     }
     const summary = summaryParts.join('\n');
     return `【/dream · 长期记忆整理与巩固（参考 Anthropic & Letta Sleep-Time Compute）】
@@ -317,7 +326,10 @@ ${summary}
 4. 完成后用简洁的要点汇报：保留了什么、合并/更新了什么、清理了什么。`;
 }
 /** 系统提示词里的“记忆”一节。remote：云服务器会话（记忆在本机，用 LocalRead / LocalWrite / LocalEdit） */
-export function memoryPrompt(dir, index, remote) {
+export function memoryPrompt(dir, index, remote, opts = {}) {
+    const instinctBlock = Array.isArray(opts?.instincts) && opts.instincts.length
+        ? `\n${formatInstinctsPrompt(opts.instincts)}`
+        : '';
     return `# Memory
 You have a persistent, file-based memory for this project at \`${dir}\` (create it if missing). Writing and editing files in that directory never needs the user's approval.${remote ? `\nThis directory is on the user's own computer, not on the server: read and write it with LocalRead, LocalWrite and LocalEdit. Good things to remember in this kind of project: the server's layout and installed tools, what worked or failed in earlier sessions, and the user's preferences.` : ''}
 Each memory is one Markdown file holding one fact, starting with frontmatter:
@@ -334,5 +346,267 @@ the fact; for feedback/project add "Why:" and "How to apply:" lines
 - Save when the user states a preference, corrects you, confirms a non-obvious approach, or tells you project background you could not infer. If they ask you to remember or forget something, do it right away.
 - Do NOT save things the code, git history, SOLO.md or this conversation already records, or anything only relevant to the current task. Never save secrets.
 - Memories reflect the past and may be stale: verify a remembered file, flag or command still exists before relying on it.
-${index ? `\nCurrent index (\`${INDEX}\`):\n${index}` : '\nThe memory is empty so far.'}`;
+${index ? `\nCurrent index (\`${INDEX}\`):\n${index}` : '\nThe memory is empty so far.'}${instinctBlock}`;
+}
+
+// ───────────────────────── 2.6.79 程序性本能记忆（Instincts） ─────────────────────────
+// 设计参考：affaan-m/ECC (MIT) Instincts 置信度学习 + arXiv:2512.13564 "Memory in the Age of AI Agents"
+// + arXiv:2602.06052 "A Survey of Agent Memory in the Second Half" + ToolMem / Hindsight (retain-recall-reflect)。
+// 100% 本地离线、零 LLM 推理开销、所有字段经 redactSecrets 脱敏后原子落盘至 <memoryDir>/instincts.json。
+export const INSTINCTS_FILE = 'instincts.json';
+export const INSTINCT_PROMOTE_AT = 0.8;
+export const INSTINCT_DEMOTE_AT = 0.25;
+const INSTINCT_GRACE_DAYS = 7;
+const INSTINCT_HALF_LIFE_DAYS = 30;
+const MAX_INSTINCTS = 200;
+const DAY_MS = 24 * 3600_000;
+
+const clampConf = (v) => Number(Math.max(0.1, Math.min(0.98, Number.isFinite(Number(v)) ? Number(v) : 0.5)).toFixed(3));
+const instinctStatus = (conf) => (conf >= INSTINCT_PROMOTE_AT ? 'promoted' : conf < INSTINCT_DEMOTE_AT ? 'demoted' : 'active');
+const normInstinctKey = (domain, trigger) => `${String(domain || 'general').trim().toLowerCase()}::${String(trigger || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 160)}`;
+const scrubText = (s, max = 320) => {
+    const clean = redactSecrets(String(s ?? '').trim()).text.replace(/\s+/g, ' ').trim();
+    return clean.slice(0, max);
+};
+
+function instinctTokens(text) {
+    const s = String(text ?? '').toLowerCase();
+    const out = new Set();
+    for (const m of s.matchAll(/[a-z_][a-z0-9_.-]{1,32}/g))
+        out.add(m[0]);
+    for (const m of s.matchAll(/[\u4e00-\u9fa5]{2,6}/g))
+        out.add(m[0]);
+    return out;
+}
+
+/** 读取项目记忆目录下的 instincts.json；不存在或损坏时返回空数组 */
+export function loadInstincts(dir) {
+    if (!dir)
+        return [];
+    try {
+        const raw = JSON.parse(fs.readFileSync(path.join(dir, INSTINCTS_FILE), 'utf8'));
+        const list = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [];
+        return list.filter(x => x && typeof x.id === 'string' && typeof x.trigger === 'string' && typeof x.action === 'string');
+    }
+    catch {
+        return [];
+    }
+}
+
+function saveInstincts(dir, items) {
+    fs.mkdirSync(dir, { recursive: true });
+    const sorted = items
+        .slice()
+        .sort((a, b) => (b.confidence - a.confidence) || ((b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0)))
+        .slice(0, MAX_INSTINCTS);
+    const dst = path.join(dir, INSTINCTS_FILE);
+    const tmp = `${dst}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: sorted }, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, dst);
+    return sorted;
+}
+
+/** 计算带 7 天宽限期 + 30 天半衰期的有效置信度（已多次验证的条目保留更高下限） */
+export function effectiveInstinctConfidence(instinct, now = Date.now()) {
+    const base = clampConf(instinct?.confidence ?? 0.5);
+    const last = Number(instinct?.lastUsedAt ?? instinct?.createdAt ?? now);
+    const idleDays = Math.max(0, (now - last) / DAY_MS);
+    if (idleDays <= INSTINCT_GRACE_DAYS)
+        return base;
+    const decayDays = idleDays - INSTINCT_GRACE_DAYS;
+    const factor = Math.pow(0.5, decayDays / INSTINCT_HALF_LIFE_DAYS);
+    const floor = (Number(instinct?.helped) || 0) >= 2 ? base * 0.35 : base * 0.2;
+    return Number(Math.max(0.1, floor + (base - floor) * factor).toFixed(3));
+}
+
+/** 写入或合并一条程序性本能记忆（重复命中按边际递减规则提升置信度，自动脱敏密钥） */
+export function recordInstinct(dir, { trigger, action, domain = 'general', evidence = '', confidence = 0.5, now = Date.now() } = {}) {
+    if (!dir)
+        throw new Error('memory dir is required');
+    const cleanTrigger = scrubText(trigger, 200);
+    const cleanAction = scrubText(action, 360);
+    if (!cleanTrigger || !cleanAction)
+        throw new Error('trigger and action are required');
+    const cleanDomain = scrubText(domain || 'general', 40).toLowerCase() || 'general';
+    const cleanEvidence = scrubText(evidence, 240);
+    const key = normInstinctKey(cleanDomain, cleanTrigger);
+    const items = loadInstincts(dir);
+    const existing = items.find(it => normInstinctKey(it.domain, it.trigger) === key);
+
+    let saved;
+    if (existing) {
+        existing.action = cleanAction;
+        existing.seen = (Number(existing.seen) || 1) + 1;
+        existing.confidence = clampConf(existing.confidence + (1 - existing.confidence) * 0.2);
+        existing.status = instinctStatus(existing.confidence);
+        existing.lastUsedAt = now;
+        if (cleanEvidence)
+            existing.evidence = cleanEvidence;
+        saved = existing;
+    }
+    else {
+        const initConf = clampConf(confidence);
+        saved = {
+            id: `ins_${crypto.createHash('sha1').update(`${key}:${now}`).digest('hex').slice(0, 10)}`,
+            domain: cleanDomain,
+            trigger: cleanTrigger,
+            action: cleanAction,
+            evidence: cleanEvidence,
+            confidence: initConf,
+            status: instinctStatus(initConf),
+            seen: 1,
+            helped: 0,
+            failed: 0,
+            createdAt: now,
+            lastUsedAt: now,
+        };
+        items.push(saved);
+    }
+    saveInstincts(dir, items);
+    return { ...saved };
+}
+
+/** 按实际验证结果强化或惩罚某条本能记忆（outcome: 'helped' | 'failed'） */
+export function reinforceInstinct(dir, id, outcome, { evidence = '', now = Date.now() } = {}) {
+    const items = loadInstincts(dir);
+    const target = items.find(it => it.id === id);
+    if (!target)
+        return null;
+    if (outcome === 'helped') {
+        target.helped = (Number(target.helped) || 0) + 1;
+        target.confidence = clampConf(target.confidence + (1 - target.confidence) * 0.25);
+    }
+    else if (outcome === 'failed') {
+        target.failed = (Number(target.failed) || 0) + 1;
+        target.confidence = clampConf(target.confidence * 0.65);
+    }
+    else {
+        throw new Error(`Invalid instinct outcome: ${outcome}`);
+    }
+    target.status = instinctStatus(target.confidence);
+    target.lastUsedAt = now;
+    if (evidence)
+        target.evidence = scrubText(evidence, 240);
+    saveInstincts(dir, items);
+    return { ...target };
+}
+
+/** 按有效置信度与词元重合度召回最相关的程序性本能记忆 */
+export function recallInstincts(dir, query = '', { domain, limit = 6, minConfidence = 0.4, now = Date.now() } = {}) {
+    const items = loadInstincts(dir);
+    const wantDomain = domain ? String(domain).trim().toLowerCase() : '';
+    const qTokens = instinctTokens(query);
+    const scored = [];
+    for (const it of items) {
+        if (it.status === 'demoted')
+            continue;
+        if (wantDomain && it.domain !== wantDomain)
+            continue;
+        const eff = effectiveInstinctConfidence(it, now);
+        if (eff < minConfidence)
+            continue;
+        if (qTokens.size === 0) {
+            scored.push({ ...it, effectiveConfidence: eff, score: eff });
+            continue;
+        }
+        const hayTokens = instinctTokens(`${it.domain} ${it.trigger} ${it.action}`);
+        let overlap = 0;
+        for (const t of qTokens)
+            if (hayTokens.has(t))
+                overlap++;
+        if (overlap > 0) {
+            const score = Number(((overlap / Math.sqrt(qTokens.size)) * eff).toFixed(4));
+            scored.push({ ...it, effectiveConfidence: eff, score });
+        }
+    }
+    return scored
+        .sort((a, b) => (b.score - a.score) || (b.effectiveConfidence - a.effectiveConfidence))
+        .slice(0, Math.max(1, limit));
+}
+
+/**
+ * ToolMem 风格零开销规则提炼：从「失败工具调用 → 随后成功恢复调用」配对中提取候选本能记忆。
+ * 只在命中明确可复用模式时返回候选（confidence=0.45），避免把一次性噪音写入长期记忆。
+ */
+export function extractInstinctFromRecovery(failedCall, errorText, succeededCall) {
+    if (!failedCall?.name || !succeededCall?.name || !errorText)
+        return null;
+    const err = String(errorText);
+    const failCmd = String(failedCall.input?.command ?? '');
+    const okCmd = String(succeededCall.input?.command ?? '');
+    const isShell = (n) => ['Bash', 'PowerShell', 'LocalBash', 'LocalPowerShell'].includes(n);
+
+    const mod = /No module named ['"]?([\w.-]+)['"]?/i.exec(err);
+    if (mod) {
+        const pkg = mod[1];
+        if (isShell(succeededCall.name) && /\bwsl(?:\.exe)?\b/i.test(okCmd) && !/\bwsl(?:\.exe)?\b/i.test(failCmd)) {
+            return {
+                domain: 'python-env',
+                trigger: `Windows Python lacks module ${pkg}`,
+                action: `Run via wsl python3 where ${pkg} is available instead of Windows Python`,
+                evidence: `${failedCall.name} failed (${mod[0]}) -> succeeded with ${succeededCall.name} via wsl`,
+                confidence: 0.45,
+            };
+        }
+        if (!isShell(succeededCall.name) && succeededCall.name !== failedCall.name) {
+            return {
+                domain: 'tooling',
+                trigger: `Missing Python module ${pkg}`,
+                action: `Prefer built-in ${succeededCall.name} tool instead of installing ${pkg}`,
+                evidence: `${failedCall.name} (${mod[0]}) -> ${succeededCall.name} succeeded`,
+                confidence: 0.45,
+            };
+        }
+    }
+    if (isShell(failedCall.name) && isShell(succeededCall.name)) {
+        if (/&&|\|\|/.test(failCmd) && /ParserError|token '&&'|token '\|\|'|不是有效的语句分隔符/i.test(err) && okCmd.includes(';')) {
+            return {
+                domain: 'powershell',
+                trigger: 'PowerShell 5.1 rejects && / || command chaining',
+                action: 'Chain statements with ";" and check $LASTEXITCODE in Windows PowerShell 5.1',
+                evidence: 'ParserError recovered after switching chaining operator to ";"',
+                confidence: 0.55,
+            };
+        }
+        if (/SEC_E_MESSAGE_ALTERED|schannel|0x8009030f|curl:\s*\(35\)/i.test(err) && (/\bpython|\bwsl\s+curl|--ssl-no-revoke/i.test(okCmd))) {
+            return {
+                domain: 'network',
+                trigger: 'Windows curl Schannel TLS handshake error',
+                action: 'Switch to wsl curl, Python urllib/requests, or curl --http1.1 --ssl-no-revoke -k',
+                evidence: 'TLS error recovered via alternative TLS stack',
+                confidence: 0.5,
+            };
+        }
+        const notFound = /['"]?([\w.-]+)['"]?:\s*command not found|['"]?([\w.-]+)['"]?\s+is not recognized/i.exec(err);
+        const okBin = /^\s*(?:&\s*)?['"]?([\w./\\-]+)['"]?/.exec(okCmd)?.[1];
+        const missBin = notFound?.[1] || notFound?.[2];
+        if (missBin && okBin && path.basename(okBin).toLowerCase() !== missBin.toLowerCase()) {
+            return {
+                domain: 'shell',
+                trigger: `Command "${missBin}" unavailable on PATH`,
+                action: `Use "${path.basename(okBin)}" as replacement in this environment`,
+                evidence: `${missBin} missing -> ${path.basename(okBin)} succeeded`,
+                confidence: 0.45,
+            };
+        }
+    }
+    if (failedCall.name === 'Edit' && /not found|could not find|modified since/i.test(err) && succeededCall.name === 'Read') {
+        return {
+            domain: 'editing',
+            trigger: 'Edit rejected due to stale or mismatched old_string',
+            action: 'Re-read exact target lines before retrying Edit',
+            evidence: 'Edit mismatch recovered by Read',
+            confidence: 0.45,
+        };
+    }
+    return null;
+}
+
+/** 格式化高置信度本能记忆供系统提示词轻量注入（防上下文膨胀） */
+export function formatInstinctsPrompt(instincts = [], { maxItems = 8 } = {}) {
+    const list = (Array.isArray(instincts) ? instincts : []).slice(0, maxItems);
+    if (!list.length)
+        return '';
+    const rows = list.map(i => `- [${i.domain} · conf=${(i.effectiveConfidence ?? i.confidence ?? 0).toFixed(2)}] When: ${i.trigger} -> Do: ${i.action}`);
+    return `\nHigh-confidence procedural instincts (verify still applies before relying on them):\n${rows.join('\n')}`;
 }
