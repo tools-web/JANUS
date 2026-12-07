@@ -2239,7 +2239,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.77（2026-12-07）'),
+        ...section('本版更新 · 2.6.78（2026-12-07）'),
+        group(
+            row('覆盖升级保留便携知识库', '升级前对照旧版 portable-data/manifest.json 基线：你或 Agent 改过的知识库文件原样保留，随包新版另存到 portable-data/kb-updates/2.6.78/ 方便对比合并；未改文件正常更新，新增脚本不碰；升级失败可完整回滚。'),
+            row('PortableCheck 提示待合并新版', '列出 kb-updates/ 下所有随包新版路径，并自动检测是否已完成合并（本地文件已以新版全文开头时标记 merged=true）；顶栏展示「随包新版 N 份待合并」。'),
+            row('个人路径彻底清理与构建门禁', '脱敏便携工具脚本中 19 处本机用户目录路径并移除 Rust 编译元数据（.rustc_info.json / *.d）；公开版打包脚本新增隐私门禁，并同步重打清理历史安装包（v2.6.64–v2.6.77）。'),
+        ),
+        ...section('2.6.77（2026-12-07）'),
         group(
             row('点停止 → 说「继续」，子 Agent 从断点接着做', '被一起停下的子 Agent 的结果里带上 agent_id、已运行时长和已记下的 flag / 笔记 / 改动文件；打断记录列出可续跑的子 Agent，说「继续」时主 Agent 用 Task resume 接着做，不再整批从头重派（来源：真实比赛会话 4 次「停止→继续」，35 个子 Agent 重来）。停止提示会写明「N 个子 Agent 的进度已保留」。'),
             row('会话标题不再露出密钥', '第一条消息开头是平台令牌 / API Key / JSON 配置时，标题跳过这些行取正文；像令牌的长串、?token= 参数打码成 ‹密钥›。旧会话与索引缓存自动重算，你自己改过的标题不动。'),

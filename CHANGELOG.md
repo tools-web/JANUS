@@ -1,5 +1,20 @@
 # 版本说明
 
+## 2.6.78 · 覆盖升级保留便携知识库、安装包隐私路径彻底清理与构建门禁 · 2026-12-07
+
+- **覆盖升级完整保留用户 / Agent 沉淀的便携知识库**（`scripts/installer-transaction.cs`、`scripts/portable-baseline.ps1`、`scripts/build-installer.ps1`）：
+  - 覆盖升级时逐项比对旧版 `portable-data/manifest.json` 基线：用户或 Agent 改过的文件（如追加到 `ctf-kb/SKILL.md` 的实战套路）原样保留，不再被安装事务静默覆盖；
+  - 若新版随包文件与旧基线不同且尚未被本地文件前缀包含，随包新版自动另存到 `portable-data/kb-updates/<版本>/<原相对路径>` 供对比合并；未改动的基线文件正常升级，payload 之外的用户新增脚本完全不碰；
+  - 升级失败时事务自动回滚 `kb-updates/` 副本并保持用户知识库完好；打包阶段新增 `portable-baseline.ps1` 自动生成与实际随包文件严格一致的 `manifest.json` 基线，并排除 `portable-data/kb-updates/`；
+  - 安装器 CLI 与界面汇总保留文件数及待合并随包副本提示。
+- **`PortableCheck` 展示待合并的随包新版**（`src/tools/portable.js`）：
+  - 新增 `SHIPPED_COPIES_DIR`（`kb-updates`）与 `listShippedCopies`，自动列出所有另存的随包新版路径并检测 `merged` 状态（本地文件已以随包新版全文开头时标记 `merged: true`，可直接清理副本）；状态栏提示「随包新版 N 份待合并」。
+- **安装包个人路径彻底脱敏与构建前隐私门禁**（`portable-data/`、`scripts/build-public-installer.ps1`）：
+  - 清理 `portable-data/skills/ctf-kb/tools/` 下 19 个脚本中的硬编码本机用户目录路径（`Users/<user>`、`/home/<user>`、`/mnt/c/Users/<user>` 统一改为通用写法或参数/环境变量）并重新对齐 `portable-data/manifest.json` 中 13 项 SHA-256；移除 Rust Cargo 编译元数据（`.rustc_info.json` 与 `*.d`）；
+  - `build-public-installer.ps1` 新增构建前隐私门禁：若待打包目录存在 Rust 编译元数据或包含当前构建用户名的本机路径即中止打包；
+  - 同步重打并核验全部历史公开 Release 安装包（`v2.6.64`–`v2.6.77`），确保所有在架安装包均零个人路径残留。
+- **测试**：新增 `test/portable-kb-upgrade.test.mjs`（真实 `csc.exe` 编译安装事务端到端测试）与 `test/janus-2678.test.mjs`（`PortableCheck` 随包新版合并检测与隐私门禁测试）。
+
 ## 2.6.77 · 点停止不再丢子 Agent 进度、会话标题不露密钥、发版一致性与测试全绿 · 2026-12-07
 
 - **点停止 → 说「继续」，子 Agent 从断点接着做**（`src/agent.js`、`src/context.js`）：
