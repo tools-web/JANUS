@@ -606,7 +606,11 @@ export function serializeTranscript(messages, limits = { result: RESULT_CHARS, t
         if (m.kind === 'summary')
             continue;
         if (m.kind === 'interrupt') {
-            out.push('[The user interrupted the response]');
+            // 2.6.77：打断时被停下的子 Agent 可以续跑，压缩摘要里也留住它们的 agent_id
+            const ids = (m.content ?? []).map(b => b?.type === 'text' ? b.text : '').join('\n').match(/agent_id "[^"\n]{1,80}"/g) ?? [];
+            out.push(ids.length
+                ? `[The user interrupted the response; stopped sub-agents that can be resumed with Task resume: ${[...new Set(ids.map(s => s.slice(10, -1)))].join(', ')}]`
+                : '[The user interrupted the response]');
             continue;
         }
         const who = isUserTurn(m) ? 'User' : m.kind === 'hook' ? 'Hook feedback' : m.kind === 'goal' ? 'Goal check' : m.kind === 'nudge' ? 'Reminder' : m.kind === 'continue' ? 'Continue' : 'Note';

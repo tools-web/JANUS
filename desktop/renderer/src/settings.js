@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.76（2026-12-06）'),
+        ...section('本版更新 · 2.6.77（2026-12-07）'),
+        group(
+            row('点停止 → 说「继续」，子 Agent 从断点接着做', '被一起停下的子 Agent 的结果里带上 agent_id、已运行时长和已记下的 flag / 笔记 / 改动文件；打断记录列出可续跑的子 Agent，说「继续」时主 Agent 用 Task resume 接着做，不再整批从头重派（来源：真实比赛会话 4 次「停止→继续」，35 个子 Agent 重来）。停止提示会写明「N 个子 Agent 的进度已保留」。'),
+            row('会话标题不再露出密钥', '第一条消息开头是平台令牌 / API Key / JSON 配置时，标题跳过这些行取正文；像令牌的长串、?token= 参数打码成 ‹密钥›。旧会话与索引缓存自动重算，你自己改过的标题不动。'),
+            row('便携 CTF 知识库检查更准确', '随包清单与本版知识库对齐（新装显示「完整」）；「已更新」说明为 Agent 追加解题套路后的正常状态；知识库里一处个人临时目录路径改为通用写法。'),
+            row('发版一致性与测试全绿', '本机 JANUS.exe 产品版本与 version 标记对齐到 2.6.77（此前停在 2.6.69），打包时宿主未对齐会直接警告；修复 6 个失败用例，新增 9 个用例。'),
+        ),
+        ...section('2.6.76（2026-12-06）'),
         group(
             row('离线安全审计知识库扩容至 70 条（新增 kb057–kb070 共 14 张原创实战卡）', '系统梳理 Spring Boot↔Cloud 版本依赖矩阵与 Actuator、Fastjson 1.2.x 全区间风险与 SafeMode、XXL-JOB default_token、Java 代码审计全量 Sink、ReportLab (CVE-2023-33733)、Webpack DOM Clobbering (CVE-2024-43788)、request SSRF (CVE-2023-28155)、Git Submodule CRLF (CVE-2025-48384)、Symlink/归档穿越、CSRF 上传与 OAuth/云盘集成、Web3/Solidity、Chrome V8、Next.js 与 Frida/Policy Puppetry/ICP 核验。'),
             row('java-decompiler MCP 升级：精确版本区间风险识别 + XXL-JOB / MyBatis ${} 审计', '新增 classifyJavaDepRisk 自动标注 Fastjson 1.2.24/1.2.47/1.2.68/1.2.80/1.2.83、Log4j2 <2.17.1、Spring Cloud Gateway、Spring Boot↔Cloud 版本线与 xxl-job-core；补齐 Open Redirect、CORS、LDAP/XPath、SAXReader/SAXBuilder、MVEL/ELProcessor、OkHttp/WebClient 与 Jar/TarSlip Sink；扫描 JAR 内 application*.yml/properties 弱 default_token/Actuator * 暴露与 *Mapper.xml ${...} 拼接。'),
