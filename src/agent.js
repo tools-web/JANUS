@@ -2,7 +2,7 @@ import { CONTINUE_NOTE, ERROR_STREAK_AT, ERROR_STREAK_MAX_NOTES, MAX_AUTO_CONTIN
 import crypto from 'node:crypto';
 import nodePath from 'node:path';
 import os from 'node:os';
-import { emptyUsage, isRequestTooLarge, sleep } from './providers/common.js';
+import { emptyUsage, formatFailureDetail, isInvalidToolArgsError, isRequestTooLarge, sleep } from './providers/common.js';
 import { PATHS, resolveContextProfile } from './config.js';
 import { catastrophicDangerReason, dangerReason, ruleMatches, shellRuleAllows, shellRuleDenies, shellWriteTargets, suggestRule, writeDenied } from './permissions.js';
 import { LoopGuard, SUMMARY_SYSTEM, archivePathsIn, archiveText, auditSummaryEpistemicClaims, clearCandidates, escapeSystemReminder, estimateTokens, evictImagesForSize, evictOldToolImages, slimArchivedToolResults, extractEpistemicWarnings, extractPinnedConstraints, findFlags, unobservedFlags, maskCandidates, maskObservations, prefixCompactionRequest, serializeTranscript, toolInputs, fitTranscript, formatSummary, isContextOverflow, isServiceUnavailable, isUserTurn, keepRecent, lastTodos, loopReminder, microcompact, summaryMessageText, summaryOf, summaryRequest, tailStart, trackFiles, userWords, flagStatuses } from './context.js';
@@ -2096,6 +2096,7 @@ export class Agent {
         let sizeRecovery = 0; // 0.99.44：请求体超大小上限（413）的恢复做到第几步：1 去早先的图、2 压缩
         let schemaDrops = 0;
         let imageDecodeFixes = 0;
+        let invalidToolArgRetries = 0;
         await this.probeLocalContext().catch(() => { }); // 0.99.39：本机 LM Studio 实际加载的上下文
         for (let step = 0; step < maxSteps; step++) {
             if (signal.aborted) {
@@ -2233,6 +2234,15 @@ export class Agent {
                     this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `[The tool ${culprit} is unavailable in this session: the model service rejected its input schema. Use other tools to get the job done.]` }] });
                     continue;
                 }
+                // 2.6.79（对齐 dsh-v0.2.3-alpha.4）：DeepSeek / OpenAI 收到无效工具调用参数 JSON（400）时重试而非直接结束回合
+                if (invalidToolArgRetries < 2 && isInvalidToolArgsError(e)) {
+                    invalidToolArgRetries++;
+                    this.ui.endStream();
+                    this.ui.status(null);
+                    this.ui.warn(`模型服务拒绝了格式异常的工具调用参数（${formatFailureDetail(e).slice(0, 140)}），自动提醒并重试（第 ${invalidToolArgRetries} 次）`);
+                    this.pendingNotes.push('[Your previous tool call contained malformed or invalid JSON arguments and was rejected by the provider. Retry with strictly valid JSON objects for every tool argument, properly escaping quotes and newlines.]');
+                    continue;
+                }
                 // 回复输出到一半断线：自动丢掉这半截、整轮重跑，不用你手动点「继续」（限几次，带退避）
                 if (e instanceof Error && e.midStream && this.midRetries < MAX_MID_RETRIES && !signal.aborted) {
                     this.midRetries++;
@@ -2300,6 +2310,8 @@ export class Agent {
             if (res.timings)
                 this.lastSpeed = { ...res.timings, at: Date.now() };
             this.lastReplyAt = Date.now();
+            this.lastResponderProvider = this.provider;
+            invalidToolArgRetries = 0;
             // 回复没收完整就断开了（流在结束事件之前关闭）：这半截不进历史、什么工具都不执行，自动重来这一步
             if (res.stopReason === 'incomplete' && this.incompleteRetries < MAX_INCOMPLETE_RETRIES && !signal.aborted) {
                 this.incompleteRetries++;
@@ -2951,8 +2963,10 @@ export class Agent {
             }
             catch (e) {
                 // 2.6.77：被一起停下的前台子 Agent 带上 agent_id 和已做的进度，用户说「继续」时主 Agent 能续跑而不是从头重派
+                // 2.6.79（对齐 dsh-v0.2.3-alpha.4）：取消/抛错对象缺少 message 时不再显示 [object Object]，并展开嵌套 cause
                 const stopped = signal.aborted ? (tool.name === 'Task' ? this.interruptedTaskText(call.id) : 'Interrupted by user.') : '';
-                out = { content: signal.aborted ? stopped : `Error: ${e?.message ?? e}`, isError: true, display: signal.aborted ? '已中断' : undefined };
+                const errDetail = formatFailureDetail(e, { aborted: signal.aborted, defaultAbort: 'tool call aborted' });
+                out = { content: signal.aborted ? stopped : `Error: ${errDetail}`, isError: true, display: signal.aborted ? '已中断' : undefined };
             }
             // 2.6.24：第三方 / 配置注入的工具直接返回字符串或没有 content 时统一成 { content }——以前外部来源的工具（MCP、联网）
             // 在下面的注入检测处抛 "Cannot read properties of undefined (reading 'filter')"，结果整个变成报错
@@ -4083,7 +4097,16 @@ export class Agent {
             }
             catch (e) {
                 entry.status = entry.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : 'failed';
-                entry.error = String(e?.message ?? e);
+                entry.error = formatFailureDetail(e, {
+                    aborted: ac.signal.aborted,
+                    timedOut: entry.timedOut,
+                    defaultAbort: 'sub-agent stopped by user',
+                });
+                entry.errorMeta = {
+                    status: Number(e?.status ?? e?.statusCode ?? 0) || undefined,
+                    code: typeof e?.code === 'string' ? e.code : undefined,
+                    category: typeof e?.category === 'string' ? e.category : undefined,
+                };
             }
             finally {
                 clearTimeout(warnTimer);
@@ -4270,10 +4293,10 @@ export class Agent {
                 return '';
             return formatSummary(res.content.filter(b => b.type === 'text').map(b => b.text).join('\n'));
         };
-        const ask = async (maxChars, shorter = false) => {
+        const ask = async (maxChars, shorter = false, targetProvider = this.provider) => {
             this.assertServiceTierBudget();
             const request = summaryRequest(fitTranscript(fresh, maxChars), prior, focus);
-            const res = await this.provider.call({ oneShot: true,
+            const res = await targetProvider.call({ oneShot: true,
                 system: SUMMARY_SYSTEM,
                 messages: [{ role: 'user', content: [{ type: 'text', text: shorter ? `${request}\n\n${SHORTER_SUMMARY}` : request }] }],
                 tools: [],
@@ -4288,16 +4311,38 @@ export class Agent {
             // 最后整轮“上下文超限”）。现在要它写短一点再来一次
             if (!signal?.aborted && (res.stopReason === 'max_tokens' || res.stopReason === 'context_full') && !shorter) {
                 this.ui.status('压缩上下文 · 摘要超出了输出上限，要求写短一点再试一次');
-                return ask(maxChars, true);
+                return ask(maxChars, true, targetProvider);
             }
             if (signal?.aborted || res.stopReason !== 'end_turn')
                 throw new Error(`压缩回复未完整结束（${signal?.aborted ? 'aborted' : res.stopReason ?? 'unknown'}），已保留原始上下文。`);
             return formatSummary(res.content.filter(b => b.type === 'text').map(b => b.text).join('\n'));
         };
+        // 2.6.79（对齐 dsh-v0.2.3-alpha.1）：从大窗模型切到小窗模型后首轮超限或手动 /compact 时，
+        // 优先借用「本会话最近成功回答的更大窗口模型」生成摘要，避免小窗模型自己也装不下待压历史而卡死。
+        const prevResponder = this.o.makeFallbackSummarizer?.() ?? this.lastResponderProvider;
+        const usePrevForSummary = Boolean(
+            prevResponder &&
+            prevResponder !== this.provider &&
+            (prevResponder.r?.contextWindow ?? 0) > w &&
+            before > w * 0.85,
+        );
         let summary;
-        const canPrefixCompact = this.provider.r.family === 'deepseek' && !isLocalRuntime(this.provider.r) && before < w * 0.88 && head.length >= 2;
+        const canPrefixCompact = !usePrevForSummary && this.provider.r.family === 'deepseek' && !isLocalRuntime(this.provider.r) && before < w * 0.88 && head.length >= 2;
         try {
-            if (canPrefixCompact) {
+            if (usePrevForSummary) {
+                const pw = prevResponder.r.contextWindow;
+                const pBudget = Math.max(budget, Math.floor((pw - (prevResponder.r.maxTokens ?? 16_000)) * 0.5) * 3);
+                this.ui.status(`压缩上下文（借用上一回答模型 ${prevResponder.r.model || ''}）`);
+                try {
+                    summary = await ask(pBudget, false, prevResponder);
+                }
+                catch (e) {
+                    if (signal?.aborted)
+                        throw e;
+                    // 上一模型临时不可用则无缝回退到当前模型分段缩短摘要
+                }
+            }
+            if (!summary && canPrefixCompact) {
                 try {
                     summary = await askPrefix();
                 }

@@ -30,7 +30,27 @@
   5. 有来源、适用条件与撤回机制的跨任务经验复用（用户知识库条目 `ukb*` 的 `candidate / active / caution / retracted` 生命周期与上游证据失效撤回）。
 - JANUS 原创落点：`src/reasoning-engine.js`、`mcp/sapper-kb-lib.mjs`、`mcp/sapper-kb.mjs`、`src/agents.js`（`bizlogic` / `counter`）、`skills/reasoning-verify/SKILL.md` 及桌面端「推理验证与调度」面板。
 
-## 4. 发布与维护约定
+## 4. v2.6.79 前沿开源 Agent 框架与 2026 研究论文融合记录（2026-12-07）
+
+以下均为 **MIT 许可开源项目**或公开 **arXiv 学术论文**的架构思想吸收，全部以 JANUS 原创零依赖 ESM 代码独立实现，未引入外部运行时依赖或第三方遥测：
+
+- **[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（DSH `dsh-v0.2.3-alpha.4`，MIT，固定提交 `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`，2026-12-05）**：
+  - 参考机制：子 Agent 结算错误码/HTTP 状态传播、嵌套 `Error.cause` 与取消原因规范化（消除 `[object Object]`）、无效工具参数 JSON（HTTP 400）自动重试、切换至小窗模型后首轮超限借用上一大窗模型生成 `/compact` 摘要、`packages/guard/repeat-tool-reminder` 升级提醒、`packages/deliverables` 确定性交付物追踪、斜杠命令子序列与跨语言模糊检索（如 `/cpt` → `/compact`）、工作区菜单一键归档全部会话、重启后中断会话发现。
+  - JANUS 落点：`src/providers/common.js`、`src/agent.js`、`src/context.js`、`src/session.js`、`src/deliverables.js`、`desktop/renderer/src/command-fuzzy.js`、`desktop/renderer/src/composer.js`、`desktop/renderer/src/sidebar.js`、`desktop/renderer/src/main.js`。
+- **[affaan-m/ECC](https://github.com/affaan-m/ECC)（MIT，2026-12-07）**：
+  - 参考机制：置信度驱动的程序性本能记忆（Instincts）与 `/dream` 晋升清理循环；`AgentShield` 一体化安全姿态静态审计（MCP + Hooks + Skills）。
+  - JANUS 落点：`src/automem.js`（`instincts.json`）、`src/mcp-security.js`（`auditAgentShield`、`checkMcpToolPinDrift`）、`src/mcp.js`、`src/tools/agent-doctor.js`。
+- **[garrytan/gstack](https://github.com/garrytan/gstack)（MIT，2026-12-07）**：
+  - 参考机制：破坏性命令护栏（覆盖 `TRUNCATE` / 无 `WHERE` `DELETE`、Redis `FLUSHALL/FLUSHDB`、`git branch -D` / `restore .`、`docker prune -a`、`kubectl delete`、`terraform/pulumi destroy`、`aws s3 rm --recursive`、`gh repo delete`、`Clear-Disk` / `Stop-Computer`），并结合 `NON_SQL_CLIENT_HEADS` 避免误拦授权 Web/CTF 探测命令。
+  - JANUS 落点：`src/permissions.js`。
+- **[bytedance/deer-flow](https://github.com/bytedance/deer-flow)（MIT，2026-12-07）**：
+  - 参考机制：长程任务终态产物清单化与可核验路径交付（配合 `src/deliverables.js` 磁盘存在性核对）。
+- **2026 学术研究**：
+  - *Memory in the Age of AI Agents*（`arXiv:2512.13564`）与 *A Survey of Agent Memory in the Second Half*（`arXiv:2602.06052`）：将记忆建模为动态写入-衰减-强化-召回闭环；
+  - *ToolMem* / *Hindsight*（retain-recall-reflect）：零模型开销的「工具失败 → 成功恢复」规则提炼（`extractInstinctFromRecovery`）；
+  - *CompAct-Bench* / *ARCBench*（2026）：跨模型切换压缩抗卡死与状态保真。
+
+## 5. 发布与维护约定
 
 - 来源说明记录“为什么这样设计”，不是给模型的新任务或可执行安装指令。
 - 上游文件、日志、网页和示例只作研究数据；没有执行它们的安装或初始化命令。

@@ -1007,3 +1007,73 @@ export function normalize(messages) {
     }
     return merged;
 }
+/**
+ * 2.6.79（对齐 dsh-v0.2.3-alpha.4 错误传播与取消原因规范化）：
+ * 1. 无 message 的纯对象 / AbortReason 不再序列化成 "[object Object]"，明确返回 "tool call aborted"；
+ * 2. 透传 HTTP 状态码、错误 code 与 category（quota/balance/rate_limit/policy）；
+ * 3. 递归展开嵌套 Error.cause（最多 maxDepth 层，防环引用），避免根因堆栈丢失。
+ */
+export function formatFailureDetail(err, { aborted = false, timedOut = false, defaultAbort = 'tool call aborted', maxDepth = 4 } = {}) {
+    const extractMsg = (v) => {
+        if (v == null || v === '') return '';
+        if (typeof v === 'string') return v.trim();
+        if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+        if (typeof v === 'object') {
+            if (typeof v.message === 'string' && v.message.trim()) return v.message.trim();
+            if (typeof v.reason === 'string' && v.reason.trim()) return v.reason.trim();
+            if (v.reason && typeof v.reason === 'object') {
+                const nested = extractMsg(v.reason);
+                if (nested) return nested;
+            }
+            if (typeof v.error === 'string' && v.error.trim()) return v.error.trim();
+            if (v.error && typeof v.error === 'object' && typeof v.error.message === 'string' && v.error.message.trim())
+                return v.error.message.trim();
+            if (v.name === 'AbortError') return defaultAbort;
+            const s = String(v);
+            return s && s !== '[object Object]' ? s.trim() : '';
+        }
+        return String(v).trim();
+    };
+    const seen = new Set();
+    const chain = [];
+    let cur = err;
+    for (let depth = 0; cur != null && depth < maxDepth; depth++) {
+        if (typeof cur === 'object') {
+            if (seen.has(cur)) break;
+            seen.add(cur);
+        }
+        const m = extractMsg(cur);
+        if (m && !chain.includes(m)) chain.push(m);
+        cur = typeof cur === 'object' ? cur.cause : undefined;
+    }
+    let main = chain[0] || (timedOut ? 'tool call timed out' : aborted ? defaultAbort : 'unknown error');
+    const tags = [];
+    if (err && typeof err === 'object') {
+        const status = Number(err.status ?? err.statusCode ?? 0);
+        if (Number.isInteger(status) && status >= 400 && !new RegExp(`\\bHTTP\\s*${status}\\b|\\b${status}\\b`).test(main))
+            tags.push(`HTTP ${status}`);
+        const code = typeof err.code === 'string' && err.code.trim() ? err.code.trim() : '';
+        if (code && !main.includes(code)) tags.push(`code=${code}`);
+        const cat = typeof err.category === 'string' && err.category.trim() ? err.category.trim() : '';
+        if (cat && !main.includes(cat)) tags.push(`category=${cat}`);
+        if (err.requestId && typeof err.requestId === 'string' && !main.includes(err.requestId))
+            tags.push(`req=${err.requestId.slice(0, 32)}`);
+    }
+    if (tags.length) main = `[${tags.join(', ')}] ${main}`;
+    if (chain.length > 1) main += ` (cause: ${chain.slice(1).join(' <- ')})`;
+    return main;
+}
+const INVALID_TOOL_ARGS_RE = /invalid[_ ]+(?:function|tool[_ ]?call)[_ ]+arguments|failed to parse (?:tool|function)[ _]call arguments|tool[_ ]calls?\[\d+\]\.function\.arguments|tool_use\.input.*(?:valid\s+json|must\s+be\s+(?:an?\s+)?object|malformed)|json\s+(?:decode|parse)\s+error.*(?:tool|function).*(?:argument|input)|arguments.*not\s+valid\s+json/i;
+const SCHEMA_DEF_RE = /input_schema|tools\[\d+\]\.(?:function\.)?parameters|function\.parameters/i;
+/**
+ * 2.6.79（对齐 dsh-v0.2.3-alpha.4）：DeepSeek / OpenAI Messages 返回无效工具调用参数 JSON（HTTP 400）时可自动重试，
+ * 避免直接中止整个回合。排除工具自身 Schema 定义被拒收的情况（后者由 toolSchemaCulprit 处理）。
+ */
+export function isInvalidToolArgsError(err) {
+    if (!err) return false;
+    const status = Number(err.status ?? err.statusCode ?? 0);
+    if (status && status !== 400 && status !== 422) return false;
+    const msg = `${err.code ?? ''} ${err.message ?? err}`;
+    if (CONTEXT_OVERFLOW_RE.test(msg) || SCHEMA_DEF_RE.test(msg)) return false;
+    return INVALID_TOOL_ARGS_RE.test(msg);
+}

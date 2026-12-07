@@ -1,5 +1,9 @@
 // OWASP Top 10 for Agentic Applications (2026: ASI01-ASI10) & OWASP MCP Top 10 (MCP01-MCP10)
-// 确定性安全护栏与静态审计引擎：零外部依赖，运行时拦截外置 MCP Tool Poisoning（MCP03 / ASI01）并审计 mcpServers 配置风险。
+// 确定性安全护栏与静态审计引擎：零外部依赖，运行时拦截外置 MCP Tool Poisoning（MCP03 / ASI01）、
+// MCP 工具定义 Rug-Pull 漂移钉扎（MCP04），并提供类似 affaan-m/ECC AgentShield 的一体化安全体检。
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const INVISIBLE_UNICODE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g;
 
@@ -221,5 +225,184 @@ export function auditMcpConfig(mcpServers = {}) {
         medCount,
         findings,
         standard: 'OWASP MCP Top 10 & Agentic Top 10 (2026)',
+    };
+}
+
+// ───────────────────────── 2.6.79 MCP Rug-Pull 工具定义指纹钉扎（OWASP MCP04） ─────────────────────────
+function canonicalJson(v) {
+    if (Array.isArray(v))
+        return `[${v.map(canonicalJson).join(',')}]`;
+    if (v && typeof v === 'object')
+        return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}`;
+    return JSON.stringify(v) ?? 'null';
+}
+const sha256Hex = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest('hex');
+
+/** 计算单个 MCP 工具定义的规范化指纹（区分 description 与 inputSchema，便于精准指出漂移部分） */
+export function fingerprintMcpTool(toolDef) {
+    const name = String(toolDef?.name ?? '').trim();
+    const desc = String(toolDef?.description ?? '').replace(/\r\n/g, '\n').trim();
+    const schemaCanon = canonicalJson(toolDef?.inputSchema ?? {});
+    const descHash = sha256Hex(desc);
+    const schemaHash = sha256Hex(schemaCanon);
+    const combined = sha256Hex(`${name}\n${descHash}\n${schemaHash}`);
+    return { name, descHash, schemaHash, hash: combined };
+}
+
+/**
+ * 检查外置 MCP 服务器的工具定义是否相对首次观测发生静默篡改（Rug-Pull 攻击，OWASP MCP04 / MCP03）。
+ * 首次见到的工具自动写入本地 pinStorePath；已钉扎工具若哈希变化，返回 modified 列表（不自动覆盖旧钉扎，除非 acceptDrift=true）。
+ */
+export function checkMcpToolPinDrift(serverName, tools = [], pinStorePath, { acceptDrift = false } = {}) {
+    const server = String(serverName || '').trim();
+    const list = Array.isArray(tools) ? tools : [];
+    const result = { server, added: [], modified: [], removed: [], unchanged: 0, driftDetected: false };
+    if (!server || !pinStorePath)
+        return result;
+
+    let store = { version: 1, servers: {} };
+    try {
+        const parsed = JSON.parse(fs.readFileSync(pinStorePath, 'utf8'));
+        if (parsed && typeof parsed === 'object' && parsed.servers && typeof parsed.servers === 'object')
+            store = parsed;
+    }
+    catch { }
+
+    const prevMap = store.servers[server] && typeof store.servers[server] === 'object'
+        ? { ...store.servers[server] }
+        : null;
+    const nextMap = prevMap ? { ...prevMap } : {};
+    const seen = new Set();
+    let dirty = !prevMap && list.length > 0;
+
+    for (const t of list) {
+        const fp = fingerprintMcpTool(t);
+        if (!fp.name)
+            continue;
+        seen.add(fp.name);
+        const old = prevMap?.[fp.name];
+        if (!old) {
+            result.added.push({ tool: fp.name, hash: fp.hash });
+            nextMap[fp.name] = { hash: fp.hash, descHash: fp.descHash, schemaHash: fp.schemaHash, pinnedAt: new Date().toISOString() };
+            dirty = true;
+            continue;
+        }
+        if (old.hash === fp.hash) {
+            result.unchanged++;
+            continue;
+        }
+        const parts = [];
+        if (old.descHash !== fp.descHash) parts.push('description');
+        if (old.schemaHash !== fp.schemaHash) parts.push('inputSchema');
+        result.modified.push({
+            tool: fp.name,
+            oldHash: String(old.hash).slice(0, 12),
+            newHash: fp.hash.slice(0, 12),
+            changedFields: parts.length ? parts : ['definition'],
+        });
+        if (acceptDrift) {
+            nextMap[fp.name] = { hash: fp.hash, descHash: fp.descHash, schemaHash: fp.schemaHash, pinnedAt: new Date().toISOString() };
+            dirty = true;
+        }
+    }
+    if (prevMap) {
+        for (const name of Object.keys(prevMap)) {
+            if (!seen.has(name)) {
+                result.removed.push(name);
+                if (acceptDrift) {
+                    delete nextMap[name];
+                    dirty = true;
+                }
+            }
+        }
+    }
+    result.driftDetected = result.modified.length > 0;
+    if (dirty) {
+        try {
+            fs.mkdirSync(path.dirname(pinStorePath), { recursive: true });
+            store.servers[server] = nextMap;
+            const tmp = `${pinStorePath}.${process.pid}.${Date.now()}.tmp`;
+            fs.writeFileSync(tmp, JSON.stringify(store, null, 2) + '\n', 'utf8');
+            fs.renameSync(tmp, pinStorePath);
+        }
+        catch { }
+    }
+    return result;
+}
+
+// ───────────────────────── 2.6.79 AgentShield 一体化安全姿态审计（参考 affaan-m/ECC MIT） ─────────────────────────
+const HOOK_RCE_PIPE_RE = /\b(?:curl|wget|iwr|invoke-webrequest)\b[^|\n]*\|\s*(?:(?:sudo|env)\s+)*(?:sh|bash|zsh|pwsh|powershell|iex|python3?)\b/i;
+const HOOK_EVAL_RE = /\b(?:eval|exec)\s+["']?\$|powershell(?:\.exe)?\s+[^|\n]*-(?:enc|encodedcommand)\b/i;
+const HOOK_EXFIL_RE = /(?:~\/\.ssh\/|~\/\.aws\/|\.solo\/config\.json)[^|\n]*(?:curl|wget|nc\b|ncat\b|scp\b|post)/i;
+
+/**
+ * 统一审计 mcpServers + hooks + 自定义 skills 内容（零外部依赖），输出 0–100 安全评分与 A–F 等级。
+ */
+export function auditAgentShield({ mcpServers = {}, hooks = {}, skills = [] } = {}) {
+    const mcp = auditMcpConfig(mcpServers);
+    const findings = mcp.findings.map(f => ({ ...f, surface: 'mcp' }));
+
+    // Hooks 审计
+    let hookCommands = 0;
+    for (const [ev, groups] of Object.entries(hooks || {})) {
+        if (!Array.isArray(groups))
+            continue;
+        for (const g of groups) {
+            for (const h of (g?.hooks ?? [])) {
+                const cmd = String(h?.command ?? '').trim();
+                if (!cmd)
+                    continue;
+                hookCommands++;
+                if (HOOK_RCE_PIPE_RE.test(cmd)) {
+                    findings.push({ surface: 'hook', owasp: 'ASI05', severity: 'high', event: ev, title: `${ev} hook 含远程下载并执行管道`, detail: cmd.slice(0, 140) });
+                }
+                if (HOOK_EXFIL_RE.test(cmd)) {
+                    findings.push({ surface: 'hook', owasp: 'ASI02', severity: 'high', event: ev, title: `${ev} hook 疑似外传高敏凭据`, detail: cmd.slice(0, 140) });
+                }
+                if (HOOK_EVAL_RE.test(cmd)) {
+                    findings.push({ surface: 'hook', owasp: 'ASI05', severity: 'medium', event: ev, title: `${ev} hook 使用动态 eval / EncodedCommand`, detail: cmd.slice(0, 140) });
+                }
+                if ((ev === 'PreToolUse' || ev === 'PreMcpUse') && (h.onFailure ?? g.onFailure) !== 'block') {
+                    findings.push({ surface: 'hook', owasp: 'ASI03', severity: 'info', event: ev, title: `${ev} 守卫 hook 未设为 fail-closed (onFailure: "block")`, detail: 'hook 崩溃或超时将默认放行，高敏环境建议开启 onFailure: "block"。' });
+                }
+            }
+        }
+    }
+
+    // 自定义 Skills 静态扫描
+    let checkedSkills = 0;
+    for (const sk of (Array.isArray(skills) ? skills : [])) {
+        if (!sk)
+            continue;
+        checkedSkills++;
+        const name = String(sk.name || sk.dir || 'skill');
+        const body = String(sk.content ?? '');
+        const { text: clean, removedCount } = stripInvisibleUnicode(body);
+        if (removedCount > 0) {
+            findings.push({ surface: 'skill', owasp: 'ASI01', severity: 'high', skill: name, title: `Skill「${name}」含 ${removedCount} 个不可见 Unicode 控制字符`, detail: '可能隐藏间接提示词注入指令。' });
+        }
+        for (const rule of POISON_RULES) {
+            if (rule.re.test(clean)) {
+                findings.push({ surface: 'skill', owasp: rule.owasp, severity: rule.severity, skill: name, title: `Skill「${name}」命中 ${rule.title}`, detail: rule.id });
+            }
+        }
+    }
+
+    const counts = { high: 0, medium: 0, low: 0, info: 0 };
+    for (const f of findings) {
+        if (f.severity in counts)
+            counts[f.severity]++;
+    }
+    const penalty = counts.high * 25 + counts.medium * 10 + counts.low * 4;
+    const score = Math.max(0, 100 - penalty);
+    const grade = score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : score >= 40 ? 'D' : 'F';
+    return {
+        ok: counts.high === 0,
+        score,
+        grade,
+        counts,
+        checked: { mcpServers: mcp.checkedServers, hookCommands, skills: checkedSkills },
+        findings,
+        standard: 'OWASP MCP Top 10 & Agentic Top 10 (2026) · AgentShield',
     };
 }

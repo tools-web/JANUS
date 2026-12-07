@@ -6,7 +6,9 @@ import path from 'node:path';
 import { PATHS, loadConfig } from '../config.js';
 import { analyzeSessionTrajectory } from '../trajectory-doctor.js';
 import { readRecentAuditEntries } from '../audit-ledger.js';
-import { auditMcpConfig } from '../mcp-security.js';
+import { auditAgentShield, auditMcpConfig } from '../mcp-security.js';
+import { collectTurnDeliverables } from '../deliverables.js';
+import { loadInstincts, memoryDir } from '../automem.js';
 import { nativeStackStatus } from '../native-accel.js';
 import { draftHasSecrets } from '../prompt-enhance.js';
 import { parseSkillMd } from '../skilllearn.js';
@@ -157,7 +159,37 @@ export function makeAgentDoctorTool(hooks = {}) {
                 let cfg = {};
                 try { cfg = loadConfig(); } catch {}
                 let mcpReport = null;
-                try { mcpReport = auditMcpConfig(cfg, workCwd); } catch {}
+                try { mcpReport = auditMcpConfig(cfg.mcpServers || {}); } catch {}
+                let shieldReport = null;
+                try {
+                    const skillsRoot = path.join(PATHS.home, 'skills');
+                    const skillBodies = [];
+                    if (fs.existsSync(skillsRoot)) {
+                        for (const ent of fs.readdirSync(skillsRoot, { withFileTypes: true }).slice(0, 60)) {
+                            if (!ent.isDirectory()) continue;
+                            const mdFile = path.join(skillsRoot, ent.name, 'SKILL.md');
+                            if (fs.existsSync(mdFile))
+                                skillBodies.push({ name: ent.name, content: fs.readFileSync(mdFile, 'utf8').slice(0, 32_000) });
+                        }
+                    }
+                    shieldReport = auditAgentShield({ mcpServers: cfg.mcpServers || {}, hooks: cfg.hooks || {}, skills: skillBodies });
+                } catch {}
+                let deliv = null;
+                try {
+                    deliv = collectTurnDeliverables(snap?.messages || [], { cwd: workCwd, checkDisk: Boolean(workCwd), maxFiles: 30 });
+                } catch {}
+                let instinctSummary = null;
+                try {
+                    const items = workCwd ? loadInstincts(memoryDir(workCwd)) : [];
+                    if (items.length) {
+                        instinctSummary = {
+                            total: items.length,
+                            promoted: items.filter(i => i.status === 'promoted').length,
+                            active: items.filter(i => i.status === 'active').length,
+                            demoted: items.filter(i => i.status === 'demoted').length,
+                        };
+                    }
+                } catch {}
                 let accel = null;
                 try { accel = nativeStackStatus(); } catch {}
                 const assets = inspectCustomAssets(workCwd);
@@ -188,7 +220,19 @@ export function makeAgentDoctorTool(hooks = {}) {
                         subagentModel: cfg.subagentModel || '(auto fast)',
                         rustNativeReady: accel ? `${accel.readyCount ?? 0}/${accel.totalCount ?? 0}` : 'unknown',
                         mcpAudit: mcpReport ? { checkedServers: mcpReport.checkedServers, highRiskCount: mcpReport.highCount, ok: mcpReport.ok } : null,
+                        agentShield: shieldReport ? { grade: shieldReport.grade, score: shieldReport.score, ok: shieldReport.ok, counts: shieldReport.counts, checked: shieldReport.checked } : null,
                     },
+                    deliverables: deliv ? {
+                        totalFiles: deliv.totalFiles,
+                        written: deliv.written.length,
+                        edited: deliv.edited.length,
+                        shellWritten: deliv.shellWritten.length,
+                        missingOnDisk: deliv.missingOnDisk,
+                        passedChecks: deliv.passedChecks,
+                        failedChecks: deliv.failedChecks,
+                        verifiedAfterLastEdit: deliv.verifiedAfterLastEdit,
+                    } : null,
+                    ...(instinctSummary ? { proceduralInstincts: instinctSummary } : {}),
                     customAssets: assets,
                 };
                 return {

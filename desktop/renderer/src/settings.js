@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.78（2026-12-07）'),
+        ...section('本版更新 · 2.6.79（2026-12-07）'),
+        group(
+            row('DSH v0.2.3 运行时可靠性加固', '规范化取消与嵌套 cause 报错（消除 [object Object]），子 Agent 失败透传 HTTP 状态码与错误分类；切小窗模型超限时借用上一大窗模型生成 /compact 摘要；无效工具参数 JSON 400 自动重试；LoopGuard 空白归一化与升级提醒。'),
+            row('斜杠命令模糊检索 & 工作区一键归档', '支持子序列与中文描述检索（/cpt → /compact、/ctx → /context、/压缩 → /compact）；工作区菜单新增「归档该工作区全部会话」（保留置顶与运行中会话）；新增中断会话检测助手。'),
+            row('交付物清单 & 程序性本能记忆（Instincts）', '新增 src/deliverables.js 确定性追踪真实写入/修改/已验证文件与磁盘存在性；src/automem.js 新增置信度驱动、自动脱敏、带时间衰减的 instincts.json 及 ToolMem 恢复规则提炼，接入 /dream 晋升流程。'),
+            row('gstack 破坏性护栏 & MCP Rug-Pull 钉扎', '扩展 DB/Redis/Git/Docker/K8s/IaC/S3/gh 破坏性命令拦截（不误伤 curl/sqlmap）；外置 MCP 新增 SHA-256 工具定义指纹钉扎防 Rug-Pull 漂移，新增 AgentShield（MCP + Hooks + Skills）安全评分并接入 AgentDoctor。'),
+        ),
+        ...section('2.6.78（2026-12-07）'),
         group(
             row('覆盖升级保留便携知识库', '升级前对照旧版 portable-data/manifest.json 基线：你或 Agent 改过的知识库文件原样保留，随包新版另存到 portable-data/kb-updates/2.6.78/ 方便对比合并；未改文件正常更新，新增脚本不碰；升级失败可完整回滚。'),
             row('PortableCheck 提示待合并新版', '列出 kb-updates/ 下所有随包新版路径，并自动检测是否已完成合并（本地文件已以新版全文开头时标记 merged=true）；顶栏展示「随包新版 N 份待合并」。'),

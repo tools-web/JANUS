@@ -932,6 +932,44 @@ const stable = (v) => {
         return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`;
     return JSON.stringify(v) ?? 'null';
 };
+const SHELL_LOOP_NAMES = new Set(['Bash', 'PowerShell', 'LocalBash', 'LocalPowerShell']);
+/** 2.6.79（对齐 dsh guard/repeat-tool-reminder）：引号外冗余空白归一化，识别仅多打空格的重复 Shell 命令，保留引号内字面量 */
+function normalizeUnquotedSpaces(cmd) {
+    let out = '';
+    let quote = '';
+    let pendingSpace = false;
+    const s = String(cmd ?? '').trim();
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (quote) {
+            out += ch;
+            if (ch === '\\' && quote === '"' && i + 1 < s.length)
+                out += s[++i];
+            else if (ch === quote)
+                quote = '';
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            if (pendingSpace) { out += ' '; pendingSpace = false; }
+            quote = ch;
+            out += ch;
+        }
+        else if (ch === ' ' || ch === '\t') {
+            pendingSpace = true;
+        }
+        else {
+            if (pendingSpace) { out += ' '; pendingSpace = false; }
+            out += ch;
+        }
+    }
+    return out;
+}
+function canonicalLoopInput(name, input) {
+    if (SHELL_LOOP_NAMES.has(name) && input && typeof input === 'object' && typeof input.command === 'string') {
+        return { ...input, command: normalizeUnquotedSpaces(input.command) };
+    }
+    return input;
+}
 export class LoopGuard {
     keys = [];
     names = [];
@@ -956,7 +994,7 @@ export class LoopGuard {
     /** 记下这一步的工具调用，返回是否在原地打转 */
     record(uses) {
         for (const u of uses) {
-            this.keys.push(`${u.name}:${stable(u.input)}`);
+            this.keys.push(`${u.name}:${stable(canonicalLoopInput(u.name, u.input))}`);
             this.names.push(u.name);
         }
         if (this.keys.length > 60) {
@@ -970,10 +1008,11 @@ export class LoopGuard {
             if (k > 1 && new Set(this.keys.slice(-k)).size === 1)
                 continue;
             const name = this.names[this.names.length - 1];
-            if (times >= (k === 1 ? 5 : 4))
-                return { level: 'stop', name, times, cycle: k };
+            const stopAt = k === 1 ? 5 : 4;
+            if (times >= stopAt)
+                return { level: 'stop', name, times, cycle: k, escalation: 3 };
             if (times >= 3 && !warn)
-                warn = { level: 'warn', name, times, cycle: k };
+                warn = { level: 'warn', name, times, cycle: k, escalation: times >= stopAt - 1 ? 2 : 1 };
         }
         return warn;
     }
@@ -1091,5 +1130,6 @@ export function loopReminder(v) {
     if (v.reason === 'error_spiral')
         return `<system-reminder>\n${v.times} consecutive tool calls have failed with recurring errors (latest: ${v.name}). Stop retrying slight variations of the same failing action: inspect the root cause, check prerequisites/paths/arguments, pivot approach, or ask the user.\n</system-reminder>`;
     const what = v.cycle === 1 ? `the exact same ${v.name} call` : `the same sequence of ${v.cycle} tool calls`;
-    return `<system-reminder>\nYou have now made ${what} ${v.times} times in a row with identical arguments. Repeating it will not give a different result. Stop and change approach: re-read the latest results, check your assumptions, try a different tool or command, or ask the user if you are stuck.\n</system-reminder>`;
+    const finalNote = v.escalation >= 2 ? ' One more identical repeat will halt this turn automatically.' : '';
+    return `<system-reminder>\nYou have now made ${what} ${v.times} times in a row with identical arguments. Repeating it will not give a different result.${finalNote} Stop and change approach: re-read the latest results, check your assumptions, try a different tool or command, or ask the user if you are stuck.\n</system-reminder>`;
 }

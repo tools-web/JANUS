@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.6.78 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.6.79 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **DSH v0.2.3 融合 & 本能记忆 & 交付物清单 & MCP Rug-Pull 防护（v2.6.79）** | 吸收 `deepseek-harness`（MIT `v0.2.3-alpha.4`）、`ECC`、`gstack`、`deer-flow` 与 2026 Agent 论文核心机制：嵌套 `cause`/取消原因规范化与子 Agent HTTP 状态透传、切小窗模型借用上一大窗模型 `/compact`、无效工具参数 400 自动重试、`LoopGuard` 空白归一化与升级提醒；斜杠命令子序列/中文模糊检索（`/cpt` → `/compact`）、工作区一键归档全部会话与中断会话发现；确定性回合交付物清单 `deliverables.js`、置信度衰减本能记忆 `instincts.json`（含 ToolMem 提炼与 `/dream` 晋升）、`gstack` 破坏性命令护栏扩展，以及外置 MCP 定义 SHA-256 防 Rug-Pull 钉扎与 `AgentShield` 一体化安全评分 |
 | **覆盖升级保留便携知识库 & 隐私路径清理与构建门禁（v2.6.78）** | 覆盖升级对照旧版 `portable-data/manifest.json` 基线保留用户/Agent 改过的知识库文件，随包新版另存 `portable-data/kb-updates/<版本>/` 且支持失败回滚，未改文件正常更新、新增脚本不碰；`PortableCheck` 自动列出待合并副本并识别 `merged` 状态；脱敏 19 个便携脚本的硬编码用户目录路径、移除 Rust 编译元数据并新增 `build-public-installer.ps1` 构建前隐私门禁，历史安装包 `v2.6.64`–`v2.6.77` 同步完成清理重打 |
 | **点停止不丢子 Agent 进度 & 会话标题不露密钥 & 发版一致性（v2.6.77）** | 点停止时被一起停下的子 Agent 带上 `agent_id` 与已做进度，打断记录列出可续跑的子 Agent，说「继续」由主 Agent 用 `Task resume` 从断点接着做而不是整批重派；第一条消息开头是令牌 / API Key / JSON 配置时会话标题跳过这些行、长串与 `?token=` 打码成 `‹密钥›`，旧会话与索引自动重算；宿主 EXE 版本与 version 标记对齐、打包时未对齐即告警，全量测试全绿 |
 | **70 条离线审计知识库 & Java 精确版本/MyBatis 审计 & 依赖 CVE / Policy Puppetry 防御（v2.6.76）** | 离线知识库扩容至 **70 条**（新增 `kb057`–`kb070` 涵盖 Spring Boot↔Cloud 矩阵、Fastjson 全区间、XXL-JOB `default_token`、ReportLab `CVE-2023-33733`、Webpack `CVE-2024-43788`、`request` `CVE-2023-28155`、Git `CVE-2025-48384`、Web3/DeFi、V8、Next.js、OAuth/CSRF 与 Frida/ICP）；`java-decompiler` 新增精确版本风险标注与 MyBatis `${}` / `application.yml` 弱配置扫描；Turn-0 支持 `.gitmodules` `\r` 检测与 `package.json`/`requirements.txt`/`pom.xml` CVE 分诊；`src/injection.js` 新增 Policy Puppetry 伪造策略注入防御。 |
