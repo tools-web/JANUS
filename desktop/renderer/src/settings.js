@@ -2239,7 +2239,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.6.79（2026-12-07）'),
+        ...section('本版更新 · 2.7.0（2026-12-07）'),
+        group(
+            row('交互式子 Agent 直接对话与需求细化', '主 Agent 派出子 Agent 后，用户可在主对话 Task 卡片、右侧工作台「子 Agent」面板或顶栏胶囊点击「对话」打开专属流式抽屉，直接与任意子 Agent 多轮对话细化需求：运行中支持实时插话（steer），空闲/完成/停止/超时后可保留完整上下文独立续聊而不打断主 Agent；支持「细化并执行 / 仅细化需求（不改文件）」模式切换与快捷芯片。'),
+            row('Task 互动派发（interactive_refine）与一键同步主 Agent', 'Task 工具新增可选 interactive_refine 参数：子 Agent 先只读拆解并提出澄清问题，进入 awaiting_user（「待你细化」）状态等待用户直接确认；支持一键「仅记入主 Agent 上下文」或「同步并让主 Agent 立即继续」，运行中插话的细化要点也会自动附在回报给主 Agent 的结果尾部。对话记录随 subArtifacts 跨重启保留。'),
+            row('仿 ZCode 顶栏快捷「打开工作区文件夹」分裂按钮', '会话与首页顶栏右侧新增醒目的琥珀黄文件夹分裂按钮：左键一键在文件资源管理器中打开当前工作区（远程 SSH 自动走 Remote-SSH 编辑器），点击右侧下拉箭头支持外部系统终端（Windows Terminal / PowerShell）、内置底部终端、按已安装编辑器直开（VS Code / Cursor / Windsurf / Trae / Zed 等）、复制路径及在此目录新建会话。'),
+        ),
+        ...section('2.6.79（2026-12-07）'),
         group(
             row('DSH v0.2.3 运行时可靠性加固', '规范化取消与嵌套 cause 报错（消除 [object Object]），子 Agent 失败透传 HTTP 状态码与错误分类；切小窗模型超限时借用上一大窗模型生成 /compact 摘要；无效工具参数 JSON 400 自动重试；LoopGuard 空白归一化与升级提醒。'),
             row('斜杠命令模糊检索 & 工作区一键归档', '支持子序列与中文描述检索（/cpt → /compact、/ctx → /context、/压缩 → /compact）；工作区菜单新增「归档该工作区全部会话」（保留置顶与运行中会话）；新增中断会话检测助手。'),

@@ -1074,6 +1074,7 @@ export class Manager {
         Object.assign(live.agent, selection);
         live.rt.hooks.getSessionId = () => live.id;
         live.agent.onBackgroundDone = () => this.backgroundDone(live);
+        live.agent.onSubagentEvent = this._makeSubagentEventBridge(live);
         live.agent.canAutoResumeBackground = () => !live.data.fgs && !live.suppressAutoResume && this.cfg.autoResumeBackground !== false && !live.wf?.running;
         live.agent.goal = goal;
         live.agent.onGoalChange = () => this.emitState(live);
@@ -1282,6 +1283,7 @@ export class Manager {
             notes: l.notes,
             trace: l.trace,
             activeTopics: [...(a.subagents?.values?.() ?? [])].filter(e => e.status === 'running' && e.challengeTopic).map(e => ({ topic: e.challengeTopic, agent: e.type })),
+            subagentsSummary: a.subagentsSummary?.() ?? undefined,
             competition: l.competition ? campaignSummary(l.competition) : undefined,
             flags: displayFlags,
             resultTopics: knownResultTopics(l.competition,displayFlags,l.notes),
@@ -2123,6 +2125,190 @@ export class Manager {
         const ok = l.agent.stopSubagent ? l.agent.stopSubagent(callId) : (l.agent.stopBackgroundAgents(callId), true);
         this.emitState(l);
         return ok;
+    }
+    /** 2.7.0：子 Agent 专属流式事件桥（对 text/thinking delta 做 40ms 合并，避免高频 IPC 卡顿） */
+    _makeSubagentEventBridge(live) {
+        const pendingDeltas = new Map();
+        let timer;
+        const flush = () => {
+            if (timer) {
+                clearTimeout(timer);
+                timer = undefined;
+            }
+            if (!pendingDeltas.size)
+                return;
+            for (const ev of pendingDeltas.values())
+                this.hooks.emit({ type: 'subagent', sid: live.id, ...ev });
+            pendingDeltas.clear();
+        };
+        live.disposers.push(() => {
+            if (timer) {
+                clearTimeout(timer);
+                timer = undefined;
+            }
+            pendingDeltas.clear();
+        });
+        return (ev) => {
+            if (!ev || !this.live.has(live.id))
+                return;
+            if (ev.kind === 'delta' && ev.itemId && ev.field) {
+                const key = `${ev.agentId}|${ev.itemId}|${ev.field}`;
+                const prev = pendingDeltas.get(key);
+                if (prev)
+                    prev.delta += String(ev.delta ?? '');
+                else
+                    pendingDeltas.set(key, { ...ev, delta: String(ev.delta ?? '') });
+                if (!timer) {
+                    timer = setTimeout(flush, 40);
+                    timer.unref?.();
+                }
+                return;
+            }
+            flush();
+            this.hooks.emit({ type: 'subagent', sid: live.id, ...ev });
+            if (ev.kind === 'meta' && ev.meta && ev.meta.liveStatus == null)
+                this.emitState(live);
+        };
+    }
+    _fallbackSubagentFromItems(l, ref) {
+        const key = String(ref ?? '').trim();
+        if (!key || !Array.isArray(l?.items))
+            return null;
+        const match = [...l.items].reverse().find(it => {
+            if (it?.kind !== 'tool' || it.name !== 'Task')
+                return false;
+            if (it.id === key || it.agentId === key)
+                return true;
+            const outId = String(it.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1];
+            return outId === key;
+        });
+        if (!match)
+            return null;
+        const outId = match.agentId || String(match.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || match.input?.resume || '';
+        return {
+            agentId: outId || undefined,
+            callId: match.id,
+            agentType: String(match.input?.subagent_type || 'explore'),
+            description: String(match.input?.description || match.label || '子 Agent'),
+            prompt: String(match.input?.prompt ?? ''),
+            output: String(match.output ?? ''),
+            status: match.subStatus || (match.status === 'error' ? 'failed' : match.status || 'done'),
+            background: match.input?.run_in_background === true,
+            interactiveRefine: Boolean(match.interactiveRefine || match.input?.interactive_refine),
+            userTurns: Number(match.userTurns ?? 0),
+            pendingSync: Boolean(match.pendingSync),
+            ts: match.ts ?? Date.now(),
+        };
+    }
+    async listSubagents(id) {
+        const l = await this.ensure(id);
+        const list = l.agent.listSubagents ? l.agent.listSubagents() : [];
+        const coveredCalls = new Set();
+        const coveredIds = new Set();
+        for (const s of list) {
+            coveredIds.add(s.id);
+            if (s.callId) coveredCalls.add(s.callId);
+            for (const cid of s.callIds ?? []) coveredCalls.add(cid);
+        }
+        // 兼容旧会话：把尚未进入 subArtifacts 的历史 Task 卡片也纳入切换器，确保所有子 Agent 都能点开对话
+        for (const it of [...(l.items ?? [])].reverse()) {
+            if (it?.kind !== 'tool' || it.name !== 'Task')
+                continue;
+            if (coveredCalls.has(it.id))
+                continue;
+            const rid = it.agentId || String(it.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || it.input?.resume || '';
+            if (rid && coveredIds.has(rid))
+                continue;
+            const key = rid || it.id;
+            coveredCalls.add(it.id);
+            coveredIds.add(key);
+            list.push({
+                id: key,
+                callId: it.id,
+                callIds: [it.id],
+                type: String(it.input?.subagent_type || 'explore'),
+                description: String(it.input?.description || it.label || '子 Agent'),
+                initialPrompt: String(it.input?.prompt ?? ''),
+                status: it.subStatus || (it.status === 'error' ? 'failed' : it.status || 'done'),
+                background: it.input?.run_in_background === true,
+                interactiveRefine: Boolean(it.interactiveRefine || it.input?.interactive_refine),
+                liveStatus: null,
+                started: it.ts ?? 0,
+                finished: it.status === 'running' ? null : (it.ts ?? 0),
+                userTurns: Number(it.userTurns ?? 0),
+                pendingSync: Boolean(it.pendingSync),
+                changedFiles: [],
+                messageCount: (it.input?.prompt ? 1 : 0) + (it.output ? 1 : 0),
+                lastPreview: String(it.output ?? '').replace(/\s+/g, ' ').trim().slice(0, 140),
+                live: false,
+                historicalOnly: true,
+            });
+        }
+        return list;
+    }
+    async subagentHistory(id, ref, fallback = null) {
+        const l = await this.ensure(id);
+        const fb = fallback || this._fallbackSubagentFromItems(l, ref);
+        const res = l.agent.getSubagentHistory?.(ref, fb) ?? null;
+        if (!res)
+            return null;
+        return res;
+    }
+    async chatSubagent(id, ref, text, opts = {}) {
+        const l = await this.ensure(id);
+        const fb = opts?.fallback || this._fallbackSubagentFromItems(l, ref);
+        const r = await l.agent.chatWithSubagent(ref, text, {
+            refineOnly: Boolean(opts?.refineOnly),
+            fallback: fb,
+            timeoutMs: opts?.timeoutMs,
+            onSettled: () => {
+                if (!this.live.has(l.id))
+                    return;
+                this.emitState(l);
+                this.save(l, { async: true });
+            },
+        });
+        this.emitState(l);
+        if (r.mode === 'steered')
+            this.save(l, { async: true });
+        return {
+            ok: Boolean(r.ok),
+            mode: r.mode,
+            agentId: r.agentId,
+            callId: r.callId,
+            status: r.status,
+            userTurns: r.userTurns,
+        };
+    }
+    async syncSubagent(id, ref, mode = 'note', fallback = null) {
+        const l = await this.ensure(id);
+        const fb = fallback || this._fallbackSubagentFromItems(l, ref);
+        const safeMode = mode === 'continue' ? 'continue' : 'note';
+        const built = l.agent.markSubagentSynced(ref, safeMode, fb);
+        if (safeMode === 'note') {
+            l.ui.add({
+                kind: 'notice',
+                id: uid('n'),
+                level: 'info',
+                text: `已将子 Agent「${built.description}」（${built.agentId}）的细化需求与最新结论记入主 Agent 上下文，下一轮自动生效。`,
+            });
+            this.emitState(l);
+            this.save(l, { async: true });
+            return { ok: true, mode: 'note', agentId: built.agentId, steered: false };
+        }
+        // continue：主 Agent 正在跑则插话注入；空闲则直接发起一轮处理细化结果
+        if (this.isBusy(l)) {
+            const steered = await this.steer(id, built.brief, []);
+            if (!steered)
+                l.agent.pendingNotes.push(built.brief);
+            this.emitState(l);
+            this.save(l, { async: true });
+            return { ok: true, mode: 'continue', agentId: built.agentId, steered: Boolean(steered) };
+        }
+        await this.send(id, built.brief, [], {
+            display: `同步子 Agent「${built.description}」细化结果给主 Agent 并继续`,
+        });
+        return { ok: true, mode: 'continue', agentId: built.agentId, steered: false };
     }
     sendBlocks(l, blocks, step, display, kind) {
         const a = l.agent;

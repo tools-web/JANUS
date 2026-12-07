@@ -492,22 +492,44 @@ The user enabled Skip-Permissions (\`yolo\`) mode and explicitly asked NOT to be
 - Do NOT call \`AskUserQuestion\` for approach/option choices, and do NOT end your reply asking "要不要我继续 / 需要我继续吗 / 请确认是否执行 / 用方案 A 还是方案 B / Shall I proceed?".
 - Make reasonable, reversible engineering or CTF decisions autonomously, execute the next steps directly with tools until the user's request is genuinely completed, and only stop when the requested work is finished or requires a secret/file only the user possesses.`;
 }
-/** 子 agent 的 UI：工具事件带上所属 Task 的 id 转给父 UI，文字不显示（结果交回主 agent） */
+/** 子 agent 的 UI：工具事件带上所属 Task 的 id 转给父 UI；2.7.0 起可选透传给专属子 Agent 对话流（不污染主对话正文） */
 export function subUI(parent, req) {
     const tag = (call) => (call ? { ...call, parentId: req.parentId } : { id: `${req.parentId}:sub`, input: {}, parentId: req.parentId });
+    const sink = typeof req?.onSubEvent === 'function' ? req.onSubEvent : null;
+    const emitSub = (ev) => {
+        if (!sink)
+            return;
+        try { sink(ev); } catch { }
+    };
     return {
-        text() { },
-        thinking() { },
-        endStream() { },
-        toolStart: (name, label, call) => parent.toolStart(name, label, tag(call)),
-        toolEnd: (name, out, ms, call) => parent.toolEnd(name, out, ms, tag(call)),
-        toolProgress: (chunk, call) => parent.toolProgress(chunk, tag(call)),
+        text(d) { emitSub({ type: 'text', delta: String(d ?? '') }); },
+        thinking(d) { emitSub({ type: 'thinking', delta: String(d ?? '') }); },
+        endStream() { emitSub({ type: 'endStream' }); },
+        discardStream() { emitSub({ type: 'discardStream' }); },
+        toolStart: (name, label, call) => {
+            const tagged = tag(call);
+            emitSub({ type: 'toolStart', name, label, call: tagged });
+            parent.toolStart(name, label, tagged);
+        },
+        toolEnd: (name, out, ms, call) => {
+            const tagged = tag(call);
+            emitSub({ type: 'toolEnd', name, out, ms, call: tagged });
+            parent.toolEnd(name, out, ms, tagged);
+        },
+        toolProgress: (chunk, call) => {
+            const tagged = tag(call);
+            emitSub({ type: 'toolProgress', chunk, call: tagged });
+            parent.toolProgress(chunk, tagged);
+        },
         diff: (p, b, a, call) => parent.diff(p, b, a, tag(call)),
         todos() { },
-        status: t => parent.status(t ? `${req.description} · ${t}` : req.description),
-        info: m => parent.info(m),
-        warn: m => parent.warn(m),
-        error: m => parent.error(m),
+        status: t => {
+            emitSub({ type: 'status', text: t ?? null });
+            parent.status(t ? `${req.description} · ${t}` : req.description);
+        },
+        info: m => { emitSub({ type: 'notice', level: 'info', text: String(m ?? '') }); parent.info(m); },
+        warn: m => { emitSub({ type: 'notice', level: 'warn', text: String(m ?? '') }); parent.warn(m); },
+        error: m => { emitSub({ type: 'notice', level: 'error', text: String(m ?? '') }); parent.error(m); },
         askPermission: r => parent.askPermission(r),
         askQuestion: parent.askQuestion ? q => parent.askQuestion(q) : undefined,
     };
