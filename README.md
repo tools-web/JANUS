@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.7.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.7.1 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **子 Agent 批量同步 & 首页恢复卡 & 运行时洞察三合一（v2.7.1）** | 子 Agent 对话抽屉新增**「同步全部 (N) ▾」**批量合并简报、**改动文件芯片直跳 Diff**、**复制 Markdown 留档**与 **`Alt+A` / `/agents`** 快捷键；修复 `detectSessionInterruption` 遗漏 `subArtifacts` 与中断标记缺陷，首页新增**零自动发送恢复卡**（识别待细化 `awaiting_user` 子 Agent，点击「去细化」直开抽屉）；新增零模型开销**运行时洞察三标签弹窗**：**`/deliverables`** 真实交付物磁盘核验（同步接入「改动」面板状态条）、**`/shield`** AgentShield 评分与 MCP 工具指纹钉扎重置、**`/instincts`** 程序性本能记忆衰减可视化与 `+1/-1/删除` |
 | **交互式子 Agent 直接对话 & 需求细化 & 顶栏直开工作区（v2.7.0）** | 主 Agent 派发子 Agent 后，用户可随时点击「对话 / 细化」打开专属流式对话抽屉，与单个子 Agent 直接多轮细化需求：**运行中实时插话（`steer`）**、**完成后原上下文独立续聊**（不打断主 Agent）、**「仅细化需求（不改文件）」模式**、**`Task(interactive_refine: true)` 先出问题再执行**、一键同步细化结论回主 Agent，并随 `subArtifacts` 跨重启保留；顶栏右侧新增**仿 ZCode 文件夹分裂按钮**，一键直开资源管理器，下拉支持外部终端、指定编辑器直开与复制路径 |
 | **DSH v0.2.3 融合 & 本能记忆 & 交付物清单 & MCP Rug-Pull 防护（v2.6.79）** | 吸收 `deepseek-harness`（MIT `v0.2.3-alpha.4`）、`ECC`、`gstack`、`deer-flow` 与 2026 Agent 论文核心机制：嵌套 `cause`/取消原因规范化与子 Agent HTTP 状态透传、切小窗模型借用上一大窗模型 `/compact`、无效工具参数 400 自动重试、`LoopGuard` 空白归一化与升级提醒；斜杠命令子序列/中文模糊检索（`/cpt` → `/compact`）、工作区一键归档全部会话与中断会话发现；确定性回合交付物清单 `deliverables.js`、置信度衰减本能记忆 `instincts.json`（含 ToolMem 提炼与 `/dream` 晋升）、`gstack` 破坏性命令护栏扩展，以及外置 MCP 定义 SHA-256 防 Rug-Pull 钉扎与 `AgentShield` 一体化安全评分 |
 | **覆盖升级保留便携知识库 & 隐私路径清理与构建门禁（v2.6.78）** | 覆盖升级对照旧版 `portable-data/manifest.json` 基线保留用户/Agent 改过的知识库文件，随包新版另存 `portable-data/kb-updates/<版本>/` 且支持失败回滚，未改文件正常更新、新增脚本不碰；`PortableCheck` 自动列出待合并副本并识别 `merged` 状态；脱敏 19 个便携脚本的硬编码用户目录路径、移除 Rust 编译元数据并新增 `build-public-installer.ps1` 构建前隐私门禁，历史安装包 `v2.6.64`–`v2.6.77` 同步完成清理重打 |

@@ -45,7 +45,7 @@ import { openInteractiveSummaries } from './interactive.js';
 import { validateServiceTier } from './service-tier.js';
 import { draftThrottle } from './tool-draft.js';
 import { TOOL_NAME_ALIASES, canonicalToolName, normToolName } from './tool-names.js';
-import { INTERACTIVE_REFINE_INSTRUCTION, MAX_CHAT_LOG_PERSISTED, MAX_CHAT_TEXT_PERSISTED, appendSubChatEntry, buildSubagentCompletionRefinementNote, buildSubagentRefinementBrief, formatDirectUserSubagentPrompt, nextSubChatId, normalizeSubagentChatLog, reconstructChatLog, recordUserRefinement } from './subagent-chat.js';
+import { INTERACTIVE_REFINE_INSTRUCTION, MAX_CHAT_LOG_PERSISTED, MAX_CHAT_TEXT_PERSISTED, appendSubChatEntry, buildBatchSubagentRefinementBrief, buildSubagentCompletionRefinementNote, buildSubagentRefinementBrief, formatDirectUserSubagentPrompt, nextSubChatId, normalizeSubagentChatLog, reconstructChatLog, recordUserRefinement } from './subagent-chat.js';
 const MAX_RESULT_CHARS = 80_000;
 /** 超过这么长的工具输出存成文件，上下文里只留开头和结尾 */
 const SPILL_CHARS = 30_000;
@@ -4955,9 +4955,9 @@ export class Agent {
             }),
         };
     }
-    markSubagentSynced(ref, mode = 'note', fallback = null) {
+    markSubagentSynced(ref, mode = 'note', fallback = null, { skipPushNote = false } = {}) {
         const built = this.buildSubagentSyncBrief(ref, fallback);
-        if (mode === 'note')
+        if (mode === 'note' && !skipPushNote)
             this.pendingNotes.push(built.brief);
         const { entry, artifact } = this.findSubagent(ref);
         const noteText = mode === 'continue'
@@ -4982,6 +4982,28 @@ export class Agent {
             this._emitSubEvent({ kind: 'meta', agentId: artifact.id, callId: artifact.callId, meta: this._subagentMeta(artifact, false) });
         }
         return built;
+    }
+    /** 2.7.1：一次性汇总并同步全部 pendingSync 子 Agent 的细化结果给主 Agent */
+    syncAllPendingSubagents(mode = 'note') {
+        const safeMode = mode === 'continue' ? 'continue' : 'note';
+        const pending = this.listSubagents().filter(s => s.pendingSync);
+        if (!pending.length)
+            return { count: 0, agentIds: [], descriptions: [], brief: '' };
+        const parts = [];
+        for (const s of pending) {
+            // 逐个标记已同步（不重复单独推入 pendingNotes，下面统一推一条合并简报）
+            const built = this.markSubagentSynced(s.id, safeMode, null, { skipPushNote: true });
+            parts.push(built);
+        }
+        const brief = buildBatchSubagentRefinementBrief(parts);
+        if (safeMode === 'note' && brief)
+            this.pendingNotes.push(brief);
+        return {
+            count: parts.length,
+            agentIds: parts.map(p => p.agentId),
+            descriptions: parts.map(p => p.description),
+            brief,
+        };
     }
     // ───────────────────────── 压缩 ─────────────────────────
     /**

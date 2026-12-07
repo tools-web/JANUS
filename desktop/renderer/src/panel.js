@@ -1871,7 +1871,11 @@ export class Panel {
     }
     async changes(sid, loc, isCurrent) {
         this.body.replaceChildren(h('div', { class: 'empty' }, h('span', { class: 'spinner' })));
-        const [mine, git] = await Promise.all([call('chat.changes', sid), call('git.status', loc).catch(() => ({ isRepo: false, files: [] }))]);
+        const [mine, git, deliv] = await Promise.all([
+            call('chat.changes', sid),
+            call('git.status', loc).catch(() => ({ isRepo: false, files: [] })),
+            call('session.deliverables', sid).catch(() => null),
+        ]);
         if (!isCurrent()) return;
         const totAdd = mine.reduce((s, c) => s + (c.diff?.added || 0), 0);
         const totDel = mine.reduce((s, c) => s + (c.diff?.removed || 0), 0);
@@ -1881,7 +1885,25 @@ export class Panel {
                 h('span', { class: 'grow' }),
                 mine.length ? h('span', { class: 'dstat chg-tot' }, totAdd ? h('span', { class: 'add' }, `+${totAdd}`) : null, totDel ? h('span', { class: 'del' }, `-${totDel}`) : null) : null,
                 mine.length ? h('span', { class: 'kbd' }, `${mine.length} 文件`) : null,
+                this.hooks?.openInsights ? h('button', { type: 'button', class: 'btn sm ghost', title: '查看本会话确定性交付物核验清单（/deliverables）', onclick: () => this.hooks.openInsights('deliverables') }, icon('check'), '交付物') : null,
                 iconBtn('refresh', '刷新改动列表', () => void this.render(), 'sm')));
+        if (deliv && (deliv.totalFiles > 0 || deliv.verifications?.length > 0)) {
+            const miss = deliv.missingOnDisk?.length ?? 0;
+            const hasChecks = (deliv.verifications?.length ?? 0) > 0;
+            const badgeCls = miss ? 'bad' : hasChecks ? (deliv.verifiedAfterLastEdit ? 'ok' : 'warn') : 'muted';
+            const badgeTxt = miss
+                ? `${miss} 个缺失`
+                : hasChecks
+                    ? (deliv.verifiedAfterLastEdit ? `已验证 (${deliv.passedChecks}✓)` : `改后未验证`)
+                    : '未跑验证';
+            sec1.append(h('div', { class: 'ri-inline-strip' },
+                icon('check'),
+                h('span', { class: 'ri-inline-t' }, `真实产物 ${deliv.totalFiles} 个`),
+                h('span', { class: `ri-badge ${badgeCls}` }, badgeTxt),
+                h('span', { class: 'grow' }),
+                this.hooks?.openInsights ? h('button', { type: 'button', class: 'btn sm ghost', onclick: () => this.hooks.openInsights('deliverables') }, '详情') : null,
+            ));
+        }
         if (!mine.length)
             sec1.append(h('div', { class: 'empty' }, 'JANUS 在这条会话里还没改过文件。'));
         else {

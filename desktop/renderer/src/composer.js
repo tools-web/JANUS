@@ -803,11 +803,20 @@ export class Composer {
                 h('button', { class: 'btn sm attachment-dismiss', type: 'button', disabled: file.retrying, title: '只移除这个未准备成功的项目，保留已成功的附件', onclick: () => this.dismissAttachmentFailure(state, batch, file) }, '移除失败项'))))));
     }
     async refreshCommands() {
+        const extra = [
+            { name: 'agents', description: '打开子 Agent 直接对话抽屉（实时插话与需求细化 · Alt+A）' },
+            { name: 'deliverables', description: '查看本会话真实交付物清单与磁盘/验证核对（零开销）' },
+            { name: 'shield', description: 'AgentShield 安全姿态评分与 MCP 指纹钉扎管理' },
+            { name: 'instincts', description: '查看、强化或清理当前工作区的程序性本能记忆' },
+        ];
         try {
-            this.commands = await call('commands.list', this.hk.cwd());
+            const list = await call('commands.list', this.hk.cwd());
+            const base = Array.isArray(list) ? list : [];
+            const seen = new Set(base.map(c => c?.name));
+            this.commands = [...base, ...extra.filter(c => !seen.has(c.name))];
         }
         catch {
-            this.commands = [];
+            this.commands = extra;
         }
     }
     /** 状态变化时更新工具栏 */
@@ -1154,7 +1163,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/instincts '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────

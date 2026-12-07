@@ -1,5 +1,23 @@
 # 版本说明
 
+## 2.7.1 · 子 Agent 批量同步与 MD 导出、首页中断/待细化恢复卡、交付物/安全姿态/本能记忆三合一面板 · 2026-12-07
+
+- **子 Agent 对话抽屉效率升级**（`src/subagent-chat.js`、`src/agent.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/subagent-chat.js`）：
+  - **一键批量同步回主 Agent**：新增 `buildBatchSubagentRefinementBrief`（`<subagent-batch-refinement count="N">`）、`Agent.syncAllPendingSubagents(mode)` 与 `subagent.syncAll` IPC；当待同步子 Agent ≥ 2 个时抽屉顶栏自动显示「同步全部 (N) ▾」（支持「仅记入主 Agent 上下文」与「同步并立即继续」），并通过 `markSubagentSynced` 的 `skipPushNote` 选项确保每条子 Agent 对话流写入准确的 `note` / `continue` 分隔线；
+  - **导出 Markdown 留档**：新增 `formatSubagentChatMarkdown` 与 `subagent.markdown` IPC，抽屉标题栏一键复制结构化需求细化记录（含元信息、改动文件、插话/仅细化标签、工具执行状态与同步分隔线）；
+  - **改动文件芯片直跳 Diff**：抽屉新增可展开改动文件芯片栏（`改动 N 个文件`），点击任意文件直接打开右侧工作台 Diff 视图；
+  - **全局快捷键与命令入口**：新增 `Alt+A` 全局开关抽屉与 `/agents`（别名 `/subagents`）斜杠命令，并纳入 `Ctrl+K` 命令面板。
+- **中断会话检测修复 & 首页零自动发送恢复卡**（`src/session.js`、`desktop/main/main.js`、`desktop/renderer/src/main.js`）：
+  - 修复 `detectSessionInterruption` 仅读取旧字段 `session.subagents` 而遗漏实际持久化 `session.subArtifacts` 的缺陷（现同时读取并按 `id` 去重，以 `subArtifacts` 为准）；补充识别 `last.kind === 'interrupt'` 与 `[Request interrupted by user]`；新增 `awaitingSubagents`（`status === 'awaiting_user'`）计数及 `reason: 'awaiting_subagent_refine'`（保持低于工具中断/活跃目标的优先级），`findInterruptedSessions` 同步透传 `awaitingSubagents` 与远程 `host`；
+  - 新增 `session.interrupted` IPC（自动跳过已归档、删除中与当前运行中会话）及首页恢复卡（近 72 小时最多展示 3 条，**绝不自动发消息**），显示「待你细化子 Agent / 未完成工具调用 / 上次已中断 / 持续目标进行中」标签，「去细化」直开对应会话并弹出子 Agent 抽屉，支持当次会话忽略。
+- **零模型开销「运行时洞察」三标签弹窗**（`src/automem.js`、`src/mcp-security.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/runtime-insights-modal.js`、`desktop/renderer/src/panel.js`）：
+  - **交付物核验（`/deliverables` / `/artifacts`）**：新增 `session.deliverables` IPC，聚合主会话与活跃子 Agent 的真实写入/修改/Shell 输出文件及验证命令结果，校验本地磁盘存在性与字节数，支持 Diff 跳转、资源管理器定位与复制 Markdown 清单；右侧工作台「改动」面板同步新增紧凑状态条（`真实产物 N 个` + 验证/缺失徽章）与「交付物」快捷按钮；
+  - **安全姿态与 MCP 钉扎（`/shield` / `/pins`）**：新增 `listMcpToolPins` / `clearMcpToolPin`（原子临时文件替换写入）及 `shield.audit` / `shield.clearPin` IPC，展示 AgentShield 0–100 综合评分（A–F 等级）、按严重级别/攻击面/OWASP 分类的静态审计发现，以及 `mcp-tool-pins.json` 外置 MCP 工具指纹钉扎列表（支持单服「重新钉扎」与带二次确认的「全部重置」）；
+  - **程序性本能记忆（`/instincts` / `/instinct`）**：新增 `listInstincts` / `removeInstinct` 及 `instincts.list` / `instincts.reinforce` / `instincts.remove` IPC，可视化展示工作区 `instincts.json` 的实时时间衰减置信度进度条与生命周期徽章，支持筛选降级条目及一键 `+1` 强化 / `-1` 降权 / 删除。
+- **命令补全、快捷键速查与样式细节**（`desktop/renderer/src/composer.js`、`shortcuts-modal.js`、`main.js`、`zcode-design.css`）：
+  - 4 个桌面斜杠命令（`/agents`、`/deliverables`、`/shield`、`/instincts`）接入模糊检索与回车即执行；`Ctrl+K` 命令面板补充「打开工作区文件夹 / 在外部终端打开」及上述 4 项入口；修正快捷键速查与命令面板中 `/kb` 离线知识库条数文案（`56+` → `70+`）。
+- **测试**：新增 `test/janus-2701.test.mjs`（6 项核心逻辑与全链路接线测试），全量 `npm test` **204 通过 / 0 失败 / 1 跳过**。
+
 ## 2.7.0 · 交互式子 Agent 直接对话与需求细化、仿 ZCode 顶栏快捷打开工作区文件夹 · 2026-12-07
 
 - **交互式子 Agent 直接对话与需求细化（大版本更新）**（`src/subagent-chat.js`、`src/agent.js`、`src/runtime.js`、`src/tools/agent.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/subagent-chat.js`、`transcript.js`、`panel.js`、`main.js`、`zcode-design.css`）：

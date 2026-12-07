@@ -45,6 +45,8 @@ import { renderTrace } from '../../src/trace.js';
 import { CaseStore } from '../../src/case.js';
 import { bindInferredDomain, carryInferredDomain, inferredDomainLock, isCtfSession } from '../../src/tool-domains.js';
 import { catastrophicDangerReason } from '../../src/permissions.js';
+import { collectTurnDeliverables, formatDeliverablesSummary } from '../../src/deliverables.js';
+import { formatSubagentChatMarkdown } from '../../src/subagent-chat.js';
 let seq = 0;
 /** 内存里最多保留的空闲会话数 */
 const MAX_IDLE_LIVE = 8;
@@ -2309,6 +2311,65 @@ export class Manager {
             display: `同步子 Agent「${built.description}」细化结果给主 Agent 并继续`,
         });
         return { ok: true, mode: 'continue', agentId: built.agentId, steered: false };
+    }
+    /** 2.7.1：一键合并同步全部 pendingSync 子 Agent 的细化简报给主 Agent */
+    async syncAllSubagents(id, mode = 'note') {
+        const l = await this.ensure(id);
+        const safeMode = mode === 'continue' ? 'continue' : 'note';
+        const res = l.agent.syncAllPendingSubagents?.(safeMode) ?? { count: 0, agentIds: [], descriptions: [], brief: '' };
+        if (!res.count || !res.brief)
+            return { ok: false, count: 0, mode: safeMode, agentIds: [], steered: false };
+        if (safeMode === 'note') {
+            l.ui.add({
+                kind: 'notice',
+                id: uid('n'),
+                level: 'info',
+                text: `已合并同步 ${res.count} 个子 Agent 的细化需求与结论至主 Agent 上下文，下一轮自动生效。`,
+            });
+            this.emitState(l);
+            this.save(l, { async: true });
+            return { ok: true, count: res.count, mode: 'note', agentIds: res.agentIds, steered: false };
+        }
+        if (this.isBusy(l)) {
+            const steered = await this.steer(id, res.brief, []);
+            if (!steered)
+                l.agent.pendingNotes.push(res.brief);
+            this.emitState(l);
+            this.save(l, { async: true });
+            return { ok: true, count: res.count, mode: 'continue', agentIds: res.agentIds, steered: Boolean(steered) };
+        }
+        await this.send(id, res.brief, [], {
+            display: `合并同步 ${res.count} 个子 Agent 细化结果给主 Agent 并继续`,
+        });
+        return { ok: true, count: res.count, mode: 'continue', agentIds: res.agentIds, steered: false };
+    }
+    /** 2.7.1：将单个子 Agent 对话记录导出为结构化 Markdown */
+    async subagentMarkdown(id, ref, fallback = null) {
+        const hist = await this.subagentHistory(id, ref, fallback);
+        if (!hist)
+            throw new Error(`找不到对应的子 Agent（${ref}）`);
+        return formatSubagentChatMarkdown(hist.meta, hist.items);
+    }
+    /** 2.7.1：零模型开销汇总主会话与各子 Agent 的真实交付物清单及磁盘核验状态 */
+    async sessionDeliverables(id) {
+        const l = await this.ensure(id);
+        const a = l.agent;
+        const combined = [...(a.archived ?? []), ...(a.messages ?? [])];
+        for (const e of a.subagents?.values?.() ?? []) {
+            if (Array.isArray(e?.agent?.archived))
+                combined.push(...e.agent.archived);
+            if (Array.isArray(e?.agent?.messages))
+                combined.push(...e.agent.messages);
+        }
+        const local = l.host?.kind === 'local';
+        const report = collectTurnDeliverables(combined, { cwd: l.cwd, checkDisk: local, maxFiles: 120 });
+        return {
+            ...report,
+            cwd: l.cwd,
+            loc: l.loc,
+            local,
+            markdown: formatDeliverablesSummary(report),
+        };
     }
     sendBlocks(l, blocks, step, display, kind) {
         const a = l.agent;
