@@ -69,6 +69,7 @@ export class SubagentChatDrawer {
     el;
     tabsEl;
     headEl;
+    filesEl;
     briefEl;
     streamEl;
     chipsEl;
@@ -78,6 +79,7 @@ export class SubagentChatDrawer {
     sendBtn;
     stopBtn;
     syncBtn;
+    syncAllBtn;
     hintEl;
 
     isOpen = false;
@@ -91,6 +93,7 @@ export class SubagentChatDrawer {
     drafts = new Map();
     refineOnly = false;
     briefExpanded = false;
+    filesExpanded = false;
     sending = false;
     loadSeq = 0;
     dirtyMarkdown = new Set();
@@ -101,6 +104,7 @@ export class SubagentChatDrawer {
         this.hooks = hooks;
         this.tabsEl = h('div', { class: 'sc-tabs', role: 'tablist', 'aria-label': '会话子 Agent 列表' });
         this.headEl = h('div', { class: 'sc-head' });
+        this.filesEl = h('div', { class: 'sc-files', hidden: true });
         this.briefEl = h('div', { class: 'sc-brief', hidden: true });
         this.streamEl = h('div', { class: 'sc-stream', role: 'log', 'aria-live': 'polite' });
         this.chipsEl = h('div', { class: 'sc-chips' }, QUICK_CHIPS.map(c =>
@@ -164,6 +168,13 @@ export class SubagentChatDrawer {
                 ),
             ),
         );
+        this.syncAllBtn = h('button', {
+            type: 'button',
+            class: 'btn sm sc-sync-hot',
+            hidden: true,
+            title: '一次性合并同步全部待同步子 Agent 的细化需求与结论给主 Agent',
+            onclick: () => this.openSyncAllMenu(),
+        }, icon('layers'), h('span', { class: 'sc-sa-lbl' }, '同步全部'), icon('down'));
         this.el = h('aside', {
             class: 'sc-drawer',
             role: 'dialog',
@@ -175,6 +186,7 @@ export class SubagentChatDrawer {
                     icon('bot'),
                     h('span', { class: 'sc-brand-t' }, '子 Agent 对话 · 需求细化'),
                 ),
+                this.syncAllBtn,
                 h('button', {
                     type: 'button',
                     class: 'icon-btn sm',
@@ -192,6 +204,7 @@ export class SubagentChatDrawer {
             ),
             this.tabsEl,
             this.headEl,
+            this.filesEl,
             this.briefEl,
             this.streamEl,
             foot,
@@ -241,6 +254,7 @@ export class SubagentChatDrawer {
                 this.items = [];
                 this.renderTabs();
                 this.renderHead();
+                this.renderFiles();
                 this.renderBrief();
                 this.streamEl.replaceChildren(h('div', { class: 'sc-empty' }, '当前会话还没有派出子 Agent。主 Agent 调用 Task 派出子 Agent 后，你可以在这里直接与它对话并细化需求。'));
                 this.syncComposer();
@@ -314,9 +328,11 @@ export class SubagentChatDrawer {
         this.unread.delete(hist.meta.id);
         this.items = Array.isArray(hist.items) ? hist.items : [];
         this.briefExpanded = false;
+        this.filesExpanded = false;
         this.setRefineOnly(hist.meta.status === 'awaiting_user' && !hist.meta.userTurns);
         this.renderTabs();
         this.renderHead();
+        this.renderFiles();
         this.renderBrief();
         this.renderStream({ scrollBottom: !keepScroll });
         this.restoreDraft();
@@ -354,6 +370,7 @@ export class SubagentChatDrawer {
                 this.activeId = this.activeMeta.id;
                 if (this.isOpen) {
                     this.renderHead();
+                    this.renderFiles();
                     this.renderTabs();
                     this.syncComposer();
                 }
@@ -500,6 +517,12 @@ export class SubagentChatDrawer {
     }
 
     renderTabs() {
+        const pendingCnt = this.agents.filter(a => a.pendingSync).length;
+        this.syncAllBtn.hidden = pendingCnt < 2;
+        if (pendingCnt >= 2) {
+            const lbl = this.syncAllBtn.querySelector('.sc-sa-lbl');
+            if (lbl) lbl.textContent = `同步全部 (${pendingCnt})`;
+        }
         if (this.agents.length <= 1) {
             this.tabsEl.hidden = true;
             this.tabsEl.textContent = '';
@@ -564,11 +587,27 @@ export class SubagentChatDrawer {
                 h('div', { class: 'sc-head-row2' },
                     idChip,
                     m.userTurns ? h('span', { class: 'sc-meta-tag' }, `已对话 ${m.userTurns} 轮`) : h('span', { class: 'sc-meta-tag muted' }, '尚未细化'),
-                    m.changedFiles?.length ? h('span', { class: 'sc-meta-tag' }, `改动 ${m.changedFiles.length} 个文件`) : null,
+                    m.changedFiles?.length ? h('button', {
+                        type: 'button',
+                        class: `sc-id sc-files-btn${this.filesExpanded ? ' on' : ''}`,
+                        title: '展开/收起该子 Agent 修改的文件列表，点击文件直达 Diff',
+                        onclick: () => {
+                            this.filesExpanded = !this.filesExpanded;
+                            this.renderHead();
+                            this.renderFiles();
+                        },
+                    }, `改动 ${m.changedFiles.length} 个文件`) : null,
                     m.liveStatus ? h('span', { class: 'sc-live-note', title: m.liveStatus }, m.liveStatus) : null,
                 ),
             ),
             h('div', { class: 'sc-head-actions' },
+                h('button', {
+                    type: 'button',
+                    class: 'icon-btn sm',
+                    title: '复制本子 Agent 需求细化记录（Markdown）',
+                    'aria-label': '复制为 Markdown',
+                    onclick: () => void this.copyMarkdown(),
+                }, icon('copy')),
                 m.callId && this.hooks.locateTask ? h('button', {
                     type: 'button',
                     class: 'icon-btn sm',
@@ -580,6 +619,37 @@ export class SubagentChatDrawer {
                 }, icon('target')) : null,
                 this.syncBtn,
             ),
+        );
+    }
+
+    renderFiles() {
+        const files = Array.isArray(this.activeMeta?.changedFiles) ? this.activeMeta.changedFiles : [];
+        if (!files.length || !this.filesExpanded) {
+            this.filesEl.hidden = true;
+            this.filesEl.textContent = '';
+            return;
+        }
+        this.filesEl.hidden = false;
+        this.filesEl.replaceChildren(
+            h('span', { class: 'sc-files-k' }, '改动文件：'),
+            ...files.map(fp => {
+                const short = String(fp).split(/[\\/]/).slice(-2).join('/');
+                return h('button', {
+                    type: 'button',
+                    class: 'sc-file-chip',
+                    title: `${fp}\n点击在「改动」面板查看 Diff`,
+                    onclick: () => {
+                        if (this.hooks.showChanges) {
+                            this.hooks.showChanges(fp);
+                            this.close();
+                        }
+                        else {
+                            copyText(fp);
+                            toast(`已复制路径：${short}`, 'info', 1600);
+                        }
+                    },
+                }, icon('file-edit'), h('span', null, short));
+            }),
         );
     }
 
@@ -816,6 +886,60 @@ export class SubagentChatDrawer {
                 toast('已将细化需求与结论记入主 Agent 上下文', 'info', 2400);
             else
                 toast(r?.steered ? '已插话同步给运行中的主 Agent' : '已同步给主 Agent 并开始继续处理', 'info', 2600);
+        }
+        catch (e) {
+            errorToast(e);
+        }
+    }
+
+    openSyncAllMenu() {
+        const pendingCnt = this.agents.filter(a => a.pendingSync).length;
+        if (!this.sid || pendingCnt < 1)
+            return;
+        showMenu(this.syncAllBtn, [
+            { header: `合并同步全部 ${pendingCnt} 个待同步子 Agent` },
+            {
+                label: '合并记入主 Agent 上下文',
+                desc: '下一轮生效',
+                icon: 'file',
+                onClick: () => void this.doSyncAll('note'),
+            },
+            {
+                label: '合并同步并让主 Agent 立即继续',
+                desc: '一次汇总',
+                icon: 'send',
+                onClick: () => void this.doSyncAll('continue'),
+            },
+        ], { width: 290 });
+    }
+
+    async doSyncAll(mode) {
+        if (!this.sid)
+            return;
+        try {
+            const r = await call('subagent.syncAll', this.sid, mode);
+            if (!r?.count) {
+                toast('当前没有待同步的子 Agent', 'info', 1800);
+                return;
+            }
+            if (mode === 'note')
+                toast(`已合并 ${r.count} 个子 Agent 的细化结果至主 Agent 上下文`, 'info', 2600);
+            else
+                toast(r.steered ? `已插话合并同步 ${r.count} 个子 Agent 给主 Agent` : `已合并同步 ${r.count} 个子 Agent 并让主 Agent 继续`, 'info', 2800);
+            await this.refresh();
+        }
+        catch (e) {
+            errorToast(e);
+        }
+    }
+
+    async copyMarkdown() {
+        if (!this.sid || !this.activeMeta)
+            return;
+        try {
+            const md = await call('subagent.markdown', this.sid, this.activeMeta.id);
+            copyText(md);
+            toast('已复制子 Agent 细化记录（Markdown）', 'info', 2000);
         }
         catch (e) {
             errorToast(e);

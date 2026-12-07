@@ -171,6 +171,60 @@ export function buildSubagentRefinementBrief(info) {
     return lines.join('\n');
 }
 
+/** 2.7.1：合并多个待同步子 Agent 的细化简报，供一键批量同步回主 Agent */
+export function buildBatchSubagentRefinementBrief(list = []) {
+    const valid = (Array.isArray(list) ? list : []).filter(x => x && x.brief);
+    if (!valid.length)
+        return '';
+    if (valid.length === 1)
+        return valid[0].brief;
+    const header = [
+        `<subagent-batch-refinement count="${valid.length}">`,
+        `用户已完成与以下 ${valid.length} 个子 Agent 的直接对话与需求细化，请统筹吸纳全部细化结论（如需继续某个子任务请使用对应 agent_id 调用 Task resume）：`,
+        ...valid.map((x, i) => `${i + 1}. 「${String(x.description || x.agentId).replace(/[\r\n]+/g, ' ').slice(0, 120)}」（${x.agentId}）`),
+        '',
+    ];
+    return [...header, ...valid.map(x => x.brief), '</subagent-batch-refinement>'].join('\n\n');
+}
+
+/** 2.7.1：将单个子 Agent 对话记录导出为结构化 Markdown，便于留档、交接或需求评审 */
+export function formatSubagentChatMarkdown(meta = {}, items = []) {
+    const desc = String(meta?.description || meta?.id || '子 Agent').trim();
+    const lines = [
+        `# 子 Agent 需求细化记录 · ${desc}`,
+        '',
+        `- **agent_id**: \`${meta?.id || '-'}\``,
+        `- **角色类型**: \`${meta?.type || 'agent'}\``,
+        `- **状态**: \`${meta?.status || 'done'}\``,
+        `- **用户细化轮次**: ${Number(meta?.userTurns ?? 0)}`,
+    ];
+    if (Array.isArray(meta?.changedFiles) && meta.changedFiles.length)
+        lines.push(`- **改动文件**: ${meta.changedFiles.map(f => `\`${f}\``).join('、')}`);
+    lines.push('');
+    for (const it of Array.isArray(items) ? items : []) {
+        if (!it || typeof it !== 'object')
+            continue;
+        if (it.kind === 'delegate') {
+            lines.push('## 主 Agent 分配需求', '', String(it.text || '').trim(), '');
+        }
+        else if (it.kind === 'user') {
+            const tags = [it.steered ? '运行中插话' : '', it.refineOnly ? '仅细化' : ''].filter(Boolean);
+            lines.push(`### 你 → 子 Agent${tags.length ? `（${tags.join(' · ')}）` : ''}`, '', String(it.text || '').trim(), '');
+        }
+        else if (it.kind === 'assistant') {
+            lines.push('### 子 Agent 回复', '', String(it.text || '').trim(), '');
+        }
+        else if (it.kind === 'tool') {
+            const st = it.status === 'error' || it.status === 'denied' ? '✗' : it.status === 'running' ? '…' : '✓';
+            lines.push(`> [${st}] \`${it.name || 'Tool'}\` ${String(it.label || '').replace(/\s+/g, ' ').slice(0, 140)}${it.display ? ` — ${it.display}` : ''}`, '');
+        }
+        else if (it.kind === 'sync') {
+            lines.push(`---`, `*${it.text || '已同步给主 Agent'}*`, '');
+        }
+    }
+    return lines.join('\n').trim() + '\n';
+}
+
 export function reconstructChatLog({ initialPrompt = '', report = '', messages = null, started = Date.now(), finished = Date.now() } = {}) {
     const out = [];
     if (Array.isArray(messages) && messages.length) {

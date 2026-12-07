@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.7.0（2026-12-07）'),
+        ...section('本版更新 · 2.7.1（2026-12-07）'),
+        group(
+            row('子 Agent 抽屉批量同步、改动芯片与 Markdown 导出', '当存在 2 个及以上待同步子 Agent 时，抽屉顶栏自动出现「同步全部 (N) ▾」，一键将全部细化结论合并为 <subagent-batch-refinement> 简报（支持「仅记入上下文」或「立即让主 Agent 继续」，并修复批量同步分隔线文案）；顶栏新增复制 Markdown 按钮；新增可展开改动文件芯片栏，点击直达 Diff；支持全局 Alt+A 快捷键与 /agents 斜杠命令。'),
+            row('中断会话检测修复 & 首页零自动发送恢复卡', '修复 detectSessionInterruption 此前读取旧字段 session.subagents 导致遗漏实际持久化 subArtifacts、以及未识别 last.kind === interrupt 与 [Request interrupted by user] 的缺陷，并新增 awaiting_user 子 Agent（待你细化）状态识别；首页展示近 72 小时最多 3 条待续跑/待细化会话卡片（不自动发消息），点击「去细化」直开子 Agent 对话抽屉，支持本轮忽略。'),
+            row('运行时洞察三标签弹窗（/deliverables · /shield · /instincts）', '将 v2.6.79 引入的三大零模型开销引擎正式接入桌面 UI：① /deliverables 核验会话真实交付物（含主会话与子 Agent）、磁盘存在性/字节数、复制 Markdown 清单与验证命令状态，并在右侧工作台「改动」面板新增轻量状态条；② /shield 展示 AgentShield 0–100 安全评分（A–F）与 mcp-tool-pins.json 外置 MCP 工具指纹钉扎列表，支持单服重新钉扎与全部重置；③ /instincts 可视化管理工作区程序性本能记忆，显示实时时间衰减置信度与生命周期，支持 +1 强化 / -1 惩罚 / 删除。'),
+            row('命令面板、快捷键速查与斜杠补全同步更新', 'Ctrl+K 命令面板补齐子 Agent 抽屉、交付物核验、AgentShield、本能记忆以及打开工作区资源管理器/外部终端；斜杠模糊补全新增 /agents、/deliverables、/shield、/instincts 并支持回车即执行；快捷键速查弹窗同步更新（/kb 离线知识库条数修正为 70+）。'),
+        ),
+        ...section('2.7.0（2026-12-07）'),
         group(
             row('交互式子 Agent 直接对话与需求细化', '主 Agent 派出子 Agent 后，用户可在主对话 Task 卡片、右侧工作台「子 Agent」面板或顶栏胶囊点击「对话」打开专属流式抽屉，直接与任意子 Agent 多轮对话细化需求：运行中支持实时插话（steer），空闲/完成/停止/超时后可保留完整上下文独立续聊而不打断主 Agent；支持「细化并执行 / 仅细化需求（不改文件）」模式切换与快捷芯片。'),
             row('Task 互动派发（interactive_refine）与一键同步主 Agent', 'Task 工具新增可选 interactive_refine 参数：子 Agent 先只读拆解并提出澄清问题，进入 awaiting_user（「待你细化」）状态等待用户直接确认；支持一键「仅记入主 Agent 上下文」或「同步并让主 Agent 立即继续」，运行中插话的细化要点也会自动附在回报给主 Agent 的结果尾部。对话记录随 subArtifacts 跨重启保留。'),

@@ -372,34 +372,55 @@ export function listSessions(cwd, limit = 20, host) {
  */
 export function detectSessionInterruption(session) {
     if (!session || typeof session !== 'object' || session.archivedAt)
-        return { interrupted: false, reason: '', pendingTools: 0, resumableSubagents: 0 };
+        return { interrupted: false, reason: '', pendingTools: 0, resumableSubagents: 0, awaitingSubagents: 0 };
     const msgs = Array.isArray(session.messages) ? session.messages : [];
     const last = msgs.length ? msgs[msgs.length - 1] : null;
     const content = Array.isArray(last?.content) ? last.content : [];
-    const resumableSubagents = Array.isArray(session.subagents)
-        ? session.subagents.filter(sa => sa && (sa.status === 'stopped' || sa.status === 'running' || sa.status === 'timeout')).length
-        : 0;
+    // 2.7.1：同时读取实际持久化的 subArtifacts 与兼容字段 subagents（按 id 去重），并识别 v2.7.0 awaiting_user 待细化子 Agent
+    const subById = new Map();
+    for (const src of [session.subagents, session.subArtifacts]) {
+        if (!Array.isArray(src))
+            continue;
+        for (const sa of src) {
+            if (!sa || typeof sa !== 'object')
+                continue;
+            const k = sa.id || sa.callId || `idx_${subById.size}`;
+            subById.set(k, sa);
+        }
+    }
+    let resumableSubagents = 0;
+    let awaitingSubagents = 0;
+    for (const sa of subById.values()) {
+        if (sa.status === 'stopped' || sa.status === 'running' || sa.status === 'timeout')
+            resumableSubagents++;
+        else if (sa.status === 'awaiting_user')
+            awaitingSubagents++;
+    }
 
     if (last?.role === 'assistant') {
         const pendingTools = content.filter(b => b?.type === 'tool_use').length;
         if (pendingTools > 0)
-            return { interrupted: true, reason: 'pending_tool_use', pendingTools, resumableSubagents };
+            return { interrupted: true, reason: 'pending_tool_use', pendingTools, resumableSubagents, awaitingSubagents };
     }
     if (last?.role === 'user') {
+        if (last.kind === 'interrupt')
+            return { interrupted: true, reason: 'interrupted_turn', pendingTools: 0, resumableSubagents, awaitingSubagents };
         const interruptedResults = content.filter(b => b?.type === 'tool_result'
             && typeof b.content === 'string'
             && /^Interrupted by user\./i.test(b.content.trim()));
         if (interruptedResults.length > 0)
-            return { interrupted: true, reason: 'user_interrupted_tool', pendingTools: 0, resumableSubagents };
+            return { interrupted: true, reason: 'user_interrupted_tool', pendingTools: 0, resumableSubagents, awaitingSubagents };
         const texts = content.filter(b => b?.type === 'text').map(b => String(b.text || '').trim());
-        if (texts.some(t => /^\[Interrupted\b|^\[The previous turn was interrupted/i.test(t)))
-            return { interrupted: true, reason: 'interrupted_turn', pendingTools: 0, resumableSubagents };
+        if (texts.some(t => /^\[Interrupted\b|^\[The previous turn was interrupted|^\[Request interrupted by user\]/i.test(t)))
+            return { interrupted: true, reason: 'interrupted_turn', pendingTools: 0, resumableSubagents, awaitingSubagents };
     }
     if (session.lastOutcome?.status === 'aborted' || session.interrupted === true)
-        return { interrupted: true, reason: 'aborted_outcome', pendingTools: 0, resumableSubagents };
+        return { interrupted: true, reason: 'aborted_outcome', pendingTools: 0, resumableSubagents, awaitingSubagents };
     if (session.goal?.status === 'active')
-        return { interrupted: true, reason: 'active_goal', pendingTools: 0, resumableSubagents };
-    return { interrupted: false, reason: '', pendingTools: 0, resumableSubagents: 0 };
+        return { interrupted: true, reason: 'active_goal', pendingTools: 0, resumableSubagents, awaitingSubagents };
+    if (awaitingSubagents > 0)
+        return { interrupted: true, reason: 'awaiting_subagent_refine', pendingTools: 0, resumableSubagents, awaitingSubagents };
+    return { interrupted: false, reason: '', pendingTools: 0, resumableSubagents, awaitingSubagents };
 }
 /** 从一组会话对象中筛选近期被中断、值得提示用户确认续跑的会话（按更新时间倒序） */
 export function findInterruptedSessions(sessions, { now = Date.now(), maxAgeMs = 48 * 3600_000, limit = 10 } = {}) {
@@ -417,10 +438,12 @@ export function findInterruptedSessions(sessions, { now = Date.now(), maxAgeMs =
             id: s.id,
             title: savedTitle(s),
             cwd: s.cwd,
+            ...(s.host ? { host: s.host } : {}),
             updated,
             reason: info.reason,
             pendingTools: info.pendingTools,
             resumableSubagents: info.resumableSubagents,
+            awaitingSubagents: info.awaitingSubagents,
         });
     }
     return out.sort((a, b) => b.updated - a.updated).slice(0, limit);

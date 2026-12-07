@@ -406,3 +406,68 @@ export function auditAgentShield({ mcpServers = {}, hooks = {}, skills = [] } = 
         standard: 'OWASP MCP Top 10 & Agentic Top 10 (2026) · AgentShield',
     };
 }
+
+/** 2.7.1：读取本地 mcp-tool-pins.json 摘要，供桌面安全姿态弹窗查看各外置 MCP 钉扎状态 */
+export function listMcpToolPins(pinStorePath) {
+    if (!pinStorePath)
+        return { servers: [], totalTools: 0 };
+    let store = null;
+    try {
+        store = JSON.parse(fs.readFileSync(pinStorePath, 'utf8'));
+    }
+    catch {
+        return { servers: [], totalTools: 0 };
+    }
+    const map = store?.servers && typeof store.servers === 'object' ? store.servers : {};
+    const servers = [];
+    let totalTools = 0;
+    for (const [server, toolMap] of Object.entries(map)) {
+        if (!toolMap || typeof toolMap !== 'object')
+            continue;
+        const tools = Object.entries(toolMap)
+            .filter(([, meta]) => meta && typeof meta === 'object')
+            .map(([name, meta]) => ({
+                name,
+                hash: String(meta.hash ?? '').slice(0, 12),
+                pinnedAt: String(meta.pinnedAt ?? ''),
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+        totalTools += tools.length;
+        const latestPinnedAt = tools.map(t => t.pinnedAt).filter(Boolean).sort().pop() || '';
+        servers.push({ server, toolCount: tools.length, latestPinnedAt, tools });
+    }
+    servers.sort((a, b) => a.server.localeCompare(b.server));
+    return { servers, totalTools };
+}
+
+/** 2.7.1：清除单个外置 MCP（或 '*' 全部）的工具指纹钉扎，便于合法升级后下次连接重新钉扎 */
+export function clearMcpToolPin(serverName, pinStorePath) {
+    const key = String(serverName ?? '').trim();
+    if (!key || !pinStorePath)
+        return { cleared: 0 };
+    let store;
+    try {
+        store = JSON.parse(fs.readFileSync(pinStorePath, 'utf8'));
+    }
+    catch {
+        return { cleared: 0 };
+    }
+    if (!store?.servers || typeof store.servers !== 'object')
+        return { cleared: 0 };
+    let cleared = 0;
+    if (key === '*') {
+        cleared = Object.keys(store.servers).length;
+        store.servers = {};
+    }
+    else if (Object.hasOwn(store.servers, key)) {
+        delete store.servers[key];
+        cleared = 1;
+    }
+    if (cleared > 0) {
+        const tmp = `${pinStorePath}.tmp-${process.pid}-${Date.now()}`;
+        fs.mkdirSync(path.dirname(pinStorePath), { recursive: true });
+        fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+        fs.renameSync(tmp, pinStorePath);
+    }
+    return { cleared };
+}

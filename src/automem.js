@@ -602,6 +602,34 @@ export function extractInstinctFromRecovery(failedCall, errorText, succeededCall
     return null;
 }
 
+/** 2.7.1：列出所有已记录的程序性本能记忆并附带实时时间衰减后的有效置信度 */
+export function listInstincts(dir, { now = Date.now(), includeDemoted = true } = {}) {
+    return loadInstincts(dir)
+        .map(it => {
+            const effectiveConfidence = effectiveInstinctConfidence(it, now);
+            return {
+                ...it,
+                effectiveConfidence,
+                effectiveStatus: it.status === 'demoted' ? 'demoted' : instinctStatus(effectiveConfidence),
+            };
+        })
+        .filter(it => includeDemoted || it.effectiveStatus !== 'demoted')
+        .sort((a, b) => (b.effectiveConfidence - a.effectiveConfidence) || ((b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0)));
+}
+
+/** 2.7.1：按 id 删除一条程序性本能记忆（不存在返回 false） */
+export function removeInstinct(dir, id) {
+    const key = String(id ?? '').trim();
+    if (!key)
+        return false;
+    const items = loadInstincts(dir);
+    const next = items.filter(it => it.id !== key);
+    if (next.length === items.length)
+        return false;
+    saveInstincts(dir, next);
+    return true;
+}
+
 /** 格式化高置信度本能记忆供系统提示词轻量注入（防上下文膨胀） */
 export function formatInstinctsPrompt(instincts = [], { maxItems = 8 } = {}) {
     const list = (Array.isArray(instincts) ? instincts : []).slice(0, maxItems);

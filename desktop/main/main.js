@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PATHS, activeProviderName, defaultContextWindow, defaultVision, modelFamily, resolveProfile, writeJSON } from '../../src/config.js';
-import { auditAndHealMemory, dreamPrompt, listMemories, loadMemoryIndex, memoryDir, removeMemory } from '../../src/automem.js';
+import { auditAndHealMemory, dreamPrompt, listInstincts, listMemories, loadMemoryIndex, memoryDir, reinforceInstinct, removeInstinct, removeMemory } from '../../src/automem.js';
 import { buildProgressSnapshot, progressPrompt, readProgressFile, writeProgressFile } from '../../src/progress.js';
 /** 记忆文件名：只允许记忆目录里的 .md 文件 */
 function memFile(file) {
@@ -20,7 +20,7 @@ function memFile(file) {
     return f;
 }
 import { createProvider } from '../../src/providers/index.js';
-import { listSessions, loadSession } from '../../src/session.js';
+import { findInterruptedSessions, listSessions, loadSession, loadSessionForPeek } from '../../src/session.js';
 import { consumeRecovery, restartLocation } from './workbench-recovery.js';
 import { createDraftFiles } from './draft-files.js';
 import { createDraftCloseGate } from './draft-close.js';
@@ -58,7 +58,7 @@ import { auditLedgerDir, readRecentAuditEntries } from '../../src/audit-ledger.j
 import { createAuditHandoff } from './audit-handoff.js';
 import { createAuditQuery } from '../../src/audit-query-async.js';
 import { verifyAuditLedgerAsync } from '../../src/audit-verify-async.js';
-import { auditMcpConfig } from '../../src/mcp-security.js';
+import { auditAgentShield, auditMcpConfig, clearMcpToolPin, listMcpToolPins } from '../../src/mcp-security.js';
 import { loadCocLedger, registerCocExhibit, verifyCocLedger } from '../../src/forensics-coc.js';
 import { mapAttackToD3fend } from '../../src/ir-d3fend.js';
 import { createSentinelApi } from './sentinel-ipc.js';
@@ -74,7 +74,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.7.0';
+const VERSION = '2.7.1';
 const CODE_LANG_FILENAME = {
     py: 'snippet.py', python: 'snippet.py', python3: 'snippet.py',
     js: 'snippet.js', javascript: 'snippet.js', mjs: 'snippet.mjs', cjs: 'snippet.cjs',
@@ -1305,6 +1305,93 @@ async function start() {
         'subagent.send': (id, ref, text, opts) => manager.chatSubagent(id, ref, text, opts),
         'subagent.stop': (id, ref) => manager.stopAgent(id, ref),
         'subagent.sync': (id, ref, mode, fallback) => manager.syncSubagent(id, ref, mode, fallback),
+        'subagent.syncAll': (id, mode) => manager.syncAllSubagents(id, mode),
+        'subagent.markdown': (id, ref, fallback) => manager.subagentMarkdown(id, ref, fallback),
+        'session.deliverables': id => manager.sessionDeliverables(id),
+        'session.interrupted': ({ cwd = '', maxAgeHours = 72, limit = 6 } = {}) => {
+            const safeHours = Math.max(1, Math.min(720, Number(maxAgeHours) || 72));
+            const safeLimit = Math.max(1, Math.min(12, Math.floor(Number(limit) || 6)));
+            const liveMeta = manager.liveMeta();
+            const filterLoc = String(cwd || '').trim();
+            const recent = listSessions(undefined, 32);
+            const docs = [];
+            for (const m of recent) {
+                if (!m?.id || m.archivedAt || manager.isRemoving?.(m.id))
+                    continue;
+                const lm = liveMeta.get(m.id);
+                if (lm?.running)
+                    continue;
+                const loc = toLoc(m.host, m.cwd);
+                if (filterLoc && loc !== filterLoc)
+                    continue;
+                const doc = loadSessionForPeek(m.id);
+                if (doc)
+                    docs.push(doc);
+            }
+            return findInterruptedSessions(docs, { maxAgeMs: safeHours * 3600_000, limit: safeLimit })
+                .map(row => ({ ...row, loc: toLoc(row.host, row.cwd) }));
+        },
+        'shield.audit': (loc = '') => {
+            const parsed = loc ? parseLoc(String(loc)) : { host: '', cwd: '' };
+            const localDir = !parsed.host && parsed.cwd && fs.existsSync(parsed.cwd) ? parsed.cwd : '';
+            const rawSkills = [];
+            try {
+                for (const sk of (listSkills(localDir || undefined) || [])) {
+                    if (!sk || sk.source === 'bundled')
+                        continue;
+                    const fp = sk.file || sk.path || '';
+                    let content = typeof sk.content === 'string' ? sk.content : '';
+                    if (!content && fp && fs.existsSync(fp)) {
+                        try { content = fs.readFileSync(fp, 'utf8'); } catch { content = ''; }
+                    }
+                    rawSkills.push({ name: sk.name || sk.id || path.basename(fp || 'skill'), content });
+                }
+            }
+            catch { }
+            const pinPath = path.join(PATHS.home, 'mcp-tool-pins.json');
+            return {
+                audit: auditAgentShield({
+                    mcpServers: manager.cfg.mcpServers ?? {},
+                    hooks: manager.cfg.hooks ?? {},
+                    skills: rawSkills,
+                }),
+                pins: listMcpToolPins(pinPath),
+                pinFile: pinPath,
+            };
+        },
+        'shield.clearPin': (serverName = '') => {
+            const pinPath = path.join(PATHS.home, 'mcp-tool-pins.json');
+            return clearMcpToolPin(serverName, pinPath);
+        },
+        'instincts.list': (loc = '', opts = {}) => {
+            const parsed = loc ? parseLoc(String(loc)) : { host: '', cwd: '' };
+            const cwd = parsed.cwd || '';
+            if (!cwd)
+                return { dir: '', items: [] };
+            const dir = memoryDir(cwd);
+            return {
+                dir,
+                cwd,
+                items: listInstincts(dir, { includeDemoted: opts?.includeDemoted !== false }),
+            };
+        },
+        'instincts.reinforce': (loc = '', id = '', outcome = 'helped') => {
+            const parsed = loc ? parseLoc(String(loc)) : { host: '', cwd: '' };
+            if (!parsed.cwd)
+                throw new Error('请先选择工作区目录');
+            const dir = memoryDir(parsed.cwd);
+            const updated = reinforceInstinct(dir, String(id || ''), outcome === 'failed' ? 'failed' : 'helped');
+            if (!updated)
+                throw new Error('未找到对应的本能记忆条目');
+            return updated;
+        },
+        'instincts.remove': (loc = '', id = '') => {
+            const parsed = loc ? parseLoc(String(loc)) : { host: '', cwd: '' };
+            if (!parsed.cwd)
+                throw new Error('请先选择工作区目录');
+            const dir = memoryDir(parsed.cwd);
+            return { removed: removeInstinct(dir, String(id || '')) };
+        },
         'chat.permission': (id, pid, answer) => manager.answerPermission(id, pid, answer),
         'chat.answer': (id, qid, text) => manager.answerQuestion(id, qid, text),
         // 0.99.7：你碰了提问卡片 → 这一次不再自动继续

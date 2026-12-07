@@ -37,6 +37,7 @@ import { openContextHudModal } from './context-hud-modal.js';
 import { openSapperKbModal } from './sapper-kb-modal.js';
 import { openShortcutsModal } from './shortcuts-modal.js';
 import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
+import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
 // ───────── 布局 ─────────
@@ -689,7 +690,25 @@ function applySidebarWidth(width, save = false) {
 }
 const subagentChat = new SubagentChatDrawer({
     locateTask: id => transcript.reveal(id),
+    showChanges: file => togglePanel('changes', true, file),
 });
+function openInsightsModal(tab = 'deliverables') {
+    openRuntimeInsightsModal(tab, {
+        sid: S.current || '',
+        loc: currentLoc() || '',
+        showChanges: file => togglePanel('changes', true, file),
+    });
+}
+const dismissedRecoveryIds = new Set();
+let homeRecoverySeq = 0;
+const INTERRUPT_REASON_LABEL = {
+    awaiting_subagent_refine: '待你细化子 Agent',
+    pending_tool_use: '未完成工具调用',
+    user_interrupted_tool: '工具已中断',
+    interrupted_turn: '上次已中断',
+    aborted_outcome: '异常中止',
+    active_goal: '持续目标进行中',
+};
 function openSubagentChat(taskOrRef = null) {
     const sid = S.current;
     if (!sid)
@@ -730,7 +749,7 @@ function syncSubagentsPill(v) {
         ? `${awaiting} 个子 Agent 正在等你直接对话细化需求，点击立即沟通`
         : `共 ${total} 个子 Agent${running ? `（${running} 个运行中）` : ''}${pendingSync ? `，${pendingSync} 个有未同步细化结果` : ''} — 点击直接对话`;
 }
-panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), chatAgent: taskItem => openSubagentChat(taskItem), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), chatAgent: taskItem => openSubagentChat(taskItem), openInsights: tab => openInsightsModal(tab), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
 const challengeHubHooks = {
     dispatchToCurrent: async (prompt, atts = []) => {
         await send(prompt, atts);
@@ -1044,6 +1063,7 @@ function renderHome() {
         h('button', { type: 'button', class: 'home-wf-link', onclick: () => go('workflows', isChat ? 'chat' : (wdom === 'auto' ? 'work' : wdom)) },
             h('span', null, isChat ? '全部日常工作流' : (wdom === 'auto' ? '浏览全部工作流' : `${wdomMeta.label}工作流`)),
             icon('right')));
+    const homeRecoverySlot = h('section', { class: 'home-recovery', hidden: true, 'aria-label': '待恢复或待细化会话' });
     const homeEl = h('div', { class: 'home' },
         h('div', { class: 'home-aura', 'aria-hidden': 'true' }),
         h('div', { class: 'home-inner' },
@@ -1054,10 +1074,75 @@ function renderHome() {
             h('section', { class: 'home-deck', 'aria-label': '命令输入台' },
                 deckHead,
                 composer.el),
+            homeRecoverySlot,
             h('section', { class: 'home-starters', 'aria-label': '快速开始' },
                 actionGrid,
                 metaRow)));
     scroller.replaceChildren(homeEl);
+    // 2.7.1：零自动请求异步发现近期中断或存在 awaiting_user 待细化子 Agent 的会话，供显式确认续跑
+    const recSeq = ++homeRecoverySeq;
+    void call('session.interrupted', { maxAgeHours: 72, limit: 4 }).then(rows => {
+        if (recSeq !== homeRecoverySeq || S.screen !== 'home' || !homeRecoverySlot.isConnected)
+            return;
+        const visible = (Array.isArray(rows) ? rows : []).filter(r => r?.id && !dismissedRecoveryIds.has(r.id)).slice(0, 3);
+        if (!visible.length) {
+            homeRecoverySlot.hidden = true;
+            return;
+        }
+        const renderRows = (items) => {
+            if (!items.length) {
+                homeRecoverySlot.hidden = true;
+                homeRecoverySlot.textContent = '';
+                return;
+            }
+            homeRecoverySlot.hidden = false;
+            homeRecoverySlot.replaceChildren(
+                h('div', { class: 'hrec-head' },
+                    icon('history'),
+                    h('span', { class: 'hrec-t' }, `发现 ${items.length} 条可续跑 / 待细化会话（不自动发起请求）`),
+                    h('button', {
+                        type: 'button',
+                        class: 'hrec-dismiss',
+                        title: '本次启动暂不提示',
+                        onclick: () => {
+                            for (const it of items) dismissedRecoveryIds.add(it.id);
+                            renderRows([]);
+                        },
+                    }, '暂不提示'),
+                ),
+                h('div', { class: 'hrec-list' }, ...items.map(it => {
+                    const isAwait = it.awaitingSubagents > 0;
+                    const tagTxt = INTERRUPT_REASON_LABEL[it.reason] || '可续跑';
+                    const subMeta = [
+                        it.awaitingSubagents ? `${it.awaitingSubagents} 个子 Agent 待细化` : '',
+                        it.resumableSubagents ? `${it.resumableSubagents} 个子 Agent 可续跑` : '',
+                        it.pendingTools ? `${it.pendingTools} 步待完成` : '',
+                        it.cwd ? locName(it.loc || it.cwd) : '',
+                        it.updated ? ago(it.updated) : '',
+                    ].filter(Boolean).join(' · ');
+                    return h('div', { class: `hrec-row${isAwait ? ' is-wait' : ''}` },
+                        h('span', { class: `hrec-tag${isAwait ? ' wait' : ''}` }, tagTxt),
+                        h('span', { class: 'hrec-title', title: it.title }, it.title || '未命名会话'),
+                        subMeta ? h('span', { class: 'hrec-meta', title: subMeta }, subMeta) : null,
+                        isAwait ? h('button', {
+                            type: 'button',
+                            class: 'btn sm sc-btn-wait',
+                            onclick: async () => {
+                                await openSession(it.id);
+                                openSubagentChat();
+                            },
+                        }, icon('message'), '去细化') : null,
+                        h('button', {
+                            type: 'button',
+                            class: 'btn sm ghost',
+                            onclick: () => void openSession(it.id),
+                        }, '打开'),
+                    );
+                })),
+            );
+        };
+        renderRows(visible);
+    }).catch(() => { });
     // 回到首页时工作台跟着换成首页状态（不再停留在上一条会话的内容）
     panel.drawTabs();
     if (panel.isOpen)
@@ -1217,6 +1302,10 @@ function showShortcuts() {
         jumpError: () => jumpTranscriptError(1),
         jumpTurn: () => jumpTranscriptTurn(-1),
         toggleGroups: () => toggleAllTranscriptGroups(),
+        subagentChat: () => openSubagentChat(),
+        deliverables: () => openInsightsModal('deliverables'),
+        shield: () => openInsightsModal('shield'),
+        instincts: () => openInsightsModal('instincts'),
         panel: () => togglePanel(),
         sidebar: () => setSidebar(!sidebarShown()),
         terminal: () => toggleTerminal(),
@@ -2316,6 +2405,18 @@ async function send(text, atts) {
         if (cmd[1] === 'kb' || cmd[1] === 'sapper-kb') {
             return void openSapperModal('kb', arg.trim());
         }
+        if (cmd[1] === 'agents' || cmd[1] === 'subagents') {
+            return void openSubagentChat(arg.trim() || null);
+        }
+        if (cmd[1] === 'deliverables' || cmd[1] === 'artifacts') {
+            return void openInsightsModal('deliverables');
+        }
+        if (cmd[1] === 'shield' || cmd[1] === 'pins') {
+            return void openInsightsModal('shield');
+        }
+        if (cmd[1] === 'instincts' || cmd[1] === 'instinct') {
+            return void openInsightsModal('instincts');
+        }
         if (cmd[1] === 'blindspot' || cmd[1] === 'bs') {
             return void openSapperModal('blindspot');
         }
@@ -3044,8 +3145,18 @@ function paletteCommands() {
         ...WORK_DOMAIN_MODES.map(m => ({ label: `Work 领域模式：${m.tag}`, icon: m.icon, hint: `/mode ${m.id}`, run: () => void setWorkDomain(m.id) })),
         { label: '设置攻防授权靶标范围（RoE Scope）…', icon: 'shield', hint: S.prefs?.securityScope || '/scope', run: () => void openSecurityScopeDialog() },
         { label: '赛题投放 / CTF 平台自动爬题…', icon: 'target', hint: '/ctf · 加新题 / 自动登录做题', run: () => openChallengeHub(challengeHubHooks) },
-        ...(v ? [{ label: '一键导出某个题目 Writeup (WP)…', icon: 'book', hint: '/wp · 选定单题秒出或 AI 精修', run: () => openChallengeWriteupModal(v.sid) }] : []),
-        { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 56+ 条实战卡与现成命令', run: () => openSapperModal('kb') },
+        ...(v ? [
+            { label: '打开子 Agent 直接对话抽屉（需求细化）…', icon: 'message', keys: 'Alt+A', hint: '/agents · 运行中插话 / 多轮细化', run: () => openSubagentChat() },
+            { label: '查看本会话真实交付物核验清单…', icon: 'check', hint: '/deliverables · 零开销磁盘与验证核对', run: () => openInsightsModal('deliverables') },
+            { label: '一键导出某个题目 Writeup (WP)…', icon: 'book', hint: '/wp · 选定单题秒出或 AI 精修', run: () => openChallengeWriteupModal(v.sid) },
+        ] : []),
+        ...(currentLoc() && !isRemote(currentLoc()) ? [
+            { label: '在文件资源管理器中打开当前工作区', icon: 'folder', hint: locName(currentLoc()), run: () => void call('shell.open', currentLoc()).catch(errorToast) },
+            { label: '在外部系统终端中打开当前工作区', icon: 'terminal', hint: locName(currentLoc()), run: () => void act(() => call('shell.terminal', currentLoc())) },
+        ] : []),
+        { label: 'AgentShield 安全姿态与 MCP 指纹钉扎…', icon: 'shield-check', hint: '/shield · 0–100 评分与重钉', run: () => openInsightsModal('shield') },
+        { label: '程序性本能记忆（Instincts）管理…', icon: 'spark', hint: '/instincts · 置信度强化与清理', run: () => openInsightsModal('instincts') },
+        { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 70+ 条实战卡与现成命令', run: () => openSapperModal('kb') },
         { label: '盲点审计与跨题情报复用…', icon: 'shield', hint: '/blindspot · 零 Token 体检', run: () => openSapperModal('blindspot') },
         { label: '推理验证与多视角调度台…', icon: 'target', hint: '/verify · 能力依赖与独立复核', run: () => openSapperModal('reasoning') },
         { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
@@ -3739,6 +3850,13 @@ document.addEventListener('keydown', e => {
     else if (e.altKey && !mod && !inField && e.key.toLowerCase() === 'c' && S.screen === 'session') {
         e.preventDefault();
         toggleAllTranscriptGroups();
+    }
+    else if (e.altKey && !mod && e.key.toLowerCase() === 'a' && S.screen === 'session') {
+        e.preventDefault();
+        if (subagentChat.isOpen)
+            subagentChat.close();
+        else
+            openSubagentChat();
     }
     else if (mod && e.key === ',') {
         e.preventDefault();
