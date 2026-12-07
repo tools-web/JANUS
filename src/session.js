@@ -4,6 +4,7 @@ import path from 'node:path';
 import { bindInferredDomain, inferredDomainLock, validInferredDomain } from './tool-domains.js';
 import { PATHS } from './config.js';
 import { renameAsyncRetry, renameSyncRetry } from './fsretry.js';
+import { redactSecrets } from './redact.js';
 export function newSessionId() {
     const d = new Date();
     const p = (n) => String(n).padStart(2, '0');
@@ -16,13 +17,41 @@ export function titleOf(messages) {
         if (m.meta?.step)
             return `${m.meta.step.workflow}：${m.meta.step.display.replace(/\s+/g, ' ')}`.slice(0, 60);
         if (m.meta?.display)
-            return m.meta.display.replace(/\s+/g, ' ').slice(0, 60);
+            return titleText(m.meta.display);
         // 跳过系统附带的说明（以 [ 开头）和工具结果
         const t = m.content.find(b => b.type === 'text' && !b.text.startsWith('['));
         if (t?.text)
-            return t.text.replace(/\s+/g, ' ').slice(0, 60);
+            return titleText(t.text);
     }
     return '(空会话)';
+}
+/**
+ * 2.6.77：会话标题不露出密钥。以前直接取第一条消息的前 60 字——第一行贴比赛平台令牌的会话（实际使用记录：
+ * 令牌 + MCP 配置 JSON + 「冲前十」），侧栏、窗口标题、会话索引里显示的就是那串令牌。
+ * 现在先按 redact.js 的规则打码，跳过开头只有令牌 / JSON 结构的行，剩下像令牌的单独长串也打码。
+ * 普通消息（第一行就是正文、没有长串）结果和以前一样。
+ */
+const TITLE_SCAN = 4000;
+const SECRET_MARK = '‹密钥›';
+const LONE_TOKEN = /^[A-Za-z0-9_\-+/=.:]{24,}$/;
+const BARE_TOKEN = /(?<![\w\-+/=.:\\])[A-Za-z0-9][A-Za-z0-9_\-]{23,}(?![\w\-+/=.:\\])/g;
+const SECRET_PARAM = /([?&;](?:[A-Za-z0-9_.-]*(?:token|key|secret|passw(?:or)?d|pwd|auth|sig(?:nature)?)[A-Za-z0-9_.-]*)=)([^&#\s]{6,})/gi;
+/** 像随机串的长词：字母数字都有、用到的字符够多（长英文标识符、日期编号不算） */
+const tokenLike = (w) => /\d/.test(w) && /[A-Za-z]/.test(w) && new Set(w.toLowerCase()).size >= 10;
+const titleNoise = (line) => {
+    const s = line.trim();
+    return !s || s === SECRET_MARK || /^[[\]{}(),:;"'`]+$/.test(s) || /^"[^"\n]*"\s*:/.test(s) || (LONE_TOKEN.test(s) && tokenLike(s));
+};
+export function titleText(raw) {
+    const masked = redactSecrets(String(raw ?? '').slice(0, TITLE_SCAN)).text
+        .replace(/‹redacted[^›]*›/g, SECRET_MARK)
+        .replace(SECRET_PARAM, (_m, head) => head + SECRET_MARK);
+    const lines = masked.split(/\r?\n/);
+    const start = lines.findIndex(l => !titleNoise(l));
+    const body = (start < 0 ? lines : lines.slice(start)).join(' ')
+        .replace(BARE_TOKEN, w => tokenLike(w) ? SECRET_MARK : w)
+        .replace(/\s+/g, ' ').trim();
+    return body.slice(0, 60);
 }
 function isWorkflowRun(run) {
     if (!run || typeof run !== 'object' || Array.isArray(run))
@@ -230,9 +259,21 @@ export function sameProject(a, b) {
         ? left.toLowerCase() === right.toLowerCase()
         : left === right;
 }
+/** 2.6.77：旧版本存下的标题可能就是第一行的令牌——按新规则从消息重算；你自己改的标题不动 */
+function savedTitle(s) {
+    if (s.customTitle || typeof s.title !== 'string' || titleText(s.title) === s.title)
+        return s.title;
+    try {
+        const fresh = titleOf([...(s.archived ?? []), ...(s.messages ?? [])]);
+        if (fresh && fresh !== '(空会话)')
+            return fresh;
+    }
+    catch { }
+    return titleText(s.title);
+}
 function metaOf(s, mtimeMs) {
     return {
-        id: s.id, title: s.title, updated: toMs(s.updated, Math.round(mtimeMs ?? Date.now())), cwd: s.cwd, host: s.host, turns: s.messages.filter(m => m.role === 'user').length, archivedAt: s.archivedAt, taskId: s.taskId,
+        id: s.id, title: savedTitle(s), updated: toMs(s.updated, Math.round(mtimeMs ?? Date.now())), cwd: s.cwd, host: s.host, turns: s.messages.filter(m => m.role === 'user').length, archivedAt: s.archivedAt, taskId: s.taskId,
         pinned: s.pinned, workflow: s.workflow?.workflow?.name,
     };
 }
@@ -248,16 +289,24 @@ function loadIndex() {
     if (indexLoaded)
         return;
     indexLoaded = true;
+    let cleaned = false;
     try {
         const saved = JSON.parse(fs.readFileSync(INDEX_FILE(), 'utf8'));
         for (const [f, c] of Object.entries(saved))
             if (!metaCache.has(f) && c?.meta?.id) {
                 // 2.6.6：旧版本存下的索引里 updated 可能是字符串 / 缺失，载入时规整
                 c.meta.updated = toMs(c.meta.updated, Math.round(c.mtimeMs ?? Date.now()));
+                // 2.6.77：旧索引里缓存的标题可能是令牌（文件没变就不会重读）：丢掉这条缓存，下次列会话时重读一次、按新规则重算
+                if (typeof c.meta.title === 'string' && titleText(c.meta.title) !== c.meta.title) {
+                    cleaned = true;
+                    continue;
+                }
                 metaCache.set(f, c);
             }
     }
     catch { }
+    if (cleaned)
+        persistIndexSoon();
 }
 /** 缓存有变化：2 秒后写回索引文件（合并多次变化） */
 function persistIndexSoon() {

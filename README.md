@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.6.76 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.6.77 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **点停止不丢子 Agent 进度 & 会话标题不露密钥 & 发版一致性（v2.6.77）** | 点停止时被一起停下的子 Agent 带上 `agent_id` 与已做进度，打断记录列出可续跑的子 Agent，说「继续」由主 Agent 用 `Task resume` 从断点接着做而不是整批重派；第一条消息开头是令牌 / API Key / JSON 配置时会话标题跳过这些行、长串与 `?token=` 打码成 `‹密钥›`，旧会话与索引自动重算；宿主 EXE 版本与 version 标记对齐、打包时未对齐即告警，全量测试全绿 |
 | **70 条离线审计知识库 & Java 精确版本/MyBatis 审计 & 依赖 CVE / Policy Puppetry 防御（v2.6.76）** | 离线知识库扩容至 **70 条**（新增 `kb057`–`kb070` 涵盖 Spring Boot↔Cloud 矩阵、Fastjson 全区间、XXL-JOB `default_token`、ReportLab `CVE-2023-33733`、Webpack `CVE-2024-43788`、`request` `CVE-2023-28155`、Git `CVE-2025-48384`、Web3/DeFi、V8、Next.js、OAuth/CSRF 与 Frida/ICP）；`java-decompiler` 新增精确版本风险标注与 MyBatis `${}` / `application.yml` 弱配置扫描；Turn-0 支持 `.gitmodules` `\r` 检测与 `package.json`/`requirements.txt`/`pom.xml` CVE 分诊；`src/injection.js` 新增 Policy Puppetry 伪造策略注入防御。 |
 | **多 API Key 自动轮换池 & WASM/SQLite/EML 分诊 & 终端报错诊断 & 知识库可视化演进（v2.6.75）** | 云端 OpenAI / Responses / Anthropic 协议全面接入共享 `KeyPool`（逗号/换行多 Key 遇 `429/402/5xx` 无感冷却切换、仅输出脱敏指纹，单 Key 与本地模型零重试透传）；Turn-0 自动分诊新增 `.wasm`（LEB128 导出解析）、SQLite 3（`-wal`/已删页）、`.eml` 邮件与 `sapper-kb` 离线实战卡自动命中；底部终端新增「重跑」、非零退出码「诊断报错」高亮与 `Ctrl+R` 历史快搜；顶栏新增「知识库」一键入口（`Ctrl+Shift+K`），弹窗支持「+ 新增经验」与一键反馈/撤回，单题 WP 自动附带独立复核三元组。 |
 | **可修订证据图 & 能力依赖门禁 & 多视角评分 & 独立三元组复核（v2.6.74）** | 纯 Node 零依赖干净室原创实现（设计参考记录见 [agent-integration-sources.md](docs/agent-integration-sources.md)，100% 本地无遥测）：`sapper-kb` MCP 升级至 17 工具，支持事实版本修订与级联 `needsRecheck`（`graph_revise`）、能力注册与 `c001@v1` 版本门禁（`graph_capability`）、`explore`/`bizlogic`/`counter` 三视角探索价值-成本可解释评分（`graph_schedule`）、禁止自证的「基线+证明+负对照」独立复核（`graph_finding` / `graph_verify_finding`）与可撤回经验反馈（`kb_feedback`）；新增 `bizlogic` / 只读 `counter` 子 Agent、`/verify` `/bizlogic` `/counter` 指令与桌面端「推理验证与调度」面板。 |

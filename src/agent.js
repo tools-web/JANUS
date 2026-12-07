@@ -1838,10 +1838,31 @@ export class Agent {
         if (this.interruptedThisTurn)
             return;
         this.interruptedThisTurn = true;
-        const summary = stopSummary(this.stepTally, this.turnChanges?.size ?? 0);
-        this.messages.push({ role: 'user', kind: 'interrupt', summary, content: [{ type: 'text', text: '[Request interrupted by user]' }] });
-        if (!this.parent && !this.o.isSubagent)
+        const top = !this.parent && !this.o.isSubagent;
+        // 2.6.77：这一轮被一起停下的前台子 Agent 对话和进度都还在。打断记录里列出它们的 agent_id，
+        // 用户接着说「继续」时模型看得到、用 Task resume 续跑（以前只有一句「已打断」，只能从头重派）
+        const stoppedSubs = top ? this.stoppedForegroundSubagents() : [];
+        const summary = stopSummary(this.stepTally, this.turnChanges?.size ?? 0, stoppedSubs.length);
+        const content = [{ type: 'text', text: '[Request interrupted by user]' }];
+        if (stoppedSubs.length)
+            content.push({ type: 'text', text: `<system-reminder>\n${escapeSystemReminder(resumableSubagentsNote(stoppedSubs))}\n</system-reminder>` });
+        this.messages.push({ role: 'user', kind: 'interrupt', summary, content });
+        if (top)
             this.ui.warn(summary);
+    }
+    /** 2.6.77：这一轮派出、被停止（或正在停下）的前台子 Agent，按派出顺序 */
+    stoppedForegroundSubagents() {
+        const since = this.turnStartedAt || 0;
+        return [...this.subagents.values()].filter(e => !e.background && (e.started ?? 0) >= since
+            && (e.status === 'stopped' || (e.status === 'running' && e.abort?.signal?.aborted)));
+    }
+    /** 2.6.77：前台 Task 被用户停下时交给模型的结果：agent_id + 已做多久 + 关键进度 + 续跑方法 */
+    interruptedTaskText(callId) {
+        let found;
+        for (const e of this.subagents.values())
+            if (e.callId === callId && !e.background)
+                found = e;
+        return found ? interruptedSubagentText(found) : 'Interrupted by user.';
     }
     /** 把待发的提醒（后台命令结束等）和运行中插进来的话，附到最后一条 user 消息上（通常是这批工具的结果） */
     async injectPending() {
@@ -2929,7 +2950,9 @@ export class Agent {
                 );
             }
             catch (e) {
-                out = { content: signal.aborted ? 'Interrupted by user.' : `Error: ${e?.message ?? e}`, isError: true, display: signal.aborted ? '已中断' : undefined };
+                // 2.6.77：被一起停下的前台子 Agent 带上 agent_id 和已做的进度，用户说「继续」时主 Agent 能续跑而不是从头重派
+                const stopped = signal.aborted ? (tool.name === 'Task' ? this.interruptedTaskText(call.id) : 'Interrupted by user.') : '';
+                out = { content: signal.aborted ? stopped : `Error: ${e?.message ?? e}`, isError: true, display: signal.aborted ? '已中断' : undefined };
             }
             // 2.6.24：第三方 / 配置注入的工具直接返回字符串或没有 content 时统一成 { content }——以前外部来源的工具（MCP、联网）
             // 在下面的注入检测处抛 "Cannot read properties of undefined (reading 'filter')"，结果整个变成报错
@@ -3792,6 +3815,19 @@ export class Agent {
         if (resumeId && !prev && !recovered) {
             throw new Error(`No sub-agent with id "${req.resume}" (known: ${[...this.subagents.keys()].join(', ') || 'none'}). Start a new one without resume.`);
         }
+        // 2.6.77：刚被停止、还在收尾的子 Agent（点停止后马上说「继续」）：等它停稳再续，最多 15 秒；这一轮又被停止就不等了
+        if (prev?.status === 'running' && prev.abort?.signal?.aborted && prev.settled) {
+            const giveUp = new AbortController();
+            const onStop = () => giveUp.abort();
+            signal?.addEventListener('abort', onStop, { once: true });
+            try {
+                await Promise.race([prev.settled, sleep(15_000, giveUp.signal).catch(() => { })]);
+            }
+            finally {
+                giveUp.abort();
+                signal?.removeEventListener('abort', onStop);
+            }
+        }
         if (prev?.status === 'running')
             throw new Error(`Sub-agent ${prev.id} is still running in the background. Wait for its notification instead of resuming it.`);
         if (signal?.aborted)
@@ -3907,6 +3943,9 @@ export class Agent {
                 firstMsg.text += topicHint;
         }
         const entry = { id, callId: call.id, type: type ?? 'agent', description: req.description, ...(challengeTopic ? { challengeTopic } : {}), agent: sub, background, status: 'running', started: Date.now() };
+        // 2.6.77：run() 收尾完（状态、进度都记好）时兑现；续跑刚停下的子 Agent 时等它
+        let settle;
+        entry.settled = new Promise(r => { settle = r; });
         this.subagents.delete(id);
         this.subagents.set(id, entry);
         this.pruneSubagents();
@@ -4086,6 +4125,7 @@ export class Agent {
                     entry.salvagedTraces = subTraceItems.slice(-8).map(t => `[${t.id}] ${t.host} ${t.loc}${t.purpose ? ` (${t.purpose})` : ''}`);
                 if (sub.turnChanges?.size && sub.turnChanges !== this.turnChanges)
                     entry.salvagedFiles = [...sub.turnChanges.keys()].slice(0, 12);
+                settle();
             }
         };
         if (!background) {
@@ -4149,7 +4189,7 @@ export class Agent {
         const display = e.status === 'done' ? `后台完成 · ${text.length} 字报告` : e.status === 'stopped' ? '已停止' : e.status === 'timeout' ? '超时收口' : `失败 · ${(e.error || '').slice(0, 36) || '异常中断'}`;
         this.ui.toolEnd('Task', { content: text, isError: e.status !== 'done', display }, (e.finished ?? Date.now()) - e.started, call);
         if (e.status === 'stopped') {
-            this.pendingNotes.push(`[The background sub-agent "${e.description}" (agent_id: ${e.id}) was stopped by the user before it finished.]`);
+            this.pendingNotes.push(`[The background sub-agent "${e.description}" (agent_id: ${e.id}) was stopped by the user before it finished. It kept its conversation and progress — if the user asks you to continue it, call Task with resume: "${e.id}" instead of starting the same work over.]`);
             this.onBackgroundDone?.();
             return;
         }
@@ -4568,6 +4608,37 @@ function formatSubagentNonDoneText(e, secs) {
     return parts.join('\n\n');
 }
 /**
+ * 2.6.77：前台子 Agent 随用户点停止一起停下时交给主 Agent 的结果。以前只有一句 "Interrupted by user."——
+ * 子 Agent 的对话、读过的文件、查到的东西其实都还在，可以 Task resume 续跑，但主 Agent 拿不到 agent_id，
+ * 用户说「继续」只能从头重派（实际使用记录：一场比赛 4 次「停止 → 继续」，35 个子 Agent 的进度全部重来）。
+ * 开头保持 "Interrupted by user." 不变：步骤统计、压缩保护按这个前缀认中断。
+ */
+export function interruptedSubagentText(e, now = Date.now()) {
+    const secs = Math.max(1, Math.round(((e.finished ?? now) - (e.started ?? now)) / 1000));
+    const parts = [`Interrupted by user. The sub-agent "${e.description}" (${e.type ?? 'agent'}) was stopped after ~${secs}s. Its conversation and the work it already did (files read, commands run, findings) are kept.`];
+    if (e.salvagedFlags?.length)
+        parts.push(`[Flag candidates it found:]\n${e.salvagedFlags.map(f => `- ${f}`).join('\n')}`);
+    if (e.salvagedNotes?.length)
+        parts.push(`[Notes it recorded:]\n${e.salvagedNotes.slice(-4).join('\n')}`);
+    if (e.salvagedTraces?.length)
+        parts.push(`[Live target artifacts registered in Trace — resolve with Trace(clean/keep/fail) before finishing:]\n${e.salvagedTraces.map(t => `- ${t}`).join('\n')}`);
+    if (e.salvagedFiles?.length)
+        parts.push(`[Files it created/modified:]\n${e.salvagedFiles.join(', ')}`);
+    const last = String(e.result ?? '').trim();
+    if (last)
+        parts.push(`[Its last message before the stop:]\n${last.length > 600 ? `${last.slice(0, 600)}…` : last}`);
+    parts.push(`(agent_id: "${e.id}" — if the user asks you to continue, call Task with resume: "${e.id}" to pick up where it stopped instead of starting the same work over)`);
+    return parts.join('\n\n');
+}
+/** 2.6.77：打断记录里给模型的提醒：这一轮被停下的子 Agent 都能续跑 */
+export function resumableSubagentsNote(entries, now = Date.now()) {
+    const shown = entries.slice(0, 24);
+    const lines = shown.map(e => `- agent_id "${e.id}" — ${String(e.description ?? '').replace(/\s+/g, ' ').slice(0, 80)} (${e.type ?? 'agent'}, ran ~${Math.max(1, Math.round(((e.finished ?? now) - (e.started ?? now)) / 1000))}s)`);
+    if (entries.length > shown.length)
+        lines.push(`- …and ${entries.length - shown.length} more: ${entries.slice(shown.length).map(e => e.id).join(', ')}`);
+    return `The user's stop also stopped ${entries.length} sub-agent(s) before they finished. Each one kept its conversation and progress:\n${lines.join('\n')}\nIf the user asks you to continue (for example "继续" / "continue"), resume these with Task resume: "<agent_id>" — several Task calls in one message run in parallel — instead of re-dispatching the same work from scratch. If the user gives new directions, follow those instead.`;
+}
+/**
  * 0.99.10（参考 Tian Pan《Non-Blocking AI》的取消规则：分清"还没动手就停了"和"已经做了、结果在这"）。
  * 以前点停止只显示"已打断"，不知道停之前做到了哪一步、文件动没动。现在按这一轮的步骤分四类统计，停下时说清楚。
  */
@@ -4592,9 +4663,9 @@ export function tallyStep(t, name, r, aborted) {
     }
 }
 /** files：这一轮编辑工具记下的改动文件数（命令行改的文件不在里面，所以跑过命令时不说"没改文件"） */
-export function stopSummary(t, files = 0) {
+export function stopSummary(t, files = 0, keptSubagents = 0) {
     if (!t)
-        return '已打断';
+        return keptSubagents ? `已打断：${keptSubagents} 个子 Agent 的进度已保留，说「继续」会从断点接着做。` : '已打断';
     const parts = [];
     const finished = t.done + t.failed;
     parts.push(finished ? `这一轮做完 ${finished} 步${t.failed ? `（其中 ${t.failed} 步出错）` : ''}` : '这一轮还没有做完的步骤');
@@ -4606,6 +4677,8 @@ export function stopSummary(t, files = 0) {
         parts.push(`${t.cut} 个进行中的步骤被中途停下${t.cutShell ? '（命令可能已经执行了一部分）' : ''}`);
     if (t.notRun)
         parts.push(`${t.notRun} 个排队的步骤没有执行`);
+    if (keptSubagents)
+        parts.push(`${keptSubagents} 个子 Agent 的进度已保留，说「继续」会从断点接着做`);
     return `已打断：${parts.join('；')}。`;
 }
 export function addUsage(a, b) {
