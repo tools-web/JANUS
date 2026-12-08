@@ -50,7 +50,8 @@ export function resetContextLimits() {
 const LIMIT_PATTERNS = [
     /maximum context length (?:is |of )?(\d{4,8})/i, // OpenAI / DeepSeek / GLM 1210
     /context length of only (\d{4,8})/i, // LM Studio
-    /exceeds the context \((\d{4,8})\)/i, // Strata
+    /exceeds the context \((\d{4,8})\)/i, // Strata / Basalt overflow_error
+    /in the context \((\d{4,8})\)/i, // Basalt room_error
     /exceed context limit: \d+ \+ \d+ > (\d{4,8})/i, // Anthropic：input + max_tokens > limit
     /tokens? > (\d{4,8}) maximum/i, // Anthropic：prompt is too long: N tokens > M maximum
     /context window (?:is |of )?(\d{4,8})/i,

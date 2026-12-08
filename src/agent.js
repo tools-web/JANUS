@@ -15,7 +15,7 @@ import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut }
 import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder, traceFromMessages } from './trace.js';
 import { validateInput, invalidInputMessage, recordToolError, toolRules } from './validate.js';
 import { REDACT_NOTE, redactSecrets } from './redact.js';
-import { isLocalRuntime, isLoopbackURL, lmStudioModelInfo, localGateState, localProviderEndpoints } from './local-provider.js';
+import { isLocalRuntime, isLoopbackURL, isManagedLocalIntegration, lmStudioModelInfo, localGateState, localProviderEndpoints } from './local-provider.js';
 import { contextWindowStatus, refreshContextWindow, learnRuntimeLimit } from './context-window-status.js';
 import { contextLimitFrom, recordContextLimit } from './context-limits.js';
 /** 0.99.38：本机模型加载的上下文低于这个数就提示调大（solo 的系统提示 + 工具说明本身就要上万 token） */
@@ -23,9 +23,9 @@ const LOCAL_MIN_WORKING_CONTEXT = 16_384;
 import { CaseStore } from './case.js';
 /** 0.91：主模型是本地模型时子 Agent 关闭——给模型的说明（工具报错时它会看到） */
 export const LOCAL_NO_SUBAGENTS = "本地模型下不开子 Agent（本机一次只跑一个模型请求）。Sub-agents are off while you run on the user's local model, which serves one request at a time: do this work yourself, step by step, instead of calling Task.";
-/** 模型就跑在本机（本机 Strata 引擎）：内容不出这台电脑，发给它之前不需要给密钥打码 */
+/** 模型就跑在本机（本机 Basalt / Strata 引擎）：内容不出这台电脑，发给它之前不需要给密钥打码 */
 export function keepsDataLocal(r) {
-    return r?.integration === 'strata' && isLoopbackURL(r.baseURL);
+    return isManagedLocalIntegration(r) && isLoopbackURL(r.baseURL);
 }
 import { backgroundInfo, backgroundLog, listBackground, localHost } from './host.js';
 import { goalFeedback, goalReminder, judgeGoal, runGoalCheck } from './goal.js';
@@ -2288,7 +2288,7 @@ export class Agent {
                 // 主模型过载 / 服务端出错（重试几次仍失败）：这一轮换用备用模型接着做
                 // 0.85：余额 / 额度用完（账号层面）也换——但只换到另一家服务，并且这条会话接下来一直用它（每轮都先撞一次墙没意义）
                 const accountOut = e instanceof Error && (e.category === 'balance' || e.category === 'quota');
-                const fb = this.provider.r.integration !== 'strata' && !this.mainProvider && !this.stickyFallback && (isServiceUnavailable(e) || accountOut) ? this.o.makeFallback?.() : undefined;
+                const fb = !isManagedLocalIntegration(this.provider.r) && !this.mainProvider && !this.stickyFallback && (isServiceUnavailable(e) || accountOut) ? this.o.makeFallback?.() : undefined;
                 if (fb && fb.r.model !== this.provider.r.model && (!accountOut || fb.r.name !== this.provider.r.name)) {
                     this.ui.endStream();
                     this.ui.status(null);
@@ -2601,7 +2601,7 @@ export class Agent {
     async probeLocalContext() {
         const r = this.provider?.r;
         if (!r) return;
-        const local = r.integration !== 'strata' && isLocalRuntime(r);
+        const local = !isManagedLocalIntegration(r) && isLocalRuntime(r);
         const result = await refreshContextWindow(r, {
             read: local ? prefer => lmStudioModelInfo(r, {prefer}) : undefined,
             force: this.localCtxProbeAt === 0,
@@ -2640,7 +2640,7 @@ export class Agent {
      */
     async warmLocalPrefix(makeProvider) {
         const r = this.provider.r;
-        if (this.parent || this.warmed || this.messages.length || r?.integration !== 'strata' || !isLocalRuntime(r))
+        if (this.parent || this.warmed || this.messages.length || !isManagedLocalIntegration(r) || !isLocalRuntime(r))
             return false;
         const gate = localGateState(r);
         if (gate.busy || gate.waiting)

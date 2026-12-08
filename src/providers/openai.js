@@ -13,7 +13,7 @@ export function textToolProtocol(tools) {
 const FINISH_ALIAS = { eos: 'stop', eos_token: 'stop', end_turn: 'stop', stop_sequence: 'stop', tool_use: 'tool_calls', max_tokens: 'length' };
 import { isOfficialAstra, requestedServiceTier, serviceTierResult } from '../service-tier.js';
 import { assertImageCapability, assertImageFallbackAllowed } from '../image-policy.js';
-import { ensureLocalEngine, isLocalRuntime } from '../local-provider.js';
+import { ensureLocalEngine, isLocalRuntime, isManagedLocalIntegration } from '../local-provider.js';
 const ASTRA_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 function finalizeRequest(body, r, req, selection, responses) {
     if (body.model !== r.model)
@@ -74,15 +74,17 @@ function mapEffort(family, effort) {
  * Strata 由桌面端自动拉起（ensureLocalEngine），这里不重复。
  */
 export function localServerHint(r, e) {
-    if (!(e instanceof ApiError) || !isLocalRuntime(r) || r?.integration === 'strata' || !/ECONNREFUSED|ERR_CONNECTION_REFUSED/i.test(e.message))
+    if (!(e instanceof ApiError) || !isLocalRuntime(r) || isManagedLocalIntegration(r) || !/ECONNREFUSED|ERR_CONNECTION_REFUSED/i.test(e.message))
         return e;
     let port = '';
     try { port = new URL(r.baseURL).port; } catch { }
     const how = port === '1234'
         ? 'LM Studio：打开 LM Studio，在开发者页（Developer）点 Start Server，或在终端运行 lms server start（并加载模型）'
-        : port === '11434'
-            ? 'Ollama：运行 ollama serve（或打开 Ollama 应用）'
-            : 'LM Studio 在开发者页点 Start Server（lms server start）；Ollama 运行 ollama serve；llama.cpp 启动 llama-server';
+        : port === '1235'
+            ? 'Basalt：打开 Basalt Launcher 启动服务，或在设置中添加「Basalt 本地模型」预设由 JANUS 直接拉起'
+            : port === '11434'
+                ? 'Ollama：运行 ollama serve（或打开 Ollama 应用）'
+                : 'Basalt 启动 Basalt Launcher 或 basalt serve；LM Studio 在开发者页点 Start Server（lms server start）；Ollama 运行 ollama serve；llama.cpp 启动 llama-server';
     const out = new ApiError(`本机模型服务没在运行（${r.baseURL} 连接被拒绝）。${how}，然后再发一次。`, 0, false);
     out.cause = e;
     return out;
@@ -161,6 +163,13 @@ export const STRATA_THINK_BUDGET = { low: 2048, medium: 4096 };
 export function strataEffort(effort) {
     return effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : effort === 'off' || effort === 'none' ? 'none' : 'high';
 }
+/** 2.9.0：solo 的思考力度 → Basalt 的五档（支持 none | low | medium | high | max） */
+export function basaltEffort(effort) {
+    if (effort === 'off' || effort === 'none') return 'none';
+    if (effort === 'low' || effort === 'medium' || effort === 'high') return effort;
+    if (effort === 'xhigh' || effort === 'max') return 'max';
+    return 'high';
+}
 function configuredEffort(r, effort) {
     const allowed = r.capabilities?.reasoningEfforts;
     if (effort && Array.isArray(allowed) && !allowed.includes(effort))
@@ -189,18 +198,16 @@ export function requestExtras(r, req) {
     // 0.99.14：Strata 本机服务认 reasoning_effort = none | low | medium | high（别的值整条请求 400）。
     // 它把思考力度写在提示词最后一小段（effort_end），所以每轮换力度也不打断前面的 KV 缓存。
     // 以前本地 Qwen 只走下面的 qwen 分支，设置里的「思考力度」根本没传过去，每轮都按默认（最长）思考。
-    if (r.integration === 'strata') {
+    if (r.integration === 'strata' || r.integration === 'basalt') {
         if (r.thinking === false || req.effort === 'off')
             out.reasoning_effort = 'none';
         else if (req.effort)
-            out.reasoning_effort = strataEffort(req.effort);
-        // 0.99.23：思考预算（Strata 到点会替模型补一句收尾、关掉思考接着回答，缓存照样复用）。本机每秒约 100 token，
-        // 想停不下来时一轮就白等一两分钟。按 Strata 自己测过的档位：low 2048、medium 4096（它的“budget”档）；high 不设；
-        // 服务里写了 thinkingBudget（0 = 不设）以它为准
+            out.reasoning_effort = r.integration === 'basalt' ? basaltEffort(req.effort) : strataEffort(req.effort);
+        // 0.99.23 + 2.9.0：思考预算（Strata / Basalt 到点会收尾思考接着回答，KV 缓存照样复用）
         const budget = typeof r.thinkingBudget === 'number' ? r.thinkingBudget : STRATA_THINK_BUDGET[out.reasoning_effort];
         if (budget > 0 && out.reasoning_effort !== 'none')
             out.reasoning_budget_tokens = budget;
-        if (req.oneShot)
+        if (r.integration === 'strata' && req.oneShot)
             out.strata_checkpoint = false;
         return out;
     }
@@ -377,9 +384,13 @@ export class OpenAIResponsesProvider {
     constructor(r) { this.r = r; }
     async call(req, h) {
         assertImageCapability(this.r, req.messages);
-        if (this.r.integration === 'strata') await ensureLocalEngine(this.r, { signal: req.signal, onStatus: text => h?.onRetry?.(0, 0, text) });
+        if (isManagedLocalIntegration(this.r)) await ensureLocalEngine(this.r, { signal: req.signal, onStatus: text => h?.onRetry?.(0, 0, text) });
         const selection = requestedServiceTier(this.r, req);
         const headers = { 'content-type': 'application/json', 'accept': 'text/event-stream', ...this.r.headers };
+        if (this.r.integration === 'basalt' && req.cacheKey) {
+            headers['x-session-id'] = String(req.cacheKey).slice(0, 128);
+            headers['x-session-conversations'] = '1';
+        }
         if (this.r.family === 'deepseek' && req.purpose === 'compaction')
             headers['x-deepseek-harness-compact'] = '1';
         if (this.r.apiKey)
@@ -571,10 +582,14 @@ export class OpenAIProvider {
     }
     async call(req, h) {
         assertImageCapability(this.r, req.messages);
-        if (this.r.integration === 'strata') await ensureLocalEngine(this.r, { signal: req.signal, onStatus: text => h?.onRetry?.(0, 0, text) });
+        if (isManagedLocalIntegration(this.r)) await ensureLocalEngine(this.r, { signal: req.signal, onStatus: text => h?.onRetry?.(0, 0, text) });
         const selection = requestedServiceTier(this.r, req);
         let actualServiceTier = null;
         const headers = { 'content-type': 'application/json', 'accept': 'text/event-stream', ...this.r.headers };
+        if (this.r.integration === 'basalt' && req.cacheKey) {
+            headers['x-session-id'] = String(req.cacheKey).slice(0, 128);
+            headers['x-session-conversations'] = '1';
+        }
         if (this.r.family === 'deepseek' && req.purpose === 'compaction')
             headers['x-deepseek-harness-compact'] = '1';
         if (this.r.apiKey)
@@ -654,8 +669,8 @@ export class OpenAIProvider {
             const samp = this.r.sampling;
             const oaiReasoner = this.r.family === 'openai' && /^(o[1-9]|gpt-5)/.test(this.r.model.toLowerCase());
             const dsReasoner = this.r.family === 'deepseek' && /deepseek-reasoner|deepseek-r1/.test(this.r.model.toLowerCase());
-            // 0.99.14：Strata 没单独设采样就不发，让服务按模型卡采样（见 resolveSampling 的 explicit）
-            const serverSampling = this.r.integration === 'strata' && !samp?.explicit;
+            // 0.99.14 + 2.9.0：Strata / Basalt 没单独设采样就不发，让服务按模型卡 / config.json 采样
+            const serverSampling = isManagedLocalIntegration(this.r) && !samp?.explicit;
             if (samp && !serverSampling && this.r.capabilities?.sampling !== false && ((!oaiReasoner && !dsReasoner) || this.r.capabilities?.sampling === true)) {
                 if (samp.temperature != null)
                     body.temperature = samp.temperature;

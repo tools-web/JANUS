@@ -2488,11 +2488,12 @@ async function send(text, atts) {
         const st = currentView()?.state;
         const effProv = st?.provider ?? S.homeOptions?.provider ?? S.config?.provider;
         const prof = S.config?.profiles.find(p => p.name === effProv);
-        if (prof?.integration === 'strata') {
+        if (prof?.integration === 'strata' || prof?.integration === 'basalt') {
+            const eng = prof.integration === 'basalt' ? 'Basalt' : 'Strata';
             if (prof.vision === false)
-                toast('当前 Strata 模型被设为不支持图片；图片不会替换成文字。发送被拒绝时会保留草稿和附件，请换模型或开启视觉。');
+                toast(`当前 ${eng} 模型被设为不支持图片；图片不会替换成文字。发送被拒绝时会保留草稿和附件，请换模型或开启视觉。`);
             else if (prof.vision !== true)
-                toast('Strata 图片能力尚未确认，将保留图片原样尝试；服务拒绝时会显示错误，不会静默删图。');
+                toast(`${eng} 图片能力尚未确认，将保留图片原样尝试；服务拒绝时会显示错误，不会静默删图。`);
         }
         else if (prof && !prof.vision)
             toast(`当前模型（${st?.model ?? S.homeOptions?.model ?? prof.model}）不能看图，图片会换成文字说明。需要看图可以换模型，或在 MCP 插件里添加「智谱视觉理解」`);

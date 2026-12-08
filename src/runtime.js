@@ -670,9 +670,12 @@ export async function createRuntime(o) {
         }
     }
     /**
-     * 主模型在本机（Strata / Ollama / LM Studio 等）、子 Agent 也会落在本机：不开子 Agent，避免抢占显存与 KV 缓存。
+     * 主模型在本机（Basalt / Strata / Ollama / LM Studio 等）、子 Agent 也会落在本机：不开子 Agent，避免抢占显存与 KV 缓存。
+     * 2.9.0：Basalt 强制单模型直跑，永不派发子 Agent（忽略全局 localSubagents=configured）。
      */
     function subagentsRunLocal() {
+        if (agent.provider.r?.integration === 'basalt')
+            return true;
         return isLocalRuntime(agent.provider.r) && fastRunsLocal();
     }
     // 2.6.35：系统提示后缀同一会话内要稳定（KV 缓存）——
@@ -705,7 +708,7 @@ export async function createRuntime(o) {
     function guideFor(r, role) {
         const parts = [];
         if (isLocalRuntime(r))
-            parts.push(localModelGuide(role, { hybrid: role === 'main' && !fastRunsLocal() }));
+            parts.push(localModelGuide(role, { hybrid: role === 'main' && r?.integration !== 'basalt' && !fastRunsLocal() }));
         else if (r?.family === 'deepseek')
             parts.push(deepseekGuide(role));
         // 0.99.14：能派子 Agent 的主会话，鼓励多派（本地模型下 Task 不给，这段也不加）

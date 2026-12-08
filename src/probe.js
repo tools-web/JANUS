@@ -4,6 +4,7 @@ import zlib from 'node:zlib';
 import { PRESETS } from './config.js';
 import { createProvider, providerApiMode } from './providers/index.js';
 import { htmlErrorText } from './providers/common.js';
+import { isManagedLocalIntegration, localIntegrationLabel } from './local-provider.js';
 // ───────────────────────── 模型列表 ─────────────────────────
 /** 向服务商查询可用模型；查不到时用预设里的候选。返回 source 说明来源 */
 /** 按地址找预设（服务名是自己起的，比如「GLM」「Deepseek」，按名字对不上；0.19.0） */
@@ -231,8 +232,10 @@ export async function probeModel(r, onResult) {
         return [v, Date.now() - t0];
     };
     const err = (e) => String(e?.message ?? e).slice(0, 300);
+    const managedLocal = isManagedLocalIntegration(r);
+    const localLabel = localIntegrationLabel(r);
     push({ id: 'protocol', name: '接口与能力来源', status: 'warn', ms: 0,
-        detail: `${providerApiMode(r)} · ${r.integration === 'strata' ? '本地服务：以下为显式自检，未声明能力保持未知' : r.capabilitySource === 'user-configured' ? '使用自定义能力配置' : r.capabilitySource === 'v058-plan-pending-revalidation' ? '沿用 0.58 计划档案，官方资料待复核' : '使用已有模型家族默认值'}`,
+        detail: `${providerApiMode(r)} · ${managedLocal ? `${localLabel} 本地服务：以下为显式自检，未声明能力保持未知` : r.capabilitySource === 'user-configured' ? '使用自定义能力配置' : r.capabilitySource === 'v058-plan-pending-revalidation' ? '沿用 0.58 计划档案，官方资料待复核' : '使用已有模型家族默认值'}`,
         advice: '以下调用自检仅验证当前服务可用性，不代表型号具有公开 API 资格或完整能力认证' });
     // 1. 对话
     let alive = false;
@@ -287,8 +290,11 @@ export async function probeModel(r, onResult) {
     catch (e) {
         push({ id: 'parallel', name: '并行调用', status: 'fail', ms: 0, detail: err(e) });
     }
-    // 4. 主动派子 Agent
-    try {
+    // 4. 主动派子 Agent（Basalt 强制单模型直跑，跳过子 Agent 探测）
+    if (r.integration === 'basalt') {
+        push({ id: 'delegate', name: '主动派子 Agent', status: 'skip', ms: 0, detail: 'Basalt 本地模型强制单模型直跑，已关闭 Task 子 Agent 委派' });
+    }
+    else try {
         const [res, ms] = await timed(() => call(AGENT_SYSTEM, [user('帮我全面审查一下这个项目最近的改动，看看有没有 bug 和安全问题。')], [READ, TASK, SKILL]));
         const uses = toolUses(res);
         const task = uses.find(u => u.name === 'Task');
@@ -318,7 +324,7 @@ export async function probeModel(r, onResult) {
     }
     // 6. 看图
     if (r.vision === false) {
-        push({ id: 'vision', name: '看图', status: 'skip', ms: 0, detail: r.integration === 'strata' ? '已显式设置为不支持图片；不会移除图片后重试' : '这个模型设置为不看图（图片会换成文字说明）' });
+        push({ id: 'vision', name: '看图', status: 'skip', ms: 0, detail: managedLocal ? '已显式设置为不支持图片；不会移除图片后重试' : '这个模型设置为不看图（图片会换成文字说明）' });
     }
     else {
         try {
@@ -329,7 +335,7 @@ export async function probeModel(r, onResult) {
             push({ id: 'vision', name: '看图', status: ok ? 'ok' : 'warn', ms, detail: `回答：${t.slice(0, 30)}`, advice: ok ? undefined : '模型可能看不到图片，可以在服务设置里关掉“能看图”' });
         }
         catch (e) {
-            push({ id: 'vision', name: '看图', status: 'fail', ms: 0, detail: err(e), advice: r.integration === 'strata' ? '看图自检失败；不会移除图片重试。请检查 Strata 图片模块或手动更换模型。' : '这个模型不支持图片：在服务设置里关掉“能看图”，图片会自动换成文字说明' });
+            push({ id: 'vision', name: '看图', status: 'fail', ms: 0, detail: err(e), advice: managedLocal ? `看图自检失败；不会移除图片重试。请检查 ${localLabel} 图片模块或手动更换模型。` : '这个模型不支持图片：在服务设置里关掉“能看图”，图片会自动换成文字说明' });
         }
     }
     return out;

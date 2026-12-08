@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { renameSyncRetry } from './fsretry.js';
 import { isOfficialAstra, OFFICIAL_CAPABILITY_SOURCE, validateServiceTier } from './service-tier.js';
-import { isLocalRuntime, isLoopbackURL, localProviderEndpoints, LOCAL_CONTEXT_ESTIMATE, LOCAL_OUTPUT_ESTIMATE } from './local-provider.js';
+import { isLocalRuntime, isLoopbackURL, isManagedLocalIntegration, localIntegrationLabel, localProviderEndpoints, LOCAL_CONTEXT_ESTIMATE, LOCAL_OUTPUT_ESTIMATE } from './local-provider.js';
 import { learnedContextLimit } from './context-limits.js';
 import { resolveSoloHome } from './solo-home.js';
 export const SOLO_HOME = resolveSoloHome(); // 2.6.1：测试进程没指定时用临时目录，见 solo-home.js
@@ -78,6 +78,7 @@ export const PRESETS = [
     { group: '其他', label: 'Mistral', name: 'mistral', profile: { type: 'openai', baseURL: 'https://api.mistral.ai/v1' }, modelHint: 'mistral-large-latest', models: ['mistral-large-latest', 'mistral-medium-latest', 'devstral-medium-latest', 'codestral-latest'], keyUrl: 'https://console.mistral.ai/api-keys' },
     { group: '其他', label: '硅基流动 SiliconFlow', name: 'siliconflow', profile: { type: 'openai', baseURL: 'https://api.siliconflow.cn/v1' }, note: '聚合 DeepSeek / Qwen / Kimi / GLM 等开源模型；点「获取模型列表」选型号', keyUrl: 'https://cloud.siliconflow.cn/account/ak' },
     { group: '其他', label: 'Groq（高速推理平台，不是 Grok）', name: 'groq', profile: { type: 'openai', baseURL: 'https://api.groq.com/openai/v1' }, keyUrl: 'https://console.groq.com/keys' },
+    { group: '本地', label: 'Basalt 本地模型', name: 'basalt', profile: { type: 'openai', baseURL: 'http://127.0.0.1:8080/v1', integration: 'basalt', apiMode: 'chat-completions' }, modelHint: '', models: [], note: '原生对接本机 Basalt 推理引擎（含 Basalt Launcher 端口与模型自动发现，可在下方「本地引擎」一键填入或直接启动）。严格单模型直跑、绝不开子 Agent，自动启用单槽排队与 KV 会话亲和（x-session-id）。' },
     { group: '本地', label: 'Strata 本地模型', name: 'strata', profile: { type: 'openai', baseURL: 'http://127.0.0.1:8080/v1', integration: 'strata', apiMode: 'chat-completions' }, modelHint: '', models: [], note: '可在下方「本地引擎」区直接在 JANUS 内启动已安装的 Strata 模型（调用 Strata 自带启动方式后台加载，无需另开 Strata），再检查并选择真实模型 ID。不会安装引擎、下载权重或切换默认服务；图片与上下文以服务报告或手动设置为准。' },
     { group: '本地', label: 'Ollama 本地模型', name: 'ollama', profile: { type: 'openai', baseURL: 'http://localhost:11434/v1', apiMode: 'chat-completions' }, note: '自动启用本机单槽排队、防超时断流与本地精简工作守则，不抢占显存' },
     { group: '本地', label: 'LM Studio 本地模型', name: 'lmstudio', profile: { type: 'openai', baseURL: 'http://localhost:1234/v1', apiMode: 'chat-completions' }, note: '自动启用本机单槽排队、防超时断流与本地精简工作守则' },
@@ -174,7 +175,7 @@ export function allProfiles(cfg) {
     for (const [name, p] of Object.entries(cfg.providers ?? {}))
         // An explicit local integration must not inherit a builtin cloud URL
         // or credential. Profile-owned env: references still work.
-        out[name] = p.integration === 'strata' ? { ...p } : { ...base[name], ...p };
+        out[name] = isManagedLocalIntegration(p) ? { ...p } : { ...base[name], ...p };
     return out;
 }
 export function activeProviderName(cfg) {
@@ -208,7 +209,7 @@ const STRONG_MODEL = /(opus|sonnet|gpt-[5-9]|o[3-9]|deepseek|glm-[4-9]|qwen|kimi
 /** 按配置（显式档位）或模型名解析上下文档位；返回 CONTEXT_PROFILES 里的一档。 */
 export function resolveContextProfile(explicit, model = '', family = '', integration = '') {
     const key = typeof explicit === 'string' && CONTEXT_PROFILES[explicit] ? explicit
-        : integration === 'strata' ? 'local'
+        : isManagedLocalIntegration(integration) ? 'local'
         : WEAK_MODEL.test(model) ? 'weak'
             : STRONG_MODEL.test(model) || ['claude', 'deepseek', 'glm', 'qwen', 'kimi', 'grok', 'gemini'].includes(family) ? 'strong'
                 : 'standard';
@@ -228,8 +229,11 @@ export function localMaxTokens(contextWindow) {
 export function localSubagentPolicy(cfg = {}) {
     return cfg?.localSubagents === 'configured' ? 'configured' : 'local';
 }
-/** 'fast' 档子 Agent 在当前主模型下用哪个模型规格；undefined = 和主会话同一个模型。 */
+/** 'fast' 档子 Agent 在当前主模型下用哪个模型规格；undefined = 和主会话同一个模型。
+ *  2.9.0：Basalt 强制单模型直跑，不委派任何子 Agent 或云端 fast 档模型。 */
 export function fastModelSpec(cfg = {}, main = {}) {
+    if (main?.integration === 'basalt')
+        return undefined;
     const spec = typeof cfg?.subagentModel === 'string' ? cfg.subagentModel.trim() : '';
     if (!spec)
         return undefined;
@@ -445,16 +449,17 @@ export function resolveProfile(cfg, name, modelOverride) {
     if (!p)
         throw new Error(`未知的 provider「${name}」。可用：${Object.keys(profiles).join(', ')}`);
     const type = p.type ?? 'openai';
-    if (p.integration != null && p.integration !== 'strata') throw new Error('未知的模型服务集成类型。');
-    const strata = p.integration === 'strata';
+    if (p.integration != null && !isManagedLocalIntegration(p)) throw new Error('未知的模型服务集成类型。');
+    const managedLocal = isManagedLocalIntegration(p);
+    const localLabel = localIntegrationLabel(p);
     const model = modelOverride || env.SOLO_MODEL || cfg.model || p.model || '';
     if (!model)
         throw new Error(`provider「${name}」没有配置模型名，请用 --model 指定或在配置里写 model`);
-    if (strata) {
+    if (managedLocal) {
         try { localProviderEndpoints(p.baseURL); }
-        catch { throw new Error('Strata 需要明确有效的 HTTP(S) API 地址，不会自动改用云端地址。'); }
+        catch { throw new Error(`${localLabel} 需要明确有效的 HTTP(S) API 地址，不会自动改用云端地址。`); }
         for (const key of ['contextWindow', 'maxTokens'])
-            if (p[key] != null && (!Number.isSafeInteger(p[key]) || p[key] <= 0)) throw new Error(`Strata 的 ${key} 必须是正整数。`);
+            if (p[key] != null && (!Number.isSafeInteger(p[key]) || p[key] <= 0)) throw new Error(`${localLabel} 的 ${key} 必须是正整数。`);
     }
     const baseURL = (p.baseURL || (type === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1')).replace(/\/+$/, '');
     const family = modelFamily(baseURL, model);
@@ -466,7 +471,7 @@ export function resolveProfile(cfg, name, modelOverride) {
         throw new Error(`provider「${name}」的 capabilities.priorityModels 必须是明确模型名称数组`);
     validateServiceTier(cfg.serviceTier);
     const officialAstra = isOfficialAstra({type, baseURL, model});
-    const apiMode = p.apiMode ?? capabilities.apiMode ?? (strata ? 'chat-completions' : undefined);
+    const apiMode = p.apiMode ?? capabilities.apiMode ?? (managedLocal ? 'chat-completions' : undefined);
     if (apiMode != null && !['responses', 'chat-completions'].includes(apiMode))
         throw new Error(`provider「${name}」的 apiMode 只能是 responses 或 chat-completions`);
     for (const key of ['contextWindow', 'maxOutputTokens']) {
@@ -475,25 +480,25 @@ export function resolveProfile(cfg, name, modelOverride) {
     }
     if (capabilities.reasoningEfforts != null && (!Array.isArray(capabilities.reasoningEfforts) || !capabilities.reasoningEfforts.every(x => typeof x === 'string' && x.trim())))
         throw new Error(`provider「${name}」的 capabilities.reasoningEfforts 必须是思考力度名称数组`);
-    if (strata && [p.vision, capabilities.vision].some(v => v != null && typeof v !== 'boolean')) throw new Error('Strata 的看图能力必须为 true、false 或未设置。');
+    if (managedLocal && [p.vision, capabilities.vision].some(v => v != null && typeof v !== 'boolean')) throw new Error(`${localLabel} 的看图能力必须为 true、false 或未设置。`);
     // Keep the user's ceiling distinct from the mutable runtime budget.
     const configured = p.contextWindow ?? capabilities.contextWindow ?? null;
-    const learned = configured == null && !strata ? learnedContextLimit(baseURL, model) : undefined;
-    const contextWindow = configured ?? (strata ? LOCAL_CONTEXT_ESTIMATE : learned ?? defaultContextWindow(type, model, family));
-    const maxTokens = p.maxTokens ?? capabilities.maxOutputTokens ?? (strata ? localMaxTokens(contextWindow) : defaultMaxTokens(type, family, model));
+    const learned = configured == null && !managedLocal ? learnedContextLimit(baseURL, model) : undefined;
+    const contextWindow = configured ?? (managedLocal ? LOCAL_CONTEXT_ESTIMATE : learned ?? defaultContextWindow(type, model, family));
+    const maxTokens = p.maxTokens ?? capabilities.maxOutputTokens ?? (managedLocal ? localMaxTokens(contextWindow) : defaultMaxTokens(type, family, model));
     return {
         name,
         type,
         family,
-        integration: strata ? 'strata' : undefined,
+        integration: managedLocal ? p.integration : undefined,
         // 2.6.29：local: true / false 强制按本机 / 云端处理（见 local-provider.js isLocalRuntime）
         ...(typeof p.local === 'boolean' ? { local: p.local } : {}),
         apiMode,
         capabilities,
-        capabilitySource: strata ? 'local-unknown' : Object.keys(capabilities).length || apiMode ? 'user-configured' : officialAstra ? OFFICIAL_CAPABILITY_SOURCE : /^gpt-6-astra(?:$|[-/])/i.test(model) ? 'v058-plan-pending-revalidation' : 'family-default',
-        visionSource: strata ? typeof (p.vision ?? capabilities.vision) === 'boolean' ? 'user-configured' : 'unknown' : undefined,
-        contextSource: strata ? (p.contextWindow ?? capabilities.contextWindow) ? 'user-configured' : 'unknown' : undefined,
-        vision: p.vision ?? capabilities.vision ?? (strata ? undefined : defaultVision(family, model)),
+        capabilitySource: managedLocal ? 'local-unknown' : Object.keys(capabilities).length || apiMode ? 'user-configured' : officialAstra ? OFFICIAL_CAPABILITY_SOURCE : /^gpt-6-astra(?:$|[-/])/i.test(model) ? 'v058-plan-pending-revalidation' : 'family-default',
+        visionSource: managedLocal ? typeof (p.vision ?? capabilities.vision) === 'boolean' ? 'user-configured' : 'unknown' : undefined,
+        contextSource: managedLocal ? (p.contextWindow ?? capabilities.contextWindow) ? 'user-configured' : 'unknown' : undefined,
+        vision: p.vision ?? capabilities.vision ?? (managedLocal ? undefined : defaultVision(family, model)),
         // 2.6.30：看图是你手动设的（不是按型号猜的）→ 不让 LM Studio 报告的能力覆盖
         ...(typeof (p.vision ?? capabilities.vision) === 'boolean' ? { visionConfigured: true } : {}),
         thinking: p.thinking,
@@ -515,7 +520,7 @@ export function resolveProfile(cfg, name, modelOverride) {
     };
 }
 export function needsSetup(r) {
-    return r.integration !== 'strata' && !r.apiKey && !r.authToken && !isLocal(r.baseURL);
+    return !isManagedLocalIntegration(r) && !r.apiKey && !r.authToken && !isLocal(r.baseURL);
 }
 // ── 项目级 .mcp.json 的信任记录（第一次使用时询问） ──
 export function isTrusted(dir) {

@@ -20,7 +20,7 @@ const GROUPS = [
             { id: 'shortcuts', label: '键盘快捷键', icon: 'keyboard', keywords: '快捷键' },
         ]],
     ['模型', [
-            { id: 'providers', label: '模型服务', icon: 'spark', keywords: 'API Key 中转 DeepSeek 通义 Kimi Ollama Strata 本地 OpenAI Claude 思考 effort 子 Agent 压缩' },
+            { id: 'providers', label: '模型服务', icon: 'spark', keywords: 'API Key 中转 DeepSeek 通义 Kimi Ollama Basalt Strata 本地 OpenAI Claude 思考 effort 子 Agent 压缩' },
             { id: 'websearch', label: '联网搜索', icon: 'search', keywords: '搜索 web search 智谱 bing tavily brave 联网' },
             { id: 'usage', label: '用量', icon: 'chart', keywords: 'token 费用 KV 缓存 轨迹 诊断' },
         ]],
@@ -498,9 +498,10 @@ function capChips(p) {
         class: 'cap' + (value >= 1_000_000 ? ' on' : ''),
         title: '上下文（tokens），不是已加载实例的实测值。点击会话输入栏的上下文圆环，查看实例窗口和采用原因。',
     }, number + (configured ? ' · 配置' : ' · 估计'));
-    if (p.integration === 'strata') return [
+    if (p.integration === 'strata' || p.integration === 'basalt') return [
         context,
         h('span', { class: 'cap', title: p.visionSource === 'user-configured' ? '用户配置，不代表实际推理已通过' : '尚未确认图片能力' }, icon('image'), p.vision === true ? '图片 · 已声明支持' : p.vision === false ? '图片 · 不支持' : '图片 · 未知'),
+        p.integration === 'basalt' ? h('span', { class: 'cap', title: 'Basalt 作为纯本机主模型单流直跑，强制关闭子 Agent' }, '单模型 · 无子 Agent') : null,
     ];
     return [
         context,
@@ -510,7 +511,8 @@ function capChips(p) {
 }
 /** 工具调用自检：在弹窗里显示每一项的结果 */
 export function probeDialog(input, label) {
-    const body = h('div', { class: 'probe' }, h('div', { class: 'probe-wait' }, h('span', { class: 'spinner' }), input.integration === 'strata' ? '正在向所选服务发送固定测试内容（对话、工具协议和图片），会运行模型；不使用你的会话或文件。耗时取决于本地模型。' : '正在用你的 Key 实际测试（对话、调用工具、并行调用、派子 Agent、加载 Skill、看图），大约需要半分钟…'));
+    const managed = input.integration === 'strata' || input.integration === 'basalt';
+    const body = h('div', { class: 'probe' }, h('div', { class: 'probe-wait' }, h('span', { class: 'spinner' }), managed ? '正在向所选服务发送固定测试内容（对话、工具协议和图片），会运行模型；不使用你的会话或文件。耗时取决于本地模型。' : '正在用你的 Key 实际测试（对话、调用工具、并行调用、派子 Agent、加载 Skill、看图），大约需要半分钟…'));
     const close = openDialog({ title: `工具调用自检 · ${label}`, wide: true, body });
     const ICON = { ok: 'check', warn: 'alert', fail: 'x', skip: 'dot' };
     call('config.probe', input).then(res => {
@@ -523,7 +525,9 @@ export function probeDialog(input, label) {
 }
 function profileForm(cfg, p, done) {
     const isNew = !p;
-    let integration = p?.integration === 'strata' ? 'strata' : undefined;
+    const isManagedLocal = v => v === 'strata' || v === 'basalt';
+    const localLabel = () => (integration === 'basalt' ? 'Basalt' : 'Strata');
+    let integration = isManagedLocal(p?.integration) ? p.integration : undefined;
     let apiMode = p?.apiMode;
     let disposed = false;
     let capsGeneration = 0;
@@ -588,16 +592,16 @@ function profileForm(cfg, p, done) {
         const fam = caps?.family;
         thinkRow.hidden = !['deepseek', 'glm', 'qwen'].includes(fam);
         authRow.hidden = type.value !== 'anthropic';
-        oneM.hidden = integration === 'strata';
+        oneM.hidden = isManagedLocal(integration);
         const value = contextValue();
         ctxWin.setAttribute('aria-invalid', String(Number.isNaN(value)));
         ctxHint.textContent = Number.isNaN(value) ? '上下文窗口须为正整数，或留空恢复自动。'
             : value !== undefined ? `手动设置 ${value} tokens；请与服务实际加载的窗口核对。`
             : p?.declaredContextWindow ? '未设手动窗口；此配置仍声明 ' + p.declaredContextWindow + ' tokens，不代表实际加载容量。'
-            : integration === 'strata' ? '上下文未配置：使用保守估计 32K，不代表服务实际容量。请按 Strata 设置填写，或检查后手动采用报告。'
+            : isManagedLocal(integration) ? `上下文未配置：使用保守估计 32K，不代表服务实际容量。请按 ${localLabel()} 设置填写，或检查后手动采用报告。`
             : caps?.contextWindow ? `自动：模型默认估计 ${caps.contextWindow} tokens，不代表实际加载容量。`
             : '自动：不固定窗口，按模型与服务配置计算。此处不会修改模型加载参数。';
-        if (integration === 'strata') {
+        if (isManagedLocal(integration)) {
             ctxWin.placeholder = '上下文窗口（保守估计 32768）';
             maxTokens.placeholder = '最大输出（保守默认 4096）';
             visionHint.textContent = '自动表示能力未知。选“不能”时图片会被明确拒绝，草稿和附件会保留；请换模型或开启视觉，不会静默删图。';
@@ -647,7 +651,7 @@ function profileForm(cfg, p, done) {
             : `${r.error ? `${r.error}；` : ''}下面是 JANUS 内置的常用模型，不是服务商返回的`;
     };
     const fetchModels = async (o = {}) => {
-        if (integration === 'strata') { await localCheck.check(); return; }
+        if (isManagedLocal(integration)) { await localCheck.check(); return; }
         const identity = JSON.stringify([type.value, base.value, key.value, integration]);
         fetchBtn.disabled = true;
         clear(fetchBtn, h('span', { class: 'spinner' }), '获取中…');
@@ -684,7 +688,7 @@ function profileForm(cfg, p, done) {
         drawModels(p.models, `服务商提供的模型（上次获取${p.modelsError ? `；最近一次失败：${p.modelsError}` : ''}）`, { api: true });
     else if (pre?.models?.length)
         drawModels(pre.models, 'JANUS 内置的常用模型；点「获取模型列表」拿服务商的', { save: false });
-    if (!isNew && p?.hasKey && integration !== 'strata')
+    if (!isNew && p?.hasKey && !isManagedLocal(integration))
         queueMicrotask(() => { if (!disposed) void fetchModels({ quiet: true }); });
     let lastAddress = base.value.trim().replace(/\/+$/, '');
     function changeAddress(address) {
@@ -699,14 +703,14 @@ function profileForm(cfg, p, done) {
         requestedModels = null;
         localCheck?.invalidate();
         changeAddress(x.baseURL ?? '');
-        integration = x.integration === 'strata' ? 'strata' : undefined;
+        integration = isManagedLocal(x.integration) ? x.integration : undefined;
         apiMode = x.apiMode;
         if (isNew)
             name.value = x.name;
         type.value = x.type;
         base.value = x.baseURL ?? '';
         model.value = x.modelHint ?? '';
-        if (integration === 'strata') {
+        if (isManagedLocal(integration)) {
             ctxWin.value = '';
             maxTokens.value = '';
             vision = 'auto';
@@ -742,7 +746,10 @@ function profileForm(cfg, p, done) {
     const update = () => {
         capsGeneration++;
         caps = undefined;
-        if (localCheck) localCheck.element.hidden = integration !== 'strata';
+        if (localCheck) {
+            localCheck.element.hidden = !isManagedLocal(integration);
+            if (isManagedLocal(integration)) localCheck.syncEngine?.();
+        }
         syncCaps();
         refreshCaps();
     };
@@ -752,12 +759,12 @@ function profileForm(cfg, p, done) {
             localCheck?.invalidate();
             if (el === base) changeAddress(base.value);
             if (el !== model) requestedModels = null;
-            if (el !== model && integration === 'strata') drawModels([]);
+            if (el !== model && isManagedLocal(integration)) drawModels([]);
             else if (el === model && lastDraw) drawModels(...lastDraw);
             update();
         });
     ctxWin.addEventListener('input', syncCaps);
-    for (const el of [type, auth]) el.addEventListener('change', () => { requestedModels = null; localCheck?.invalidate(); if (integration === 'strata') drawModels([]); update(); });
+    for (const el of [type, auth]) el.addEventListener('change', () => { requestedModels = null; localCheck?.invalidate(); if (isManagedLocal(integration)) drawModels([]); update(); });
     const input = () => ({
         name: name.value.trim(), type: type.value, baseURL: base.value.trim(), model: model.value.trim(),
         integration: integration ?? null, apiMode: apiMode ?? null,
@@ -774,6 +781,23 @@ function profileForm(cfg, p, done) {
         onModels: models => {
             if (models.length) requestedModels = [...models];
             drawModels(models, '服务返回 ' + models.length + ' 个模型；请点击精确 ID 选择', { api: true });
+        },
+        onApplyDetected: detectedCfg => {
+            if (detectedCfg?.baseURL) {
+                base.value = detectedCfg.baseURL;
+                changeAddress(base.value);
+            }
+            if (detectedCfg?.model) model.value = detectedCfg.model;
+            if (Number.isSafeInteger(detectedCfg?.contextWindow) && detectedCfg.contextWindow > 0) {
+                ctxWin.value = String(detectedCfg.contextWindow);
+            }
+            if (typeof detectedCfg?.vision === 'boolean') {
+                vision = detectedCfg.vision ? 'on' : 'off';
+                visionSeg.querySelectorAll('button').forEach(button => button.classList.toggle('on', button.dataset.v === vision));
+            }
+            localCheck?.invalidate();
+            update();
+            toast('已填入检测到的 Basalt 配置（仍需点「保存」生效；如服务已在运行可点「检查本地服务」确认精确模型 ID）', 'info', 2800);
         },
         onCapabilities: capabilities => {
             if (typeof capabilities.vision?.value === 'boolean') {
@@ -820,7 +844,7 @@ function profileForm(cfg, p, done) {
         }
         saveButton.disabled = true;
         try {
-            const ok = await save({ profiles: [i], ...(isNew && integration !== 'strata' && !cfg.profiles.some(x => x.hasKey) ? { provider: i.name } : {}) });
+            const ok = await save({ profiles: [i], ...(isNew && !isManagedLocal(integration) && !cfg.profiles.some(x => x.hasKey) ? { provider: i.name } : {}) });
             if (ok && !disposed) await done();
         }
         finally { if (!disposed) saveButton.disabled = false; }
@@ -881,8 +905,8 @@ function profileForm(cfg, p, done) {
         catch (e) {
             if (!disposed && fingerprint === JSON.stringify(input())) {
                 const elapsed = Math.max(0, Date.now() - startedAt);
-                const msg = integration === 'strata' ? '对话测试未完成，请检查服务与模型配置。' : String(e?.message ?? e);
-                renderSdkFeedback(false, elapsed, '通用 SDK（异常中断）', msg, integration === 'strata' ? '' : String(e?.detail ?? ''));
+                const msg = isManagedLocal(integration) ? '对话测试未完成，请检查服务与模型配置。' : String(e?.message ?? e);
+                renderSdkFeedback(false, elapsed, '通用 SDK（异常中断）', msg, isManagedLocal(integration) ? '' : String(e?.detail ?? ''));
             }
         }
     } }, '测试对话（运行模型）');
@@ -962,7 +986,7 @@ async function providersPage(el, banner) {
     const compact = h('input', { class: 'input', type: 'number', value: cfg.compactAt ? String(cfg.compactAt) : '', placeholder: '窗口的 80%', style: 'width:160px' });
     compact.addEventListener('change', () => void save({ compactAt: Number(compact.value) || null }));
     append(el, [
-        ...title('模型服务', '支持 Claude 官方 API 和中转站、OpenAI、xAI Grok、Google Gemini、DeepSeek、智谱 GLM（含 Coding Plan）、Kimi、通义、Mistral、硅基流动、OpenRouter、Ollama、Strata 等。Strata 可先检查本地服务信息；状态检查不运行模型，工具自检会发送固定测试内容。添加后可以点「自检」看看这个模型能不能自动用上工具、子 Agent 和 Skill。'),
+        ...title('模型服务', '支持 Claude 官方 API 和中转站、OpenAI、xAI Grok、Google Gemini、DeepSeek、智谱 GLM（含 Coding Plan）、Kimi、通义、Mistral、硅基流动、OpenRouter、Ollama、LM Studio、Basalt、Strata 等。Basalt / Strata 可先检测并检查本地服务信息；状态检查不运行模型，工具自检会发送固定测试内容。Basalt 强制单模型直跑、不开子 Agent。'),
         banner ? h('div', { class: 'notice warn' }, icon('alert'), h('span', null, banner)) : null,
         list,
         h('div', { style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: () => openForm(cfg, null) }, icon('plus'), '添加服务'),
@@ -975,7 +999,7 @@ async function providersPage(el, banner) {
             row('子 Agent 模型', '探索者等子 Agent 可以用更快更便宜的联网模型，例如 deepseek-flash、deepseek-chat、glm-5.3-flash、claude-sonnet-5-5', sub),
             row('子 Agent 思考力度', '默认跟主会话一样；主会话开到高 / 最高时，查找类子 Agent 不必想那么久，设成「中」更快更省。智能体自己在 .md 头部写了 effort 的以它为准', seg([['', '跟主会话'], ['low', '低'], ['medium', '中'], ['high', '高']], cfg.subagentEffort ?? '', v => void save({ subagentEffort: v || null }))),
             row('在线模型子 Agent 并发上限', '联网模型（DeepSeek / GLM / Claude / OpenAI 等）可自由并发派出多个子 Agent 并行探索、代码审查、多路取证攻防与并行工作流分支；本地模型始终严禁并发以保护显存与 KV 缓存', seg([['4', '4 个'], ['8', '8 个'], ['16', '16 个'], ['32', '32 个'], ['unlimited', '不限']], cfg.maxParallelAgents === 'unlimited' ? 'unlimited' : ([4, 8, 16, 32].includes(Number(cfg.maxParallelAgents)) ? String(cfg.maxParallelAgents) : '16'), v => void save({ maxParallelAgents: v === 'unlimited' ? 'unlimited' : Number(v) }, true))),
-            row('本地模式下的子 Agent', '主模型是本机模型（Strata / Ollama / LM Studio / llama.cpp 等）时：默认严禁开启子 Agent，全部由主模型单流顺序执行（本机一次只跑一个请求，不会抢占显存和冲掉 KV 缓存）。选「云端探索并行」时仅探索类子 Agent 可走云端并行，仍落在本机的子 Agent 一律禁止并发', seg([['local', '不开子 Agent（推荐）'], ['configured', '云端探索并行']], cfg.localSubagents ?? 'local', v => void save({ localSubagents: v }, true))),
+            row('本地模式下的子 Agent', '主模型是本机模型（Basalt / Strata / Ollama / LM Studio / llama.cpp 等）时：默认严禁开启子 Agent，全部由主模型单流顺序执行（本机一次只跑一个请求，不会抢占显存和冲掉 KV 缓存）。其中 Basalt 强制单模型直跑、始终关闭子 Agent；其他本机服务选「云端探索并行」时仅探索类子 Agent 可走云端并行', seg([['local', '不开子 Agent（推荐）'], ['configured', '云端探索并行']], cfg.localSubagents ?? 'local', v => void save({ localSubagents: v }, true))),
             row('备用模型', '主模型过载、限流或服务端出错（重试几次仍失败）时，这一轮自动换用它接着做；写成「服务/模型」可以换到另一家（例如 GLM/glm-5.3），这样主服务余额或额度用完时，这条会话也会自动改用它接着干。只写模型名就是同一个服务里的另一个模型，例如 deepseek-v4-pro', fallback),
             row('自动压缩', '上下文超过这个 token 数时：先清理较早的工具结果，还不够再写摘要（DeepSeek 联网模型按 dsh 协议优先复用前缀缓存压缩，省约 90% 缓存费并保留完整细节）。留空 = 按模型窗口自动计算', compact),
         ),
@@ -2239,7 +2263,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.8.0（2026-12-08）'),
+        ...section('本版更新 · 2.9.0（2026-12-08）'),
+        group(
+            row('原生对接 Basalt 本地模型引擎（integration: basalt）', '模型服务「本地」预设新增「Basalt 本地模型」（与 Strata / Ollama / LM Studio 同级，纯主模型服务）。支持 /health（校验 service="basalt"、实时显示权重加载百分比 percent、读取 max_context/images/api_key）与 /v1/models 元数据检查；自动识别 room_error 与 overflow_error 上下文上限；复用 llama.cpp 风格 timings 测速与本机环回零脱敏（keepsDataLocal）。'),
+            row('严格单模型直跑 · 绝不开子 Agent', 'Basalt 作为纯本机单槽模型运行，未新增任何子 Agent 定义；使用 Basalt 作为主模型时强制关闭 Task 工具、delegationGuide 与任何子 Agent 委派（fastModelSpec 恒返 undefined，即使全局曾开启「云端探索并行」也保持纯本机单模型顺序执行），自检弹窗亦自动跳过「主动派子 Agent」项。'),
+            row('Basalt Launcher 自动发现 & 内置直启/复用', '新增 src/basalt-launcher.js，跨平台只读发现 Basalt Launcher 的 launcher.json 与 basalt-config.json（自动读取端口如 1235、已装 .basalt 模型列表、各模型上下文窗口与视觉设置，不读私钥文件、不改写原配置）；设置页提供模型下拉选择与「填入已检测配置」一键填充，并支持直接启动、复用外部已运行服务、实时日志回传与安全停止（仅终止 JANUS 自启进程）。'),
+            row('单槽 KV 会话亲和 & 五档思考力度', '向 Basalt 发请求自动携带 x-session-id 与 x-session-conversations: 1，将对话固定到同一 KV 槽位充分复用前缀检查点；支持 none / low / medium / high / max 五档 reasoning_effort 与 reasoning_budget_tokens（不发送 Strata 专属的 strata_checkpoint），未显式设采样时交由 Basalt 模型卡默认采样。'),
+        ),
+        ...section('2.8.0（2026-12-08）'),
         group(
             row('CyberRadix 控制论 FGS 探索三大升级', '① 条件化事实（scope: target/identity/condition/rawStatus/untestedHints）与宽泛否定告警，防止把单身份 403 压缩成「接口无法访问」导致误剪枝；② 区分达成型（∃ reach）与覆盖型（∀ coverage · Active SLAM）双模式，引入显式暴露面前沿（frontier_register / frontier_update / frontier_status），单身份 401/403 标记为 blocked_partial（不计入闭合），并在状态机层对 run.propose 强制校验 minCoverageRatio 硬停机闸门；③ 新增低开销局部/增量视野快照 fgsScopedSnapshot，削减长任务重读整张共享黑板图的 Token 消耗。'),
             row('第一层防线 · 前置欺骗防御引擎（/defense）', '离线扫描工作区真实路由生成无冲突声明式 YAML/JSON 策略（endpoints + transforms），线上透明反代零 LLM 推理、亚毫秒确定性执行（消除延迟侧信道指纹）；内置 3 套诱饵迷宫预设、离线干跑模拟、本机回环代理试跑（仅 127.0.0.1）、会话时间线关联与基于行为特征（跃迁耗时/链深/多态变种，不依赖 IP/UA）的 AI Agent 画像，并支持一键导出 Nginx sub_filter 配置。'),

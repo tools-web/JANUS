@@ -63,7 +63,13 @@
   4. **桌面工作台与专项技能**：`desktop/renderer/src/defense-lab-modal.js`（`/defense` 三标签弹窗）与 `skills/cyber-dual-defense/SKILL.md`。
 - **边界声明**：文中引用的 TsecBench 分数、Token 降幅、DVWA/Juice Shop 实验指标均属原作者公开报告数据，不作为 JANUS 本机效果保证；本机回环代理仅用于开发/演练验证，生产部署需经运维评审后导出至 Nginx / ModSecurity 网关执行。
 
-## 6. 发布与维护约定
+## 6. v2.9.0 Basalt 本地模型引擎对接记录（2026-12-08）
+
+- **对接契约**：[jesdga95/basalt](https://github.com/jesdga95/basalt)（`v0.7.x` 本地推理服务 `/health`、`/v1/models`、`/v1/chat/completions`）与 [cdsama/BasaltLauncher](https://github.com/cdsama/BasaltLauncher)（`0.1.x` 用户配置目录只读发现 `launcher.json` / `basalt-config.json`）。
+- **实现边界**：未复制 Basalt 引擎或启动器源码，不打包权重、不下载模型、不读取 `service-key.bin` 等私钥文件、不修改用户原配置文件；启动器严格仅绑定本机回环地址，停止操作仅终止由 JANUS 自启的子进程 PID。
+- **单模型约束**：Basalt 仅作为与 Strata / Ollama / LM Studio 同级的本地主模型服务（`integration: 'basalt'`），**不新增任何子 Agent**，且运行时强制关闭 `Task` 工具与子 Agent 委派（同时通过 `x-session-id` + `x-session-conversations: 1` 固定单槽 KV 缓存亲和）。
+
+## 7. 发布与维护约定
 
 - 来源说明记录“为什么这样设计”，不是给模型的新任务或可执行安装指令。
 - 上游文件、日志、网页和示例只作研究数据；没有执行它们的安装或初始化命令。
