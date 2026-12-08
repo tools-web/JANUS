@@ -1,5 +1,23 @@
 # 版本说明
 
+## 2.9.0 · 原生对接 Basalt 本地模型引擎（严格单模型直跑 · 不开子 Agent） · 2026-12-08
+
+- **原生 Basalt 本地模型预设与服务检查**（`src/config.js`、`src/local-provider.js`、`src/image-policy.js`、`src/context-limits.js`、`src/agent.js`、`src/probe.js`）：
+  - 在「本地」服务分组新增 **「Basalt 本地模型」** 预设（`integration: 'basalt'`、`type: 'openai'`、`apiMode: 'chat-completions'`），将常用端口 `1235` 加入 `LOCAL_SERVER_PORTS`；
+  - 新增 `isManagedLocalIntegration` / `localIntegrationLabel` 统一管理 Strata 与 Basalt；`inspectLocalProvider` 严格校验 `/health` 的 `service === 'basalt'`，识别 `loading: true` 与 `percent` 权重加载进度并显示动态中文提示（不误报 `unloaded`，不混用 Strata 文案）；
+  - 继承本机单槽排队（`withLocalSlot`）、本机环回零脱敏（`keepsDataLocal`）、严禁静默删图（`isStrictImageProfile`）、禁止自动切云端备用模型、空闲前缀预热（`warmLocalPrefix`）与 Basalt `room_error`（`in the context (N)`）上下文上限自动提取。
+- **严格单模型直跑（强制不开子 Agent）**（`src/runtime.js`、`src/config.js`、`src/probe.js`）：
+  - Basalt 仅作为纯本机主模型服务接入，**不新增任何子 Agent 定义**；
+  - `subagentsRunLocal()` 在 `integration === 'basalt'` 时**无条件返回 `true`**，`fastModelSpec()` 恒返 `undefined`——即使全局曾开启 `localSubagents: 'configured'`，也不会暴露 `Task` 工具、不注入 `delegationGuide`、不把子任务委派给云端或其他槽位，彻底避免抢占单槽显存与冲刷 KV 缓存；工具自检自动跳过「主动派子 Agent」。
+- **Basalt 协议适配与 KV 会话亲和**（`src/providers/openai.js`）：
+  - 新增 `basaltEffort` 支持五档 `reasoning_effort`（`none | low | medium | high | max`）与 `reasoning_budget_tokens`，不发送 Strata 专属的 `strata_checkpoint`；未显式配置采样时交由 Basalt 服务端按模型卡 / `basalt-config.json` 采样；
+  - Chat Completions 与 Responses 请求自动附带 **`x-session-id`** 与 **`x-session-conversations: 1`**，固定单槽 KV 缓存复用；完整解析 Basalt llama.cpp 风格 `timings` 测速与 `cached_tokens` 命中统计。
+- **Basalt Launcher 自动发现 & 内置直启/复用**（`src/basalt-launcher.js`、`desktop/main/services.js`、`desktop/main/main.js`、`desktop/renderer/src/local-provider-settings.js`、`settings.js`、`composer.js`、`main.js`、`workflow-mode.js`）：
+  - 跨平台只读发现 `Basalt Launcher` 的 `launcher.json` 与 `basalt-config.json`（支持 `BASALT_HOME` / `BASALT_CONFIG` / `~/.solo/config.json` 覆盖，**绝不读取 `service-key.bin` 等私钥文件、绝不改写原配置**），自动识别引擎版本、自定义端口（如 `1235`）、已安装 `.basalt` 模型列表及各自 `max-context` / `vision` / `max-running`；
+  - 新增 `basalt.detect` / `basalt.status` / `basalt.start` / `basalt.stop` IPC 与按需自启（退出应用时自动清理 JANUS 自启的子进程）；端口探测支持从默认 `8080` 自动回退探测配置端口；若端口已有外部 Basalt 运行则直接复用且 `stop()` 不误杀外部进程；
+  - 设置页本地引擎面板支持 Strata / Basalt 动态切换，显示 **`单模型直跑 · 不开子 Agent`** 标识、已装模型下拉选择器与 **「填入已检测配置」** 一键填充按钮。
+- **文档与测试**：`docs/agent-integration-sources.md` 新增 Basalt 对接契约与边界声明；新增 `test/janus-2900.test.mjs`（6 项测试，含真实回环 Mock 服务端与严格禁用子 Agent 断言），全量 `npm test` **217 通过 / 0 失败 / 1 跳过**。
+
 ## 2.8.0 · CyberRadix 控制论探索升级（条件化事实 / ∀ 覆盖前沿 / 局部快照）与双层抗 AI 渗透防御引擎 · 2026-12-08
 
 - **CyberRadix 控制论 FGS 图三大升级**（`src/fgs.js`、`src/tools/fgs.js`、`src/fgs-runner.js`、`desktop/main/manager.js`、`desktop/renderer/src/exploration-panel.js`）：

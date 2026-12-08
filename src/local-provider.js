@@ -21,16 +21,23 @@ export function isLoopbackURL(value) {
     } catch { return false; }
 }
 
-// 2.6.29：能设访问密钥的常见本机推理服务默认端口（LM Studio / Ollama 反代 / Jan / KoboldCpp --password）。
-// LM Studio 开了「需要 API Token」、Ollama 前面套了带 Key 的反代时，配置里会有 Key，但它仍是本机模型。
-export const LOCAL_SERVER_PORTS = new Set(['1234', '11434', '1337', '5001']);
+export const LOCAL_INTEGRATIONS = new Set(['strata', 'basalt']);
+export const isManagedLocalIntegration = value => LOCAL_INTEGRATIONS.has(typeof value === 'string' ? value : value?.integration);
+export const localIntegrationLabel = value => {
+    const k = typeof value === 'string' ? value : value?.integration;
+    return k === 'basalt' ? 'Basalt' : k === 'strata' ? 'Strata' : '本地服务';
+};
 
-/** 识别本机推理引擎（Strata / Ollama / LM Studio / llama.cpp 等本机端点），排除带 API Key 的本地云端中转代理。
+// 2.6.29 + 2.9.0：能设访问密钥的常见本机推理服务默认端口（LM Studio / Basalt Launcher 1235 / Ollama 反代 / Jan / KoboldCpp --password）。
+// LM Studio 开了「需要 API Token」、Ollama 前面套了带 Key 的反代时，配置里会有 Key，但它仍是本机模型。
+export const LOCAL_SERVER_PORTS = new Set(['1234', '1235', '11434', '1337', '5001']);
+
+/** 识别本机推理引擎（Basalt / Strata / Ollama / LM Studio / llama.cpp 等本机端点），排除带 API Key 的本地云端中转代理。
  *  配置里写 local: true / false 可强制指定。 */
 export function isLocalRuntime(profile) {
     if (!profile) return false;
     if (typeof profile.local === 'boolean') return profile.local;
-    if (profile.integration === 'strata') return true;
+    if (isManagedLocalIntegration(profile)) return true;
     if (!profile.baseURL || !isLoopbackURL(profile.baseURL)) return false;
     if (!profile.apiKey && !profile.authToken) return true;
     try { return LOCAL_SERVER_PORTS.has(new URL(profile.baseURL).port); } catch { return false; }
@@ -197,14 +204,24 @@ function modelRows(body, redact) {
     });
 }
 
+function statusMessage(status, label, health) {
+    if (status === 'loading' && typeof health?.percent === 'number' && Number.isFinite(health.percent)) {
+        return `${label} 正在加载模型权重（${Math.round(health.percent)}%），请稍后手动重试。`;
+    }
+    const raw = MESSAGES[status] || '检查结束。';
+    return label === 'Strata' ? raw : raw.replaceAll('Strata', label);
+}
+
 /** Per-call ephemeral report. Explicit user configuration is never mutated. */
 export async function inspectLocalProvider(profile, { signal, requestId = '', timeoutMs = CHECK_TIMEOUT } = {}) {
     const start = Date.now();
     const redact = redactor(profile);
-    const base = { requestId, checkedAt: new Date().toISOString(), inferenceTested: false, serviceConfirmed: false,
+    const expectedService = profile?.integration === 'basalt' ? 'basalt' : 'strata';
+    const engineLabel = localIntegrationLabel(expectedService);
+    const base = { requestId, checkedAt: new Date().toISOString(), inferenceTested: false, serviceConfirmed: false, service: null,
         endpoint: { baseURL: '', local: false }, models: [], selectedModel: { id: redact(profile.model ?? ''), match: profile.model ? 'missing' : 'unselected', loaded: null },
         capabilities: { vision: unknown(), contextWindow: unknown(), tools: { value: null, source: 'not-tested' } }, checks: [] };
-    const finish = status => ({ ...base, status, ok: status === 'ready', message: MESSAGES[status], ms: Date.now() - start });
+    const finish = status => ({ ...base, status, ok: status === 'ready', message: statusMessage(status, engineLabel, base.health), ms: Date.now() - start });
     let endpoints, headers;
     try {
         endpoints = localProviderEndpoints(profile.baseURL);
@@ -245,8 +262,12 @@ export async function inspectLocalProvider(profile, { signal, requestId = '', ti
                 try { base.models = modelRows(body, redact); }
                 catch { throw Object.assign(new Error('Invalid models'), { inspectionStatus: 'invalid-response' }); }
             } else {
-                base.serviceConfirmed = body.service === 'strata';
+                const svc = typeof body.service === 'string' ? body.service.trim().toLowerCase() : null;
+                base.service = svc;
+                base.serviceConfirmed = svc === expectedService;
+                const percent = typeof body.percent === 'number' && Number.isFinite(body.percent) ? body.percent : null;
                 base.health = { status: body.status === 'ok' ? 'ok' : 'unknown', loaded: bool(body.loaded),
+                    loading: bool(body.loading), percent, apiKeyRequired: bool(body.api_key),
                     model: validId(body.model) ? redact(body.model) : null, vision: bool(body.images), contextWindow: positive(body.max_context) };
             }
             return { name, status: 'ok', httpStatus: code, ms: Date.now() - started };
@@ -281,6 +302,7 @@ export async function inspectLocalProvider(profile, { signal, requestId = '', ti
         if (!base.serviceConfirmed || base.health?.status !== 'ok' || base.selectedModel.conflict) return finish('partial');
         if (profile.model && !selected) return finish('partial');
         const loaded = profile.model ? base.selectedModel.loaded : base.health?.loaded;
+        if (base.health?.loading === true && loaded !== true) return finish('loading');
         if (loaded === false) return finish('unloaded');
         return finish(loaded === true && base.models.length ? 'ready' : 'partial');
     } finally {
@@ -323,7 +345,7 @@ const engineSeen = new Map();          // origin -> 最近一次确认可达的�
 let engineStarting = null;
 export function setLocalEngineStarter(fn) { localEngineStarter = typeof fn === 'function' ? fn : null; engineSeen.clear(); }
 export async function ensureLocalEngine(profile, { signal, onStatus } = {}) {
-    if (!localEngineStarter || profile?.integration !== 'strata' || !isLoopbackURL(profile.baseURL)) return { started: false };
+    if (!localEngineStarter || !isManagedLocalIntegration(profile) || !isLoopbackURL(profile.baseURL)) return { started: false };
     let endpoints;
     try { endpoints = localProviderEndpoints(profile.baseURL); } catch { return { started: false }; }
     if (Date.now() - (engineSeen.get(endpoints.origin) ?? 0) < 45_000) return { started: false };

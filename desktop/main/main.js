@@ -69,14 +69,14 @@ import { analyzeSessionTrajectory } from '../../src/trajectory-doctor.js';
 import { exportCrsSarifFile, summarizeCrsLedger } from '../../src/crs-ledger.js';
 import { BUILTIN_MCP } from '../../src/mcp.js';
 import { restoreWindowBounds } from './window-bounds.js';
-import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, strataDetect, strataStatus, startStrata, stopStrata } from './services.js';
-import { LOCAL_CONTEXT_ESTIMATE, setLocalEngineStarter } from '../../src/local-provider.js';
+import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, strataDetect, strataStatus, startStrata, stopStrata, basaltDetect, basaltStatus, startBasalt, stopBasalt, basaltSnapshot } from './services.js';
+import { LOCAL_CONTEXT_ESTIMATE, isManagedLocalIntegration, setLocalEngineStarter } from '../../src/local-provider.js';
 import { buildAutonomousPlatformPrompt, buildChallengeDispatchPrompt, crawlCtfPlatform, downloadChallengeAttachments, normalizePlatformUrl, writeTempPlatformCredentials } from '../../src/ctf-crawler.js';
 import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWriteupMarkdown, collectChallengeMaterial, discoverSessionChallenges, sanitizeWriteupFilename } from '../../src/challenge-writeup.js';
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.8.0';
+const VERSION = '2.9.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -216,10 +216,13 @@ const emit = (ev) => {
     if (win && !win.isDestroyed())
         win.webContents.send('solo:event', ev);
 };
-// 选了本地模型却没开服务时，发消息前自动把引擎拉起来（端口取自该服务的地址）
+// 选了本地模型（Strata / Basalt）却没开服务时，发消息前自动把引擎拉起来（端口取自该服务的地址）
 setLocalEngineStarter(profile => {
     let port;
     try { port = Number(new URL(profile.baseURL).port) || undefined; } catch { }
+    if (profile?.integration === 'basalt') {
+        return startBasalt({ port }, ev => emit({ type: 'basalt.launch', ...ev }));
+    }
     return startStrata({ port }, ev => emit({ type: 'strata.launch', ...ev }));
 });
 // Chrome 控制桥（配套扩展操控用户真实 Chrome）：配对码持久化在 prefs，开关开时才起本地服务
@@ -1630,7 +1633,7 @@ async function start() {
         'config.get': () => cfgView(),
         'config.modelInfo': (type, baseURL, model, integration) => {
             const family = modelFamily(baseURL, model);
-            if (integration === 'strata') return { family, contextWindow: LOCAL_CONTEXT_ESTIMATE, vision: null, contextSource: 'unknown', visionSource: 'unknown' };
+            if (isManagedLocalIntegration(integration)) return { family, contextWindow: LOCAL_CONTEXT_ESTIMATE, vision: null, contextSource: 'unknown', visionSource: 'unknown' };
             return { family, contextWindow: defaultContextWindow(type === 'anthropic' ? 'anthropic' : 'openai', model, family), vision: defaultVision(family, model) };
         },
         'config.save': input => {
@@ -1650,6 +1653,10 @@ async function start() {
         'strata.status': () => strataStatus(),
         'strata.start': opts => startStrata(opts, ev => emit({ type: 'strata.launch', ...ev })),
         'strata.stop': () => stopStrata(ev => emit({ type: 'strata.launch', ...ev })),
+        'basalt.detect': () => basaltDetect(),
+        'basalt.status': opts => basaltStatus(opts),
+        'basalt.start': opts => startBasalt(opts, ev => emit({ type: 'basalt.launch', ...ev })),
+        'basalt.stop': () => stopBasalt(ev => emit({ type: 'basalt.launch', ...ev })),
         'websearch.test': q => testWebSearch(q),
         'mcp.test': (c, key) => testMcp(c, key),
         'mcp.add': (name, c, key) => {
@@ -2417,6 +2424,7 @@ async function start() {
             cancelLocalProfileChecks();
             void sentinelApi['sentinel.mitm.stop']().catch(error => log('sentinel.mitm.stop', error));
             if (deceptionProxy) void deceptionProxy.stop().catch(error => log('defense.deception.stop', error));
+            if (basaltSnapshot().ownedPid) void stopBasalt().catch(error => log('basalt.stop', error));
             let quitTimer;
             await Promise.race([
                 manager?.closeAll(),

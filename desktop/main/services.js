@@ -7,8 +7,9 @@ import { PATHS, PRESETS, activeProviderName, allProfiles, loadConfig, localSubag
 import { isServiceUnavailable } from '../../src/context.js';
 import { BUILTIN_MCP, McpClient } from '../../src/mcp.js';
 import { listModels, presetByURL } from '../../src/probe.js';
-import { createLocalCheckRegistry, inspectLocalProvider, isLoopbackURL, localProviderEndpoints } from '../../src/local-provider.js';
+import { createLocalCheckRegistry, inspectLocalProvider, isLoopbackURL, isManagedLocalIntegration, localIntegrationLabel, localProviderEndpoints } from '../../src/local-provider.js';
 import { StrataLauncher, detectStrata } from '../../src/strata-launcher.js';
+import { BasaltLauncher, detectBasalt } from '../../src/basalt-launcher.js';
 import { webSearch, zhipuKey } from '../../src/tools/websearch.js';
 import { estimateCost } from '../../src/agent.js';
 import { HOOK_EVENTS } from '../../src/hooks.js';
@@ -84,8 +85,8 @@ export function refreshModelCache(cfg = loadConfig(), o = {}) {
             catch {
                 continue;
             }
-            // Strata metadata is inspected only on an explicit user action.
-            if (r.integration === 'strata' && !o.force) continue;
+            // Managed local engine (Strata / Basalt) metadata is inspected only on an explicit user action.
+            if (isManagedLocalIntegration(r) && !o.force) continue;
             const own = cfg.providers?.[name];
             if (!own && !(r.apiKey || r.authToken))
                 continue;
@@ -98,7 +99,7 @@ export function refreshModelCache(cfg = loadConfig(), o = {}) {
             const hit = cache[k];
             if (!o.force && hit && Date.now() - (hit.at ?? 0) < MODEL_TTL)
                 continue;
-            const res = r.integration === 'strata'
+            const res = isManagedLocalIntegration(r)
                 ? await inspectLocalProvider(r).then(report => ({ models: report.models.map(m => m.id), source: report.checks.find(c => c.name === 'models')?.status === 'ok' ? 'api' : 'unavailable', error: report.ok ? undefined : report.message }))
                 : await listModels({ type: r.type, baseURL: r.baseURL, apiKey: r.apiKey, authToken: r.authToken, headers: r.headers ?? {} }).catch(() => undefined);
             if (res?.source === 'api' && res.models.length) {
@@ -155,11 +156,11 @@ export function configView(cfg = loadConfig()) {
             type: p.type ?? 'openai',
             integration: r?.integration ?? p.integration,
             apiMode: r?.apiMode ?? p.apiMode ?? (['responses', 'chat-completions'].includes(p.capabilities?.apiMode) ? p.capabilities.apiMode : undefined),
-            authOptional: (r?.integration ?? p.integration) === 'strata' || (isLocal(r?.baseURL ?? p.baseURL ?? '') && !key),
+            authOptional: isManagedLocalIntegration(r?.integration ?? p.integration) || (isLocal(r?.baseURL ?? p.baseURL ?? '') && !key),
             baseURL: r?.baseURL ?? p.baseURL ?? '',
             model: r?.model ?? p.model ?? '',
             models,
-            hasKey: Boolean(key) || ((r?.integration ?? p.integration) !== 'strata' && isLocal(r?.baseURL ?? '')),
+            hasKey: Boolean(key) || (!isManagedLocalIntegration(r?.integration ?? p.integration) && isLocal(r?.baseURL ?? '')),
             keyHint: mask(key),
             auth: p.type === 'anthropic' ? (r?.apiKey && r?.authToken ? 'both' : r?.authToken ? 'bearer' : 'key') : undefined,
             fromEnv: Boolean(key) && !own?.apiKey && !own?.authToken,
@@ -169,8 +170,8 @@ export function configView(cfg = loadConfig()) {
             editRevision: own ? profileRevision(name, own) : undefined,
             builtin: !own,
             family: r?.family ?? modelFamily(p.baseURL ?? '', p.model ?? ''),
-            vision: r?.vision ?? ((r?.integration ?? p.integration) === 'strata' ? null : true),
-            visionAuto: own?.vision === undefined && (p.integration !== 'strata' || typeof own?.capabilities?.vision !== 'boolean'),
+            vision: r?.vision ?? (isManagedLocalIntegration(r?.integration ?? p.integration) ? null : true),
+            visionAuto: own?.vision === undefined && (!isManagedLocalIntegration(p.integration) || typeof own?.capabilities?.vision !== 'boolean'),
             capabilitySource: r?.capabilitySource,
             visionSource: r?.visionSource,
             contextSource: r?.contextSource,
@@ -264,7 +265,7 @@ function normBaseURL(raw) {
 }
 function profileForEdit(raw, p) {
     const own = raw.providers?.[p.name];
-    return p.integration === 'strata' || own?.integration === 'strata' ? allProfiles(raw)[p.name] : own;
+    return isManagedLocalIntegration(p) || isManagedLocalIntegration(own) ? allProfiles(raw)[p.name] : own;
 }
 function applyProfile(cur, p) {
     const next = { ...cur, type: p.type, baseURL: normBaseURL(p.baseURL), model: p.model.trim() || undefined };
@@ -272,7 +273,7 @@ function applyProfile(cur, p) {
         if (p[field] === null) delete next[field];
         else if (p[field] !== undefined) next[field] = p[field];
     }
-    if (next.integration != null && next.integration !== 'strata') throw new Error('未知的模型服务集成类型。');
+    if (next.integration != null && !isManagedLocalIntegration(next)) throw new Error('未知的模型服务集成类型。');
     if (next.apiMode != null && !['responses', 'chat-completions'].includes(next.apiMode)) throw new Error('API 模式无效。');
     if (p.priorityModels !== undefined) {
         if (!Array.isArray(p.priorityModels) || p.priorityModels.some(x => typeof x !== 'string' || !x.trim()))
@@ -337,7 +338,7 @@ function applyProfile(cur, p) {
                 next.authToken = old;
         }
     }
-    if (next.integration === 'strata') {
+    if (isManagedLocalIntegration(next)) {
         // Keep explicit empty overrides so builtin env credentials cannot be
         // reintroduced by allProfiles after the user clears/replaces a Key.
         if (key) {
@@ -346,7 +347,7 @@ function applyProfile(cur, p) {
         }
         let newOrigin;
         try { newOrigin = localProviderEndpoints(next.baseURL).origin; }
-        catch { throw new Error('Strata API 地址无效；未发送网络请求。'); }
+        catch { throw new Error(`${localIntegrationLabel(next)} API 地址无效；未发送网络请求。`); }
         if (cur) {
             let oldOrigin = null;
             try { if (cur.baseURL) oldOrigin = new URL(cur.baseURL).origin; } catch { }
@@ -669,7 +670,7 @@ async function askModel(system, user) {
  */
 export function askFallback(cfg, name, r, e) {
     const spec = cfg.fallbackModel?.trim();
-    if (!spec || r.integration === 'strata')
+    if (!spec || isManagedLocalIntegration(r))
         return undefined;
     const accountOut = e?.category === 'balance' || e?.category === 'quota';
     if (!accountOut && !isServiceUnavailable(e))
@@ -1000,7 +1001,7 @@ export async function modelsFor(p) {
     const raw = readJSON(PATHS.config, {});
     const prof = protectProfileOrigin(raw, p, applyProfile(profileForEdit(raw, p), { ...p, model: p.model || 'x' }));
     const all = allProfiles({ ...raw, providers: { ...raw.providers, [p.name || '__test']: prof } })[p.name || '__test'];
-    if (all.integration === 'strata') {
+    if (isManagedLocalIntegration(all)) {
         const report = await localReadinessProfile(p);
         return { models: report.models.map(model => model.id), source: report.checks.find(c => c.name === 'models')?.status === 'ok' ? 'api' : 'unavailable', ...(report.ok ? {} : { error: report.message }) };
     }
@@ -1017,7 +1018,7 @@ export async function probeProfile(p) {
 }
 export async function localReadinessProfile(p, options = {}) {
     const r = resolveInput({ ...p, model: p?.model || '__local_metadata_only__' });
-    if (r.integration !== 'strata') throw new Error('本地状态检查仅用于明确选择的 Strata 配置。');
+    if (!isManagedLocalIntegration(r)) throw new Error('本地状态检查仅用于明确选择的 Strata / Basalt 配置。');
     return inspectLocalProvider({ ...r, model: p.model?.trim() || '' }, options);
 }
 const localChecks = createLocalCheckRegistry(localReadinessProfile);
@@ -1047,6 +1048,47 @@ export function startStrata(options, onProgress) {
 }
 export function stopStrata(onProgress) { return strataLauncher.stop({ detect: strataDetectOpts() }, onProgress); }
 export const strataSnapshot = () => strataLauncher.snapshot();
+
+// ---- 2.9.0 Basalt 本地引擎启动器：自动发现 Basalt Launcher 配置并在 JANUS 内直启/复用/停止 ----
+// 可选用户覆盖：~/.solo/config.json 的 { "basalt": { "home": "...", "config": "...", "port": 1235, "model": "..." } }
+function basaltConfig() { try { return loadConfig()?.basalt ?? {}; } catch { return {}; } }
+function basaltDetectOpts() {
+    const c = basaltConfig();
+    const out = {};
+    if (c.home) out.override = c.home;
+    if (c.config) out.configFile = c.config;
+    return Object.keys(out).length ? out : undefined;
+}
+async function basaltHealth({ port }) {
+    try {
+        const report = await inspectLocalProvider({ type: 'openai', integration: 'basalt', baseURL: `http://127.0.0.1:${port}/v1`, model: '' }, { timeoutMs: 4500 });
+        const reachable = Array.isArray(report.checks) && report.checks.some(c => !['unreachable', 'timeout', 'cancelled', 'invalid'].includes(c.status));
+        return {
+            status: report.status,
+            serviceConfirmed: Boolean(report.serviceConfirmed),
+            loaded: report.health?.loaded ?? null,
+            loading: report.health?.loading ?? null,
+            percent: report.health?.percent ?? null,
+            model: report.health?.model ?? null,
+            contextWindow: report.health?.contextWindow ?? null,
+            vision: report.health?.vision ?? null,
+            reachable,
+        };
+    }
+    catch {
+        return { status: 'unreachable', serviceConfirmed: false, loaded: null, loading: null, percent: null, model: null, reachable: false };
+    }
+}
+const basaltLauncher = new BasaltLauncher({ detect: detectBasalt, health: basaltHealth, stateFile: path.join(PATHS.home, 'basalt-launch.json') });
+export function basaltDetect() { return basaltLauncher.detect(basaltDetectOpts()); }
+export function basaltStatus(options = {}) { return basaltLauncher.status({ port: options?.port ?? basaltConfig().port, detect: basaltDetectOpts() }); }
+export function startBasalt(options, onProgress) {
+    const c = basaltConfig();
+    const merged = { model: c.model, port: c.port, configFile: c.config, ...(options || {}), detect: basaltDetectOpts() };
+    return basaltLauncher.start(merged, onProgress);
+}
+export function stopBasalt(onProgress) { return basaltLauncher.stop({ detect: basaltDetectOpts() }, onProgress); }
+export const basaltSnapshot = () => basaltLauncher.snapshot();
 export async function testWebSearch(q = 'DeepSeek V4 API') {
     const t0 = Date.now();
     try {

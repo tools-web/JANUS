@@ -17,7 +17,7 @@ export function canAdoptLocalCapabilities(report) {
 }
 
 /** A user-triggered, cancellable metadata check. It never sends inference input. */
-export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities, subscribe }) {
+export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities, onApplyDetected, subscribe }) {
     let generation = 0;
     let probeGeneration = 0;
     let active = null;
@@ -26,7 +26,7 @@ export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities
     let reportIdentity = null;
     const result = h('div', { class: 'local-check-result', role: 'status', 'aria-live': 'polite' });
     const probeResult = h('div', { class: 'local-tool-probe', hidden: true, role: 'status', 'aria-live': 'polite' });
-    const launcher = createLaunchControls({ call, getInput, subscribe, afterReady: () => { void check(); } });
+    const launcher = createLaunchControls({ call, getInput, subscribe, onApplyDetected, afterReady: () => { void check(); } });
     const checkButton = h('button', { type: 'button', class: 'btn sm', 'data-local-action': 'check' }, icon('pulse'), '检查本地服务');
     const toolProbeButton = h('button', { type: 'button', class: 'btn sm', 'data-local-action': 'tool-probe', title: '向本机环回地址发送 1–3 次无副作用合成工具探测，验证模型是否能自动调用工具并读回结果' }, icon('shield-check'), '测试工具调用');
     const cancelButton = h('button', { type: 'button', class: 'btn sm ghost', 'data-local-action': 'cancel', hidden: true }, '取消检查');
@@ -220,7 +220,7 @@ export function createLocalCheckPanel({ call, getInput, onModels, onCapabilities
         result.append(h('p', { class: 'field-hint' }, note || '已填入表单，点击“保存”后生效。'));
     });
     idle();
-    return { element: el, check, cancel, invalidate, dispose() {
+    return { element: el, check, cancel, invalidate, syncEngine: () => launcher.syncEngine(), dispose() {
         if (disposed) return;
         disposed = true;
         probeGeneration++;
@@ -235,39 +235,61 @@ function portFromInput(getInput) {
     catch { return 8080; }
 }
 
-const LAUNCH_STATE_LABEL = {
-    detecting: '检测中…', missing: '未检测到 Strata', idle: '未运行', ready: '可启动',
-    starting: '启动中…', running: '运行中', stopping: '停止中…', error: '启动失败',
-};
+const engineKind = (getInput) => (getInput?.()?.integration === 'basalt' ? 'basalt' : 'strata');
+const engineTitle = (kind) => (kind === 'basalt' ? 'Basalt' : 'Strata');
+
+function launchStateLabel(kind, next) {
+    const label = engineTitle(kind);
+    return {
+        detecting: '检测中…',
+        missing: `未检测到 ${label}`,
+        idle: '未运行',
+        ready: '可启动',
+        starting: '启动中…',
+        running: '运行中',
+        stopping: '停止中…',
+        error: '启动失败',
+    }[next] || next;
+}
 
 /**
- * "本地引擎"启动区：在 Solo 内直接拉起 / 停止 Strata 本地模型。
- * 复用 Strata 自己的 `strata launch` 后台服务；不下载权重、不改默认模型。
+ * "本地引擎"启动区：在 JANUS 内直接拉起 / 复用 / 停止 Strata 或 Basalt 本地模型。
+ * 不下载权重、不改默认模型；Basalt 强制单模型直跑（不开子 Agent）。
  */
-function createLaunchControls({ call, getInput, subscribe, afterReady }) {
+function createLaunchControls({ call, getInput, subscribe, onApplyDetected, afterReady }) {
     let disposed = false;
+    let kind = engineKind(getInput);
     let state = 'detecting';
-    let detected = null;        // { found, version, defaults, modelInstalled }
+    let detected = null;
     let busy = false;
-    const badge = h('span', { class: 'launch-badge' }, LAUNCH_STATE_LABEL.detecting);
-    const info = h('div', { class: 'field-hint launch-info' }, '正在检测本机的 Strata 安装…');
-    const startBtn = h('button', { class: 'btn sm primary', disabled: true }, icon('play'), '在 JANUS 内启动模型');
-    const stopBtn = h('button', { class: 'btn sm ghost', hidden: true }, '停止模型');
+    let refreshSeq = 0;
+    const headingTitle = h('b', null, `① ${engineTitle(kind)} 本地引擎`);
+    const badge = h('span', { class: 'launch-badge' }, launchStateLabel(kind, 'detecting'));
+    const singlePill = h('span', { class: 'cap', hidden: kind !== 'basalt', title: 'Basalt 作为纯本机主模型单流直跑，强制关闭 Task 子 Agent，避免抢占显存与冲刷 KV 缓存' }, '单模型直跑 · 不开子 Agent');
+    const info = h('div', { class: 'field-hint launch-info' }, `正在检测本机的 ${engineTitle(kind)} 安装…`);
+    const modelSelect = h('select', { class: 'select', hidden: true, style: 'max-width:340px' });
+    const fillBtn = h('button', { type: 'button', class: 'btn sm', hidden: true, title: '将检测到的端口、模型 ID、上下文窗口与视觉设置填入上方表单（仍需点保存）' }, icon('spark'), '填入已检测配置');
+    const startBtn = h('button', { type: 'button', class: 'btn sm primary', disabled: true }, icon('play'), '在 JANUS 内启动模型');
+    const stopBtn = h('button', { type: 'button', class: 'btn sm ghost', hidden: true }, '停止模型');
     const log = h('pre', { class: 'launch-log', hidden: true });
-    const element = h('div', { class: 'local-launch', 'data-launch-state': 'detecting' },
-        h('div', { class: 'local-check-heading' }, h('b', null, '① 本地引擎'), badge),
+    const element = h('div', { class: 'local-launch', 'data-launch-state': 'detecting', 'data-launch-engine': kind },
+        h('div', { class: 'local-check-heading' }, headingTitle, badge, singlePill),
         info,
-        h('div', { class: 'local-check-actions' }, startBtn, stopBtn),
+        h('div', { class: 'local-check-actions' }, modelSelect, fillBtn, startBtn, stopBtn),
         log);
 
     const setState = (next) => {
         state = next;
         if (disposed) return;
         element.setAttribute('data-launch-state', next);
-        badge.textContent = LAUNCH_STATE_LABEL[next] || next;
+        element.setAttribute('data-launch-engine', kind);
+        headingTitle.textContent = `① ${engineTitle(kind)} 本地引擎`;
+        singlePill.hidden = kind !== 'basalt';
+        const externalRunning = kind === 'basalt' && next === 'running' && detected?.running?.[0]?.managed === false;
+        badge.textContent = externalRunning ? '运行中（外部复用）' : launchStateLabel(kind, next);
         const canStart = detected?.found && (next === 'idle' || next === 'ready' || next === 'error');
         startBtn.disabled = busy || !canStart;
-        stopBtn.hidden = !(next === 'running' || next === 'stopping');
+        stopBtn.hidden = !(next === 'running' || next === 'stopping') || externalRunning;
         stopBtn.disabled = busy && next !== 'running';
     };
     const appendLog = (line, level) => {
@@ -278,45 +300,124 @@ function createLaunchControls({ call, getInput, subscribe, afterReady }) {
         while (log.childElementCount > 200) log.firstElementChild.remove();
         log.scrollTop = log.scrollHeight;
     };
+    const syncBasaltPicker = () => {
+        if (kind !== 'basalt' || !Array.isArray(detected?.models) || !detected.models.length) {
+            modelSelect.hidden = true;
+            clear(modelSelect);
+            fillBtn.hidden = true;
+            return;
+        }
+        const prev = modelSelect.value;
+        clear(modelSelect, ...detected.models.map(m => {
+            const gb = m.size > 0 ? ` (${(m.size / 1073741824).toFixed(1)} GB)` : '';
+            const ctx = m.maxContext ? ` · ${Math.round(m.maxContext / 1024)}K` : '';
+            return h('option', { value: m.id }, `${m.alias || m.name}${gb}${ctx}`);
+        }));
+        const want = detected.models.some(m => m.id === prev) ? prev : (detected.defaults?.model || detected.models[0].id);
+        modelSelect.value = want;
+        modelSelect.hidden = false;
+        fillBtn.hidden = typeof onApplyDetected !== 'function';
+    };
     const describe = () => {
         if (!detected) return;
+        const label = engineTitle(kind);
         if (!detected.found) {
             info.innerHTML = '';
-            info.append('未检测到 Strata。请先安装 Strata 并下载本地模型；或在 ~/.solo/config.json 的 ', h('span', { class: 'mono' }, '"strata":{"home":"…"}'), ' 指定安装目录。');
+            const cfgHint = kind === 'basalt'
+                ? '"basalt":{"home":"…","config":"…"}'
+                : '"strata":{"home":"…"}';
+            info.append(`未检测到 ${label}。若已在外部启动，直接填好 API 地址点下方「检查本地服务」即可；也可在 ~/.solo/config.json 的 `, h('span', { class: 'mono' }, cfgHint), ' 指定目录。');
+            syncBasaltPicker();
             return;
         }
         const d = detected.defaults || {};
         const name = d.modelName || d.model || '本地模型';
-        const parts = [`已检测到 Strata ${detected.version || ''}`.trim()];
-        if (detected.modelInstalled) parts.push(`模型 ${name}`); else parts.push('未发现已安装模型（启动前请在 Strata 完成下载）');
-        info.textContent = parts.join(' · ') + '。启动会调用 Strata 自带的启动方式，在后台加载模型，可能需要几分钟。';
+        const parts = [`已检测到 ${label} ${detected.version || ''}`.trim()];
+        if (kind === 'basalt') {
+            if (d.port) parts.push(`配置端口 ${d.port}`);
+            if (detected.modelInstalled) parts.push(`${detected.models?.length || 1} 个模型（默认 ${name}）`);
+            else parts.push('未发现 .basalt 模型文件（请先在 Basalt Launcher 下载）');
+            if (d.context) parts.push(`窗口 ${d.context.toLocaleString()}`);
+            info.textContent = parts.join(' · ') + '。本机直跑单 Agent（不派发子 Agent），启动时若该端口已在运行会自动复用。';
+        }
+        else {
+            if (detected.modelInstalled) parts.push(`模型 ${name}`); else parts.push('未发现已安装模型（启动前请在 Strata 完成下载）');
+            info.textContent = parts.join(' · ') + '。启动会调用 Strata 自带的启动方式，在后台加载模型，可能需要几分钟。';
+        }
+        syncBasaltPicker();
     };
 
+    fillBtn.addEventListener('click', () => {
+        if (kind !== 'basalt' || !detected || typeof onApplyDetected !== 'function') return;
+        const d = detected.defaults || {};
+        const picked = (detected.models || []).find(m => m.id === modelSelect.value) || null;
+        const modelName = detected.running?.[0]?.model || picked?.alias || picked?.name || d.modelName || '';
+        const ctx = picked?.maxContext || d.context || null;
+        onApplyDetected({
+            baseURL: d.baseURL || `http://127.0.0.1:${d.port || 8080}/v1`,
+            model: modelName,
+            contextWindow: ctx,
+            vision: typeof d.vision === 'boolean' ? d.vision : null,
+        });
+    });
+
     const refresh = async () => {
+        const seq = ++refreshSeq;
+        const activeKind = kind;
         try {
-            const st = await call('strata.status');
-            if (disposed) return;
+            const st = activeKind === 'basalt'
+                ? await call('basalt.status', { port: portFromInput(getInput) })
+                : await call('strata.status');
+            if (disposed || seq !== refreshSeq || activeKind !== kind) return;
             detected = st;
             describe();
-            if (!st.found) return setState('missing');
+            if (!st.found && !(Array.isArray(st.running) && st.running.length)) return setState('missing');
             if (Array.isArray(st.running) && st.running.length) return setState('running');
             if (st.state === 'running') return setState('running');
             setState(st.modelInstalled ? 'ready' : 'idle');
         } catch {
-            if (!disposed) { info.textContent = '检测 Strata 状态失败。'; setState('missing'); }
+            if (!disposed && seq === refreshSeq && activeKind === kind) {
+                info.textContent = `检测 ${engineTitle(activeKind)} 状态失败。`;
+                setState('missing');
+            }
         }
+    };
+
+    const syncEngine = () => {
+        const nextKind = engineKind(getInput);
+        if (nextKind === kind) return;
+        kind = nextKind;
+        detected = null;
+        busy = false;
+        log.replaceChildren();
+        log.hidden = true;
+        info.textContent = `正在检测本机的 ${engineTitle(kind)} 安装…`;
+        syncBasaltPicker();
+        setState('detecting');
+        if (sub) void refresh();
     };
 
     const start = async () => {
         if (disposed || busy || state === 'running' || state === 'starting') return;
+        const activeKind = kind;
         busy = true; setState('starting'); log.replaceChildren(); log.hidden = false;
-        appendLog('开始启动本地模型…');
+        appendLog(`开始启动 ${engineTitle(activeKind)} 本地模型…`);
         try {
-            const r = await call('strata.start', { port: portFromInput(getInput) });
-            if (disposed) return;
+            const r = activeKind === 'basalt'
+                ? await call('basalt.start', {
+                    port: portFromInput(getInput),
+                    ...(modelSelect.value ? { model: modelSelect.value } : {}),
+                })
+                : await call('strata.start', { port: portFromInput(getInput) });
+            if (disposed || activeKind !== kind) return;
             busy = false;
             if (r?.ok) {
-                setState('running');
+                if (activeKind === 'basalt' && r.reused) {
+                    await refresh();
+                }
+                else {
+                    setState('running');
+                }
                 appendLog(r.reused ? '已复用正在运行的本地服务。' : '本地模型已就绪。', 'info');
                 afterReady?.();
             } else {
@@ -324,16 +425,18 @@ function createLaunchControls({ call, getInput, subscribe, afterReady }) {
                 appendLog(r?.error ? `启动未成功：${r.error}` : '启动未成功，请查看上方日志。', 'error');
             }
         } catch (e) {
-            if (disposed) return;
+            if (disposed || activeKind !== kind) return;
             busy = false; setState('error');
             appendLog(`启动失败：${e?.message ?? e}`, 'error');
         }
     };
     const stop = async () => {
         if (disposed || busy) return;
+        const activeKind = kind;
         busy = true; setState('stopping');
-        try { await call('strata.stop'); } catch (e) { appendLog(`停止出错：${e?.message ?? e}`, 'warn'); }
-        if (disposed) return;
+        try { await call(activeKind === 'basalt' ? 'basalt.stop' : 'strata.stop'); }
+        catch (e) { appendLog(`停止出错：${e?.message ?? e}`, 'warn'); }
+        if (disposed || activeKind !== kind) return;
         busy = false; await refresh();
     };
 
@@ -346,7 +449,9 @@ function createLaunchControls({ call, getInput, subscribe, afterReady }) {
     if (sub) {
         try {
             unsubscribe = sub((ev) => {
-                if (disposed || !ev || ev.type !== 'strata.launch') return;
+                if (disposed || !ev) return;
+                const wantType = kind === 'basalt' ? 'basalt.launch' : 'strata.launch';
+                if (ev.type !== wantType) return;
                 if (ev.line) appendLog(ev.line, ev.level);
                 if (ev.state && ['starting', 'running', 'stopping', 'idle'].includes(ev.state) && !busy) setState(ev.state);
             });
@@ -354,7 +459,7 @@ function createLaunchControls({ call, getInput, subscribe, afterReady }) {
         void refresh();
     }
 
-    return { element, refresh, dispose() {
+    return { element, refresh, syncEngine, dispose() {
         if (disposed) return;
         disposed = true;
         try { unsubscribe?.(); } catch { }

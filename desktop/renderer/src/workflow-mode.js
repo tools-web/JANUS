@@ -8,7 +8,7 @@ export function runnableProfiles(config) {
 export function isLocalProfile(p) {
     if (!p)
         return false;
-    if (p.integration === 'strata')
+    if (p.integration === 'strata' || p.integration === 'basalt')
         return true;
     const url = String(p.baseURL ?? '').trim();
     return Boolean(p.authOptional && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(url));

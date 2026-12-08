@@ -442,7 +442,7 @@ export class Composer {
         const p = S.config?.profiles?.find(x => x.name === pname);
         if (!p)
             return false;
-        if (p.integration === 'strata')
+        if (p.integration === 'strata' || p.integration === 'basalt')
             return true;
         return Boolean(p.authOptional && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(p.baseURL ?? '').trim()));
     }
@@ -1434,7 +1434,7 @@ export class Composer {
         const activeProfName = st?.provider ?? ho?.provider ?? S.config?.provider;
         const activeProf = (S.config?.profiles ?? []).find(p => p.name === activeProfName);
         if (activeProf) {
-            const isLoc = activeProf.integration === 'strata' || Boolean(activeProf.authOptional && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(activeProf.baseURL ?? '')));
+            const isLoc = activeProf.integration === 'strata' || activeProf.integration === 'basalt' || Boolean(activeProf.authOptional && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(activeProf.baseURL ?? '')));
             const onlineCap = S.config?.maxParallelAgents === 'unlimited' ? '不限' : `最多 ${S.config?.maxParallelAgents || 16} 个`;
             const policyText = isLoc
                 ? (S.config?.localSubagents === 'configured' && S.config?.subagentModel ? '本机单流 · 云端探索并行' : '本机单流（严禁子 Agent 并发）')
