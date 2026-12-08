@@ -555,3 +555,41 @@
 .ri-inst-rule { display: flex; flex-direction: column; gap: 2px; font-size: 12.2px; color: var(--ink-2); line-height: 1.5; }
 .ri-inst-rule b { color: var(--ink); font-weight: 560; }
 .ri-inst-ev { font-size: 11.2px; color: var(--faint); font-family: var(--mono); }
+
+/* ── 14. v2.8.0 CyberRadix 双层防御与 Active SLAM 工作台 (/defense) ── */
+.dl-modal { width: min(860px, 94vw); }
+.dl-body { display: flex; flex-direction: column; gap: 11px; }
+.dl-lead { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.55; }
+.dl-hint { font-size: 11.8px; color: var(--faint); padding: 8px 10px; border-radius: 8px; background: var(--sunken); border: 1px dashed var(--line-soft); }
+.dl-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.dl-select { flex: 1; min-width: 220px; font-size: 12.2px; }
+.dl-select-sm { width: 150px; flex: none; font-size: 12px; }
+.dl-code-area { width: 100%; font-family: var(--mono); font-size: 11.6px; line-height: 1.5; resize: vertical; background: var(--sunken); color: var(--ink); border: 1px solid var(--line-soft); border-radius: 9px; padding: 9px 11px; box-sizing: border-box; }
+.dl-proxy-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-soft); background: var(--surface); }
+.dl-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.dl-proxy-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 7px; }
+.dl-fld { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 170px; font-size: 11.2px; color: var(--muted); }
+.dl-fld.xs { flex: none; width: 104px; min-width: 96px; }
+.dl-input-sm { flex: 1; min-width: 150px; font-size: 12px; }
+.dl-input-xs { width: 96px; flex: none; font-size: 12px; }
+.dl-status-sel { width: 132px; flex: none; font-size: 11.5px; padding: 3px 6px; }
+.dl-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 11.8px; color: var(--ink-2); padding-bottom: 6px; cursor: pointer; }
+.dl-section { display: flex; flex-direction: column; gap: 6px; }
+.dl-sec-head { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--ink); }
+.dl-card { display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line-soft); background: var(--surface); }
+.dl-synth { gap: 8px; }
+.dl-pre { margin: 0; padding: 9px 11px; max-height: 210px; overflow: auto; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--sunken); font-family: var(--mono); font-size: 11.2px; line-height: 1.48; color: var(--ink-2); white-space: pre; }
+.dl-pre.sm { max-height: 140px; }
+.dl-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.dl-kpi { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line-soft); background: var(--surface); }
+.dl-kpi strong { font-size: 19px; line-height: 1.1; color: var(--ink); font-family: var(--mono); }
+.dl-kpi span { font-size: 11px; color: var(--muted); }
+.dl-kpi.ok strong { color: var(--wait-ink); }
+.dl-kpi.warn strong { color: var(--warn); }
+.dl-ev-list { margin: 2px 0 0 18px; padding: 0; font-size: 11.6px; color: var(--ink-2); line-height: 1.5; }
+.dl-rule-id { font-size: 11.4px; color: var(--ink); background: var(--sunken); padding: 1px 6px; border-radius: 5px; }
+.dl-alerts { margin-top: 4px; }
+.dl-cov-bar { width: 92px; height: 6px; }
+.exploration-fact-warn { margin-top: 4px; padding: 4px 8px; border-radius: 6px; font-size: 11.3px; color: var(--warn); background: rgba(255, 138, 48, 0.11); border: 1px solid rgba(255, 138, 48, 0.25); }
+.exploration-fact-scope { font-size: 11.2px; color: var(--muted); font-family: var(--mono); }
+@media (max-width: 680px) { .dl-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -225,6 +225,8 @@ function defaultDraft() {
         reviewAuto: false,
         guardProfile: 'off',
         minProofCount: '0',
+        explorationMode: 'reach',
+        minCoverageRatio: '0',
         autoFindingRules: false,
         onFindingAgent: '',
         orchOpen: false,
@@ -395,6 +397,32 @@ export class ExplorationPanel {
             Object.entries(GUARD_LABELS).map(([value, label]) => ({ value, label })),
             'off',
         );
+        this.explorationModeSelect = makeSelect(
+            { class: 'input exploration-select', 'data-exploration': 'exploration-mode-select', 'aria-label': '探索终止模式' },
+            [
+                { value: 'reach', label: '达成型 ∃（默认 · 找到目标路径即止）' },
+                { value: 'coverage', label: '覆盖型 ∀（Active SLAM · 强制前沿覆盖闸门）' },
+            ],
+            'reach',
+        );
+        this.minCoverageInput = h('input', {
+            class: 'input',
+            type: 'number',
+            min: '0',
+            max: '100',
+            step: '10',
+            value: '0',
+            'data-exploration': 'min-coverage-input',
+            'aria-label': '最小暴露面覆盖率闸门 (%)',
+            placeholder: '0–100（覆盖型推荐 80 或 100）',
+        });
+        this.explorationModeSelect.addEventListener('change', () => {
+            if (this.explorationModeSelect.value === 'coverage' && Number(this.minCoverageInput.value) === 0) {
+                this.minCoverageInput.value = '80';
+            }
+            this.captureCreateDraft();
+        });
+        this.minCoverageInput.addEventListener('input', () => this.captureCreateDraft());
         this.autoFindingRulesInput = h('input', { type: 'checkbox', 'data-exploration': 'auto-finding-rules-input' });
         this.onFindingAgentInput = h('input', {
             class: 'input',
@@ -433,7 +461,10 @@ export class ExplorationPanel {
                         h('label', { class: 'exploration-check' }, this.reviewAutoInput, h('span', null, 'review_auto（信任任务由预审 Agent 建议、服务端自动放行低风险意图）'))),
                     h('div', { class: 'exploration-limits-grid' },
                         h('label', { class: 'fld' }, h('span', null, '目标与工具安全防线'), this.guardProfileSelect),
-                        h('label', { class: 'fld' }, h('span', null, '完成证明最少证据数 (0–20)'), this.minProofInput))),
+                        h('label', { class: 'fld' }, h('span', null, '完成证明最少证据数 (0–20)'), this.minProofInput)),
+                    h('div', { class: 'exploration-limits-grid' },
+                        h('label', { class: 'fld' }, h('span', null, 'CyberRadix 探索模式（∃ / ∀）'), this.explorationModeSelect),
+                        h('label', { class: 'fld' }, h('span', null, '最小覆盖率停机闸门 (%)'), this.minCoverageInput))),
                 h('div', { class: 'exploration-orch-block' },
                     h('span', { class: 'exploration-subhead' }, '阶段四 · 生成 Finding 后自动切换场景派生子任务'),
                     h('label', { class: 'exploration-check' }, this.autoFindingRulesInput, h('span', null, '按场景规则自动派生子任务（如外网渗透命中 RCE/立足点 → 自动派生内网渗透子任务）')),
@@ -594,6 +625,8 @@ export class ExplorationPanel {
             this.reviewAutoInput.checked = Boolean(this.entry.reviewAuto);
             this.guardProfileSelect.value = this.entry.guardProfile;
             this.minProofInput.value = this.entry.minProofCount;
+            this.explorationModeSelect.value = this.entry.explorationMode || 'reach';
+            this.minCoverageInput.value = this.entry.minCoverageRatio ?? '0';
             this.autoFindingRulesInput.checked = Boolean(this.entry.autoFindingRules);
             this.onFindingAgentInput.value = this.entry.onFindingAgent;
             this.orchDetails.open = Boolean(this.entry.orchOpen);
@@ -634,6 +667,8 @@ export class ExplorationPanel {
             reviewAuto: Boolean(this.reviewAutoInput.checked),
             guardProfile: this.guardProfileSelect.value || 'off',
             minProofCount: this.minProofInput.value,
+            explorationMode: this.explorationModeSelect.value || 'reach',
+            minCoverageRatio: this.minCoverageInput.value,
             autoFindingRules: Boolean(this.autoFindingRulesInput.checked),
             onFindingAgent: this.onFindingAgentInput.value,
         });
@@ -756,6 +791,24 @@ export class ExplorationPanel {
             }
             if (orch.minProofCount > 0) {
                 chips.push(`完成证明阈值：≥${orch.minProofCount} 条`);
+            }
+            if (orch.explorationMode === 'coverage') {
+                chips.push(`模式：覆盖型 ∀${orch.minCoverageRatio > 0 ? `（闸门 ≥${orch.minCoverageRatio}%）` : ''}`);
+            }
+            if (orch.compactView !== false) {
+                chips.push('视野：增量局部快照');
+            }
+        }
+        const cov = state.coverage;
+        if (cov && (cov.total > 0 || cov.scopeWarnings?.length > 0)) {
+            if (cov.total > 0) {
+                chips.push(`覆盖率：${cov.ratioPct}% (${cov.closed}/${cov.total} · 盲区 ${cov.blindSpots?.length ?? (cov.total - cov.closed)})`);
+            }
+            if (cov.blockedPartial > 0) {
+                chips.push(`局部受限 (401/403)：${cov.blockedPartial} 项未闭合`);
+            }
+            if (cov.scopeWarnings?.length > 0) {
+                chips.push(`宽泛否定告警：${cov.scopeWarnings.length} 条`);
             }
         }
         if (reviewUsage && reviewUsage.calls > 0) {
@@ -1042,9 +1095,23 @@ export class ExplorationPanel {
         this.renderRecords('goals', state.goals, item => h('article', { class: 'exploration-record', 'data-exploration-record': item.id },
             h('div', { class: 'exploration-record-heading' }, h('code', null, item.id), h('span', { class: 'exploration-tag' }, item.status === 'retired' ? '已撤下' : item.parentId ? '子目标' : '主目标')),
             h('p', null, item.text), item.parentId ? h('p', { class: 'exploration-meta' }, `上级目标 ${item.parentId}`) : null));
-        this.renderRecords('facts', state.facts, item => h('article', { class: 'exploration-record', 'data-exploration-record': item.id },
-            h('div', { class: 'exploration-record-heading' }, h('code', null, item.id), h('span', { class: 'exploration-tag' }, item.stale ? '已失效' : '模型记录 · 待核对')),
-            h('p', null, item.text), this.sources(item, state)), '执行步骤后，带工具来源的事实记录会保存在这里。', state.receipts);
+        this.renderRecords('facts', state.facts, item => {
+            const sc = item.scope;
+            const scopeParts = sc ? [
+                sc.identity ? `身份=${sc.identity}` : '',
+                sc.rawStatus ? `状态=${sc.rawStatus}` : '',
+                sc.condition ? `条件=${sc.condition}` : '',
+                sc.untestedHints?.length ? `待验=${sc.untestedHints.join('/')}` : '',
+            ].filter(Boolean) : [];
+            return h('article', { class: 'exploration-record', 'data-exploration-record': item.id },
+                h('div', { class: 'exploration-record-heading' },
+                    h('code', null, item.id),
+                    h('span', { class: 'exploration-tag' }, item.stale ? '已失效' : (sc ? '条件化事实' : '模型记录 · 待核对'))),
+                h('p', null, item.text),
+                scopeParts.length ? h('p', { class: 'exploration-fact-scope' }, `作用域：${scopeParts.join(' · ')}`) : null,
+                !item.stale && item.scopeWarning ? h('div', { class: 'exploration-fact-warn' }, `⚠ ${item.scopeWarning}`) : null,
+                this.sources(item, state));
+        }, '执行步骤后，带工具来源的事实记录会保存在这里。', state.receipts);
         this.renderRecords('findings', state.findings, item => this.renderFindingRecord(item, state), '发现是探索途中产生的结果，不等于整个目标已完成。', state.receipts);
 
         const spawned = Array.isArray(state.spawnedTasks) ? state.spawnedTasks : [];
@@ -1195,6 +1262,8 @@ export class ExplorationPanel {
         const reviewEnabled = Boolean(this.reviewEnabledInput.checked);
         const reviewAuto = Boolean(this.reviewAutoInput.checked);
         const guardProfile = this.guardProfileSelect.value || 'off';
+        const explorationMode = this.explorationModeSelect.value || 'reach';
+        const minCoverageRatio = Number(this.minCoverageInput.value || 0);
         const autoFindingRules = Boolean(this.autoFindingRulesInput.checked);
         const onFindingAgent = this.onFindingAgentInput.value.trim();
 
@@ -1203,6 +1272,9 @@ export class ExplorationPanel {
         }
         if (!Number.isInteger(minProofCount) || minProofCount < 0 || minProofCount > 20) {
             this.report(snapshot, '完成证明最少证据数须为 0–20 的整数。', true); return;
+        }
+        if (!Number.isInteger(minCoverageRatio) || minCoverageRatio < 0 || minCoverageRatio > 100) {
+            this.report(snapshot, '最小覆盖率停机闸门须为 0–100 的整数。', true); return;
         }
 
         const hasOrchestration = scenario !== 'default'
@@ -1215,6 +1287,8 @@ export class ExplorationPanel {
             || reviewAuto
             || guardProfile !== 'off'
             || minProofCount > 0
+            || explorationMode !== 'reach'
+            || minCoverageRatio > 0
             || autoFindingRules
             || Boolean(onFindingAgent);
 
@@ -1235,6 +1309,8 @@ export class ExplorationPanel {
                     intentReview: { enabled: reviewEnabled, reviewAuto },
                     guardProfile,
                     minProofCount,
+                    explorationMode,
+                    minCoverageRatio,
                     autoFindingRules,
                     onFindingAgent,
                 },

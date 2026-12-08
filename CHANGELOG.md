@@ -1,5 +1,25 @@
 # 版本说明
 
+## 2.8.0 · CyberRadix 控制论探索升级（条件化事实 / ∀ 覆盖前沿 / 局部快照）与双层抗 AI 渗透防御引擎 · 2026-12-08
+
+- **CyberRadix 控制论 FGS 图三大升级**（`src/fgs.js`、`src/tools/fgs.js`、`src/fgs-runner.js`、`desktop/main/manager.js`、`desktop/renderer/src/exploration-panel.js`）：
+  - **条件化事实（`scope`）与防摘要失真告警**：`fact.add` 与 `submit_fact` 支持可选 `scope`（`target`、`identity`、`condition`、`rawStatus`、`untestedHints`）；新增 `detectOverbroadFactClaim`，当 Worker 将单身份 `401/403/405/429` 压缩为「无法访问 / 不存在漏洞」等宽泛否定且缺少身份/条件限定时自动附加 `scopeWarning` 并在 Decide 阶段注入 `<fact_scope_fidelity_notice>`，防止后续误剪枝未测角色与方法；
+  - **达成型（`reach` · ∃）vs 覆盖型（`coverage` · ∀ · Active SLAM）双模式与硬停机闸门**：新增 `frontier.register` / `frontier.update` 事件与 `frontier_register` / `frontier_update` / `frontier_status` 工具，区分已闭合状态（`tested_clean` / `vulnerable` / `out_of_scope`）与未闭合盲区（`untested` / `in_progress` / `blocked_partial`——单身份 401/403 不计入闭合）；在 `coverage` 模式下，`run.propose` 由状态机强制校验 `minCoverageRatio`，未达标直接拒绝提前终止；
+  - **低 Token 局部/增量视野快照**：新增 `fgsScopedSnapshot(state, { phase, stepId, sinceRevision, maxChars })`——Execute 仅注入当前认领步骤、直接引用事实、同子目标近邻事实与本步回执；Decide 按 `sinceRevision` 聚焦增量新增事实/发现、宽泛否定告警与高优未覆盖盲区（仍保留 `FGSRead` 按需回查全量节点），大幅降低长链路认知与 Token 开销。
+- **第一层防线 · 前置欺骗防御引擎**（`src/deception-proxy.js`）：
+  - 参考 Cloudflare AI Labyrinth 与 CyberRadix 公开文章架构（纯 Node 零依赖干净室实现），支持 JSON 与精简声明式 YAML（`endpoints` + `transforms`），内置 3 套预设迷宫（`web-api-labyrinth`、`admin-shadow-routes`、`saas-source-decoy`）；
+  - 大模型/路由分析收敛在离线阶段（`scanWorkspaceRoutes` + `generateOfflineDeceptionDraft` 自动避让真实业务路由），线上透明反代**零 LLM 推理、亚毫秒确定性执行**，消除秒级延迟指纹；
+  - 内置 `createDeceptionProxyServer`（**严格限定仅绑定与转发本机回环地址**，可串联 Layer-2 自适应 WAF，应用退出时自动停止）、`simulateDeception` 离线干跑模拟、`exportNginxDeceptionSnippet` 生产 Nginx `sub_filter` 配置导出，以及基于跃迁耗时、诱饵链深与同路径多态变种的 `DeceptionTracker` / `profileAttackerSession` 行为画像（不依赖易伪造 IP/UA）。
+- **第二层防线 · 主动自适应 WAF 闭环引擎**（`src/adaptive-waf.js`）：
+  - 基于真实绕过 HTTP 样本自动合成按端点/方法/参数收敛的最小虚拟补丁（`synthesizeWafRuleFromSample`，覆盖 SQLi / 路径穿越 / 命令注入 / XSS / SSRF / SSTI / XXE 及 `type_int` / `max_length` / `enum_allow` 正向约束），内置 **ReDoS 嵌套量词护栏** 与双轮 URL 解码规范化；
+  - **严格影子模式 `0.00%` 误报闸门**（`runShadowValidation`）：每条候选规则须先回放正常业务流量，仅当 `benignFalsePositives === 0` 且有效命中绕过样本方可晋升 `enforce`，任何误伤均整条退回并返回冲突样本；
+  - 支持持久化多轮收敛状态机（`advanceAdaptiveRound`，连续 ≥2 轮零绕过且零误报标记 `converged`）、独立变种交叉验证（`recordCrossValidation`）、内置 7 类 Web 漏洞安全合成演练集，以及独立 **ModSecurity v2/v3 `SecRule` 虚拟补丁导出**（`exportModSecurityRules`，兼容关闭 OWASP CRS 运行）。
+- **桌面工作台、技能与文档**（`desktop/main/main.js`、`desktop/renderer/src/defense-lab-modal.js`、`composer.js`、`shortcuts-modal.js`、`main.js`、`zcode-design.css`、`skills/cyber-dual-defense/SKILL.md`、`docs/agent-integration-sources.md`）：
+  - 新增 19 个 `exploration.frontier*` / `defense.*` IPC 通道与 **`/defense`**（别名 `/deception`、`/waf`、`/coverage`）三标签零模型开销工作台弹窗，接入斜杠模糊补全、回车即执行、`Ctrl+K` 命令面板与快捷键速查；
+  - 探索面板创建表单新增「探索模式（∃ / ∀）」与「最小覆盖率停机闸门 (%)」，运行态展示覆盖率芯片与事实卡片作用域/告警提示；
+  - 新增内置技能 `cyber-dual-defense`，并在 `docs/agent-integration-sources.md` 补充 CyberRadix（Cairn v2）干净室研究来源与安全边界说明。
+- **测试**：新增 `test/janus-2800.test.mjs`（7 项测试，含端到端本机回环双层反代联调），全量 `npm test` **211 通过 / 0 失败 / 1 跳过**。
+
 ## 2.7.1 · 子 Agent 批量同步与 MD 导出、首页中断/待细化恢复卡、交付物/安全姿态/本能记忆三合一面板 · 2026-12-07
 
 - **子 Agent 对话抽屉效率升级**（`src/subagent-chat.js`、`src/agent.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/subagent-chat.js`）：

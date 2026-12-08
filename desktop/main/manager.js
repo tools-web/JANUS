@@ -1608,6 +1608,9 @@ export class Manager {
             onFindingAgent: raw.onFindingAgent ?? '',
             onFindingRules: rules,
             spawnDepth: raw.spawnDepth ?? 0,
+            ...(raw.explorationMode !== undefined ? { explorationMode: raw.explorationMode } : {}),
+            ...(raw.minCoverageRatio !== undefined ? { minCoverageRatio: Number(raw.minCoverageRatio) || 0 } : {}),
+            ...(raw.compactView !== undefined ? { compactView: Boolean(raw.compactView) } : {}),
             ...(raw.parentTask ? { parentTask: raw.parentTask } : {}),
         };
         return normalizeOrchestration(candidate);
@@ -1642,11 +1645,43 @@ export class Manager {
         if (!l.data.fgs) throw new Error('这条会话未启用探索');
         if (l.inputController || l.maintenance) throw new Error('正在维护会话，请稍后再修改编排配置');
         const payload = {};
-        for (const key of ['workerConcurrency', 'reviewEnabled', 'reviewAuto', 'guardProfile', 'scopeAllowlist', 'minProofCount', 'onFindingAgent']) {
+        for (const key of ['workerConcurrency', 'reviewEnabled', 'reviewAuto', 'guardProfile', 'scopeAllowlist', 'minProofCount', 'onFindingAgent', 'explorationMode', 'minCoverageRatio', 'compactView']) {
             if (input?.[key] !== undefined) payload[key] = input[key];
         }
         return fgsView(this.commitExploration(l, {
             type: 'orchestration.config',
+            actor: 'user',
+            expectedRevision: input?.expectedRevision ?? l.data.fgs.revision,
+            payload,
+        }));
+    }
+    /** 2.8.0：CyberRadix Active SLAM 暴露面前沿登记（用户手动或弹窗直写） */
+    async explorationFrontierRegister(id, input = {}) {
+        const l = await this.explorationLive(id);
+        if (!l.data.fgs) throw new Error('这条会话未启用探索');
+        if (l.maintenance) throw new Error('会话正在维护，请稍后再试');
+        const payload = {};
+        for (const key of ['key', 'module', 'method', 'endpoint', 'identity', 'dimension', 'priority', 'note']) {
+            if (input?.[key] !== undefined && input[key] !== '') payload[key] = key === 'priority' ? Number(input[key]) : input[key];
+        }
+        return fgsView(this.commitExploration(l, {
+            type: 'frontier.register',
+            actor: 'user',
+            expectedRevision: input?.expectedRevision ?? l.data.fgs.revision,
+            payload,
+        }));
+    }
+    /** 2.8.0：CyberRadix Active SLAM 暴露面前沿状态更新 */
+    async explorationFrontierUpdate(id, input = {}) {
+        const l = await this.explorationLive(id);
+        if (!l.data.fgs) throw new Error('这条会话未启用探索');
+        if (l.maintenance) throw new Error('会话正在维护，请稍后再试');
+        const payload = { status: input?.status };
+        for (const key of ['frontierId', 'key', 'condition', 'note', 'evidenceFactIds', 'evidenceFindingIds']) {
+            if (input?.[key] !== undefined && input[key] !== '') payload[key] = input[key];
+        }
+        return fgsView(this.commitExploration(l, {
+            type: 'frontier.update',
             actor: 'user',
             expectedRevision: input?.expectedRevision ?? l.data.fgs.revision,
             payload,

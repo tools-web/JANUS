@@ -1,4 +1,4 @@
-import { fgsSnapshot, fgsView } from '../fgs.js';
+import { fgsCoverageStats, fgsSnapshot, fgsView } from '../fgs.js';
 import { createHash } from 'node:crypto';
 
 const PLAN_ACTIONS = Object.freeze({
@@ -13,7 +13,8 @@ const REVISION = { type: 'integer', minimum: 0, description: 'Exact current grap
 const IDS = { type: 'array', items: { type: 'string' }, maxItems: 256, uniqueItems: true };
 const TEXT = { type: 'string', minLength: 1, maxLength: 8000 };
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
-const COLLECTIONS = ['goals', 'steps', 'facts', 'findings', 'hints', 'receipts'];
+const COLLECTIONS = ['goals', 'steps', 'facts', 'findings', 'hints', 'receipts', 'frontier'];
+const FRONTIER_STATUSES = ['untested', 'in_progress', 'tested_clean', 'vulnerable', 'blocked_partial', 'out_of_scope'];
 const SCENARIOS = ['default', 'external-pentest', 'internal-lateral', 'vuln-research', 'code-audit'];
 
 function record(value, label, fields, required = []) {
@@ -111,7 +112,7 @@ function collectionPage(view, collection, offset, limit, maxChars) {
     const nodes = [];
     const encode = () => JSON.stringify({ revision: view.revision, collection, offset, total: source.length, nextOffset: offset + nodes.length < source.length ? offset + nodes.length : null, nodes, note: 'This is an ID index, not complete records. Read each ID with FGSRead nodeId.' });
     for (const node of source.slice(offset, offset + limit)) {
-        const label = node.title ?? node.text ?? node.summary ?? '';
+        const label = node.title ?? node.text ?? node.summary ?? node.key ?? node.endpoint ?? '';
         nodes.push({
             id: node.id, title: label.slice(0, 96), titleTruncated: label.length > 96,
             ...(node.status ? { status: node.status } : {}),
@@ -420,11 +421,99 @@ export function createFGSTools({ phase, getState, commit, runId, stepId, claimTo
         catch { useIntentTools = false; }
     }
     const lifecycle = useIntentTools ? createIntentLifecycleTools({ phase, current, update, onSpawnTask }) : [];
+    const frontierTools = useIntentTools ? [
+        {
+            name: 'frontier_register',
+            description: 'Register or update an attack-surface coverage unit in the Active SLAM frontier map (endpoint + method + identity role + test dimension). Use in coverage mode (∀) to track explicit untested blind spots.',
+            schema: {
+                type: 'object',
+                properties: {
+                    endpoint: { type: 'string', minLength: 1, maxLength: 300, description: 'Route, asset, or module surface (e.g. /api/orders/{id}).' },
+                    method: { type: 'string', maxLength: 16, description: 'HTTP method or protocol verb (default ANY).' },
+                    module: { type: 'string', maxLength: 120, description: 'Business module grouping (e.g. auth, billing, export).' },
+                    identity: { type: 'string', maxLength: 120, description: 'Identity/role perspective (e.g. anonymous, user_a, admin).' },
+                    dimension: { type: 'string', maxLength: 120, description: 'Test dimension (e.g. authz, idor, sqli, ssrf, upload).' },
+                    priority: { type: 'integer', minimum: -1000, maximum: 1000 },
+                    note: { type: 'string', maxLength: 1000 },
+                    revision: REVISION,
+                },
+                required: ['endpoint', 'revision'],
+                additionalProperties: false,
+            },
+            readOnly: true,
+            label: () => '登记暴露面前沿',
+            run(input, ctx) {
+                record(input, 'input', ['endpoint', 'method', 'module', 'identity', 'dimension', 'priority', 'note', 'revision'], ['endpoint', 'revision']);
+                string(input.endpoint, 'endpoint', 300);
+                const payload = { endpoint: input.endpoint };
+                for (const [k, max] of [['method', 16], ['module', 120], ['identity', 120], ['dimension', 120], ['note', 1000]]) {
+                    if (input[k] !== undefined) { string(input[k], k, max, true); payload[k] = input[k]; }
+                }
+                if (input.priority !== undefined) {
+                    if (!Number.isSafeInteger(input.priority) || input.priority < -1000 || input.priority > 1000) throw new Error('priority must be an integer from -1000 to 1000');
+                    payload.priority = input.priority;
+                }
+                return update('frontier.register', payload, input.revision, ctx);
+            },
+        },
+        {
+            name: 'frontier_update',
+            description: 'Update coverage status of a registered frontier unit. Note: 401/403 for a single identity MUST use blocked_partial (not closed) until alternate roles/methods are verified.',
+            schema: {
+                type: 'object',
+                properties: {
+                    frontierId: { type: 'string', maxLength: 200 },
+                    key: { type: 'string', maxLength: 300 },
+                    status: { type: 'string', enum: FRONTIER_STATUSES },
+                    condition: { type: 'string', maxLength: 400 },
+                    note: { type: 'string', maxLength: 1000 },
+                    evidenceFactIds: IDS,
+                    evidenceFindingIds: IDS,
+                    revision: REVISION,
+                },
+                required: ['status', 'revision'],
+                additionalProperties: false,
+            },
+            readOnly: true,
+            label: () => '更新覆盖前沿状态',
+            run(input, ctx) {
+                record(input, 'input', ['frontierId', 'key', 'status', 'condition', 'note', 'evidenceFactIds', 'evidenceFindingIds', 'revision'], ['status', 'revision']);
+                if (input.frontierId === undefined && input.key === undefined) throw new Error('frontierId or key is required');
+                if (!FRONTIER_STATUSES.includes(input.status)) throw new Error('invalid frontier status');
+                const payload = { status: input.status };
+                if (input.frontierId !== undefined) { string(input.frontierId, 'frontierId', 200); payload.frontierId = input.frontierId; }
+                if (input.key !== undefined) { string(input.key, 'key', 300); payload.key = input.key; }
+                if (input.condition !== undefined) { string(input.condition, 'condition', 400, true); payload.condition = input.condition; }
+                if (input.note !== undefined) { string(input.note, 'note', 1000, true); payload.note = input.note; }
+                references(input.evidenceFactIds, 'evidenceFactIds');
+                references(input.evidenceFindingIds, 'evidenceFindingIds');
+                if (input.evidenceFactIds) payload.evidenceFactIds = [...input.evidenceFactIds];
+                if (input.evidenceFindingIds) payload.evidenceFindingIds = [...input.evidenceFindingIds];
+                return update('frontier.update', payload, input.revision, ctx);
+            },
+        },
+        {
+            name: 'frontier_status',
+            description: 'Inspect deterministic Active SLAM coverage ratio, untested blind spots, blocked_partial items (e.g. single-role 403), and unqualified fact scope warnings.',
+            schema: { type: 'object', properties: {}, additionalProperties: false },
+            readOnly: true,
+            label: () => '查看覆盖率与盲区',
+            run(input = {}, ctx) {
+                record(input, 'input', []);
+                const state = current(ctx, false);
+                const stats = fgsCoverageStats(fgsView(state));
+                return {
+                    content: JSON.stringify({ revision: state.revision, ...stats }, null, 2),
+                    display: `覆盖率 ${stats.ratioPct}% (${stats.closed}/${stats.total}) · 盲区 ${stats.blindSpots.length}`,
+                };
+            },
+        },
+    ] : [];
 
     if (phase === 'decide') {
         return [read, {
             name: 'FGSPlan',
-            description: 'Append one planning event to the exploration graph. Add/retire a subgoal, add/prioritize/discard a pending step (optionally specifying `executor` custom agent or `requireReview: true`), or propose completion for HUMAN confirmation (optionally citing `proofFactIds`/`proofFindingIds`). Use existing node IDs; never invent sources. Each update requires the exact revision. Proposal is not verified success. This tool cannot execute world actions or grant permissions.',
+            description: 'Append one planning event to the exploration graph. Add/retire a subgoal, add/prioritize/discard a pending step (optionally specifying `executor` custom agent or `requireReview: true`), or propose completion for HUMAN confirmation (optionally citing `proofFactIds`/`proofFindingIds`). In coverage mode (∀), run.propose enforces the minCoverageRatio frontier gate. Use existing node IDs; never invent sources. Each update requires the exact revision. Proposal is not verified success. This tool cannot execute world actions or grant permissions.',
             schema: {
                 type: 'object',
                 properties: {
@@ -459,20 +548,51 @@ export function createFGSTools({ phase, getState, commit, runId, stepId, claimTo
                 string(input.action, 'action', 40);
                 return update(input.action, planPayload(input.action, input.payload), input.revision, ctx);
             },
-        }, ...lifecycle];
+        }, ...lifecycle, ...frontierTools];
     }
 
     return [read, {
         name: 'submit_fact',
-        description: 'Record a factual interpretation of ACTUAL world-tool receipts from this Execute step. receiptIds must exist in this current run/claim. A record is sourced but not independently verified. Never fabricate receipt IDs or treat a failed command as a successful outcome. Use FGSRead to inspect receipt IDs.',
-        schema: { type: 'object', properties: { text: TEXT, receiptIds: { ...IDS, minItems: 1 }, revision: REVISION }, required: ['text', 'receiptIds', 'revision'], additionalProperties: false },
+        description: 'Record a factual interpretation of ACTUAL world-tool receipts from this Execute step. For 401/403/405/negative results, ALWAYS attach `scope` ({target, identity, condition, rawStatus, untestedHints}) to avoid distorting conditional outcomes into blanket claims. receiptIds must exist in this current run/claim. Never fabricate receipt IDs.',
+        schema: {
+            type: 'object',
+            properties: {
+                text: TEXT,
+                receiptIds: { ...IDS, minItems: 1 },
+                scope: {
+                    type: 'object',
+                    description: 'Optional CyberRadix conditional scope preventing summary distortion (e.g. single-role 403 must record identity & untestedHints).',
+                    properties: {
+                        target: { type: 'string', maxLength: 400 },
+                        identity: { type: 'string', maxLength: 160 },
+                        condition: { type: 'string', maxLength: 400 },
+                        rawStatus: { type: 'string', maxLength: 80 },
+                        untestedHints: { type: 'array', items: { type: 'string', maxLength: 200 }, maxItems: 12 },
+                    },
+                    additionalProperties: false,
+                },
+                revision: REVISION,
+            },
+            required: ['text', 'receiptIds', 'revision'],
+            additionalProperties: false,
+        },
         readOnly: true,
         label: () => '提交带来源的事实记录',
         run(input, ctx) {
-            record(input, 'input', ['text', 'receiptIds', 'revision'], ['text', 'receiptIds', 'revision']);
+            record(input, 'input', ['text', 'receiptIds', 'scope', 'revision'], ['text', 'receiptIds', 'revision']);
             string(input.text, 'text');
             references(input.receiptIds, 'receiptIds', true);
-            return update('fact.add', { text: input.text, receiptIds: [...input.receiptIds] }, input.revision, ctx);
+            const payload = { text: input.text, receiptIds: [...input.receiptIds] };
+            if (input.scope !== undefined) {
+                record(input.scope, 'scope', ['target', 'identity', 'condition', 'rawStatus', 'untestedHints']);
+                payload.scope = structuredClone(input.scope);
+            }
+            const res = update('fact.add', payload, input.revision, ctx);
+            const savedFact = fgsView(getState()).facts.at(-1);
+            if (savedFact?.scopeWarning) {
+                res.content = `SCOPE_WARNING: ${savedFact.scopeWarning}\n${res.content}`;
+            }
+            return res;
         },
     }, {
         name: 'submit_finding',
@@ -490,5 +610,5 @@ export function createFGSTools({ phase, getState, commit, runId, stepId, claimTo
                 throw new Error('A finding requires at least one receiptId or factId');
             return update('finding.add', { title: input.title, text: input.text, receiptIds: [...(input.receiptIds ?? [])], factIds: [...(input.factIds ?? [])] }, input.revision, ctx);
         },
-    }, ...lifecycle];
+    }, ...lifecycle, ...frontierTools];
 }

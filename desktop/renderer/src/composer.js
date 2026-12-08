@@ -807,6 +807,7 @@ export class Composer {
             { name: 'agents', description: '打开子 Agent 直接对话抽屉（实时插话与需求细化 · Alt+A）' },
             { name: 'deliverables', description: '查看本会话真实交付物清单与磁盘/验证核对（零开销）' },
             { name: 'shield', description: 'AgentShield 安全姿态评分与 MCP 指纹钉扎管理' },
+            { name: 'defense', description: '双层抗 AI 渗透防御工作台（前置欺骗 · 自适应 WAF · 覆盖率 ∀）' },
             { name: 'instincts', description: '查看、强化或清理当前工作区的程序性本能记忆' },
         ];
         try {
@@ -1163,7 +1164,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/instincts '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────

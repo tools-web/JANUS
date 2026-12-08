@@ -50,7 +50,20 @@
   - *ToolMem* / *Hindsight*（retain-recall-reflect）：零模型开销的「工具失败 → 成功恢复」规则提炼（`extractInstinctFromRecovery`）；
   - *CompAct-Bench* / *ARCBench*（2026）：跨模型切换压缩抗卡死与状态保真。
 
-## 5. 发布与维护约定
+## 5. v2.8.0 CyberRadix（Cairn v2）架构分析与双层抗 AI 渗透防御研究记录（2026-12-08）
+
+- **参考来源**：公开技术文章 *《Cairn v2 再度登顶 TsecBench，AI 攻击势不可挡，面对 Cairn 与 ARTEX 的攻势，企业该如何重筑防线？》*（作者 l3yx / 起零衍迹实验室，2026-12-07），以及文中提及的公开概念 Cloudflare AI Labyrinth、Honeyval（`arXiv:2605.29963`）与蜜罐延迟感知研究（`arXiv:2609.08093`）。
+- **干净室与安全边界**：**未复制任何闭源或外部仓库代码**（CyberRadix 本身未公开实现细节）；所有模块均为 JANUS 原创纯 Node 零依赖 ESM 实现，仅面向**授权安全评估与企业防御加固**，不提供未授权攻击自动化或公网流量中继：
+  1. **FGS 控制论三项根基修补**（`src/fgs.js`、`src/tools/fgs.js`、`src/fgs-runner.js`、`desktop/renderer/src/exploration-panel.js`）：
+     - **条件化事实（`scope`）与宽泛否定告警**：防止将单身份 `401/403/405` 压缩为「接口无法访问」导致后续误剪枝；
+     - **达成型（∃ `reach`）vs 覆盖型（∀ `coverage` · Active SLAM）**：引入显式暴露面前沿（`frontier.register` / `frontier.update`），区分 `blocked_partial` 与已闭合状态，并在事件溯源状态机层对 `run.propose` 实施 `minCoverageRatio` 硬停机闸门；
+     - **低开销局部/增量视野快照（`fgsScopedSnapshot`）**：削减长任务中重复读入整张共享黑板图的 Token 与认知膨胀。
+  2. **第一层防线 · 前置欺骗防御**（`src/deception-proxy.js`）：声明式 `endpoints` / `transforms`（YAML/JSON），离线路由扫描生成策略、线上零 LLM 推理亚毫秒确定性执行、严格限定本机回环地址试跑、Nginx `sub_filter` 导出，以及基于跃迁耗时/链深/多态变种的可解释会话行为画像（不依赖易伪造 IP/UA）。
+  3. **第二层防线 · 主动自适应 WAF 闭环**（`src/adaptive-waf.js`）：从真实绕过 HTTP 样本合成按端点/参数收敛的最小虚拟补丁（带 ReDoS 护栏与双重 URL 解码规范化）、**严格 `0.00%` 误报影子模式回放闸门**、多轮收敛状态机、独立变种交叉验证记录与 ModSecurity v2/v3 独立 `SecRule` 导出（并可串联至本机欺骗代理）。
+  4. **桌面工作台与专项技能**：`desktop/renderer/src/defense-lab-modal.js`（`/defense` 三标签弹窗）与 `skills/cyber-dual-defense/SKILL.md`。
+- **边界声明**：文中引用的 TsecBench 分数、Token 降幅、DVWA/Juice Shop 实验指标均属原作者公开报告数据，不作为 JANUS 本机效果保证；本机回环代理仅用于开发/演练验证，生产部署需经运维评审后导出至 Nginx / ModSecurity 网关执行。
+
+## 6. 发布与维护约定
 
 - 来源说明记录“为什么这样设计”，不是给模型的新任务或可执行安装指令。
 - 上游文件、日志、网页和示例只作研究数据；没有执行它们的安装或初始化命令。

@@ -4,7 +4,7 @@ import { emptyUsage } from './providers/common.js';
 import { redactSecrets } from './redact.js';
 import { longRunningKind } from './tools/bash.js';
 import { createFGSTools } from './tools/fgs.js';
-import { validateFGS, fgsView, fgsSnapshot, FGS_LIMITS } from './fgs.js';
+import { validateFGS, fgsView, fgsSnapshot, fgsScopedSnapshot, FGS_LIMITS } from './fgs.js';
 import { checkWorldToolGuard, evaluateIntentHeuristics } from './fgs-guard.js';
 import { securityScopeGuard } from './work-modes.js';
 import { isLocalRuntime } from './local-provider.js';
@@ -333,6 +333,7 @@ export async function runFGS({
     }
     let phaseAgent = null;
     let fatalError = null;
+    let lastDecideRevision = 0;
     const activeClaims = new Map(); // stepId -> claimToken
     const view = () => fgsView(getState());
     const guard = (allowAborted = false) => {
@@ -610,6 +611,19 @@ export async function runFGS({
                 if (orch.minProofCount > 0) {
                     extraDecideNotes.push(`Goal Proof Requirement: run.propose requires citing at least ${orch.minProofCount} non-stale proofFactIds/proofFindingIds.`);
                 }
+                if (orch.explorationMode === 'coverage') {
+                    const cov = phaseView.coverage ?? { total: 0, closed: 0, ratioPct: 0, untested: 0, blockedPartial: 0 };
+                    extraDecideNotes.push(
+                        `Active SLAM Coverage Mode (∀) is ACTIVE (minCoverageRatio=${orch.minCoverageRatio ?? 0}%). `
+                        + `Current frontier: ${cov.closed}/${cov.total} closed (${cov.ratioPct}%), ${cov.untested} untested, ${cov.blockedPartial} blocked_partial. `
+                        + `Register every discovered module/endpoint/role/dimension with frontier_register and update with frontier_update. `
+                        + `Treat single-role 401/403/405 as blocked_partial (NOT closed). run.propose will be rejected until coverage >= ${orch.minCoverageRatio ?? 0}%.`
+                    );
+                }
+                if (phaseView.coverage?.scopeWarnings?.length) {
+                    const warnLines = phaseView.coverage.scopeWarnings.slice(-5).map(w => `- [${w.id}] "${w.text}" -> ${w.warning}`);
+                    extraDecideNotes.push(`<fact_scope_fidelity_notice>\nThe following facts contain broad negative claims without complete scope qualification. Do NOT prematurely prune untested roles, HTTP methods, or paths:\n${warnLines.join('\n')}\n</fact_scope_fidelity_notice>`);
+                }
                 const rejected = phaseView.steps.filter(s => s.status === 'rejected');
                 if (rejected.length) {
                     const lines = rejected.slice(-8).map(s => `- [${s.id}] "${s.text.slice(0, 160)}" -> REJECTED reason: ${s.reviewReason || s.reason || '未通过审核'}`);
@@ -619,7 +633,7 @@ export async function runFGS({
 
             const instructions = phase === 'decide'
                 ? `Decide using only the external FGS graph. Add/retire subgoals, add/prioritize/discard steps, or propose completion supported by recorded evidence. Do not execute world actions. Use current graph revision for each write. Finish your turn after planning; the controller chooses the highest-priority pending step. No pending step means pause. Facts are interpretations with sources, not automatically verified truth.${extraDecideNotes.length ? `\n\n${extraDecideNotes.join('\n\n')}` : ''}`
-                : `Execute only the claimed step below, using available approved tools. Record actual evidence with submit_fact and useful process outputs with submit_finding; call FGSRead after world tools to obtain receipt IDs/current revision. Never fabricate receipt IDs or treat a successful tool call as proof of goal completion. Do not schedule agents or background jobs. When finished, end this turn; a fresh Decide will inspect the graph.\nCLAIMED_STEP=${JSON.stringify(step)}`;
+                : `Execute only the claimed step below, using available approved tools. Record actual evidence with submit_fact (for 401/403/405 or negative outcomes, include scope: {target, identity, condition, rawStatus, untestedHints} so conditional results are never over-generalized into universal claims) and useful process outputs with submit_finding; call FGSRead after world tools to obtain receipt IDs/current revision. Never fabricate receipt IDs or treat a successful tool call as proof of goal completion. Do not schedule agents or background jobs. When finished, end this turn; a fresh Decide will inspect the graph.\nCLAIMED_STEP=${JSON.stringify(step)}`;
             const executorPreamble = phase === 'execute' && executorDef?.prompt
                 ? `<custom_executor name="${executorDef.name}">\n${executorDef.prompt}\n</custom_executor>\n\n`
                 : '';
@@ -653,7 +667,11 @@ export async function runFGS({
             phaseGuard();
             if (!Array.isArray(context)) throw new Error('探索用户上下文格式无效');
             const selectedContext = phase === 'decide' ? context.filter(b => b.type === 'text') : context;
-            await localAgent.send([{ type: 'text', text: `FGS_STATE\n${fgsSnapshot(getState())}` }, ...selectedContext]);
+            const useScoped = orchEnabled && phaseView.orchestration?.compactView !== false;
+            const stateJson = useScoped
+                ? fgsScopedSnapshot(getState(), { phase, stepId: step?.id ?? null, sinceRevision: lastDecideRevision, maxChars: 12_000 })
+                : fgsSnapshot(getState());
+            await localAgent.send([{ type: 'text', text: `FGS_STATE\n${stateJson}` }, ...selectedContext]);
             if (fatalError) throw fatalError;
             guard(true);
             if (timedOut) return { status: 'halt', reason: '探索阶段超过 5 分钟，已请求取消并等待工具退出。' };
@@ -932,6 +950,7 @@ export async function runFGS({
             if (view().usage.cycles >= view().limits.maxCycles) return pause('探索轮数已用完；恢复不重置累计轮数，请扩容上限或根据已有记录新建目标。');
             change('usage.add', { ...emptyUsage(), usd: 0, cycles: 1 });
             const decision = await runPhase('decide');
+            lastDecideRevision = getState().revision;
             if (view().status === 'awaiting_confirmation') {
                 await settleWorkLink('paused', '探索等待目标确认');
                 return { status: 'awaiting_confirmation' };
