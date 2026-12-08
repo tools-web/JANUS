@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto';
 
 // The persisted form is an event log, not a second mutable projection. Replaying
 // validation prevents stale/corrupt cached state from silently becoming truth.
-export const FGS_LIMITS = Object.freeze({ events: 1200, reserve: 12, goals: 64, steps: 128, facts: 256, findings: 128, hints: 128, receipts: 256, spawnedTasks: 32 });
+export const FGS_LIMITS = Object.freeze({ events: 1200, reserve: 12, goals: 64, steps: 128, facts: 256, findings: 128, hints: 128, receipts: 256, spawnedTasks: 32, frontier: 256 });
 const DEFAULTS = Object.freeze({ maxCycles: 6, phaseMaxSteps: 6, tokens: 50_000 });
+const EXPLORATION_MODES = new Set(['reach', 'coverage']);
+const FRONTIER_STATUSES = new Set(['untested', 'in_progress', 'tested_clean', 'vulnerable', 'blocked_partial', 'out_of_scope']);
+const FRONTIER_CLOSED = new Set(['tested_clean', 'vulnerable', 'out_of_scope']);
+const OVERBROAD_NEGATIVE_RE = /(?:无法访问|不可访问|禁止访问|完全封禁|彻底拦截|不存在漏洞|没有漏洞|无漏洞|已全部修复|均不可达|cannot\s+access|inaccessible|completely\s+blocked|not\s+vulnerable|no\s+vulnerabilit(?:y|ies)|unreachable|all\s+denied)/i;
+const PARTIAL_BLOCK_STATUS_RE = /\b(?:401|403|405|429)\b|forbidden|unauthorized|method\s+not\s+allowed|access\s+denied/i;
 const SCENARIOS = new Set([
     'default', 'external-pentest', 'internal-lateral', 'vuln-research', 'code-audit', 'crs-patch-loop',
     'sentinel-web-pentest', 'sentinel-attack-defense', 'sentinel-auto-ir', 'sentinel-business-model', 'sentinel-vuln-repro',
@@ -25,6 +30,8 @@ const actors = {
     'step.review': ['user', 'controller'],
     'finding.retest': ['controller', 'user'],
     'task.spawned': ['controller', 'user'],
+    'frontier.register': ['decide', 'execute', 'user', 'controller'],
+    'frontier.update': ['decide', 'execute', 'user', 'controller'],
     'fact.add': 'execute', 'finding.add': 'execute',
 };
 
@@ -85,9 +92,14 @@ export function normalizeOrchestration(value) {
         'kickoffAgent', 'seedIntent', 'workerConcurrency',
         'intentReview', 'guardProfile', 'scopeAllowlist', 'minProofCount',
         'onFindingRules', 'onFindingAgent', 'spawnDepth', 'parentTask',
+        'explorationMode', 'minCoverageRatio', 'compactView',
     ]);
     const scenario = value.scenario ?? 'default';
     if (!SCENARIOS.has(scenario)) fail(`unsupported scenario ${String(scenario)}`);
+    const explorationMode = value.explorationMode ?? 'reach';
+    if (!EXPLORATION_MODES.has(explorationMode)) fail(`unsupported explorationMode ${String(explorationMode)}`);
+    const minCoverageRatio = integer(value.minCoverageRatio ?? 0, 'minCoverageRatio', 0, 100);
+    const compactView = value.compactView !== undefined ? boolean(value.compactView, 'compactView') : true;
     const guardProfile = value.guardProfile ?? 'off';
     if (!GUARD_PROFILES.has(guardProfile)) fail(`unsupported guardProfile ${String(guardProfile)}`);
     const scopeAllowlistRaw = value.scopeAllowlist ?? [];
@@ -152,7 +164,10 @@ export function normalizeOrchestration(value) {
         || intentReview.reviewAuto
         || Boolean(onFindingAgent)
         || onFindingRules.some(r => r.enabled)
-        || Boolean(parentTask);
+        || Boolean(parentTask)
+        || explorationMode !== 'reach'
+        || minCoverageRatio > 0
+        || value.compactView === false;
     const enabled = value.enabled !== undefined ? boolean(value.enabled, 'orchestration.enabled') || implicitEnabled : implicitEnabled;
     if (!enabled) return undefined;
     return {
@@ -171,6 +186,9 @@ export function normalizeOrchestration(value) {
         onFindingRules,
         spawnDepth,
         parentTask,
+        explorationMode,
+        minCoverageRatio,
+        compactView,
     };
 }
 function defaultOrchestration() {
@@ -190,6 +208,131 @@ function defaultOrchestration() {
         onFindingRules: [],
         spawnDepth: 0,
         parentTask: null,
+        explorationMode: 'reach',
+        minCoverageRatio: 0,
+        compactView: true,
+    };
+}
+
+function normalizeFactScope(raw) {
+    if (raw === undefined || raw === null) return null;
+    object(raw, 'fact.scope', ['target', 'identity', 'condition', 'rawStatus', 'untestedHints']);
+    const out = {};
+    if (raw.target !== undefined) {
+        const s = text(raw.target, 'scope.target', 400, true).trim();
+        if (s) out.target = s;
+    }
+    if (raw.identity !== undefined) {
+        const s = text(raw.identity, 'scope.identity', 160, true).trim();
+        if (s) out.identity = s;
+    }
+    if (raw.condition !== undefined) {
+        const s = text(raw.condition, 'scope.condition', 400, true).trim();
+        if (s) out.condition = s;
+    }
+    if (raw.rawStatus !== undefined) {
+        const s = text(raw.rawStatus, 'scope.rawStatus', 80, true).trim();
+        if (s) out.rawStatus = s;
+    }
+    if (raw.untestedHints !== undefined) {
+        if (!Array.isArray(raw.untestedHints) || raw.untestedHints.length > 12) fail('scope.untestedHints must be an array of at most 12 strings');
+        const hints = [...new Set(raw.untestedHints.map(h => text(h, 'scope.untestedHints item', 200).trim()).filter(Boolean))];
+        if (hints.length) out.untestedHints = hints;
+    }
+    return Object.keys(out).length ? out : null;
+}
+
+/**
+ * CyberRadix 事实保真检测：识别未限定身份/条件的宽泛否定表述（如把单身份 403 压缩成「该接口无法访问」），
+ * 防止后续 Planner/Worker 误剪枝尚未验证的身份、HTTP 方法与路径。
+ */
+export function detectOverbroadFactClaim(factText = '', scope = null) {
+    const raw = String(factText ?? '').trim();
+    if (!raw) return null;
+    const hasIdentity = Boolean(scope?.identity);
+    const hasCondition = Boolean(scope?.condition || scope?.rawStatus);
+    const partialStatus = PARTIAL_BLOCK_STATUS_RE.test(`${raw} ${scope?.rawStatus ?? ''}`);
+    const overbroad = OVERBROAD_NEGATIVE_RE.test(raw);
+    if (overbroad && (!hasIdentity || !hasCondition)) {
+        return '该事实包含宽泛否定表述但未完整限定 scope（identity / condition），仅代表本次请求条件下的观察，请勿据此直接排除其他身份、HTTP 方法或路径。';
+    }
+    if (partialStatus && !hasIdentity) {
+        return '检测到 401/403/405/429 等局部受限响应但未记录 scope.identity，建议补充测试身份与 untestedHints，防止误判为全角色不可达。';
+    }
+    if (overbroad && partialStatus && !(scope?.untestedHints?.length)) {
+        return '401/403/405/429 仅表明当前身份或方法受拒；建议在 scope.untestedHints 标注待验角色/方法并在覆盖前沿标记为 blocked_partial。';
+    }
+    return null;
+}
+
+function normalizeFrontierKey({ key, method, endpoint, identity, dimension }) {
+    if (key && String(key).trim()) return String(key).trim().toLowerCase().slice(0, 300);
+    const m = String(method || 'ANY').trim().toUpperCase().slice(0, 16) || 'ANY';
+    const ep = String(endpoint || '').trim().slice(0, 180);
+    const id = String(identity || 'any').trim().toLowerCase().slice(0, 48) || 'any';
+    const dim = String(dimension || 'general').trim().toLowerCase().slice(0, 48) || 'general';
+    return `${m} ${ep}::${id}::${dim}`.toLowerCase().slice(0, 300);
+}
+
+/**
+ * CyberRadix Active SLAM 覆盖率统计：显式区分已闭合（tested_clean / vulnerable / out_of_scope）
+ * 与未闭合盲区（untested / in_progress / blocked_partial）。
+ */
+export function fgsCoverageStats(view) {
+    const cells = (Array.isArray(view?.frontier) ? view.frontier : []).filter(c => !c.stale);
+    const counts = { untested: 0, in_progress: 0, tested_clean: 0, vulnerable: 0, blocked_partial: 0, out_of_scope: 0 };
+    const byModule = {};
+    const byIdentity = {};
+    const blindSpots = [];
+    const blockedPartialItems = [];
+    for (const c of cells) {
+        const st = FRONTIER_STATUSES.has(c.status) ? c.status : 'untested';
+        counts[st]++;
+        const mod = c.module || 'default';
+        byModule[mod] ??= { total: 0, closed: 0, vulnerable: 0, blockedPartial: 0 };
+        byModule[mod].total++;
+        if (FRONTIER_CLOSED.has(st)) byModule[mod].closed++;
+        if (st === 'vulnerable') byModule[mod].vulnerable++;
+        if (st === 'blocked_partial') byModule[mod].blockedPartial++;
+        const ident = c.identity || 'any';
+        byIdentity[ident] ??= { total: 0, closed: 0, blockedPartial: 0 };
+        byIdentity[ident].total++;
+        if (FRONTIER_CLOSED.has(st)) byIdentity[ident].closed++;
+        if (st === 'blocked_partial') byIdentity[ident].blockedPartial++;
+        if (!FRONTIER_CLOSED.has(st)) {
+            const brief = {
+                id: c.id, key: c.key, module: c.module || '', method: c.method || 'ANY',
+                endpoint: c.endpoint, identity: c.identity || 'any', dimension: c.dimension || 'general',
+                status: st, priority: c.priority ?? 0, ...(c.note ? { note: c.note.slice(0, 140) } : {}),
+            };
+            blindSpots.push(brief);
+            if (st === 'blocked_partial') blockedPartialItems.push(brief);
+        }
+    }
+    blindSpots.sort((a, b) => (a.status === 'blocked_partial' ? -1 : b.status === 'blocked_partial' ? 1 : 0) || (b.priority - a.priority));
+    const total = cells.length;
+    const closed = counts.tested_clean + counts.vulnerable + counts.out_of_scope;
+    const ratioPct = total === 0 ? 0 : Math.round((closed / total) * 1000) / 10;
+    const scopeWarnings = (Array.isArray(view?.facts) ? view.facts : [])
+        .filter(f => !f.stale && f.scopeWarning)
+        .map(f => ({ id: f.id, text: String(f.text || '').slice(0, 140), warning: f.scopeWarning, ...(f.scope ? { scope: f.scope } : {}) }));
+    return {
+        mode: view?.orchestration?.explorationMode ?? 'reach',
+        minCoverageRatio: view?.orchestration?.minCoverageRatio ?? 0,
+        total,
+        closed,
+        untested: counts.untested,
+        inProgress: counts.in_progress,
+        blockedPartial: counts.blocked_partial,
+        testedClean: counts.tested_clean,
+        vulnerable: counts.vulnerable,
+        outOfScope: counts.out_of_scope,
+        ratioPct,
+        byModule,
+        byIdentity,
+        blindSpots,
+        blockedPartialItems,
+        scopeWarnings,
     };
 }
 function capacity(v, key) { if (v[key].length >= FGS_LIMITS[key]) fail(`${key} capacity reached; pause and create a new exploration`); }
@@ -220,7 +363,7 @@ function applyProjection(v, e) {
     if (e.actor === 'execute') claimed(v, e);
     switch (e.type) {
         case 'orchestration.config': {
-            const p = payload(e, ['workerConcurrency', 'reviewEnabled', 'reviewAuto', 'guardProfile', 'scopeAllowlist', 'minProofCount', 'onFindingAgent']);
+            const p = payload(e, ['workerConcurrency', 'reviewEnabled', 'reviewAuto', 'guardProfile', 'scopeAllowlist', 'minProofCount', 'onFindingAgent', 'explorationMode', 'minCoverageRatio', 'compactView']);
             v.orchestration ??= defaultOrchestration();
             if (p.workerConcurrency !== undefined) v.orchestration.workerConcurrency = integer(p.workerConcurrency, 'workerConcurrency', 0, 16);
             if (p.reviewEnabled !== undefined) v.orchestration.intentReview.enabled = boolean(p.reviewEnabled, 'reviewEnabled');
@@ -235,6 +378,12 @@ function applyProjection(v, e) {
             }
             if (p.minProofCount !== undefined) v.orchestration.minProofCount = integer(p.minProofCount, 'minProofCount', 0, 20);
             if (p.onFindingAgent !== undefined) v.orchestration.onFindingAgent = text(p.onFindingAgent, 'onFindingAgent', 120, true).trim();
+            if (p.explorationMode !== undefined) {
+                if (!EXPLORATION_MODES.has(p.explorationMode)) fail(`unsupported explorationMode ${String(p.explorationMode)}`);
+                v.orchestration.explorationMode = p.explorationMode;
+            }
+            if (p.minCoverageRatio !== undefined) v.orchestration.minCoverageRatio = integer(p.minCoverageRatio, 'minCoverageRatio', 0, 100);
+            if (p.compactView !== undefined) v.orchestration.compactView = boolean(p.compactView, 'compactView');
             v.orchestration.enabled = true;
             break;
         }
@@ -485,7 +634,7 @@ function applyProjection(v, e) {
         case 'receipt.add': {
             const step = claimed(v, e); const p = payload(e, ['tool', 'callId', 'ok', 'summary', 'sha256']); capacity(v, 'receipts');
             text(p.tool, 'tool', 200); text(p.callId, 'callId', 200); text(p.summary, 'summary', 2000, true);
-            if (['FGSRead', 'FGSPlan', 'submit_fact', 'submit_finding', 'list_intents', 'set_intent_status', 'add_review_intent', 'spawn_task'].includes(p.tool)) fail('graph writes are not world-tool evidence');
+            if (['FGSRead', 'FGSPlan', 'submit_fact', 'submit_finding', 'list_intents', 'set_intent_status', 'add_review_intent', 'spawn_task', 'frontier_register', 'frontier_update', 'frontier_status'].includes(p.tool)) fail('graph writes are not world-tool evidence');
             if (typeof p.ok !== 'boolean' || typeof p.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(p.sha256)) fail('invalid receipt result or digest');
             if (v.receipts.some(r => r.runId === e.runId && r.callId === p.callId)) fail('duplicate tool receipt');
             v.receipts.push({
@@ -496,10 +645,82 @@ function applyProjection(v, e) {
             break;
         }
         case 'fact.add': {
-            const step = claimed(v, e); const p = payload(e, ['text', 'receiptIds']); text(p.text, 'fact text'); capacity(v, 'facts');
+            const step = claimed(v, e); const p = payload(e, ['text', 'receiptIds', 'scope']); text(p.text, 'fact text'); capacity(v, 'facts');
             const refs = ids(p.receiptIds, 'receiptIds'); if (!refs.length) fail('fact requires actual receipt references');
             for (const id of refs) { const r = find(v, 'receipts', id); if (r.stepId !== step.id || r.runId !== e.runId) fail('receipt is outside this execution claim'); }
-            v.facts.push({ id: e.id, text: p.text, stepId: step.id, receiptIds: [...refs], sourceStatus: 'recorded', stale: false }); break;
+            const scope = normalizeFactScope(p.scope);
+            const scopeWarning = detectOverbroadFactClaim(p.text, scope);
+            v.facts.push({
+                id: e.id, text: p.text, stepId: step.id, receiptIds: [...refs], sourceStatus: 'recorded', stale: false,
+                ...(scope ? { scope } : {}),
+                ...(scopeWarning ? { scopeWarning } : {}),
+                _rev: v.revision + 1,
+            });
+            break;
+        }
+        case 'frontier.register': {
+            const p = payload(e, ['key', 'module', 'method', 'endpoint', 'identity', 'dimension', 'priority', 'note']);
+            if (e.actor === 'controller' && e.runId) active(v, e, ['running', 'paused', 'idle', 'awaiting_confirmation']);
+            const endpoint = p.endpoint !== undefined ? text(p.endpoint, 'frontier.endpoint', 300, true).trim() : '';
+            const rawKey = p.key !== undefined ? text(p.key, 'frontier.key', 300, true).trim() : '';
+            if (!endpoint && !rawKey) fail('frontier.register requires endpoint or key');
+            const method = p.method !== undefined ? text(p.method, 'frontier.method', 16, true).trim().toUpperCase() : 'ANY';
+            const mod = p.module !== undefined ? text(p.module, 'frontier.module', 120, true).trim() : '';
+            const identity = p.identity !== undefined ? text(p.identity, 'frontier.identity', 120, true).trim() : 'any';
+            const dimension = p.dimension !== undefined ? text(p.dimension, 'frontier.dimension', 120, true).trim() : 'general';
+            const priority = integer(p.priority ?? 0, 'frontier.priority', -1000, 1000);
+            const note = p.note !== undefined ? text(p.note, 'frontier.note', 1000, true).trim() : '';
+            const key = normalizeFrontierKey({ key: rawKey, method, endpoint: endpoint || rawKey, identity, dimension });
+            const existing = v.frontier.find(c => !c.stale && c.key === key);
+            if (existing) {
+                if (mod) existing.module = mod;
+                if (p.priority !== undefined) existing.priority = priority;
+                if (note) existing.note = note;
+                existing.updatedAt = e.at;
+            }
+            else {
+                capacity(v, 'frontier');
+                v.frontier.push({
+                    id: e.id, key, module: mod, method: method || 'ANY', endpoint: endpoint || rawKey,
+                    identity: identity || 'any', dimension: dimension || 'general', priority,
+                    status: 'untested', ...(note ? { note } : {}),
+                    evidenceFactIds: [], evidenceFindingIds: [], stale: false, updatedAt: e.at,
+                });
+            }
+            break;
+        }
+        case 'frontier.update': {
+            const p = payload(e, ['frontierId', 'key', 'status', 'condition', 'note', 'evidenceFactIds', 'evidenceFindingIds']);
+            if (e.actor === 'controller' && e.runId) active(v, e, ['running', 'paused', 'idle', 'awaiting_confirmation']);
+            let cell = null;
+            if (p.frontierId !== undefined) cell = find(v, 'frontier', p.frontierId);
+            else if (p.key !== undefined) {
+                const k = text(p.key, 'frontier.key', 300).trim().toLowerCase();
+                cell = v.frontier.find(c => !c.stale && c.key === k);
+                if (!cell) fail(`unknown frontier key ${k}`);
+            }
+            else fail('frontier.update requires frontierId or key');
+            if (cell.stale) fail('cannot update stale frontier entry');
+            if (!FRONTIER_STATUSES.has(p.status)) fail(`unsupported frontier status ${String(p.status)}`);
+            const factRefs = ids(p.evidenceFactIds ?? [], 'evidenceFactIds');
+            const findingRefs = ids(p.evidenceFindingIds ?? [], 'evidenceFindingIds');
+            for (const id of factRefs) if (find(v, 'facts', id).stale) fail('cannot link stale fact to frontier');
+            for (const id of findingRefs) if (find(v, 'findings', id).stale) fail('cannot link stale finding to frontier');
+            cell.status = p.status;
+            if (p.condition !== undefined) {
+                const cond = text(p.condition, 'frontier.condition', 400, true).trim();
+                if (cond) cell.condition = cond;
+                else delete cell.condition;
+            }
+            if (p.note !== undefined) {
+                const note = text(p.note, 'frontier.note', 1000, true).trim();
+                if (note) cell.note = note;
+                else delete cell.note;
+            }
+            if (factRefs.length) cell.evidenceFactIds = [...new Set([...cell.evidenceFactIds, ...factRefs])].slice(0, 64);
+            if (findingRefs.length) cell.evidenceFindingIds = [...new Set([...cell.evidenceFindingIds, ...findingRefs])].slice(0, 64);
+            cell.updatedAt = e.at;
+            break;
         }
         case 'finding.add': {
             const step = claimed(v, e); const p = payload(e, ['title', 'text', 'receiptIds', 'factIds']); text(p.title, 'finding title', 500); text(p.text, 'finding text'); capacity(v, 'findings');
@@ -510,6 +731,7 @@ function applyProjection(v, e) {
             v.findings.push({
                 id: e.id, title: p.title, text: p.text, stepId: step.id, receiptIds: [...receipts], factIds: [...facts], stale: false,
                 ...(step.executedBy ? { executedBy: step.executedBy } : {}),
+                _rev: v.revision + 1,
             });
             break;
         }
@@ -549,7 +771,7 @@ function applyProjection(v, e) {
             if (p.stepId !== step.id || !['succeeded', 'failed', 'cancelled'].includes(p.status)) fail('invalid step completion');
             if (p.reason !== undefined) text(p.reason, 'reason', 8000, true);
             if (p.status === 'succeeded' && !v.facts.some(f => f.stepId === step.id && !f.stale) && !v.findings.some(f => f.stepId === step.id && !f.stale)) fail('step cannot succeed without sourced output');
-            step.status = p.status; step.reason = p.reason ?? ''; break;
+            step.status = p.status; step.reason = p.reason ?? ''; step._rev = v.revision + 1; break;
         }
         case 'usage.add': {
             active(v, e, ['running', 'awaiting_confirmation', 'paused']);
@@ -581,6 +803,16 @@ function applyProjection(v, e) {
             if (minProof > 0 && (proofFacts.length + proofFindings.length) < minProof) {
                 fail(`goal completion requires at least ${minProof} explicit proofFactIds/proofFindingIds`);
             }
+            if (v.orchestration?.explorationMode === 'coverage') {
+                const cov = fgsCoverageStats(v);
+                const minCov = v.orchestration.minCoverageRatio ?? 0;
+                if (minCov > 0 && cov.total === 0) {
+                    fail('coverage mode requires registering at least one frontier surface unit before proposing completion');
+                }
+                if (minCov > 0 && cov.ratioPct < minCov) {
+                    fail(`coverage gate not met (${cov.ratioPct}% < ${minCov}%): ${cov.untested} untested, ${cov.inProgress} in_progress, ${cov.blockedPartial} blocked_partial blind spots remain`);
+                }
+            }
             v.goalProof = (proofFacts.length || proofFindings.length) ? { factIds: [...proofFacts], findingIds: [...proofFindings], at: e.at } : null;
             v.status = 'awaiting_confirmation'; v.phase = null; v.reason = p.reason; break;
         }
@@ -600,7 +832,7 @@ function applyProjection(v, e) {
         case 'graph.invalidate': {
             const p = payload(e, ['reason', 'invalidMessageRefs']); text(p.reason, 'reason');
             const refs = p.invalidMessageRefs === undefined ? null : new Set(ids(p.invalidMessageRefs, 'invalidMessageRefs', 128));
-            for (const f of [...v.facts, ...v.findings]) f.stale = true;
+            for (const f of [...v.facts, ...v.findings, ...v.frontier]) f.stale = true;
             for (const h of v.hints) if (!refs || (h.messageRef && refs.has(h.messageRef))) h.stale = true;
             for (const s of v.steps) if (s.status !== 'discarded' && s.status !== 'rejected') { s.status = 'stale'; s.reason = p.reason; }
             v.goalProof = null; v.status = 'paused'; v.phase = null; v.reason = p.reason; break;
@@ -609,7 +841,7 @@ function applyProjection(v, e) {
     v.revision++;
 }
 
-function project(state) {
+function project(state, { keepRev = false } = {}) {
     object(state, 'graph', ['schemaVersion', 'sessionId', 'loc', 'limits', 'seed', 'orchestration', 'revision', 'events']);
     if (state.schemaVersion !== 1) fail('unsupported graph schema');
     text(state.sessionId, 'sessionId', 200); checkLoc(state.loc);
@@ -619,7 +851,7 @@ function project(state) {
     integer(state.revision, 'revision', 0, FGS_LIMITS.events);
     if (!Array.isArray(state.events) || state.events.length !== state.revision || state.events.length > FGS_LIMITS.events) fail('event count/revision mismatch');
     const v = { schemaVersion: 1, revision: 0, status: 'idle', phase: null, goal: state.seed.goal,
-        goals: [{ id: 'goal-root', text: state.seed.goal, parentId: null, status: 'active' }], steps: [], facts: [], findings: [],
+        goals: [{ id: 'goal-root', text: state.seed.goal, parentId: null, status: 'active' }], steps: [], facts: [], findings: [], frontier: [],
         hints: state.seed.context ? [{ id: 'hint-origin', text: state.seed.context, at: state.seed.at, stale: false }] : [], receipts: [],
         spawnedTasks: [], kickoffSeeded: false, goalProof: null, orchestration: orch ?? null,
         reviewUsage: { calls: 0, input: 0, output: 0, tokens: 0 },
@@ -637,8 +869,11 @@ function project(state) {
         applyProjection(v, e);
     }
     delete v._runIds; delete v._claimTokens;
+    v.coverage = fgsCoverageStats(v);
+    if (!keepRev) for (const item of [...v.facts, ...v.findings, ...v.steps]) delete item._rev;
     return v;
 }
+function projectWithRevs(state) { return project(state, { keepRev: true }); }
 
 export function createFGS({ sessionId, loc, goal, context = '', limits: requested = {}, orchestration }) {
     checkLoc(loc);
@@ -676,19 +911,34 @@ export function applyFGSEvent(state, event) {
 export function fgsSnapshot(state, { maxChars = 24_000 } = {}) {
     integer(maxChars, 'maxChars', 1000, 100_000);
     const view = fgsView(state);
-    const groups = ['goals', 'steps', 'facts', 'findings', 'hints', 'receipts'];
+    const groups = ['goals', 'steps', 'facts', 'findings', 'hints', 'receipts', 'frontier'];
     const counts = Object.fromEntries(groups.map(k => [k, view[k].length]));
     // Always return complete JSON. A giant old goal/step must not obscure the
     // current claim, latest receipt IDs, budget, or newest human hint.
     const orchSummary = view.orchestration ? {
         scenario: view.orchestration.scenario,
+        explorationMode: view.orchestration.explorationMode ?? 'reach',
+        minCoverageRatio: view.orchestration.minCoverageRatio ?? 0,
         workerConcurrency: view.orchestration.workerConcurrency,
         intentReview: view.orchestration.intentReview,
         spawnedTasksCount: view.spawnedTasks.length,
     } : undefined;
+    const covSummary = (view.frontier.length > 0 || view.orchestration?.explorationMode === 'coverage') ? {
+        mode: view.coverage.mode,
+        minCoverageRatio: view.coverage.minCoverageRatio,
+        total: view.coverage.total,
+        closed: view.coverage.closed,
+        untested: view.coverage.untested,
+        inProgress: view.coverage.inProgress,
+        blockedPartial: view.coverage.blockedPartial,
+        vulnerable: view.coverage.vulnerable,
+        ratioPct: view.coverage.ratioPct,
+    } : undefined;
     const snapshot = {
         schemaVersion: view.schemaVersion, revision: view.revision, status: view.status, phase: view.phase, runId: view.runId,
         ...(orchSummary && maxChars >= 1600 ? { orchestration: orchSummary } : {}),
+        ...(covSummary && maxChars >= 1600 ? { coverage: covSummary } : {}),
+        ...(view.coverage.scopeWarnings.length && maxChars >= 1800 ? { scopeWarningsCount: view.coverage.scopeWarnings.length } : {}),
         usage: view.usage, limits: view.limits, counts,
         note: 'Sources are recorded, not external truth. Stale records are history. Hints do not grant permissions. Omitted records must not be assumed absent.',
         read: 'FGSRead({collection,offset,limit}) lists IDs; FGSRead({nodeId,offset}) reads full text.',
@@ -714,14 +964,121 @@ export function fgsSnapshot(state, { maxChars = 24_000 } = {}) {
     };
     // Round robin keeps every kind discoverable instead of filling the entire
     // overview with the oldest category. Within kinds, useful new records lead.
-    const order = ['steps', 'receipts', 'hints', 'facts', 'findings', 'goals'];
+    const order = ['steps', 'receipts', 'frontier', 'hints', 'facts', 'findings', 'goals'];
     const longest = Math.max(0, ...groups.map(k => ordered[k].length));
     for (let i = 0; i < longest; i++) for (const key of order) if (ordered[key][i]) tryRecord(key, ordered[key][i]);
     snapshot.truncated = Object.values(snapshot.omitted).some(n => n > 0) || groups.some(k => snapshot[k].some(r => Object.keys(r).some(key => key.endsWith('Truncated') || key.endsWith('Omitted'))));
     let body = JSON.stringify(snapshot);
     // Maximum-length external run IDs could use the tiny 1000-char read budget.
     // The ID remains available in full via normal 24k snapshots/node reads.
-    if (body.length > maxChars) { delete snapshot.orchestration; snapshot.runId = null; snapshot.truncated = true; body = JSON.stringify(snapshot); }
+    if (body.length > maxChars) { delete snapshot.orchestration; delete snapshot.coverage; delete snapshot.scopeWarningsCount; snapshot.runId = null; snapshot.truncated = true; body = JSON.stringify(snapshot); }
     if (body.length > maxChars) fail('snapshot budget too small for core state');
+    return body;
+}
+
+/**
+ * CyberRadix 控制论低开销局部/增量视野快照：
+ * - execute 阶段：仅注入当前认领步骤、直接引用事实（+ 同子目标 1-hop 最近事实）、本步回执、活跃提示与相关盲区；
+ * - decide 阶段：以 sinceRevision 为增量基线，聚焦本轮新增事实/发现、刚结束步骤、未限定作用域的宽泛否定告警与高优未覆盖盲区；
+ *   大幅削减长链路下重读整张共享黑板图的 Token 与认知开销，同时保留 FGSRead 按需回查全量节点的通道。
+ */
+export function fgsScopedSnapshot(state, { phase = 'decide', stepId = null, sinceRevision = 0, maxChars = 12_000 } = {}) {
+    integer(maxChars, 'maxChars', 1000, 100_000);
+    const since = Number.isSafeInteger(sinceRevision) && sinceRevision >= 0 ? sinceRevision : 0;
+    const view = projectWithRevs(state);
+    const clean = item => {
+        const out = clone(item);
+        delete out._rev;
+        delete out.discussions;
+        delete out.pendingRevision;
+        for (const k of ['text', 'title', 'summary', 'reason', 'reviewReason', 'rationale', 'note']) {
+            if (typeof out[k] === 'string' && out[k].length > 200) {
+                out[k] = out[k].slice(0, 200);
+                out[`${k}Truncated`] = true;
+            }
+        }
+        return out;
+    };
+    const counts = {
+        goals: view.goals.length, steps: view.steps.length, facts: view.facts.length,
+        findings: view.findings.length, hints: view.hints.length, receipts: view.receipts.length,
+        frontier: view.frontier.length,
+    };
+    const cov = view.coverage;
+    const out = {
+        scopedView: true,
+        phase,
+        revision: view.revision,
+        sinceRevision: since,
+        status: view.status,
+        runId: view.runId,
+        goal: view.goal.slice(0, 280),
+        usage: view.usage,
+        limits: view.limits,
+        counts,
+        coverage: {
+            mode: cov.mode, minCoverageRatio: cov.minCoverageRatio,
+            total: cov.total, closed: cov.closed, untested: cov.untested,
+            inProgress: cov.inProgress, blockedPartial: cov.blockedPartial,
+            vulnerable: cov.vulnerable, ratioPct: cov.ratioPct,
+        },
+        read: 'Scoped view omits unrelated history to reduce token overhead. Call FGSRead({collection,offset,limit}) or FGSRead({nodeId}) whenever full context is needed.',
+    };
+    if (phase === 'execute' && stepId) {
+        const step = view.steps.find(s => s.id === stepId) ?? null;
+        const citedIds = new Set(step?.factIds ?? []);
+        const goalStepIds = new Set(step ? view.steps.filter(s => s.goalId === step.goalId).map(s => s.id) : []);
+        const citedFacts = view.facts.filter(f => !f.stale && citedIds.has(f.id));
+        const neighborFacts = view.facts.filter(f => !f.stale && !citedIds.has(f.id) && goalStepIds.has(f.id ? f.stepId : '')).slice(-6);
+        const stepReceipts = view.receipts.filter(r => r.stepId === stepId);
+        const relatedFindings = view.findings.filter(f => !f.stale && goalStepIds.has(f.stepId)).slice(-4);
+        const activeHints = view.hints.filter(h => !h.stale).slice(-4);
+        out.claimedStep = step ? clean(step) : null;
+        out.facts = [...citedFacts, ...neighborFacts].map(clean);
+        out.receipts = stepReceipts.map(clean);
+        out.findings = relatedFindings.map(clean);
+        out.hints = activeHints.map(clean);
+        out.frontierFocus = cov.blindSpots.slice(0, 8);
+    }
+    else {
+        const activeGoals = view.goals.filter(g => g.status === 'active').map(clean);
+        const stepRank = s => s.status === 'running' ? 0 : s.status === 'pending' ? 1 : s.status === 'proposed' ? 2 : 3;
+        const openSteps = view.steps.filter(s => ['running', 'pending', 'proposed'].includes(s.status))
+            .sort((a, b) => stepRank(a) - stepRank(b) || (b.priority - a.priority))
+            .slice(0, 14).map(clean);
+        const deltaFacts = view.facts.filter(f => !f.stale && (f._rev ?? 0) > since).slice(-12).map(clean);
+        const deltaFindings = view.findings.filter(f => !f.stale && (f._rev ?? 0) > since).slice(-8).map(clean);
+        const deltaFinishedSteps = view.steps.filter(s => ['succeeded', 'failed', 'cancelled'].includes(s.status) && (s._rev ?? 0) > since).slice(-8).map(clean);
+        const fallbackFacts = deltaFacts.length ? [] : view.facts.filter(f => !f.stale).slice(-6).map(clean);
+        const activeHints = view.hints.filter(h => !h.stale).slice(-5).map(clean);
+        out.activeGoals = activeGoals;
+        out.openSteps = openSteps;
+        out.deltaFinishedSteps = deltaFinishedSteps;
+        out.deltaFacts = deltaFacts;
+        if (fallbackFacts.length) out.recentFacts = fallbackFacts;
+        out.deltaFindings = deltaFindings;
+        out.hints = activeHints;
+        out.frontierBlindSpots = cov.blindSpots.slice(0, 12);
+        if (cov.scopeWarnings.length) out.scopeWarnings = cov.scopeWarnings.slice(-6);
+    }
+    // 严格遵守 maxChars 上限：按低优先级列表逐步裁剪
+    const trimOrder = phase === 'execute'
+        ? ['frontierFocus', 'findings', 'hints', 'facts']
+        : ['recentFacts', 'frontierBlindSpots', 'scopeWarnings', 'hints', 'deltaFinishedSteps', 'deltaFacts', 'deltaFindings', 'openSteps'];
+    let body = JSON.stringify(out);
+    while (body.length > maxChars) {
+        let trimmed = false;
+        for (const k of trimOrder) {
+            if (Array.isArray(out[k]) && out[k].length > 0) {
+                out[k].pop();
+                out.trimmed = true;
+                trimmed = true;
+                break;
+            }
+        }
+        if (!trimmed) break;
+        body = JSON.stringify(out);
+    }
+    if (body.length > maxChars) return fgsSnapshot(state, { maxChars });
     return body;
 }

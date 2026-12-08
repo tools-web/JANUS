@@ -50,6 +50,7 @@ export const SHORTCUT_GROUPS = [
             { keys: ['/agents'], label: '打开子 Agent 直接对话抽屉（插话与需求细化）', action: 'subagentChat' },
             { keys: ['/deliverables'], label: '本会话真实交付物清单与磁盘/验证核对', action: 'deliverables' },
             { keys: ['/shield'], label: 'AgentShield 安全姿态评分与 MCP 指纹钉扎', action: 'shield' },
+            { keys: ['/defense'], label: '双层抗 AI 渗透防御台（前置欺骗 · 自适应 WAF · 覆盖率）', action: 'defenseLab' },
             { keys: ['/instincts'], label: '查看与管理程序性本能记忆（Instincts）', action: 'instincts' },
             { keys: ['/kb'], label: 'Sapper 离线攻防知识库（70+ 条实战卡）', action: 'sapperKb' },
             { keys: ['/blindspot'], label: '零 Token 盲点审计与跨题凭证复用', action: 'sapperBlindspot' },

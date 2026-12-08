@@ -2239,7 +2239,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.7.1（2026-12-07）'),
+        ...section('本版更新 · 2.8.0（2026-12-08）'),
+        group(
+            row('CyberRadix 控制论 FGS 探索三大升级', '① 条件化事实（scope: target/identity/condition/rawStatus/untestedHints）与宽泛否定告警，防止把单身份 403 压缩成「接口无法访问」导致误剪枝；② 区分达成型（∃ reach）与覆盖型（∀ coverage · Active SLAM）双模式，引入显式暴露面前沿（frontier_register / frontier_update / frontier_status），单身份 401/403 标记为 blocked_partial（不计入闭合），并在状态机层对 run.propose 强制校验 minCoverageRatio 硬停机闸门；③ 新增低开销局部/增量视野快照 fgsScopedSnapshot，削减长任务重读整张共享黑板图的 Token 消耗。'),
+            row('第一层防线 · 前置欺骗防御引擎（/defense）', '离线扫描工作区真实路由生成无冲突声明式 YAML/JSON 策略（endpoints + transforms），线上透明反代零 LLM 推理、亚毫秒确定性执行（消除延迟侧信道指纹）；内置 3 套诱饵迷宫预设、离线干跑模拟、本机回环代理试跑（仅 127.0.0.1）、会话时间线关联与基于行为特征（跃迁耗时/链深/多态变种，不依赖 IP/UA）的 AI Agent 画像，并支持一键导出 Nginx sub_filter 配置。'),
+            row('第二层防线 · 主动自适应 WAF 闭环（/defense waf）', '基于真实绕过 HTTP 样本按端点/参数合成最小虚拟补丁（带 ReDoS 护栏与双重 URL 解码规范化）；严格执行影子模式 0.00% 误拦截闸门（出现任何正常请求误伤即退回重写）；支持多轮收敛状态机（连续 ≥2 轮零绕过即收敛）、独立变种交叉验证、内置 7 类 Web 漏洞一键演练，以及独立 ModSecurity v2/v3 SecRule 导出（可与本机前置欺骗代理串联运行）。'),
+            row('内置专项技能与研究归因', '新增 skills/cyber-dual-defense/SKILL.md 沉淀双层防御与覆盖型评估规范；docs/agent-integration-sources.md 新增 CyberRadix（Cairn v2）干净室设计研究与边界声明。'),
+        ),
+        ...section('2.7.1（2026-12-07）'),
         group(
             row('子 Agent 抽屉批量同步、改动芯片与 Markdown 导出', '当存在 2 个及以上待同步子 Agent 时，抽屉顶栏自动出现「同步全部 (N) ▾」，一键将全部细化结论合并为 <subagent-batch-refinement> 简报（支持「仅记入上下文」或「立即让主 Agent 继续」，并修复批量同步分隔线文案）；顶栏新增复制 Markdown 按钮；新增可展开改动文件芯片栏，点击直达 Diff；支持全局 Alt+A 快捷键与 /agents 斜杠命令。'),
             row('中断会话检测修复 & 首页零自动发送恢复卡', '修复 detectSessionInterruption 此前读取旧字段 session.subagents 导致遗漏实际持久化 subArtifacts、以及未识别 last.kind === interrupt 与 [Request interrupted by user] 的缺陷，并新增 awaiting_user 子 Agent（待你细化）状态识别；首页展示近 72 小时最多 3 条待续跑/待细化会话卡片（不自动发消息），点击「去细化」直开子 Agent 对话抽屉，支持本轮忽略。'),

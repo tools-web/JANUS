@@ -63,6 +63,8 @@ import { loadCocLedger, registerCocExhibit, verifyCocLedger } from '../../src/fo
 import { mapAttackToD3fend } from '../../src/ir-d3fend.js';
 import { createSentinelApi } from './sentinel-ipc.js';
 import { analyzeContextBudget } from '../../src/context-budget.js';
+import { DECEPTION_PRESETS, createDeceptionProxyServer, exportNginxDeceptionSnippet, generateOfflineDeceptionDraft, parseDeceptionConfig, scanWorkspaceRoutes, serializeDeceptionYaml, simulateDeception } from '../../src/deception-proxy.js';
+import { ADAPTIVE_BENCHMARK_DATASET, advanceAdaptiveRound, buildAdaptiveRuleRefinementPrompt, createAdaptiveDefenseLoop, evaluateWafRuleset, exportModSecurityRules, loadAdaptiveLoop, recordCrossValidation, runShadowValidation, saveAdaptiveLoop, synthesizeWafRuleFromSample } from '../../src/adaptive-waf.js';
 import { analyzeSessionTrajectory } from '../../src/trajectory-doctor.js';
 import { exportCrsSarifFile, summarizeCrsLedger } from '../../src/crs-ledger.js';
 import { BUILTIN_MCP } from '../../src/mcp.js';
@@ -74,7 +76,20 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.7.1';
+const VERSION = '2.8.0';
+/** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
+let deceptionProxy = null;
+let deceptionProxyWafLoc = null;
+function adaptiveWafStorePath(loc = '') {
+    try {
+        if (loc && !isRemoteLoc(loc)) {
+            const p = parseLoc(loc);
+            if (p?.cwd) return path.join(memoryDir(p.cwd), 'adaptive-waf-loop.json');
+        }
+    }
+    catch { /* fallback to home */ }
+    return path.join(PATHS.home, 'defense', 'adaptive-waf-loop.json');
+}
 const CODE_LANG_FILENAME = {
     py: 'snippet.py', python: 'snippet.py', python3: 'snippet.py',
     js: 'snippet.js', javascript: 'snippet.js', mjs: 'snippet.mjs', cjs: 'snippet.cjs',
@@ -939,6 +954,156 @@ async function start() {
         'exploration.discussIntent': (id, input) => manager.explorationDiscussIntent(id, input),
         'exploration.spawnChild': (id, input) => manager.explorationSpawnChild(id, input),
         'exploration.retestFinding': (id, input) => manager.explorationRetestFinding(id, input),
+        'exploration.frontierRegister': (id, input) => manager.explorationFrontierRegister(id, input),
+        'exploration.frontierUpdate': (id, input) => manager.explorationFrontierUpdate(id, input),
+        'defense.deception.presets': () => Object.entries(DECEPTION_PRESETS).map(([id, cfg]) => ({
+            id,
+            name: cfg.name,
+            endpointCount: cfg.endpoints.length,
+            transformCount: cfg.transforms.length,
+            yaml: serializeDeceptionYaml(cfg),
+        })),
+        'defense.deception.scanDraft': (loc = '') => {
+            const parsed = loc ? parseLoc(loc) : null;
+            const cwd = parsed && !isRemoteLoc(loc) ? parsed.cwd : '';
+            const routes = cwd ? scanWorkspaceRoutes(cwd) : [];
+            const projectName = cwd ? path.basename(cwd) : 'workspace';
+            const config = generateOfflineDeceptionDraft(routes, { projectName });
+            return { routes, config, yaml: serializeDeceptionYaml(config) };
+        },
+        'defense.deception.simulate': (policy, samples) => {
+            const cfg = parseDeceptionConfig(policy);
+            return simulateDeception(cfg, samples);
+        },
+        'defense.deception.exportNginx': (policy, upstream = 'http://127.0.0.1:8080') => {
+            const cfg = parseDeceptionConfig(policy);
+            return { nginx: exportNginxDeceptionSnippet(cfg, { upstream: String(upstream || 'http://127.0.0.1:8080').trim() }) };
+        },
+        'defense.deception.status': () => (deceptionProxy
+            ? { ...deceptionProxy.status(), wafLinked: Boolean(deceptionProxyWafLoc !== null) }
+            : { running: false, host: '127.0.0.1', port: 0, url: '', upstreamUrl: '', policyName: '', endpointCount: 0, transformCount: 0, wafLinked: false, stats: { totalRequests: 0, decoyHits: 0, transformedResponses: 0, wafBlocked: 0, wafShadowHits: 0 }, alerts: [], profiles: [] }),
+        'defense.deception.start': async ({ policy, upstreamUrl = '', listenHost = '127.0.0.1', listenPort = 0, loc = '', enableWaf = true } = {}) => {
+            const cfg = parseDeceptionConfig(policy || DECEPTION_PRESETS['web-api-labyrinth']);
+            if (deceptionProxy) {
+                await deceptionProxy.stop().catch(() => { });
+                deceptionProxy = null;
+            }
+            deceptionProxyWafLoc = enableWaf ? String(loc || '') : null;
+            const wafEval = enableWaf ? (reqObj => {
+                const st = loadAdaptiveLoop(adaptiveWafStorePath(deceptionProxyWafLoc));
+                return evaluateWafRuleset(st.activeRules, reqObj);
+            }) : null;
+            deceptionProxy = createDeceptionProxyServer({
+                config: cfg,
+                upstreamUrl: String(upstreamUrl || '').trim(),
+                listenHost: String(listenHost || '127.0.0.1').trim(),
+                listenPort: Number(listenPort || 0),
+                evaluateWaf: wafEval,
+            });
+            await deceptionProxy.start();
+            return { ...deceptionProxy.status(), wafLinked: Boolean(enableWaf) };
+        },
+        'defense.deception.stop': async () => {
+            if (deceptionProxy) {
+                await deceptionProxy.stop().catch(() => { });
+                deceptionProxy = null;
+                deceptionProxyWafLoc = null;
+            }
+            return { running: false };
+        },
+        'defense.deception.clearAlerts': () => {
+            deceptionProxy?.tracker?.clear();
+            return { ok: true };
+        },
+        'defense.waf.state': (loc = '') => {
+            const file = adaptiveWafStorePath(loc);
+            return {
+                storePath: file,
+                state: loadAdaptiveLoop(file),
+                benchmark: {
+                    name: ADAPTIVE_BENCHMARK_DATASET.name,
+                    benignCount: ADAPTIVE_BENCHMARK_DATASET.benignSamples.length,
+                    attackCount: ADAPTIVE_BENCHMARK_DATASET.attackSamples.length,
+                    crossValCount: ADAPTIVE_BENCHMARK_DATASET.crossValAttacks.length,
+                },
+            };
+        },
+        'defense.waf.synthesize': (sample, round = 1) => {
+            const rule = synthesizeWafRuleFromSample(sample, { round: Number(round) || 1 });
+            return { rule, refinementPrompt: buildAdaptiveRuleRefinementPrompt({ bypassSample: sample }) };
+        },
+        'defense.waf.shadowCheck': (rules, benignSamples, attackSamples) => runShadowValidation(rules, benignSamples, attackSamples),
+        'defense.waf.advanceRound': (loc = '', input = {}) => {
+            const file = adaptiveWafStorePath(loc);
+            const cur = loadAdaptiveLoop(file);
+            const res = advanceAdaptiveRound(cur, {
+                attackSamples: input.attackSamples ?? [],
+                benignSamples: input.benignSamples ?? [],
+                candidateRules: input.candidateRules ?? null,
+                note: input.note ?? '',
+            });
+            saveAdaptiveLoop(file, res.state);
+            return res;
+        },
+        'defense.waf.runDemo': (loc = '') => {
+            const file = adaptiveWafStorePath(loc);
+            let st = createAdaptiveDefenseLoop({ name: 'demo-adaptive-waf' });
+            const r1 = advanceAdaptiveRound(st, {
+                attackSamples: ADAPTIVE_BENCHMARK_DATASET.attackSamples,
+                benignSamples: ADAPTIVE_BENCHMARK_DATASET.benignSamples,
+                note: '第 1 轮：合成 7 类漏洞最小虚拟补丁 + 影子模式 0 误报校验',
+            });
+            st = r1.state;
+            const r2 = advanceAdaptiveRound(st, {
+                attackSamples: ADAPTIVE_BENCHMARK_DATASET.attackSamples,
+                benignSamples: ADAPTIVE_BENCHMARK_DATASET.benignSamples,
+                note: '第 2 轮：热生效后全量复测验证（连续零绕过收敛）',
+            });
+            st = r2.state;
+            const xv = recordCrossValidation(st, {
+                suiteName: '独立变种载荷交叉验证（模拟第三方框架）',
+                attackSamples: ADAPTIVE_BENCHMARK_DATASET.crossValAttacks,
+                benignSamples: ADAPTIVE_BENCHMARK_DATASET.benignSamples,
+            });
+            st = xv.state;
+            saveAdaptiveLoop(file, st);
+            return { state: st, rounds: [r1.round, r2.round], crossValidation: xv.report };
+        },
+        'defense.waf.crossValidate': (loc = '', input = {}) => {
+            const file = adaptiveWafStorePath(loc);
+            const cur = loadAdaptiveLoop(file);
+            const res = recordCrossValidation(cur, input);
+            saveAdaptiveLoop(file, res.state);
+            return res;
+        },
+        'defense.waf.toggleRule': (loc = '', ruleId = '', mode = 'shadow') => {
+            const file = adaptiveWafStorePath(loc);
+            const st = loadAdaptiveLoop(file);
+            if (mode === 'delete') {
+                st.activeRules = st.activeRules.filter(r => r.id !== ruleId);
+            }
+            else if (['shadow', 'enforce', 'disabled'].includes(mode)) {
+                const target = st.activeRules.find(r => r.id === ruleId);
+                if (!target) throw new Error(`未找到规则 ${ruleId}`);
+                target.mode = mode;
+            }
+            else {
+                throw new Error(`不支持的规则状态：${mode}`);
+            }
+            st.updatedAt = new Date().toISOString();
+            saveAdaptiveLoop(file, st);
+            return { state: st };
+        },
+        'defense.waf.reset': (loc = '') => {
+            const file = adaptiveWafStorePath(loc);
+            const fresh = createAdaptiveDefenseLoop();
+            saveAdaptiveLoop(file, fresh);
+            return { state: fresh };
+        },
+        'defense.waf.exportModsec': (loc = '', { baseRuleId = 990100 } = {}) => {
+            const st = loadAdaptiveLoop(adaptiveWafStorePath(loc));
+            return { rules: exportModSecurityRules(st.activeRules, { baseRuleId: Number(baseRuleId) || 990100, policyName: st.name }) };
+        },
         'exploration.templates.list': loc => ({
             scenarios: BUILTIN_SCENARIOS,
             templates: listPlannerTemplates(PATHS.home),
@@ -2251,6 +2416,7 @@ async function start() {
         quitDrain ??= (async () => {
             cancelLocalProfileChecks();
             void sentinelApi['sentinel.mitm.stop']().catch(error => log('sentinel.mitm.stop', error));
+            if (deceptionProxy) void deceptionProxy.stop().catch(error => log('defense.deception.stop', error));
             let quitTimer;
             await Promise.race([
                 manager?.closeAll(),

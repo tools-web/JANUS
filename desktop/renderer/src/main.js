@@ -38,6 +38,7 @@ import { openSapperKbModal } from './sapper-kb-modal.js';
 import { openShortcutsModal } from './shortcuts-modal.js';
 import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
 import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
+import { openDefenseLabModal } from './defense-lab-modal.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
 // ───────── 布局 ─────────
@@ -699,6 +700,12 @@ function openInsightsModal(tab = 'deliverables') {
         showChanges: file => togglePanel('changes', true, file),
     });
 }
+function openDefenseModal(tab = 'deception') {
+    openDefenseLabModal(tab, {
+        sid: S.current || '',
+        loc: currentLoc() || '',
+    });
+}
 const dismissedRecoveryIds = new Set();
 let homeRecoverySeq = 0;
 const INTERRUPT_REASON_LABEL = {
@@ -1305,6 +1312,7 @@ function showShortcuts() {
         subagentChat: () => openSubagentChat(),
         deliverables: () => openInsightsModal('deliverables'),
         shield: () => openInsightsModal('shield'),
+        defenseLab: () => openDefenseModal('deception'),
         instincts: () => openInsightsModal('instincts'),
         panel: () => togglePanel(),
         sidebar: () => setSidebar(!sidebarShown()),
@@ -2414,6 +2422,10 @@ async function send(text, atts) {
         if (cmd[1] === 'shield' || cmd[1] === 'pins') {
             return void openInsightsModal('shield');
         }
+        if (cmd[1] === 'defense' || cmd[1] === 'deception' || cmd[1] === 'waf' || cmd[1] === 'coverage') {
+            const tab = cmd[1] === 'waf' ? 'waf' : cmd[1] === 'coverage' ? 'coverage' : (arg.trim() === 'waf' || arg.trim() === 'coverage' ? arg.trim() : 'deception');
+            return void openDefenseModal(tab);
+        }
         if (cmd[1] === 'instincts' || cmd[1] === 'instinct') {
             return void openInsightsModal('instincts');
         }
@@ -3155,6 +3167,7 @@ function paletteCommands() {
             { label: '在外部系统终端中打开当前工作区', icon: 'terminal', hint: locName(currentLoc()), run: () => void act(() => call('shell.terminal', currentLoc())) },
         ] : []),
         { label: 'AgentShield 安全姿态与 MCP 指纹钉扎…', icon: 'shield-check', hint: '/shield · 0–100 评分与重钉', run: () => openInsightsModal('shield') },
+        { label: '双层抗 AI 渗透防御台（欺骗 · 自适应 WAF · 覆盖率）…', icon: 'shield', hint: '/defense · 零 LLM 反代 / ModSecurity', run: () => openDefenseModal('deception') },
         { label: '程序性本能记忆（Instincts）管理…', icon: 'spark', hint: '/instincts · 置信度强化与清理', run: () => openInsightsModal('instincts') },
         { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 70+ 条实战卡与现成命令', run: () => openSapperModal('kb') },
         { label: '盲点审计与跨题情报复用…', icon: 'shield', hint: '/blindspot · 零 Token 体检', run: () => openSapperModal('blindspot') },
