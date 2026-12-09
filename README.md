@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.9.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.10.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **攻防模块极速夺旗重构 · Flag-First（v2.10.0）** | **只为最快拿到真实 Flag**：新增 1 步直取工作流 **`flag-rush`**，折叠 `ctf` / `race` / `web-pentest-ctf` / `binary-pwn-reverse` / `awd-attack-defense` 为 1 步直攻（`team` 去 `verify` 缩至 2 步），全部移除强制报告模板；**「工作流 → 攻防」与首页攻防模式默认仅保留 `flag-rush` 与 `race` 2 条流**（其余 14 条旧版/审计/交付流默认折叠，可一键展开或搜索直达），CTF 快捷表单授权范围改为可选；攻防会话跳过 `verifyNudge` / `flagVerify` / 哨兵收口催促与启动期全链哨兵 4 工具预载；`WebFetch` 对攻防会话与私网/IP/非标端口/`.ctf`/`.challenge.` 靶机跳过外网连通性探活（消除离线靶场卡顿与 120s 误判锁死）；提示词瘦身 ~85%（`CTF_RULES_FAST`），同步保留 `ctf-anti-trap` 与可选 `/scope`，**不影响**编程 / 取证 / 应急模式 |
 | **原生对接 Basalt 本地模型引擎（v2.9.0）** | 与 Strata / Ollama / LM Studio 同级的**本地主模型引擎**（`integration: 'basalt'`，**严格单模型直跑、绝不开子 Agent**）：自动发现 `Basalt Launcher`（`launcher.json` / `basalt-config.json`）的端口、`.basalt` 模型与上下文窗口，设置页一键「填入已检测配置」并支持内置直启、外部服务自动复用与安全停止（零私钥读取、仅绑回环）；`/health` 校验 `service="basalt"` 并实时显示加载百分比；自动携带 **`x-session-id` + `x-session-conversations: 1`** 固定单槽 KV 缓存，支持五档 `reasoning_effort`（含 `max`）与 `reasoning_budget_tokens` |
 | **CyberRadix 控制论探索 & 双层抗 AI 渗透防御（v2.8.0）** | **FGS 图根基升级**：条件化事实 `scope` + 宽泛否定告警（防单身份 `403` 摘要失真）、达成型 `∃` / 覆盖型 `∀`（Active SLAM）显式暴露面前沿与 `run.propose` 硬停机闸门、低开销局部/增量快照 `fgsScopedSnapshot`；**第一层前置欺骗防御**（`deception-proxy.js`）：声明式 YAML/JSON、离线路由扫描生成无冲突诱饵、线上零 LLM 亚毫秒透明反代（仅本机回环试跑）、AI 行为画像与 Nginx 导出；**第二层主动自适应 WAF**（`adaptive-waf.js`）：绕过样本最小虚拟补丁合成（ReDoS 护栏）、严格 **`0.00%` 误报影子模式闸门**、多轮收敛追踪与 ModSecurity `SecRule` 导出；全新 **`/defense`** 三标签工作台与 `cyber-dual-defense` 技能 |
 | **子 Agent 批量同步 & 首页恢复卡 & 运行时洞察三合一（v2.7.1）** | 子 Agent 对话抽屉新增**「同步全部 (N) ▾」**批量合并简报、**改动文件芯片直跳 Diff**、**复制 Markdown 留档**与 **`Alt+A` / `/agents`** 快捷键；修复 `detectSessionInterruption` 遗漏 `subArtifacts` 与中断标记缺陷，首页新增**零自动发送恢复卡**（识别待细化 `awaiting_user` 子 Agent，点击「去细化」直开抽屉）；新增零模型开销**运行时洞察三标签弹窗**：**`/deliverables`** 真实交付物磁盘核验（同步接入「改动」面板状态条）、**`/shield`** AgentShield 评分与 MCP 工具指纹钉扎重置、**`/instincts`** 程序性本能记忆衰减可视化与 `+1/-1/删除` |

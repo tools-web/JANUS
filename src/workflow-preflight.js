@@ -41,9 +41,9 @@ const TEMPLATE_ID_RE = /^tpl-[A-Za-z0-9][A-Za-z0-9-]{0,60}$/;
 const REPORT_SCOPES = new Set(['engineering', 'report']);
 const MAX_TEMPLATES = 200;
 
-/** 默认要求报告模板的内置工作流：工程交付 / 报告中心会产出 HTML 报告的模板。 */
+/** 默认要求报告模板的内置工作流：工程交付 / 报告中心会产出 HTML 报告的模板（极速夺旗类流不强制模板）。 */
 export const REPORT_CENTRIC_WORKFLOW_IDS = Object.freeze([
-    'web-pentest-ctf', 'awd-attack-defense', 'binary-pwn-reverse', 'code-security-audit',
+    'code-security-audit',
     'agentic-mcp-security-audit', 'sbom-supply-chain-audit', 'ad-attack-path-audit', 'aixcc-crs-loop',
     'incident-response', 'ir-live-triage', 'ir-detection-rules',
     'server-forensics', 'disk-forensics', 'memory-forensics', 'traffic-analysis', 'mobile-forensics',

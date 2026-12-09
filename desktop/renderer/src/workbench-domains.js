@@ -5,10 +5,10 @@ export const WORKBENCH_DOMAINS = [
             { name: 'acceptance', label: '验收条件', required: true, placeholder: '预期结果、复现输入或需要通过的测试' },
             { name: 'limits', label: '修改范围与约束', placeholder: '相关文件、不能改动的内容；留空时先检查项目' }],
         priority: ['tasks', 'changes', 'files', 'agents'] },
-    { id: 'ctf', label: 'CTF', icon: 'target', workflowId: 'ctf', input: '题目',
-        fields: [{ name: 'goal', label: '题目与目标', required: true, placeholder: '题面、已知线索，以及需要得到的结果' },
-            { name: 'scope', label: '题目范围', required: true, placeholder: '仅本地附件，或比赛提供的明确目标；不扩大到范围外' },
-            { name: 'material', label: '附件与环境说明', placeholder: '检材名称、已有线索、工具环境；拖入的附件可随输入框发送' }],
+    { id: 'ctf', label: '极速夺旗', icon: 'target', workflowId: 'flag-rush', workflowIds: ['flag-rush', 'ctf', 'race'], input: '目标',
+        fields: [{ name: 'goal', label: '题目 / 靶机目标', required: true, placeholder: '粘贴 URL、nc host port、附件路径或题面，直接拿 Flag' },
+            { name: 'scope', label: '授权范围（可选）', required: false, placeholder: '留空直接直攻；需要硬边界时填写限定域名/IP' },
+            { name: 'material', label: '附件与线索（可选）', placeholder: '已有提示、账号或格式说明；拖入的附件可随输入框发送' }],
         priority: ['board', 'evidence', 'tasks', 'agents'] },
     { id: 'awdp', label: 'AWD / AWDP', icon: 'shield', workflowId: 'awdp-defense', input: '任务',
         fields: [{ name: 'goal', label: '修复目标', required: true, placeholder: '需保持的功能，以及需要修复的问题' },
@@ -24,7 +24,7 @@ export const WORKBENCH_DOMAINS = [
 ];
 
 export function domainById(id) { return WORKBENCH_DOMAINS.find(d => d.id === id) ?? null; }
-export function domainForWorkflow(id) { return WORKBENCH_DOMAINS.find(d => d.workflowId === id) ?? null; }
+export function domainForWorkflow(id) { return WORKBENCH_DOMAINS.find(d => d.workflowId === id || d.workflowIds?.includes(id)) ?? null; }
 
 export function templateDomain(workflow, domainId) {
     const domain = domainById(domainId);

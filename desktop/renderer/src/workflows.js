@@ -9,13 +9,13 @@ import { writingTemplateInfo, filterWorkflowCatalog, loadPinnedWorkflows, sortWo
 import { openWorkflowHistory } from './workflow-history-ui.js';
 import { workflowPreflight } from './workflow-preflight.js';
 import { defaultRunProfile, isLocalProfile, libraryModeNote, runModeHint, runnableProfiles } from './workflow-mode.js';
-import { categoryBadgeInfo, workflowCategory, workflowWorkspaceMode } from './workspace-mode.js';
+import { categoryBadgeInfo, filterSecurityFlagWorkflows, workflowCategory, workflowWorkspaceMode } from './workspace-mode.js';
 import { DEFAULT_REPORT_TEMPLATES, SENTINEL_METHODS, normalizeReportTemplates, safeSentinelCall, validateReportTemplateSelection } from './sentinel-ipc.js';
 
-/** 判断工程/报告类工作流是否必须强制选择报告模板（不阻断普通编程/测试工作流） */
+/** 判断工程/报告类工作流是否必须强制选择报告模板（不阻断普通编程/测试与极速夺旗工作流） */
 export function requiresReportTemplate(w, options = {}) {
-    if (options?.requireReportTemplate === true || w?.requireReportTemplate === true) return true;
-    if (options?.requireReportTemplate === false) return false;
+    if (options?.requireReportTemplate === true || w?.requireReportTemplate === true || w?.requiresReportTemplate === true) return true;
+    if (options?.requireReportTemplate === false || w?.requireReportTemplate === false || w?.requiresReportTemplate === false) return false;
     if (w?.kind === 'engineering' || w?.category === 'report') return true;
     const id = String(w?.id ?? '').trim();
     return /(?:^|[-_])(engineering|pentest|redteam|web-audit|ir-report|report)(?:$|[-_])/i.test(id);
@@ -100,10 +100,22 @@ export async function renderWorkflows(el, hk, opts = {}) {
     source.value = 'all';
     const count = h('div', { class: 'workflow-catalog-count', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, '正在加载工作流…');
     const empty = h('div', { class: 'workflow-catalog-empty', hidden: true });
+    let showLegacySecurity = false;
+    const legacyToggle = h('button', {
+        class: 'btn sm ghost workflow-legacy-security-toggle',
+        type: 'button',
+        hidden: true,
+        'aria-pressed': 'false',
+        onclick: () => {
+            showLegacySecurity = !showLegacySecurity;
+            paint();
+        },
+    }, '显示旧版审计/交付流');
     const reset = h('button', { class: 'btn sm ghost workflow-catalog-clear', type: 'button', disabled: true, onclick: () => {
         search.value = '';
         source.value = 'all';
         modeFilter = 'all';
+        showLegacySecurity = false;
         syncModePills();
         paint();
         search.focus();
@@ -142,13 +154,18 @@ export async function renderWorkflows(el, hk, opts = {}) {
             return workflowWorkspaceMode(w) === modeFilter;
         return workflowCategory(w) === modeFilter;
     };
+    const flagFirstRank = (w) => (w?.id === 'flag-rush' ? 0 : w?.id === 'race' ? 1 : 2);
     const paint = () => {
         const result = filterWorkflowCatalog(list, { query: search.value, source: source.value });
-        const modeItems = result.items.filter(matchesModeFilter);
+        const rawModeItems = result.items.filter(matchesModeFilter);
+        const modeItems = filterSecurityFlagWorkflows(rawModeItems, { showLegacy: showLegacySecurity, query: search.value });
+        const hiddenLegacy = rawModeItems.length - modeItems.length;
         const pinSet = new Set(pins);
         const pinnedItems = sortWorkflowsWithPins(modeItems.filter(w => pinSet.has(w.id)), pins);
         const own = modeItems.filter(w => !pinSet.has(w.id) && w.scope !== 'builtin');
-        const tpl = modeItems.filter(w => !pinSet.has(w.id) && w.scope === 'builtin');
+        const tpl = modeItems
+            .filter(w => !pinSet.has(w.id) && w.scope === 'builtin')
+            .sort((a, b) => flagFirstRank(a) - flagFirstRank(b));
         pinnedHead.hidden = !pinnedItems.length;
         pinnedGrid.hidden = !pinnedItems.length;
         mineHead.hidden = !own.length;
@@ -160,8 +177,18 @@ export async function renderWorkflows(el, hk, opts = {}) {
         builtin.replaceChildren(...tpl.map(w => card(w, false)));
         for (const option of sourceOptions)
             option.el.textContent = `${option.label}（${result.counts[option.value]}）`;
-        count.textContent = failed ? '工作流加载失败' : `显示 ${modeItems.length} / ${result.total} 个工作流`;
-        reset.disabled = !search.value && source.value === 'all' && modeFilter === 'all';
+        const canToggleLegacy = !search.value.trim() && (hiddenLegacy > 0 || showLegacySecurity);
+        legacyToggle.hidden = !canToggleLegacy;
+        legacyToggle.setAttribute('aria-pressed', String(showLegacySecurity));
+        legacyToggle.textContent = showLegacySecurity ? '收起旧版审计/交付流' : `显示其余 ${hiddenLegacy} 个旧版/审计流`;
+        if (sentinelBar)
+            sentinelBar.hidden = modeFilter === 'security' && !showLegacySecurity && !activeGoal;
+        count.textContent = failed
+            ? '工作流加载失败'
+            : hiddenLegacy > 0
+                ? `显示 ${modeItems.length} 个工作流（已精简折叠 ${hiddenLegacy} 个旧版攻防/审计流）`
+                : `显示 ${modeItems.length} / ${result.total} 个工作流`;
+        reset.disabled = !search.value && source.value === 'all' && modeFilter === 'all' && !showLegacySecurity;
         empty.hidden = Boolean(modeItems.length);
         empty.textContent = failed ? '暂时无法加载工作流，请稍后重新打开此页。' : result.total ? '没有匹配的工作流。试试其他关键词或清空筛选。' : '还没有工作流，可以新建一个或用 AI 生成。';
     };
@@ -302,6 +329,7 @@ export async function renderWorkflows(el, hk, opts = {}) {
                 h('label', { class: 'workflow-catalog-field workflow-catalog-query' }, h('span', { class: 'sr-only' }, '搜索工作流'), h('span', { class: 'catalog-search-box' }, icon('search'), search)),
                 h('label', { class: 'workflow-catalog-field' }, h('span', { class: 'sr-only' }, '来源'), source),
                 h('div', { class: 'wf-mode-pills', role: 'group', 'aria-label': '按 Work / Chat 筛选' }, ...modePills),
+                legacyToggle,
                 reset,
                 count)),
         empty, pinnedHead, pinnedGrid, mineHead, mine, builtinHead, builtin));
