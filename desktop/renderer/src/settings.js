@@ -2263,7 +2263,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.10.2（2026-12-09）'),
+        ...section('本版更新 · 2.10.3（2026-12-09）'),
+        group(
+            row('MCP 坏回复立刻报错', 'MCP 服务回了一条解析不了的 JSON 时，以前对应的调用要干等到超时（外部 3 分钟、取证 10 分钟）；现在认出是哪次调用的回复就立刻报错，并带上原文开头'),
+            row('发出的消息立刻存盘', '以前要等第一批工具跑完或这一轮结束才保存，模型还在想时 JANUS 被结束，刚发的消息就没了；现在一发出就存一次'),
+            row('发版脚本进 scripts', '升版本、同步公开仓库（自动找出改过的文件）、检查安装包的脚本随源码放在 scripts/，不含个人信息'),
+        ),
+        ...section('2.10.2（2026-12-09）'),
         group(
             row('停下的搜索不再报“没找到”', '点停止时正在跑的 Grep / Glob 以前会被记成“没有匹配”（Windows 上被强制结束的 ripgrep 退出码正好是 1），下一轮模型当真；现在明说没搜完。ripgrep 被系统结束、远程搜索途中断线也照实报出'),
             row('结束 JANUS 自己先确认', '模型在本机执行 taskkill /IM JANUS.exe、Stop-Process -Name JANUS、kill <主进程号> 这类会让会话当场断掉的命令时，先弹确认；结束别的进程不受影响'),

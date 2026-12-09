@@ -1429,6 +1429,20 @@ export class Manager {
         // 0.99.28：运行中定期存盘改为异步写盘，避免 15~20MB 会话同步 writeFileSync + Atomics.wait 阻塞主进程
         this.save(l, { async: true });
     }
+    /**
+     * 2.10.3（参考 Claude Code 2.1.340“回复途中被结束后，续接的对话里少了消息”）：消息一发出就存一次盘。
+     * 以前要等第一批工具结果（checkpointSave）或这一轮结束才保存：模型想了几分钟、还没调用工具时 JANUS 被结束
+     * （崩溃、断电、任务管理器结束进程），刚发的这条消息就没了，输入框也已经清空。异步写，不耽误发送。
+     */
+    saveSent(l) {
+        if (!l || l.deleting)
+            return;
+        try {
+            l.ui?.flush?.();
+        }
+        catch { }
+        this.save(l, { async: true });
+    }
     /** 延迟、合并地保存（切模型 / 力度这类小改动用，避免每次点击都同步写整个会话，界面才不卡）。 */
     saveSoon(l) {
         const prev = this.pendingSaves.get(l.id);
@@ -2427,6 +2441,7 @@ export class Manager {
         if (kind !== 'task')
             l.ui.add({ kind: 'user', id: uid('u'), ts: msg.ts, text: step ? step.display : display ?? u.text, images: u.images, files: u.files, step });
         l.todos = l.todos.every(t => t.status === 'completed') ? [] : l.todos;
+        this.saveSent(l);
         this.emitState(l);
         this.hooks.emit({ type: 'sessions' });
         l.done = done.catch(error => {
