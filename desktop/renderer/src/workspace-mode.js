@@ -24,7 +24,7 @@ export const WORK_DOMAIN_MODES = [
         placeholder: '描述你想完成的任务，或输入 / 调用工作流、@ 引用文件…',
         cards: [
             { id: 'code', icon: 'code', tone: 'coding', label: '编程开发', sub: '架构测绘、代码改造与确定性测试验收', workflowId: 'software-change', domain: 'code' },
-            { id: 'ctf', icon: 'target', tone: 'security', label: '攻防 / CTF', sub: '假设树推演、漏洞挖掘与 Flag 独立核验', workflowId: 'web-pentest-ctf', domain: 'ctf' },
+            { id: 'ctf', icon: 'target', tone: 'security', label: '极速夺旗 / CTF', sub: '1 步直攻目标，免验证免探活，极速拿 Flag', workflowId: 'flag-rush', domain: 'ctf' },
             { id: 'awdp', icon: 'shield-check', tone: 'security', label: 'AWD / AWDP', sub: '原件基线巡检、安全补丁加固与回滚演练', workflowId: 'awdp-defense', domain: 'awdp' },
             { id: 'dfir', icon: 'search', tone: 'forensics', label: '电子取证', sub: '原始检材只读保全、多核哈希与证据链报告', workflowId: 'dfir-competition', domain: 'forensics' },
         ],
@@ -47,16 +47,14 @@ export const WORK_DOMAIN_MODES = [
     {
         id: 'security',
         label: '攻防',
-        tag: 'Work · 攻防安全',
+        tag: 'Work · 极速夺旗',
         icon: 'target',
-        title: '攻防安全模式：PentestGPT 假设树 + 专业安全工具优先 + /scope 授权靶标护栏（RoE）',
-        subtitle: 'PentestGPT 假设树 · RoE 授权靶标护栏 · PoC / Flag 实证',
-        placeholder: '输入 CTF 题目、渗透靶标、AWD 防守或逆向目标…（可用 /scope 锁定授权范围）',
+        title: '攻防极速夺旗模式（Flag-First）：1 步直取 Flag，跳过连通性测试、建模与额外核验',
+        subtitle: '拿 Flag 优先 · 免探活免核验 · 原生工具并发直攻',
+        placeholder: '粘贴靶机 URL / nc host port / 附件路径或题面，直接拿 Flag…（可选 /scope 设边界）',
         cards: [
-            { id: 'web', icon: 'target', tone: 'security', label: 'Web 攻防 / CTF', sub: '指纹资产测绘、目录探测与可复现 PoC', workflowId: 'web-pentest-ctf' },
-            { id: 'pwn', icon: 'terminal', tone: 'security', label: '二进制 Pwn / 逆向', sub: '查壳脱壳、ELF 漏洞利用与脚本实证', workflowId: 'binary-pwn-reverse' },
-            { id: 'awdp', icon: 'shield-check', tone: 'security', label: 'AWDP 攻防加固', sub: '原件基线保护、热修补与回滚健康验收', workflowId: 'awdp-defense' },
-            { id: 'fastscan', icon: 'zap', tone: 'security', label: 'FastScan 附件快筛', sub: 'Rust 多核秒查嵌入魔数、尾随数据与高熵区', prompt: '请先用 FastScan(action="scan") 快速扫描目标附件的隐藏魔数、尾随数据、熵值与 Flag：\n' },
+            { id: 'flag-rush', icon: 'zap', tone: 'security', label: '极速夺旗 · 单题直取', sub: '1 步直攻目标，跳过探活、建模与复核，见 Flag 即停', workflowId: 'flag-rush' },
+            { id: 'race', icon: 'target', tone: 'security', label: '多题并发夺旗', sub: '批量并行派工抢分，容器用完即删，最快清场', workflowId: 'race' },
         ],
     },
     {
@@ -125,7 +123,15 @@ export const FORENSICS_WORKFLOW_IDS = new Set([
     'forensics',
 ]);
 
-export const SECURITY_WORKFLOW_IDS = new Set([
+/** 2.10.0：攻防模块默认仅展示的 2 条极速夺旗流（其余旧版/审计/交付流默认折叠，仍可按 ID 或搜索直达） */
+export const FLAG_FIRST_SECURITY_WORKFLOW_IDS = new Set([
+    'flag-rush',
+    'race',
+]);
+
+export const LEGACY_SECURITY_WORKFLOW_IDS = new Set([
+    'ctf',
+    'team',
     'web-pentest-ctf',
     'binary-pwn-reverse',
     'awdp-defense',
@@ -134,10 +140,27 @@ export const SECURITY_WORKFLOW_IDS = new Set([
     'sbom-supply-chain-audit',
     'aixcc-crs-loop',
     'ad-attack-path-audit',
-    'ctf',
-    'team',
-    'race',
+    'sentinel-web-pentest',
+    'sentinel-attack-defense',
+    'sentinel-business-model',
+    'sentinel-vuln-repro',
 ]);
+
+export const SECURITY_WORKFLOW_IDS = new Set([
+    ...FLAG_FIRST_SECURITY_WORKFLOW_IDS,
+    ...LEGACY_SECURITY_WORKFLOW_IDS,
+]);
+
+/** 攻防工作流极速视图过滤：默认折叠旧版/审计/交付内置模板，搜索或显式展开时显示；用户/项目自定义工作流始终保留。 */
+export function filterSecurityFlagWorkflows(items = [], { showLegacy = false, query = '' } = {}) {
+    if (showLegacy || String(query ?? '').trim())
+        return [...items];
+    return items.filter(w => {
+        const isBuiltin = !w?.scope || w.scope === 'builtin';
+        if (!isBuiltin) return true;
+        return !LEGACY_SECURITY_WORKFLOW_IDS.has(w?.id);
+    });
+}
 
 export const IR_WORKFLOW_IDS = new Set([
     'incident-response',

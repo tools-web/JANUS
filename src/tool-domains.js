@@ -176,6 +176,23 @@ export function usedSentinelTools(messages) {
     }
     return used;
 }
+/**
+ * 2.10.0：攻防极速夺旗判定（Flag-First）。
+ * 当会话处于 security 领域（显式选定、CTF 比赛/信号或自动推断为攻防）且未开启全链哨兵交付时，
+ * 启用精简提示词并跳过多余的核验/连通性探测/收口催促，专注于最快拿到真实 Flag。
+ * 不影响 coding / forensics / ir / chat 模式。
+ */
+export function isFlagFirstSecurity({ domain = 'auto', messages = [], competition = false, sentinelOn = false } = {}) {
+    if (sentinelOn)
+        return false;
+    if (domain === 'coding' || domain === 'forensics' || domain === 'ir')
+        return false;
+    if (domain === 'security')
+        return true;
+    if (isCtfSession(messages, { competition }))
+        return true;
+    return inferWorkDomain(messages) === 'security';
+}
 /** domain：normalizeWorkDomain 之后的值；competition：CTF 比赛平台是否在进行 */
 export function wantsSentinelTools({ domain = 'auto', messages = [], competition = false } = {}) {
     if (usedSentinelTools(messages).size)
@@ -186,7 +203,9 @@ export function wantsSentinelTools({ domain = 'auto', messages = [], competition
         return false;
     if (userTexts(messages).some(t => SENTINEL_SIGNAL.test(scanWindow(t))))
         return true;
-    if (domain !== 'auto' && ['security', 'ir', 'forensics'].includes(domain))
+    // 2.10.0：攻防模块默认走极速夺旗（Flag-First），不再自动拉起全链哨兵交付/建模/漏洞中枢；
+    // 仅在显式出现交付信号、已用过哨兵工具，或应急/取证领域时自动启用。
+    if (domain !== 'auto' && ['ir', 'forensics'].includes(domain))
         return true;
-    return inferWorkDomain(messages) === 'security';
+    return false;
 }

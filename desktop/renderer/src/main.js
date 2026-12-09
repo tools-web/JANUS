@@ -958,7 +958,7 @@ function renderAll() {
 }
 const DOMAIN_SUBS = {
     code: '需求实现与测试验收',
-    ctf: '题目分析与 Flag 核验',
+    ctf: '极速直攻 · 拿 Flag 优先',
     awdp: '防守修复与健康检查',
     forensics: '检材分析与证据链',
 };

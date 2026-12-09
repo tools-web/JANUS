@@ -617,7 +617,8 @@ export async function createRuntime(o) {
     if (local && !o.isSubagent) {
         const wdInit = normalizeWorkDomain(typeof o.workDomain === 'function' ? o.workDomain() : o.workDomain);
         const wmInit = (typeof o.workspaceMode === 'function' ? o.workspaceMode() : o.workspaceMode) ?? 'work';
-        if (wmInit !== 'chat' && ['security', 'ir', 'forensics'].includes(wdInit) && !competition?.active?.())
+        // 2.10.0：security 默认走 Flag-First 极速夺旗，启动时不预载全链哨兵 4 工具（若用户显式提及交付信号再由 maybeLoadSentinelTools 懒加载）
+        if (wmInit !== 'chat' && ['ir', 'forensics'].includes(wdInit) && !competition?.active?.())
             await ensureSentinelTools();
     }
     // 项目结构概览：家目录、根目录不做（文件太多）；最多花 3 秒

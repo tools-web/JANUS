@@ -8,8 +8,9 @@ const FORENSICS_IDS = new Set([
     'dfir-competition', 'server-forensics', 'disk-forensics', 'memory-forensics',
     'traffic-analysis', 'mobile-forensics', 'apk-malware-reverse', 'data-crypto-forensics', 'forensics',
 ]);
+export const FLAG_FIRST_SECURITY_IDS = new Set(['flag-rush', 'race']);
 const SECURITY_IDS = new Set([
-    'web-pentest-ctf', 'binary-pwn-reverse', 'awdp-defense', 'awd-attack-defense',
+    'flag-rush', 'web-pentest-ctf', 'binary-pwn-reverse', 'awdp-defense', 'awd-attack-defense',
     'agentic-mcp-security-audit', 'sbom-supply-chain-audit', 'ctf', 'team', 'race',
 ]);
 const IR_IDS = new Set([
@@ -138,7 +139,13 @@ const RULES = [
         medium: [/取证.*(?:题目|检材|线索)|找.*隐藏.*密码/i],
     },
 
-    // ── Work · 攻防安全（8 项） ──
+    // ── Work · 攻防极速夺旗（Flag-First 核心流优先） ──
+    {
+        id: 'flag-rush',
+        reason: '极速夺旗（1 步直取 Flag，跳过连通性测试、建模与额外核验）',
+        strong: [/极速.*(?:夺旗|ctf|拿.*flag)|(?:直接|快速|直取|秒|拿|找|抢|读|获取).*flag|flag\{|\bctf\b.*(?:题|解|flag|附件|靶机)|打靶|打这个靶机/i],
+        medium: [/这道.*(?:ctf|题)|帮我(?:打|解).*靶/i],
+    },
     {
         id: 'sbom-supply-chain-audit',
         reason: 'SBOM 资产清单与开源供应链 CVE 审计（Syft / Grype / Google OSV-Scanner / Trivy）',
@@ -196,14 +203,14 @@ const RULES = [
     },
     {
         id: 'race',
-        reason: 'CTF 比赛多题并发协调与得分推进',
-        strong: [/ctf.*比赛.*(?:协调|并发|题单)|dasctf|ctfd|gzctf|比赛平台.*做题/i],
+        reason: '多题并发夺旗（1 步并发派工直取 Flag）',
+        strong: [/ctf.*比赛.*(?:协调|并发|题单)|dasctf|ctfd|gzctf|比赛平台.*做题|多题并发.*flag/i],
         medium: [/多道.*ctf.*题|整场.*ctf/i],
     },
     {
         id: 'ctf',
-        reason: 'CTF 综合解题与独立 Flag 核验（按类分流 + Writeup）',
-        strong: [/\bctf\b.*(?:题|解|flag|附件)|拿.*flag|找.*flag|ctf.*writeup/i],
+        reason: 'CTF 极速直解（1 步直取 Flag，零多余步骤）',
+        strong: [/\bctf\b.*(?:writeup|wp)/i],
         medium: [/这道.*ctf|帮我解.*题.*flag/i],
     },
 

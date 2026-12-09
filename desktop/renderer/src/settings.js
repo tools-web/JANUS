@@ -2263,7 +2263,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.9.0（2026-12-08）'),
+        ...section('本版更新 · 2.10.0（2026-12-09）'),
+        group(
+            row('攻防模块极速夺旗重构（Flag-First · 零冗余流）', '新增 1 步直取工作流「极速夺旗（flag-rush）」，并将 ctf / race / web-pentest-ctf / binary-pwn-reverse / awd-attack-defense 全部折叠为 1 步直攻（team 折叠为 2 步并行直出、移除 verify 阶段），同时移出强制报告模板名单（requiresReportTemplate: false）；智能路由优先命中 flag-rush 与 race，FGS 探索同步新增 flag-rush 场景与 tpl-flag-rush 规划模板（关闭复核闸门）。'),
+            row('默认仅保留 2 条夺旗流 · 精简首页与表单', '「工作流 → 攻防」与首页攻防模式默认仅展示「极速夺旗（flag-rush）」与「多题并发夺旗（race）」2 条核心流，其余 14 条旧版/审计/全链哨兵交付流默认折叠（可通过「显示其余 N 个旧版/审计流」按钮展开或搜索直达，自定义工作流不受影响）；CTF 快捷表单将授权范围改为可选，贴入 URL / nc / 附件即可一键开打。'),
+            row('跳过额外核验、哨兵自启与外网连通性探测', '攻防极速模式（isFlagFirstMode）下跳过收尾 verifyNudge、flagVerify 与哨兵收口催促，拿到真实 Flag 直接结束不拖泥带水；普通 security 会话启动不再预载全链哨兵 4 工具（仅显式提及漏洞中枢/业务建模/渗透报告时按需懒加载）；WebFetch 对攻防会话、私网/回环、IP 字面地址、非 80/443 端口及 .ctf/.challenge./.local/.internal 靶机跳过外网连通性探活（assertOnline / confirmOffline），杜绝离线/内网靶场 5 秒卡顿与 120 秒误判离线锁死。'),
+            row('攻防提示词瘦身 ~85% · 不影响编程/取证/应急', '新增精简版 CTF_RULES_FAST / CTF_RULES_FAST_SOLO，重写 workDomainGuide(security) 与 skills/ctf/SKILL.md，砍掉前置探活、建案、业务建模、假设树、赛中强制写 KB 与长 Writeup 礼仪；严格保留反 AI 改字陷阱免疫（ctf-anti-trap）、不伪造 Flag、不刷提交接口、容器用完即删及可选 /scope 范围护栏；编程 / 取证 / 应急 / 日常模式的核验闸门、只读保护与 HITL 审批保持不变。'),
+        ),
+        ...section('2.9.0（2026-12-08）'),
         group(
             row('原生对接 Basalt 本地模型引擎（integration: basalt）', '模型服务「本地」预设新增「Basalt 本地模型」（与 Strata / Ollama / LM Studio 同级，纯主模型服务）。支持 /health（校验 service="basalt"、实时显示权重加载百分比 percent、读取 max_context/images/api_key）与 /v1/models 元数据检查；自动识别 room_error 与 overflow_error 上下文上限；复用 llama.cpp 风格 timings 测速与本机环回零脱敏（keepsDataLocal）。'),
             row('严格单模型直跑 · 绝不开子 Agent', 'Basalt 作为纯本机单槽模型运行，未新增任何子 Agent 定义；使用 Basalt 作为主模型时强制关闭 Task 工具、delegationGuide 与任何子 Agent 委派（fastModelSpec 恒返 undefined，即使全局曾开启「云端探索并行」也保持纯本机单模型顺序执行），自检弹窗亦自动跳过「主动派子 Agent」项。'),

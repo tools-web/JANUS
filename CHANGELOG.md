@@ -1,5 +1,23 @@
 # 版本说明
 
+## 2.10.0 · 攻防模块极速夺旗重构（Flag-First · 零冗余流 · 免验证免连通性直取 Flag） · 2026-12-09
+
+- **攻防工作流极致精简（1 步直取 Flag）**（`src/workflow.js`、`src/workflow-preflight.js`、`src/workflow-router.js`、`src/fgs-templates.js`）：
+  - 新增 **`flag-rush`（极速夺旗 · 单题直取）** 内置工作流（单必填输入 `目标`、1 步 `attack:agent` → `end`、`requiresReportTemplate: false`）；
+  - 将 `ctf`（10 步 → 1 步）、`race`（5 步 → 1 步）、`web-pentest-ctf`（6 步 → 1 步）、`binary-pwn-reverse`（6 步 → 1 步）、`awd-attack-defense`（6 步 → 1 步）全部折叠为单步直攻，`team` 折叠为 2 步并行直出（移除 `verify` 阶段）；上述工作流全部移出 `REPORT_CENTRIC_WORKFLOW_IDS` 且 `normalize` 保留显式 `requiresReportTemplate: false`；
+  - `src/workflow-router.js` 导出 `FLAG_FIRST_SECURITY_IDS`，对 CTF / 拿 Flag / 打靶请求最高优推荐 `flag-rush`，多题比赛平台路由至 `race`；`src/fgs-templates.js` 与 `exploration-panel.js` 同步新增 `flag-rush` 探索场景及 `tpl-flag-rush` 规划模板（`recommendedReview: false`、无强制报告模板绑定）。
+- **运行时剥离额外核验、哨兵自启与外网连通性探测**（`src/tool-domains.js`、`src/runtime.js`、`src/agent.js`、`src/tools/web.js`）：
+  - 新增 `isFlagFirstSecurity` 与 `Agent.isFlagFirstMode()`（纯判定无副作用）：攻防极速模式下跳过收尾 `verifyNudge`、`flagVerify` 与 `sentinelClosing` 二次催促，拿到真实 Flag 立即结束（`Trace` 仅在显式登记投放痕迹时触发）；**不影响** `coding` / `forensics` / `ir` / `chat` 模式的测试验收、只读保全与 HITL 审批门禁；
+  - `wantsSentinelTools` 与 `src/runtime.js` 不再对普通 `security` 会话自动预载/启用全链哨兵 4 个交付工具（零启动开销），仅在用户显式提及漏洞中枢 / 业务建模 / 渗透测试报告等交付信号、已用过哨兵工具或 `ir` / `forensics` 领域时按需懒加载；
+  - `WebFetch` 新增 `shouldSkipConnectivityCheck(url, ctx)`：在攻防极速会话（`ctx.skipConnectivityCheck === true`）及私网/回环、IPv4/IPv6 字面地址、非 80/443 端口、`.ctf` / `.challenge.` / `.local` / `.internal` 靶机上跳过 `assertOnline` / `confirmOffline` 外网探活，彻底消除离线/内网靶场 5 秒卡顿与 120 秒误判离线锁死。
+- **攻防提示词与 `ctf` 技能瘦身 ~85%**（`src/work-modes.js`、`src/prompt.js`、`skills/ctf/SKILL.md`）：
+  - 保留 `CTF_RULES` / `CTF_RULES_SOLO` 供 `forensics` / `ir` 与显式交付使用，新增精简版 `CTF_RULES_FAST` / `CTF_RULES_FAST_SOLO`，并重写 `workDomainGuide('security')` 与 `skills/ctf/SKILL.md`：明令不做前置连通性探测、不建案（`Case init`）、不做业务建模 / 假设树 / 三元组独立复核 / 赛中写 KB / 长 Writeup，首轮并发直攻并优先调用原生零依赖武器（`WebFingerprint` / `FastScan` / `BinaryTriage` / `CryptoSolve` / `CyberDecode` / `StegoMedia` / `Pcap` / `java-decompiler` MCP，禁开 `jadx-gui`）；
+  - 严格保留 `ctf-anti-trap` 反 AI 改字陷阱免疫、绝不伪造 Flag、不刷提交接口、容器 `delete_environment` 用完即删与可选 `/scope` 范围护栏。
+- **前端攻防入口与工作流目录精简**（`desktop/renderer/src/workspace-mode.js`、`workbench-domains.js`、`workflows.js`、`exploration-panel.js`、`main.js`、`settings.js`）：
+  - 首页「攻防」模式精简为 2 张极速卡（`极速夺旗 · 单题直取` / `多题并发夺旗`），「自动」模式 CTF 卡与快捷表单指向 `flag-rush` 且授权范围改为可选（`flag-rush`/`ctf`/`race` 统一保留右侧 CTF 标签优先序）；
+  - 「工作流 → 攻防」通过 `filterSecurityFlagWorkflows` 默认仅显示 `flag-rush` 与 `race` 2 条核心流并隐藏哨兵工程横幅，其余 14 条旧版/审计/交付内置流默认折叠（点击「显示其余 N 个旧版/审计流」展开或搜索关键词直达，用户/项目自定义流不受影响）；`requiresReportTemplate` 同步尊重 `requiresReportTemplate: false`。
+- **测试**：新增 `test/janus-2100.test.mjs`（8 项端到端与单测断言，含 `Agent` 攻防 vs 编程对照验证），全量 `npm test` **225 通过 / 0 失败 / 1 跳过**。
+
 ## 2.9.0 · 原生对接 Basalt 本地模型引擎（严格单模型直跑 · 不开子 Agent） · 2026-12-08
 
 - **原生 Basalt 本地模型预设与服务检查**（`src/config.js`、`src/local-provider.js`、`src/image-policy.js`、`src/context-limits.js`、`src/agent.js`、`src/probe.js`）：

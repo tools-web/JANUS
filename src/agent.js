@@ -36,10 +36,10 @@ import { buildProgressSnapshot, writeProgressFile } from './progress.js';
 import { MAX_CONSECUTIVE_DENIALS, MAX_TOTAL_DENIALS, broadRule, classifyAction, denialMessage } from './automode.js';
 import { realPath, sensitiveCommand, sensitivePath } from './sensitive.js';
 import { ctfTrapNote, detectCtfTrap, detectInjection, externalSource, injectionNote } from './injection.js';
-import { carryInferredDomain, inferredDomainLock, isDomainTool, isSentinelTool, wantsDomainTools, wantsSentinelTools, SENTINEL_TOOL_NAMES, SENTINEL_UNTRUSTED_TOOLS } from './tool-domains.js';
+import { carryInferredDomain, inferredDomainLock, isDomainTool, isFlagFirstSecurity, isSentinelTool, wantsDomainTools, wantsSentinelTools, SENTINEL_TOOL_NAMES, SENTINEL_UNTRUSTED_TOOLS } from './tool-domains.js';
 import { forensicsEvidenceGuard, irContainmentGuard, normalizeWorkDomain, securityScopeGuard, sentinelDeliveryGuide } from './work-modes.js';
 import { SentinelSupervisor, closeoutNote, closingCheck } from './sentinel-supervisor.js';
-import { CTF_RULES, CTF_RULES_SOLO, domainSkillsList } from './prompt.js';
+import { CTF_RULES, CTF_RULES_FAST, CTF_RULES_FAST_SOLO, CTF_RULES_SOLO, domainSkillsList } from './prompt.js';
 import { CTF_SUBAGENT_TYPES, autoTriageAfterShell, autoTriageForTask, extractChallengeTopic, inferCtfSubagentType, stripTopicPrefix } from './ctf-autotriage.js';
 import { openInteractiveSummaries } from './interactive.js';
 import { validateServiceTier } from './service-tier.js';
@@ -748,19 +748,36 @@ export class Agent {
         }
         return this.sentinelToolsOn;
     }
+    /** 2.10.0：攻防极速夺旗模式（Flag-First，纯判定无副作用）——仅对攻防/CTF 生效，不影响编程/取证/应急/日常与显式哨兵交付 */
+    isFlagFirstMode() {
+        if ((this.root.o.workspaceMode?.() ?? 'work') === 'chat')
+            return false;
+        if (this.sentinelToolsOn || this.root.sentinelToolsOn)
+            return false;
+        const domain = normalizeWorkDomain(this.root.o.workDomain?.() ?? 'auto');
+        if (domain === 'coding' || domain === 'forensics' || domain === 'ir')
+            return false;
+        const messages = this.parent ? (this.root.messages ?? this.messages) : this.messages;
+        const competition = Boolean(this.root.o.competition?.active?.());
+        if (wantsSentinelTools({ domain, messages, competition }))
+            return false;
+        return isFlagFirstSecurity({ domain, messages, competition, sentinelOn: false });
+    }
     /**
      * 0.99：CTF / 比赛规则（prompt.js CTF_RULES）只在主 Agent 的取证 / 攻防会话里追加到系统提示的动态后缀。
-     * 静态前缀（this.system）不变；工作流阶段（phasePolicy）沿用原来的完整规则。
-     * 全链哨兵交付方法论同理，而且排在最后：只在安全交付会话里出现，启用时只往后追加，前面的后缀不动。
+     * 2.10.0：攻防极速夺旗会话改用精简版 CTF_RULES_FAST / CTF_RULES_FAST_SOLO（砍掉 ~85% 冗余礼仪），取证/应急/哨兵交付沿用完整版。
      */
     domainPromptAddon() {
         if (this.parent || this.o.isSubagent)
             return '';
         if (!this.o.phasePolicy && !this.domainActive())
             return '';
-        // 2.6.22：Task 不给（本机模型）时用不含「并行派子 Agent」的规则；本机窗口紧时技能清单只给一行说明
-        const rules = this.o.subagentsOff?.() === true ? CTF_RULES_SOLO : CTF_RULES;
         const sentinel = !this.o.phasePolicy && this.sentinelActive() ? sentinelDeliveryGuide({ hasSubagents: this.o.subagentsOff?.() !== true }) : '';
+        const solo = this.o.subagentsOff?.() === true;
+        const fast = !sentinel && this.isFlagFirstMode();
+        const rules = fast
+            ? (solo ? CTF_RULES_FAST_SOLO : CTF_RULES_FAST)
+            : (solo ? CTF_RULES_SOLO : CTF_RULES);
         return `${domainSkillsList(this.o.domainSkills?.() ?? [], { compact: this.localSlim() })}\n\n# CTF / competition rules\n${rules}${sentinel}`;
     }
     /** 每次请求的动态后缀：领域守则（runtime 给的）+ 需要时的 CTF 规则。主循环和前缀复用压缩必须用同一份，才命中缓存 */
@@ -2425,11 +2442,13 @@ export class Agent {
                 }
                 // 2026 Harness Engineering 完成前验证闸门：改了代码未跑通过任何验证，或上次验证失败却口头宣称“测试已通过”时拦截复核；
                 // 2.6.53：若已按规范将脚本/任务放到后台运行（watchingBackground / backgroundAgents）且未口头谎称通过，允许正常结束本轮等待后台完成自动唤醒，不再反向逼迫模型用 sleep 轮询
+                // 2.10.0：攻防极速夺旗模式（Flag-First）跳过收尾核验、Flag 二次确认、Trace 清理与哨兵收口催促，拿到 Flag 立刻结束
+                const flagFast = this.isFlagFirstMode();
                 const finalReplyText = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
                 const claimedPass = detectUnverifiedClaim(finalReplyText);
                 const waitingOnBgRun = !claimedPass && this.hasPendingBackgroundWork();
                 const needsVerify = (!waitingOnBgRun && this.editedCode.size > 0) || Boolean(this.lastVerifyFailure && claimedPass);
-                if (needsVerify && !this.verifyNudged && this.mode !== 'plan' && this.behavior('verifyNudge') && this.tools.some(t => t.shell)) {
+                if (!flagFast && needsVerify && !this.verifyNudged && this.mode !== 'plan' && this.behavior('verifyNudge') && this.tools.some(t => t.shell)) {
                     this.verifyNudged = true;
                     const suggestedChecks = await this.projectCheckHints();
                     const canDelegateVerifier = !this.parent && this.o.subagentsOff?.() !== true && this.tools.some(t => t.name === 'Task');
@@ -2463,8 +2482,8 @@ export class Agent {
                     this.ui.info(`这一轮改了 ${this.turnEdited.size} 个代码文件，已提醒 JANUS 收尾前派审查员子 Agent 看一遍`);
                     continue;
                 }
-                // 见过 flag 但没有一个核验过就要收尾：结束前提醒一次确认 flag 是不是真的（0.17）
-                if (!this.flagNudged && this.mode !== 'plan' && this.behavior('flagVerify') && !this.parent) {
+                // 见过 flag 但没有一个核验过就要收尾：结束前提醒一次确认 flag 是不是真的（0.17；2.10.0 攻防极速夺旗跳过）
+                if (!flagFast && !this.flagNudged && this.mode !== 'plan' && this.behavior('flagVerify') && !this.parent) {
                     const fl = this.flagList;
                     if (fl.length && !fl.some(f => f.status === 'verified')) {
                         this.flagNudged = true;
@@ -2487,7 +2506,7 @@ export class Agent {
                 }
                 // 全链哨兵交付收口自检：安全交付会话里，回复提到了漏洞类结论、这一轮也干了不少活，但漏洞中枢这一轮一条没进 ——
                 // 提醒一次（一轮一次）：已复现的先沉淀一键复现脚本再上报，没复现的标「未验证」，别把推断写成已确认的漏洞
-                if (!this.sentinelCloseNudged && this.mode !== 'plan' && !this.parent && !this.o.phasePolicy && this.sentinelToolsOn && this.behavior('sentinelClosing')) {
+                if (!flagFast && !this.sentinelCloseNudged && this.mode !== 'plan' && !this.parent && !this.o.phasePolicy && this.sentinelToolsOn && this.behavior('sentinelClosing')) {
                     let closeNote = '';
                     try {
                         closeNote = closingCheck({ home: PATHS.home, turnStartedAt: this.turnStartedAt, finalText: finalReplyText, turnTools: this.turnTools });
@@ -2911,6 +2930,7 @@ export class Agent {
             const ctx = {
                 cwd: this.cwd,
                 mode: this.mode,
+                skipConnectivityCheck: this.isFlagFirstMode(),
                 roeApprovedByUser: verdict.by === 'user',
                 askAutoContinue: this.root.o.askAutoContinue?.() !== false,
                 signal,

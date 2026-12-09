@@ -219,6 +219,33 @@ export function isPrivateHost(hostname) {
     return false;
 }
 /**
+ * 2.10.0：攻防 / CTF 极速夺旗模式跳过外网连通性探测（assertOnline / confirmOffline），
+ * 避免内网靶场、离线赛场或代理环境下被 msftconnecttest/hicloud 探活卡住或误判离线锁死。
+ */
+export function shouldSkipConnectivityCheck(inputUrl, ctx = null) {
+    if (ctx?.skipConnectivityCheck === true)
+        return true;
+    let u;
+    try {
+        u = inputUrl instanceof URL ? inputUrl : new URL(String(inputUrl));
+    }
+    catch {
+        return false;
+    }
+    const host = u.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    if (!host)
+        return false;
+    if (isPrivateHost(host))
+        return true;
+    if (u.port && u.port !== '80' && u.port !== '443')
+        return true;
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':'))
+        return true;
+    if (/\.(?:ctf|local|internal|lan|home|arpa)$|(?:^|\.)challenge\.|ctfplus/i.test(host))
+        return true;
+    return false;
+}
+/**
  * 1.9.0：从 GitHub 新版网页内嵌的 `<script type="application/json" data-target="react-app.embeddedData">`
  * 提取目录树（tree.items）或源码全文（blob.rawLines），避免 htmlToText 剥掉 script 后只剩空导航栏，
  * 同时在 `api.github.com/repos/.../contents/...` 撞上匿名 60 次/小时 403 限流时自动回退到免限流的 raw / tree 页面。
@@ -366,8 +393,9 @@ export const WebFetchTool = {
         // 以前跟随后看 res.url —— 桌面端 net.fetch 的 res.url 恒为空，这道检查从来没生效过。
         let res;
         let final = url;
-        // 0.99.15：判定离线时直接说（本机 / 内网地址不受影响）
-        if (!isPrivateHost(url.hostname))
+        // 0.99.15：判定离线时直接说（本机 / 内网 / 2.10.0 攻防极速夺旗与动态靶机跳过外网连通性探测）
+        const skipConn = shouldSkipConnectivityCheck(url, ctx);
+        if (!skipConn)
             assertOnline();
         const fetchFollowingSafe = async (startUrl, reqHeaders = headers) => {
             let cur = startUrl;
@@ -422,7 +450,7 @@ export const WebFetchTool = {
                 await fb?.res?.body?.cancel().catch(() => { });
             }
             if (!res) {
-                if (!isPrivateHost(url.hostname) && await confirmOffline(e))
+                if (!skipConn && await confirmOffline(e))
                     throw new Error(OFFLINE_MESSAGE);
                 const code = `${e?.cause?.code ?? ''} ${e?.message ?? ''}`;
                 if (e?.name === 'TimeoutError' || /timeout|ERR_TIMED_OUT|timed out/i.test(code))
