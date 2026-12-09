@@ -136,6 +136,21 @@ export function normalizeStdioArgs(command, rawArgs = []) {
     }
     return args;
 }
+/**
+ * 2.10.3：从一条解析不了的 JSON-RPC 文本里认出它回的是哪个请求。只认最外层开头（前面可有 "jsonrpc"）或结尾处的 "id"，
+ * 不认 result 里嵌套的 id；顶层带 "method" 的是服务端发来的请求 / 通知，没有 "result" / "error" 的也不当回复。认不出返回 undefined。
+ */
+export function unparsableReplyId(text) {
+    const s = String(text ?? '');
+    if (/^\s*\{[^{]*?"method"\s*:/.test(s) || !/"(?:result|error)"\s*:/.test(s))
+        return undefined;
+    const head = /^\s*\{\s*(?:"jsonrpc"\s*:\s*"2\.0"\s*,\s*)?"id"\s*:\s*(-?\d+|"[^"\\]{1,64}")/.exec(s);
+    const tail = /[,{]\s*"id"\s*:\s*(-?\d+|"[^"\\]{1,64}")\s*(?:,\s*"jsonrpc"\s*:\s*"2\.0"\s*)?\}\s*$/.exec(s);
+    const raw = (head ?? tail)?.[1];
+    if (raw === undefined)
+        return undefined;
+    return raw.startsWith('"') ? raw.slice(1, -1) : Number(raw);
+}
 // ───────────────────────── stdio ─────────────────────────
 class StdioTransport {
     proc;
@@ -146,7 +161,7 @@ class StdioTransport {
     constructor(cfg) {
         this.cfg = cfg;
     }
-    async start(onMessage, onClose) {
+    async start(onMessage, onClose, onBad) {
         const command = this.cfg.command;
         const args = normalizeStdioArgs(command, this.cfg.args);
         // Windows 上 npx/uvx 等是 .cmd，需要经过 shell 才能找到；绝对路径的程序直接启动；含空格的参数加引号
@@ -178,8 +193,21 @@ class StdioTransport {
                 this.pending = 0;
                 if (!line || (line[0] !== '{' && line[0] !== '['))
                     continue; // 往 stdout 打的日志不是 JSON-RPC，别每行都抛一次解析异常
+                let msg;
                 try {
-                    onMessage(JSON.parse(line));
+                    msg = JSON.parse(line);
+                }
+                catch {
+                    // 2.10.3：解析不了的行以前直接丢掉，它回的那个调用只能等到超时；记进详情并交给客户端认领
+                    this.stderr = (this.stderr + `\n[JANUS] 收到无法解析的 JSON：${line.slice(0, 200)}`).slice(-2000);
+                    try {
+                        onBad?.(line);
+                    }
+                    catch { }
+                    continue;
+                }
+                try {
+                    onMessage(msg);
                 }
                 catch { }
             }
@@ -369,11 +397,22 @@ class HttpTransport {
             return;
         }
         const ct = res.headers.get('content-type') ?? '';
+        let bad;
         try {
             if (ct.includes('text/event-stream')) {
                 await readSse(res, (_e, data) => {
+                    let j;
                     try {
-                        const j = JSON.parse(data);
+                        j = JSON.parse(data);
+                    }
+                    catch {
+                        // 2.10.3：认得出是这条请求的回复就立刻报错；别的坏事件记下来，流结束还没结果时说清原因
+                        bad ??= String(data);
+                        if (msg.id != null && String(unparsableReplyId(data)) === String(msg.id))
+                            fail(`返回的不是 JSON：${String(data).slice(0, 200)}`);
+                        return;
+                    }
+                    try {
                         for (const m of Array.isArray(j) ? j : [j])
                             deliver(m);
                     }
@@ -397,7 +436,7 @@ class HttpTransport {
         }
         // 流结束了却没有这条请求的回复：当作出错，别让调用一直等
         if (!answered)
-            fail('服务器没有返回结果');
+            fail(bad ? `返回的不是 JSON：${bad.slice(0, 200)}` : '服务器没有返回结果');
     }
     close() {
         if (this.session)
@@ -418,7 +457,7 @@ class SseTransport {
     constructor(cfg) {
         this.cfg = cfg;
     }
-    async start(onMessage, onClose) {
+    async start(onMessage, onClose, onBad) {
         this.onMessage = onMessage;
         const connectMs = Number.isFinite(Number(this.cfg?.connectTimeoutMs)) && Number(this.cfg.connectTimeoutMs) > 0
             ? Number(this.cfg.connectTimeoutMs)
@@ -453,8 +492,21 @@ class SseTransport {
                 ready();
             }
             else {
+                let msg;
                 try {
-                    onMessage(JSON.parse(data));
+                    msg = JSON.parse(data);
+                }
+                catch {
+                    // 2.10.3：同 stdio —— 解析不了的事件交给客户端认领，别让对应的调用等到超时
+                    this.last = `收到无法解析的 JSON：${String(data).slice(0, 200)}`;
+                    try {
+                        onBad?.(data);
+                    }
+                    catch { }
+                    return;
+                }
+                try {
+                    onMessage(msg);
                 }
                 catch { }
             }
@@ -683,7 +735,7 @@ export class McpClient {
             }
             catch { }
         };
-        await this.t.start(m => this.handle(m), fail);
+        await this.t.start(m => this.handle(m), fail, raw => this.handleUnparsable(raw));
         try {
             await this.request('initialize', {
                 protocolVersion: PROTOCOL,
@@ -751,6 +803,24 @@ export class McpClient {
                 void this.t.send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not supported by solo' } });
         }
     }
+    /**
+     * 2.10.3（参考 Claude Code 2.1.340“收到坏回复后 MCP 调用一直挂着”）：stdio / 旧版 SSE 收到解析不了的 JSON。
+     * 认得出回的是哪个请求（见 unparsableReplyId）就立刻让它报错并带上原文开头；认不出的记下来，超时报错时一起说明。
+     */
+    handleUnparsable(raw) {
+        const text = String(raw ?? '');
+        this.lastUnparsable = { at: Date.now(), text: text.slice(0, 200) };
+        const rid = unparsableReplyId(text);
+        if (rid === undefined)
+            return;
+        const id = this.pending.has(rid) ? rid : this.pending.has(Number(rid)) ? Number(rid) : undefined;
+        if (id === undefined)
+            return;
+        const p = this.pending.get(id);
+        this.pending.delete(id);
+        p.cleanup?.();
+        p.reject(new Error(`MCP ${this.name}: the server sent a reply that is not valid JSON: ${text.slice(0, 200)}`));
+    }
     request(method, params, timeoutMs = 60_000, signal) {
         if (signal?.aborted)
             return Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -768,11 +838,13 @@ export class McpClient {
                 void this.t.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'user interrupted' } });
                 reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
             };
+            const startedAt = Date.now();
             const timer = setTimeout(() => {
                 this.pending.delete(id);
                 cleanup();
                 reqAc.abort();
-                reject(new Error(`MCP ${this.name}: ${method} 超时（${Math.round(timeoutMs / 1000)}s）`));
+                const bad = this.lastUnparsable?.at >= startedAt ? `；期间收到过解析不了的回复：${this.lastUnparsable.text}` : '';
+                reject(new Error(`MCP ${this.name}: ${method} 超时（${Math.round(timeoutMs / 1000)}s）${bad}`));
                 if (method !== 'ping' && this.t instanceof SseTransport)
                     void this.probeSse();
             }, timeoutMs);
