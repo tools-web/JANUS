@@ -103,6 +103,34 @@ function inferInlineTopic(text, flagVal) {
     return '';
 }
 
+/**
+ * 2.10.4：逐条缓存扫描结果。对话条目在界面里是原地更新的（流式 delta 追加、patch 合并），
+ * 某个字段的字符串没变就直接复用上次扫出的 [flag, 行内题名]；以前每次刷新都把整段对话重新正则扫一遍
+ * （8700 条的长会话一次约 107 ms，运行中每 90 ms 一次）。结果只取决于字符串内容，顺序与以前逐条扫描完全一致。
+ */
+const flagScanCache = new WeakMap();
+const NO_FLAGS = Object.freeze([]);
+function scanFlags(text) {
+    if (typeof text !== 'string' || !text.includes('{'))
+        return NO_FLAGS;
+    const vals = extractFlagsFromText(text);
+    return vals.length ? vals.map(val => [val, inferInlineTopic(text, val)]) : NO_FLAGS;
+}
+function cachedScan(it, field) {
+    const value = it[field];
+    if (typeof it !== 'object')
+        return scanFlags(value);
+    let entry = flagScanCache.get(it);
+    if (!entry)
+        flagScanCache.set(it, entry = {});
+    const slot = entry[field];
+    if (slot && slot.src === value)
+        return slot.res;
+    const res = scanFlags(value);
+    entry[field] = { src: value, res };
+    return res;
+}
+
 const STATUS_RANK = { submitted: 4, verified: 3, candidate: 2, live: 1 };
 const STATUS_LABEL = { submitted: '已提交', verified: '已确认', candidate: '待验证', live: '实时捕获' };
 
@@ -193,24 +221,17 @@ export function extractLiveSessionFlags(view) {
     for (const it of items) {
         if (!it)
             continue;
-        if (it.kind === 'assistant' && typeof it.text === 'string' && it.text.includes('{')) {
-            for (const val of extractFlagsFromText(it.text)) {
-                recordLive(val, inferInlineTopic(it.text, val), it.id || '');
-            }
+        if (it.kind === 'assistant') {
+            for (const [val, topic] of cachedScan(it, 'text'))
+                recordLive(val, topic, it.id || '');
         }
         else if (it.kind === 'tool') {
             if (it.name === 'Skill' || it.name === 'TodoWrite')
                 continue;
             const parentTopic = it.parentId ? (taskTopicById.get(it.parentId) || '') : (it.name === 'Task' ? (taskTopicById.get(it.id) || '') : '');
-            const chunks = [];
-            if (typeof it.output === 'string' && it.output.includes('{'))
-                chunks.push(it.output);
-            if (typeof it.progress === 'string' && it.progress.includes('{'))
-                chunks.push(it.progress);
-            for (const chunk of chunks) {
-                for (const val of extractFlagsFromText(chunk)) {
-                    recordLive(val, parentTopic || inferInlineTopic(chunk, val), it.id || '');
-                }
+            for (const field of ['output', 'progress']) {
+                for (const [val, topic] of cachedScan(it, field))
+                    recordLive(val, parentTopic || topic, it.id || '');
             }
         }
     }

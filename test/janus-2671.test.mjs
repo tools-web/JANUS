@@ -211,7 +211,8 @@ test('2.6.71 JAR decompiler MCP: inspect, audit sinks, search, read resource, bu
             const child = spawn(process.execPath, [script], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
             const lines = [];
             let buf = '';
-            const timer = setTimeout(() => { child.kill(); reject(new Error('MCP stdio timeout')); }, 10_000);
+            // 2.10.4：10 → 30 秒。这里验证的是往返结果；全量并行测试时（大批进程同时创建、杀毒扫描新文件）起一个 node 子进程就可能要 10 秒以上
+            const timer = setTimeout(() => { child.kill(); reject(new Error('MCP stdio timeout')); }, 30_000);
             child.stdout.on('data', chunk => {
                 buf += chunk.toString('utf8');
                 let idx;

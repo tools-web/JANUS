@@ -1,0 +1,65 @@
+/*
+ * 2.10.4 丝滑：工具在跑时界面不再空转。
+ * 以前几处“运行中”的装饰动画改的是 background-position（文字流光）、box-shadow（流程图节点发光）、
+ * SVG 描边与 SVG 内部元素的透明度：这些每一帧都要主线程重算样式、重新绘制。高刷屏（实测约 270 Hz）上，
+ * 哪怕只是一条 sleep 在跑，界面进程也一直吃掉约四分之一个核（主线程约 12%），GPU 进程也跟着忙。
+ * 这里统一改成只动 opacity / transform（交给合成器，不走主线程）、能静态的就静态（旁边的呼吸点和计时已经说明“在跑”），
+ * 小指示器用 steps() 每秒只变十来次（两次变化之间没有改动，不用重画）。
+ * 窗口不在前台时这些循环动画整个暂停（src/motion-pause.js）。删掉 index.html 里引用本文件的那一行即可回退样式部分。
+ */
+
+/* 1) 渐变文字流光 → 普通文字（左边的呼吸点和计时已经说明在跑） */
+.status-line .txt,
+.act-row.think.live > .act-line .verb {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--muted);
+  -webkit-text-fill-color: currentColor;
+  animation: none;
+}
+
+/* 2) 上下文用量圆环：运行中不再脉动（SVG 内部元素的透明度动画每帧都要重绘） */
+.cpill.cring.running .fg { animation: none; }
+
+/* 3) 流程图当前连线：静态虚线（描边动画每帧重绘整张连线图，叠在上面的毛玻璃小地图还要跟着重算模糊） */
+.fe.cur:not(.fresh) { animation: none; }
+
+/* 4) 流程图运行中 / 等待确认的节点：发光改成伪元素的透明度动画 */
+.fn.s-running,
+.fn.s-waiting { animation: none; }
+.fn.s-running::after,
+.fn.s-waiting::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 0 0 6px rgba(31, 160, 100, 0.16), 0 4px 16px rgba(31, 160, 100, 0.18);
+  animation: lite-glow 1.8s steps(18, end) infinite;
+}
+.fn.s-waiting::after { box-shadow: 0 0 0 6px rgba(220, 150, 40, 0.18), 0 4px 16px rgba(220, 150, 40, 0.18); }
+@keyframes lite-glow { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+
+/* 5) 小指示器：转圈、呼吸点每秒只变十来次 */
+.spinner { animation-timing-function: steps(12, end); }
+.run-pill .rp-dot,
+.srow.running .dot,
+.status-line .orb i,
+.stp.s-running > i,
+.term-run-pill i,
+.cft-dot { animation-timing-function: steps(14, end); }
+
+/* 6) 窗口不在前台（src/motion-pause.js 给 <html> 加 motion-paused）：这些循环指示动画暂停。
+      写在样式里是为了对后来才新建 / 重新插入的元素也立刻生效，不用等下一轮扫描 */
+html.motion-paused :is(.spinner, .run-pill .rp-dot, .srow.running .dot, .status-line .orb i, .stp.s-running > i, .term-run-pill i, .cft-dot, .offline-bar .ob-dot),
+html.motion-paused .fn.s-running::after,
+html.motion-paused .fn.s-waiting::after { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fn.s-running::after,
+  .fn.s-waiting::after { animation: none; opacity: 0.6; }
+}
+:root[data-motion="reduced"] .fn.s-running::after,
+:root[data-motion="reduced"] .fn.s-waiting::after { animation: none; opacity: 0.6; }

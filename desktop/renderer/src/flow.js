@@ -348,11 +348,23 @@ export class FlowView {
         this.el = h('div', { class: `flow ${o.mode ? `flow-${o.mode}` : ''}` }, this.stage, this.mini, tools);
         this.bindPointer();
         this.bindMini();
+        // 视口尺寸在 ResizeObserver 回调里读一次存起来（此时刚排完版，读取不会强制重排）。
+        // 以前 fit / focus / cull / 小地图每次都直接读 clientWidth，运行中每次刷新都逼浏览器先把整页（含很长的对话）重排一遍。
+        this.vp = null;
         this.ro = new ResizeObserver(() => {
+            this.vp = { w: this.el.clientWidth, h: this.el.clientHeight };
             if (this.key && !this.userAt)
                 this.fit(false);
+            else if (this.cullOn)
+                this.applyT();
         });
         this.ro.observe(this.el);
+    }
+    /** 视口宽高：优先用 ResizeObserver 记下的值；还没收到回调（刚创建）或记下的是 0（刚重新挂上、回调还没到）时才直接读 */
+    viewport() {
+        if (!this.vp?.w || !this.vp?.h)
+            this.vp = { w: this.el.clientWidth, h: this.el.clientHeight };
+        return this.vp;
     }
     /** 传入工作流视图（steps 带 id/kind/title/next/routes，运行时还有 status/visits、path、choices、index、active、result） */
     set(wf) {
@@ -433,7 +445,7 @@ export class FlowView {
     updateMini() {
         if (!this.cullOn || !this.miniVp || !this.ms)
             return;
-        const vw = this.el.clientWidth, vh = this.el.clientHeight, k = this.t.k, ms = this.ms;
+        const { w: vw, h: vh } = this.viewport(), k = this.t.k, ms = this.ms;
         const x = this.miniOff + (-this.t.x / k) * ms, y = (-this.t.y / k) * ms;
         this.miniVp.style.left = `${x.toFixed(1)}px`;
         this.miniVp.style.top = `${y.toFixed(1)}px`;
@@ -445,7 +457,7 @@ export class FlowView {
         const nav = (e) => {
             const r = this.mini.getBoundingClientRect();
             const gx = (e.clientX - r.left - this.miniOff) / this.ms, gy = (e.clientY - r.top) / this.ms;
-            const vw = this.el.clientWidth, vh = this.el.clientHeight, k = this.t.k;
+            const { w: vw, h: vh } = this.viewport(), k = this.t.k;
             this.userAt = Date.now();
             cancelAnimationFrame(this.anim);
             this.t.x = vw / 2 - gx * k;
@@ -472,7 +484,7 @@ export class FlowView {
     cull() {
         if (!this.cullOn || !this.nrect)
             return;
-        const vw = this.el.clientWidth, vh = this.el.clientHeight;
+        const { w: vw, h: vh } = this.viewport();
         if (!vw || !vh)
             return;
         const k = this.t.k, M = 160;
@@ -660,7 +672,7 @@ export class FlowView {
         this.focus(i, true);
     }
     fit(animate) {
-        const vw = this.el.clientWidth, vh = this.el.clientHeight;
+        const { w: vw, h: vh } = this.viewport();
         if (!vw || !vh || !this.size.w)
             return;
         const all = Math.min(1, (vw - 20) / this.size.w, (vh - 20) / this.size.h);
@@ -672,7 +684,7 @@ export class FlowView {
     }
     focus(i, animate) {
         const el = this.nodes[i];
-        const vw = this.el.clientWidth, vh = this.el.clientHeight;
+        const { w: vw, h: vh } = this.viewport();
         if (!el || !vw || !vh)
             return;
         const k = this.t.k;
@@ -684,7 +696,7 @@ export class FlowView {
         this.to({ x, y, k }, animate);
     }
     zoomBy(f, ax, ay) {
-        const vw = this.el.clientWidth, vh = this.el.clientHeight;
+        const { w: vw, h: vh } = this.viewport();
         const cx = ax ?? vw / 2, cy = ay ?? vh / 2;
         const k = Math.max(0.3, Math.min(1.8, this.t.k * f));
         const r = k / this.t.k;

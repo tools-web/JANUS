@@ -29,8 +29,8 @@ export function zhipuKey(cfg) {
     }
     return null;
 }
-async function get(url, signal, init = {}) {
-    const res = await fetch(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]), headers: { 'user-agent': UA, 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8', ...init.headers } });
+async function get(url, signal, init = {}, timeoutMs = 20_000) {
+    const res = await fetch(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), headers: { 'user-agent': UA, 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8', ...init.headers } });
     if (!res.ok)
         throw new Error(`HTTP ${res.status}`);
     return res;
@@ -45,7 +45,8 @@ export async function searchBing(q, n, signal) {
     const pages = cjk(q) ? ['https://www.bing.com/search?', 'https://cn.bing.com/search?'] : ['https://cn.bing.com/search?ensearch=1&', 'https://cn.bing.com/search?', 'https://www.bing.com/search?'];
     for (const base of pages) {
         try {
-            const html = await (await get(`${base}q=${encodeURIComponent(q)}&count=${Math.max(n, 10)}`, signal)).text();
+            // 2.10.4：单页最多等 10 秒，一个入口卡住时总时限里还来得及换下一个入口
+            const html = await (await get(`${base}q=${encodeURIComponent(q)}&count=${Math.max(n, 10)}`, signal, {}, 10_000)).text();
             // Bing 对程序发来的请求有时回一页不相关的结果（实测“nodejs 24 release notes”回某大学官网、google.com 首页）——
             // 跟查询词对不上的扔掉，全扔光就换下一个入口，宁可说“没有结果”也不把垃圾当搜索结果给模型
             const found = relevantHits(q, parseBingHtml(html));
@@ -312,36 +313,46 @@ const backendDown = new Map();
 export function resetSearchBackends() {
     backendDown.clear();
 }
+/**
+ * 2.10.4：一次联网搜索的总时限（含宽松匹配重试）。以前十来个入口挨个等各自 12–30 秒的超时，失败后整条链再跑一遍，
+ * 审计台账里联网搜索 p99 约 190 秒、最长 260 秒，整轮对话就卡在那里；现在最多约 40 秒就给出结果或说明，
+ * 单个服务最多占 20 秒（卡住的服务不会把后面能用的服务的时间吃光）。
+ */
+export const SEARCH_BUDGET_MS = 40_000;
+const ENGINE_SLICE_MS = 20_000;
+const MIN_ENGINE_MS = 1_500;
 const accountProblem = (msg) => /HTTP (?:401|403)\b|\b1113\b|余额不足|insufficient[_ ]?balance|资源包/i.test(msg);
 /** 按配置搜索；auto 模式下一个服务失败或没结果就换下一个 */
 export async function webSearch(cfg, q, o) {
     const n = Math.max(1, Math.min(20, o.count ?? 8));
+    const budgetMs = o.budgetMs ?? SEARCH_BUDGET_MS;
+    const deadline = o.deadline ?? Date.now() + budgetMs;
     const want = cfg.webSearch?.provider ?? 'auto';
     const key = resolveSecret(cfg.webSearch?.apiKey);
     const z = zhipuKey(cfg);
     const chain = [];
     if (want === 'tavily' && key)
-        chain.push(['Tavily', () => searchTavily(q, n, o.signal, key)]);
+        chain.push(['Tavily', (signal) => searchTavily(q, n, signal, key)]);
     if (want === 'brave' && key)
-        chain.push(['Brave', () => searchBrave(q, n, o.signal, key)]);
+        chain.push(['Brave', (signal) => searchBrave(q, n, signal, key)]);
     if ((want === 'zhipu' || want === 'auto') && z)
-        chain.push(['智谱搜索', () => searchZhipu(q, n, o.signal, z, o.recency)]);
+        chain.push(['智谱搜索', (signal) => searchZhipu(q, n, signal, z, o.recency)]);
     if (want === 'duckduckgo')
-        chain.push(['DuckDuckGo', () => searchDuckDuckGo(q, n, o.signal)]);
-    chain.push(['Bing', () => searchBing(q, n, o.signal)]);
+        chain.push(['DuckDuckGo', (signal) => searchDuckDuckGo(q, n, signal)]);
+    chain.push(['Bing', (signal) => searchBing(q, n, signal)]);
     if (want !== 'duckduckgo')
-        chain.push(['DuckDuckGo', () => searchDuckDuckGo(q, n, o.signal)]);
+        chain.push(['DuckDuckGo', (signal) => searchDuckDuckGo(q, n, signal)]);
     // 2.0.0 + 2.6.54：当查询涉及开源仓库 / CTF Writeup / CVE / Docker 等技术主题且常规网页搜索均空或遇人机验证时，自动兜底免 Key 的 GitHub Repos + Issues API（大量 CTF 题解与报错方案在 Issues 中）
     if (want === 'github' || (want === 'auto' && /\b(?:github|ctf|buuctf|dasctf|nssctf|writeup|wp|cve-\d{4}|poc|dockerfile|docker|repo)\b|题解|源码/i.test(q))) {
-        chain.push(['GitHub', () => searchGitHubRepos(q, n, o.signal)]);
+        chain.push(['GitHub', (signal) => searchGitHubRepos(q, n, signal)]);
         if (want === 'auto')
-            chain.push(['GitHub Issues', () => searchGitHubIssues(q, n, o.signal)]);
+            chain.push(['GitHub Issues', (signal) => searchGitHubIssues(q, n, signal)]);
     }
     // 2.6.0：当查询涉及编程异常报错或百科协议概念且网页搜索引擎无果时，自动兜底免 Key 的 StackOverflow / Wikipedia JSON API
     if (want === 'stackoverflow' || (want === 'auto' && /\b(?:stackoverflow|traceback|typeerror|referenceerror|syntaxerror|segfault|errno|enoent|eacces|unhandledrejection)\b/i.test(q)))
-        chain.push(['StackOverflow', () => searchStackOverflow(q, n, o.signal)]);
+        chain.push(['StackOverflow', (signal) => searchStackOverflow(q, n, signal)]);
     if (want === 'wikipedia' || (want === 'auto' && /\b(?:wiki|wikipedia|rfc\s*\d+)\b|维基百科/i.test(q)))
-        chain.push(['Wikipedia', () => searchWikipedia(q, n, o.signal)]);
+        chain.push(['Wikipedia', (signal) => searchWikipedia(q, n, signal)]);
     // 0.99.15：判定离线时直接说，不去挨个等超时（见 netstate.js）
     assertOnline();
     const errors = [];
@@ -351,16 +362,29 @@ export async function webSearch(cfg, q, o) {
             errors.push(`${engine}: 已跳过（${down.why}）`);
             continue;
         }
+        const left = deadline - Date.now();
+        if (left < MIN_ENGINE_MS) {
+            errors.push(`${engine}: 已跳过（这次搜索的总时限 ${Math.round(budgetMs / 1000)} 秒已用完）`);
+            continue;
+        }
+        const started = Date.now();
+        const slice = AbortSignal.timeout(Math.min(left, o.sliceMs ?? ENGINE_SLICE_MS));
+        const signal = o.signal ? AbortSignal.any([o.signal, slice]) : slice;
         try {
-            const hits = await run();
+            const hits = await run(signal);
             noteOnline();
             if (hits.length)
                 return { hits, engine };
             errors.push(`${engine}: 没有结果`);
         }
         catch (e) {
-            if (o.signal.aborted || e?.message === OFFLINE_MESSAGE)
+            if (o.signal?.aborted || e?.message === OFFLINE_MESSAGE)
                 throw e; // 1.1.2：Bing 里已经判定断网了 —— 直接报，别再去试 DuckDuckGo
+            if (slice.aborted) {
+                // 这个服务在分给它的时间里没返回：记下来换下一个，不去做断网探测（只是慢，不是断网）
+                errors.push(`${engine}: ${Math.max(1, Math.round((Date.now() - started) / 1000))} 秒内没有返回`);
+                continue;
+            }
             // 网络层失败且探测外网也不通：后面的搜索服务也连不上，不再一个个等
             if (await confirmOffline(e))
                 throw new Error(OFFLINE_MESSAGE);
@@ -372,9 +396,10 @@ export async function webSearch(cfg, q, o) {
     }
     if (!o._relaxed) {
         const relaxed = relaxSearchQuery(q);
-        if (relaxed) {
+        // 宽松重试只用总时限里剩下的时间
+        if (relaxed && deadline - Date.now() >= MIN_ENGINE_MS * 2) {
             try {
-                const retryRes = await webSearch(cfg, relaxed, { ...o, _relaxed: true });
+                const retryRes = await webSearch(cfg, relaxed, { ...o, _relaxed: true, deadline, budgetMs });
                 if (retryRes?.hits?.length)
                     return { hits: retryRes.hits, engine: `${retryRes.engine} · 宽松匹配 "${relaxed}"` };
             }

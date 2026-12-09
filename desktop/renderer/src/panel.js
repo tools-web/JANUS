@@ -1180,6 +1180,19 @@ export class Panel {
     lastUpdateAt = 0;
     lastUpdateSid = '';
     /** 会话状态变化时调用（0.99.28：角标与自动跟随实时生效，重型工作台正文渲染在运行中按 180ms 节流合并） */
+    /**
+     * 2.10.4：运行中工作台刷新的最小间隔随刷新耗时自适应。
+     * 以前固定 180 ms；长会话里一次刷新要 60 ms 时，光工作台就占掉三分之一的界面线程，打字、滚动都会顿。
+     * 现在间隔 = 耗时 × 5（刷新最多占约 20%），最少 180 ms、最多 1 s。
+     */
+    static refreshGap(cost) {
+        return Number.isFinite(cost) && cost > 0 ? Math.min(1000, Math.max(180, Math.round(cost * 5))) : 180;
+    }
+    static smoothCost(prev, cost) {
+        if (!Number.isFinite(cost) || cost < 0)
+            return prev;
+        return Number.isFinite(prev) && prev > 0 ? prev * 0.6 + cost * 0.4 : cost;
+    }
     update(immediate = false) {
         this.drawTabs();
         this.follow();
@@ -1199,8 +1212,11 @@ export class Panel {
         const flushRender = () => {
             this.updateTimer = 0;
             this.lastUpdateAt = Date.now();
-            if (this.isOpen && ['exploration', 'tasks', 'agents', 'log', 'evidence', 'board'].includes(S.panelTab))
+            if (this.isOpen && ['exploration', 'tasks', 'agents', 'log', 'evidence', 'board'].includes(S.panelTab)) {
+                const t0 = performance.now();
                 void this.render();
+                this.renderCost = Panel.smoothCost(this.renderCost, performance.now() - t0);
+            }
         };
         if (immediate || !running || sidChanged) {
             if (this.updateTimer) {
@@ -1211,7 +1227,8 @@ export class Panel {
             return;
         }
         const elapsed = Date.now() - this.lastUpdateAt;
-        if (elapsed >= 180) {
+        const gap = Panel.refreshGap(this.renderCost);
+        if (elapsed >= gap) {
             if (this.updateTimer) {
                 clearTimeout(this.updateTimer);
                 this.updateTimer = 0;
@@ -1219,7 +1236,7 @@ export class Panel {
             flushRender();
         }
         else if (!this.updateTimer) {
-            this.updateTimer = setTimeout(flushRender, 180 - elapsed);
+            this.updateTimer = setTimeout(flushRender, gap - elapsed);
         }
     }
     /** 自动跟随：运行中第一次出现比赛 / 证据 / 改动，面板关着、这条会话里没被手动关过、窗口够宽（不盖住对话），就打开到那一页 */
