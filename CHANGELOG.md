@@ -1,5 +1,18 @@
 # 版本说明
 
+## 2.10.2 · 停下的搜索不再报“没找到”、结束 JANUS 自己先确认、测试不再往临时目录留垃圾 · 2026-12-09
+
+- **点停止时正在跑的 Grep / Glob 不再报成“没找到”**（`src/tools/search.js`；参考 Claude Code 2.1.340“被杀掉的 grep 报成 No matches found”）：
+  - Windows 上 ripgrep 被强制结束时退出码正好是 1，和“一个都没匹配”一模一样；停止后工具还有 1.5 秒收尾，这次搜索就被记成“No matches found / No files found”，下一轮模型当真以为没有；
+  - 现在途中被停下的搜索明说“没搜完，不是没匹配”；ripgrep 被系统结束（内存不够、kill -9）、远程搜索途中 SSH 断开也照实报出，不再当成空结果。
+- **改完文件后的语法自检不再误报**（`src/tools/check.js`）：Python / PowerShell 解释器 8 秒没起来（冷启动、杀毒扫描）被强制结束时退出码也是 1，以前报成一个空的“SyntaxError: ”，模型会去找不存在的语法错误；现在超时、被结束、没给出错误位置的都不报，真实的语法错误照报。
+- **模型要结束 JANUS 自己的进程时先确认**（`src/permissions.js`、`src/agent.js`；参考 Claude Code 2.1.340“kill 命令把桌面端自己弄崩”）：本机命令按进程名或进程号结束 JANUS——`taskkill /IM JANUS.exe`、`Stop-Process -Name JANUS`、`Get-Process JANUS | Stop-Process`、`kill <主进程号>`、`wmic … delete` 等——会让会话当场断掉、这一轮没存下的进度跟着丢，现在先弹确认；结束 node.exe、python.exe 等别的进程不受影响。
+- **测试不再往系统临时目录留垃圾**：
+  - 以前 34 个测试文件只建临时目录不删，全量跑一轮在 %TEMP% 留下几十个目录（本机累计 3600 多个）；新增 `test/helpers/tmpdir.mjs`（测试进程退出时自动删），这些文件都改用它，全量跑完剩下的从 69 个降到 0 个；
+  - 新增静态检查：测试文件建了临时目录却从不清理会直接失败；打包门禁跑测试时把 TEMP 指到专用目录，跑完整个删掉。
+- **知识库**：收回一个放错位置的工具 `tools/win_pe_mem_oracle_gf2.py`（Windows PE 定长校验器：失败块打 `EB FE` 挂住进程、读内存当 oracle、GF(2) 高斯消元），并在 SKILL.md 加索引（#97）。
+- **测试**：新增 `test/janus-2102.test.mjs`（15 项）；本机全量 3205 项，0 失败（6 项跳过）。
+
 ## 2.10.1 · 混用换行的文件编辑不再整份改写、大文件 diff 准确、发版前全量测试门禁 · 2026-12-09
 
 - **Edit / Write 不再改写 CRLF/LF 混用文件里每一行的换行**（`src/eol.js`、`src/tools/files.js`；参考 Claude Code 2.1.33x 的同类修复）：

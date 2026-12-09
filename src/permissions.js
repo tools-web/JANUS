@@ -302,6 +302,65 @@ function resolveTarget(t, cwd, home) {
     const P = win ? path.win32 : path.posix;
     return P.resolve(cwd, p);
 }
+export const SELF_KILL_REASON = '结束 JANUS 自己的进程（当前会话会立刻断掉）';
+/** taskkill /IM 的进程名带 * ? 通配：按 Windows 的规则（不分大小写）比对 */
+function imageMatches(pattern, image) {
+    const p = String(pattern ?? '').replace(/^["']|["']$/g, '');
+    if (!p)
+        return false;
+    const re = new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
+    return re.test(image) || re.test(`${image}.exe`);
+}
+/**
+ * 2.10.2（参考 Claude Code 2.1.340：Claude 跑的 pkill / kill 把桌面端自己弄崩、结束了自己的会话）：本机命令按进程名或进程号
+ * 结束 JANUS 自己——taskkill /IM JANUS.exe、Stop-Process -Name JANUS、Get-Process JANUS | Stop-Process、kill <JANUS 的进程号>、
+ * wmic … delete——会话当场断掉，这一轮还没存下的进度跟着丢。ctx.selfImage 是本程序的 exe（桌面端里才有），ctx.selfPids 是主进程号。
+ */
+export function selfKillReason(cmd, { selfImage, selfPids } = {}) {
+    const s = String(cmd ?? '');
+    const image = selfImage ? path.basename(String(selfImage)).replace(/\.exe$/i, '') : '';
+    const pids = new Set((selfPids ?? []).map(n => String(n)).filter(n => /^\d+$/.test(n)));
+    if (!image && !pids.size)
+        return undefined;
+    // 按段看（&& || ; 换行 单个 |）。不要求命令在段首：Git Bash 里常写成 powershell -Command "Stop-Process …" / cmd /c taskkill …
+    for (const seg of s.split(/&&|\|\||[;\n]|(?<!\|)\|(?!\|)/)) {
+        const t = seg.trim();
+        // taskkill：/IM <进程名，可带 * ? 通配> 或 /PID <号>
+        if (/\btaskkill(?:\.exe)?\b/i.test(t)) {
+            for (const m of t.matchAll(/(?:^|\s)[/-]im\s+("[^"]*"|'[^']*'|[^\s;|&]+)/gi))
+                if (image && imageMatches(m[1], image))
+                    return SELF_KILL_REASON;
+            for (const m of t.matchAll(/(?:^|\s)[/-]pid\s+(\d+)/gi))
+                if (pids.has(m[1]))
+                    return SELF_KILL_REASON;
+        }
+        // PowerShell 的 Stop-Process / spps / kill（kill 是 Stop-Process 的别名）、Git Bash 的 kill：参数里有主进程号；
+        // 或 -Name 后面的进程名（可以逗号分隔几个、带通配）
+        if (/(?:^|[\s"'(])(?:stop-process|spps|kill)\b/i.test(t)) {
+            if (t.split(/[\s,"'()]+/).some(w => pids.has(w)))
+                return SELF_KILL_REASON;
+            for (const m of t.matchAll(/\s-n(?:ame)?\s+([^\s;|&]+(?:\s*,\s*[^\s,;|&]+)*)/gi))
+                if (image && m[1].split(',').some(v => imageMatches(v.trim(), image)))
+                    return SELF_KILL_REASON;
+        }
+        // pkill / killall <名字>
+        const pk = /(?:^|[\s"'(])(?:pkill|killall)\b(.*)$/i.exec(t);
+        if (pk && image && pk[1].split(/\s+/).filter(w => w && !w.startsWith('-')).some(w => imageMatches(w, image)))
+            return SELF_KILL_REASON;
+        // wmic process where name="JANUS.exe" delete / call terminate
+        if (image && /\bwmic\b[^\n]*\bprocess\b/i.test(t) && /\b(?:delete|terminate)\b/i.test(t)
+            && new RegExp(`(?:^|[\\s'"=(])${image.replace(/[.+^${}()|[\]\\]/g, '\\$&')}(?:\\.exe)?(?=$|[\\s'")])`, 'i').test(t))
+            return SELF_KILL_REASON;
+    }
+    // 管道：Get-Process / gps / ps <名字> | Stop-Process / spps / kill
+    if (image) {
+        const pipe = /\b(?:get-process|gps|ps)\s+(?:-n(?:ame)?\s+)?("[^"]*"|'[^']*'|[^\s,;|&]+)[^|\n]*\|\s*(?:stop-process|spps|kill)\b/gi;
+        for (const m of s.matchAll(pipe))
+            if (imageMatches(m[1], image))
+                return SELF_KILL_REASON;
+    }
+    return undefined;
+}
 /**
  * 危险命令的理由。ctx.cwd（本机会话的项目目录）给了的话，递归删除项目目录本身或它的上级也算危险
  *（参考 Claude Code 2.1.330：rm 指向根、家目录、顶层目录或当前工作目录都要先问）。
@@ -319,6 +378,9 @@ export function dangerReason(cmd, ctx = {}) {
         }
         return why;
     }
+    const self = selfKillReason(cmd, ctx);
+    if (self)
+        return self;
     if (ctx.cwd) {
         const win = /^[a-zA-Z]:/.test(ctx.cwd);
         const P = win ? path.win32 : path.posix;

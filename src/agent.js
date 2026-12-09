@@ -3700,7 +3700,8 @@ export class Agent {
         // （攻防领域上面已经查过，不重复；越界走和 WebFetch 一样的路：转人工确认）
         const sentinelRoE = tool.name === 'SentinelReplay' && activeDomain !== 'security' ? securityScopeGuard(tool.name, input, this.root.o.securityScope?.() ?? '') : undefined;
         // 0.99.6：本机会话把项目目录带给危险判断——递归删除项目目录本身或它的上级也要先问
-        const dangerCtx = local ? { cwd: this.cwd, home: os.homedir() } : {};
+        // 2.10.2：再带上本程序的 exe 和主进程号——本机命令要结束 JANUS 自己（taskkill /IM JANUS.exe、kill <主进程号>）先问
+        const dangerCtx = local ? { cwd: this.cwd, home: os.homedir(), selfImage: process.versions.electron ? process.execPath : undefined, selfPids: [process.pid] } : {};
         const baseDanger = skipDanger
             ? (tool.shell ? catastrophicDangerReason(arg, dangerCtx) : undefined)
             : (tool.shell ? dangerReason(arg, dangerCtx) : tool.danger?.(input));

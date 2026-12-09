@@ -22,6 +22,14 @@ export function rgIoErrorsOnly(r) {
     const errLines = String(r?.stderr ?? '').split(/\r?\n/).filter(Boolean);
     return errLines.length > 0 && errLines.every(l => /\(os error \d+\)|IO error|Access is denied|Permission denied|拒绝访问|being used by another process/i.test(l));
 }
+/**
+ * 2.10.2（参考 Claude Code 2.1.340“被杀掉的 grep 报成 No matches found”）：搜索途中点了停止——Windows 上 ripgrep 被
+ * taskkill /F 结束时退出码正好是 1，和“一个都没匹配”一模一样；而停止后工具还有 1.5 秒收尾时间，返回值会被保留。
+ * 以前这次搜索就记成“No matches found / No files found”，下一轮模型当真以为没有。现在明说没搜完。
+ */
+export const SEARCH_STOPPED = 'The search was stopped before it finished, so there is no result: this is NOT a "no matches" answer. Run it again if you still need it.';
+const killedBy = (what, sig) => `${what} was terminated (${sig}) before it finished, so there is no reliable result: this is NOT a "no matches" answer. Retry, or search a narrower path.`;
+const LOST = 'The connection to the server dropped during the search, so the result is incomplete: this is NOT a "no matches" answer. Retry the search.';
 export const SORT_STAT_MAX = 50_000;
 export const SORT_BUDGET_MS = 5_000;
 async function newestFirst(root, rels, signal) {
@@ -96,6 +104,9 @@ export async function listFiles(host, root, signal, byTime = false, { glob } = {
     const remote = lines(r.stdout).map(s => s.replace(/^\.\//, ''));
     if (remote.length >= 200_000 || r.overflow)
         remote.capped = true;
+    // 2.10.2：列到一半 SSH 断了——清单不完整，Glob 不能据此说“没有这个文件”
+    if (r.lost)
+        remote.lost = true;
     return remote;
 }
 const TYPE_EXT = {
@@ -183,10 +194,15 @@ export function makeSearchTools(host) {
             const simple = /^[^/\\[\]{}!]+$/.test(pre);
             let listed = await listFiles(host, root, ctx.signal, true, canPrefilter ? { glob: pre } : {});
             let hits = listed.filter(match);
-            if (canPrefilter && !simple && !hits.length) {
+            if (canPrefilter && !simple && !hits.length && !ctx.signal?.aborted) {
                 listed = await listFiles(host, root, ctx.signal, false); // 只是核对，多半还是空的 —— 不按时间排（排几十万个文件要 stat）
                 hits = listed.filter(match);
             }
+            // 2.10.2：列文件途中被停下 / 连接断了——清单是残缺的，不能说“No files found”
+            if (ctx.signal?.aborted)
+                throw new Error(SEARCH_STOPPED);
+            if (listed.lost)
+                throw new Error(LOST);
             // 2.6.26：WSL 共享里的结果写成 Linux 路径（/tmp/…），模型拿去给 wsl 命令或文件工具都能用
             const shown = hits.slice(0, MAX_GLOB).map(rel => wslFriendly(host.display(ctx.cwd, host.path.join(root, rel))));
             // 0.99.19：文件清单本身被截断（几十万个文件）时，没匹配到不代表不存在
@@ -260,6 +276,9 @@ export function makeSearchTools(host) {
                 : host.kind === 'local'
                     ? grepJs(host, input, mode, tgt, ctx.cwd, ctx.signal)
                     : await grepPosix(host, input, mode, shown, ctx.cwd, ctx.signal);
+            // 2.10.2：搜索途中点了停止——结果是残缺的（多半是空的），不能报成“No matches found”
+            if (ctx.signal?.aborted)
+                throw new Error(SEARCH_STOPPED);
             const note = encodingNote(out, input, host) + (autoMultiline ? '\n(The pattern contains a line break, so it was searched in multiline mode.)' : '')
                 + (out.unreadable ? '\n(Some files or folders could not be read (for example, access denied) and were skipped.)' : '');
             // 0.99.19：搜索输出太大被截断了——别让模型把残缺结果当成全部（“没找到”尤其危险）
@@ -299,6 +318,9 @@ async function grepRg(host, input, mode, shown, cwd, signal) {
     // 2.6.26：WSL 共享前缀（//wsl.localhost/<发行版>/）写回 Linux 路径——只动行首的文件路径，不碰匹配到的内容
     const norm = l => l.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/\/wsl(?:\.localhost|\$)\/[^/]+\//i, '/');
     const r = await exec([]);
+    // 2.10.2：ripgrep 被信号杀掉（内存不够被系统结束、kill -9）：退出码是空的，以前当成正常结束、没匹配就报“No matches found”
+    if (r.signal)
+        throw new Error(killedBy('ripgrep', r.signal));
     // 0.99.50：只是有几处读不了（拒绝访问）时照样算数，以前没匹配时把“拒绝访问”当错误报给模型
     const ioOnly = r.code === 2 && rgIoErrorsOnly(r);
     if (r.code === 2 && !r.stdout.length && !ioOnly)
@@ -396,6 +418,11 @@ async function grepPosix(host, input, mode, shown, cwd, signal) {
         args.push(`--include=*.${e}`);
     args.push('-e', String(input.pattern), shown);
     const r = await host.run(args.map(shq).join(' ') + ' 2>/dev/null | head -n 20000', { cwd, signal, maxBuffer: 20_000_000 });
+    // 2.10.2：搜到一半 SSH 断了 / 远程 grep 被信号杀掉——不完整，不能报成“没匹配”
+    if (r.lost)
+        throw new Error(LOST);
+    if (r.signal)
+        throw new Error(killedBy('grep', r.signal));
     let out = lines(r.stdout).map(l => l.replace(/^\.\//, ''));
     if (mode === 'count')
         out = out.filter(l => !/:0$/.test(l));
