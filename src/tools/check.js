@@ -83,14 +83,17 @@ async function pythonError(host, text, before) {
     const code = 'import ast,sys\ntry:\n ast.parse(sys.stdin.read())\nexcept SyntaxError as e:\n print(f"{e.msg} (line {e.lineno})");sys.exit(1)';
     const check = (src) => host.exec(py, ['-c', code], { cwd: host.home, timeout: 8000, stdin: src, env: { PYTHONIOENCODING: 'utf-8' } }).catch(() => null);
     const r = await check(text);
-    if (!r || r.code !== 1)
+    // 2.10.2：解释器 8 秒没起来（冷启动 / 杀毒扫描）被强制结束时，Windows 上退出码也是 1——以前报成一个空的 “SyntaxError: ”，
+    // 模型去找一个不存在的语法错误。超时 / 被杀 / 没打印出错误位置的都不算
+    const msg = r?.stdout.toString('utf8').trim();
+    if (!r || r.timedOut || r.signal || r.code !== 1 || !msg)
         return undefined;
     if (before) {
         const b = await check(before);
         if (b && b.code === 1)
             return undefined;
     }
-    return `SyntaxError: ${r.stdout.toString('utf8').trim()}`;
+    return `SyntaxError: ${msg}`;
 }
 /** Windows PowerShell AST 只读解析检查（绝不执行脚本，精确到行/列） */
 async function ps1Error(host, text, before) {
@@ -102,7 +105,8 @@ async function ps1Error(host, text, before) {
     const script = '$s=[Console]::In.ReadToEnd(); $t=$null; $e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($s,[ref]$t,[ref]$e); if($e -and $e.Count -gt 0){ $x=$e[0]; Write-Output ("{0} (line {1}, col {2})" -f $x.Message,$x.Extent.StartLineNumber,$x.Extent.StartColumnNumber); exit 1 }';
     const check = (src) => host.exec(ps, ['-NoProfile', '-NonInteractive', '-Command', script], { cwd: host.home, timeout: 8000, stdin: src }).catch(() => null);
     const r = await check(text);
-    if (!r || r.code !== 1)
+    // 2.10.2：PowerShell 冷启动超过 8 秒被强制结束（退出码同样是 1）不算语法错误
+    if (!r || r.timedOut || r.signal || r.code !== 1)
         return undefined;
     if (before) {
         const b = await check(before);

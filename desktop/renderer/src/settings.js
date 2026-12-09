@@ -2263,7 +2263,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.10.1（2026-12-09）'),
+        ...section('本版更新 · 2.10.2（2026-12-09）'),
+        group(
+            row('停下的搜索不再报“没找到”', '点停止时正在跑的 Grep / Glob 以前会被记成“没有匹配”（Windows 上被强制结束的 ripgrep 退出码正好是 1），下一轮模型当真；现在明说没搜完。ripgrep 被系统结束、远程搜索途中断线也照实报出'),
+            row('结束 JANUS 自己先确认', '模型在本机执行 taskkill /IM JANUS.exe、Stop-Process -Name JANUS、kill <主进程号> 这类会让会话当场断掉的命令时，先弹确认；结束别的进程不受影响'),
+            row('语法自检与测试卫生', '解释器启动超时不再被误报成空的语法错误；测试不再往系统临时目录留垃圾（以前每跑一轮留下几十个目录），打包门禁在专用临时目录里跑'),
+        ),
+        ...section('2.10.1（2026-12-09）'),
         group(
             row('混用换行的文件编辑不再整份改写', '以前文件里只要有一个 CRLF，Edit / Write 就把整份文件改成 CRLF（LF 的 patch.sh 因此跑不起来）；现在混用的文件只动改到的行，没改的行保留原来的换行，全 CRLF / 全 LF 的文件行为不变'),
             row('大文件 diff 准确', '大文件里相隔很远的几处小改动以前整段算作删掉再加回（改 2 行报成增删各 5.9 万行）；现在用 Myers 差分，几毫秒得出准确的增删行数'),

@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.10.1 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.10.2 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **停下的搜索不再报“没找到” · 结束 JANUS 自己先确认（v2.10.2）** | 点停止时正在跑的 Grep / Glob 以前会被记成“没有匹配”（Windows 上被强制结束的 ripgrep 退出码正好是 1），下一轮模型当真；现在明说没搜完，ripgrep 被系统结束、远程搜索途中断线也照实报出。模型在本机执行 `taskkill /IM JANUS.exe`、`Stop-Process -Name JANUS`、`kill <主进程号>` 这类会让会话当场断掉的命令时先弹确认。改完文件的语法自检不再把解释器启动超时误报成空的语法错误；测试不再往系统临时目录留垃圾。 |
 | **混用换行文件编辑 · 打包前全量测试门禁（v2.10.1）** | Edit / Write 对 CRLF/LF 混用的文件只动改到的行（以前只要有一个 CRLF 就整份改成 CRLF，LF 的 `patch.sh` 因此跑不起来）；大文件里相隔很远的小改动改用 Myers 差分，增删行数准确；打包公开安装包前先跑本机全量测试，不全绿不出包。 |
 | **攻防模块极速夺旗重构 · Flag-First（v2.10.0）** | **只为最快拿到真实 Flag**：新增 1 步直取工作流 **`flag-rush`**，折叠 `ctf` / `race` / `web-pentest-ctf` / `binary-pwn-reverse` / `awd-attack-defense` 为 1 步直攻（`team` 去 `verify` 缩至 2 步），全部移除强制报告模板；**「工作流 → 攻防」与首页攻防模式默认仅保留 `flag-rush` 与 `race` 2 条流**（其余 14 条旧版/审计/交付流默认折叠，可一键展开或搜索直达），CTF 快捷表单授权范围改为可选；攻防会话跳过 `verifyNudge` / `flagVerify` / 哨兵收口催促与启动期全链哨兵 4 工具预载；`WebFetch` 对攻防会话与私网/IP/非标端口/`.ctf`/`.challenge.` 靶机跳过外网连通性探活（消除离线靶场卡顿与 120s 误判锁死）；提示词瘦身 ~85%（`CTF_RULES_FAST`），同步保留 `ctf-anti-trap` 与可选 `/scope`，**不影响**编程 / 取证 / 应急模式 |
 | **原生对接 Basalt 本地模型引擎（v2.9.0）** | 与 Strata / Ollama / LM Studio 同级的**本地主模型引擎**（`integration: 'basalt'`，**严格单模型直跑、绝不开子 Agent**）：自动发现 `Basalt Launcher`（`launcher.json` / `basalt-config.json`）的端口、`.basalt` 模型与上下文窗口，设置页一键「填入已检测配置」并支持内置直启、外部服务自动复用与安全停止（零私钥读取、仅绑回环）；`/health` 校验 `service="basalt"` 并实时显示加载百分比；自动携带 **`x-session-id` + `x-session-conversations: 1`** 固定单槽 KV 缓存，支持五档 `reasoning_effort`（含 `max`）与 `reasoning_budget_tokens` |
