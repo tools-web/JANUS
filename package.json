@@ -3,7 +3,7 @@
   "private": true,
   "scripts": { "start": "electron .", "test": "node --test test/*.test.mjs" },
   "productName": "JANUS",
-  "version": "2.10.3",
+  "version": "2.10.4",
   "type": "module",
   "main": "desktop/main/bootstrap.js",
   "license": "SEE LICENSE IN LICENSE",

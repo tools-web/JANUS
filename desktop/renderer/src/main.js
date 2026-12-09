@@ -39,6 +39,7 @@ import { openShortcutsModal } from './shortcuts-modal.js';
 import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
 import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
 import { openDefenseLabModal } from './defense-lab-modal.js';
+import { installMotionPause } from './motion-pause.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
 // ───────── 布局 ─────────
@@ -80,6 +81,9 @@ const kbBtn = h('button', {
 }, icon('shield'), h('span', { class: 'lbl' }, '知识库'));
 // 0.80 UI：运行状态（参考 Agent UI 的 Run 状态区）——在做什么 · 跑了多久；需要你处理时变琥珀色
 const runPill = h('button', { class: 'run-pill no-drag', hidden: true });
+// 2.10.4：顶栏运行胶囊里的呼吸点只建一次，每秒只改文字。以前每秒重画整个胶囊，点的动画每秒从头开始
+// （1.4 秒一呼吸永远播不完一轮，看着一跳一跳的）；窗口在后台时，新建的点也要等下一轮扫描才会停下
+const runPillDot = h('i', { class: 'rp-dot' }), runPillWhat = h('span', { class: 'rp-what' }), runPillT = h('span', { class: 'rp-t' });
 const shareBtn = h('button', { class: 'icon-btn sm top-icon no-drag', hidden: true, title: '分享 / 导出会话', 'aria-label': '分享或导出会话' }, icon('share'));
 /** 0.20 对话视图：标准 / 详细 / 精简（Ctrl+O 轮换） */
 const VIEWS = [
@@ -1214,8 +1218,7 @@ function paintRun(v) {
     if (runPill.hidden)
         return syncRunTimer(false);
     if (waiting) {
-        runPill.className = 'run-pill no-drag wait';
-        clear(runPill, h('i', { class: 'rp-dot' }), h('span', { class: 'rp-what' }, v.perms.length ? '等你确认' : '等你回答'), waiting > 1 ? h('span', { class: 'rp-t' }, String(waiting)) : null);
+        paintRunPill('run-pill no-drag wait', v.perms.length ? '等你确认' : '等你回答', waiting > 1 ? waiting : null);
         runPill.title = '有操作在等你处理——点击跳到输入框上方的确认卡片';
         runPill.onclick = () => toBottom();
     }
@@ -1233,12 +1236,28 @@ function paintRun(v) {
                 ? `断点恢复${wfStep?.title ? ` · ${wfStep.title}` : ''}`
                 : wfStep?.title ? `工作流 · ${wfStep.title}` : '工作流运行中';
         const what = cur ? toolVerb(cur.name) ?? `正在使用${toolName(cur.name)}` : v.draft ? draftVerb(v.draft.name) : wf ? wfWhat : v.state.running ? (v.state.status || '会话运行中') : '工作流运行中';
-        runPill.className = 'run-pill no-drag';
-        clear(runPill, h('i', { class: 'rp-dot' }), h('span', { class: 'rp-what' }, what), v.started ? h('span', { class: 'rp-t' }, fmtElapsed(Date.now() - v.started)) : null);
+        paintRunPill('run-pill no-drag', what, v.started ? fmtElapsed(Date.now() - v.started) : null);
         runPill.title = cur?.label ? `${what}：${cur.label}` : what;
         runPill.onclick = cur ? () => transcript.reveal(cur.id) : () => toBottom();
     }
     syncRunTimer(true);
+}
+function paintRunPill(cls, what, tail) {
+    if (runPill.className !== cls)
+        runPill.className = cls;
+    if (runPill.firstChild !== runPillDot || runPillDot.nextSibling !== runPillWhat)
+        clear(runPill, runPillDot, runPillWhat);
+    if (runPillWhat.textContent !== what)
+        runPillWhat.textContent = what;
+    if (tail == null) {
+        runPillT.remove();
+        return;
+    }
+    const t = String(tail);
+    if (runPillT.textContent !== t)
+        runPillT.textContent = t;
+    if (runPillWhat.nextSibling !== runPillT)
+        runPill.append(runPillT);
 }
 let runTimer = 0;
 function syncRunTimer(on) {
@@ -3812,6 +3831,8 @@ window.addEventListener('focus', () => {
     if (S.screen === 'session')
         transcript.flushPending?.();
 });
+// 2.10.4：窗口不在前台时暂停运行中的循环动画（见 motion-pause.js）
+installMotionPause();
 function updateSidebarRow(st) {
     const s = S.sessions.find(x => x.id === st.id);
     if (s && (s.running !== st.running || s.waiting !== st.waiting || s.title !== st.title)) {
