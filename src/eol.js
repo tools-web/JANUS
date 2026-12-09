@@ -100,7 +100,7 @@ export function restoreLineEndings(raw, edited) {
         s++;
     }
     const pairs = myersMatches(A.lines.slice(p, nA - s), B.lines.slice(p, nB - s));
-    // 改动太多超出预算（pairs 为 null）：中间段整体算作改写，跟随被替换那段的多数换行
+    // 改动太多超出预算（pairs 为 null）：中间段整体算作一段改写（按位置继承原行的换行，多出来的行跟随这段的多数）
     for (let q = 0; pairs && q < pairs.length; q += 2)
         matchA[p + pairs[q + 1]] = p + pairs[q];
     const out = new Array(nB);
