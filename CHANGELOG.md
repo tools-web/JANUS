@@ -1,5 +1,22 @@
 # 版本说明
 
+## 2.10.1 · 混用换行的文件编辑不再整份改写、大文件 diff 准确、发版前全量测试门禁 · 2026-12-09
+
+- **Edit / Write 不再改写 CRLF/LF 混用文件里每一行的换行**（`src/eol.js`、`src/tools/files.js`；参考 Claude Code 2.1.33x 的同类修复）：
+  - 以前文件里只要有一个 CRLF，Edit / Write 写回时就把整份文件的换行全部改成 CRLF。Windows 上改过一行的 `patch.sh`、粘进一段 Windows 文本的配置，改一行整份就变了，必须是 LF 的 shell 脚本因此报 `$'': command not found`，diff 也成了整文件改动；
+  - 现在全 CRLF / 全 LF 的文件行为不变。混用的文件只动改到的行：没改的行保留原来的换行，改写的行继承原行的换行；纯插入的行前后两行一致就跟着，不一致就用全文多数的那种；Write 追加时跟随文件末尾那一行。
+- **大文件里相隔很远的小改动，diff 不再整段“全删再全加”**（`src/diff.js`）：
+  - 以前两处改动之间超过 400 万格（约 2000×2000 行）时，整段都按删掉再加回处理：6 万行的文件改 2 行，会报成增删各 5.9 万行；
+  - 现在这种情况改用 Myers O(ND) 差分，几毫秒就得出准确的 2 行。Edit 结果里的增删行数和界面上的 diff 都随之正确。
+- **打包前全量测试门禁**（`scripts/build-public-installer.ps1`）：
+  - 2.8.0–2.10.0 发版时只跑了公开仓库的两百多个用例，本机全量 3000 多个用例里有 9 个失败一直没被发现；
+  - 打包脚本现在先跑本机全量测试（约半分钟），不全绿就停止打包；确实要跳过时可加 `-SkipTests`。
+- **修复全量测试里的 9 个失败**（都是测试没跟上 2.7–2.10 的设计改动，产品代码没有回归）：
+  - FGS 编排 5 个：2.8.0 起默认改发精简状态快照（compactView），这几个读完整快照的测试改为显式设 `compactView: false`；另新增精简快照 decide → execute → decide 的端到端用例；
+  - CTF 子 Agent 纠偏 2 个：ctf 工作流 2.10.0 起折叠成 1 步直攻；2.7.0 起 Task 卡片多了 agentId / subStatus 补丁，断言改为只数题型纠正；
+  - 本机模型 1 个（压缩请求的另一处改走 `targetProvider`）；模型列表 1 个（Basalt 与 Strata 同属本机托管服务）。
+- **测试**：新增 `test/janus-2101.test.mjs`（9 项）；本机全量 3190 项，0 失败（6 项跳过）。
+
 ## 2.10.0 · 攻防模块极速夺旗重构（Flag-First · 零冗余流 · 免验证免连通性直取 Flag） · 2026-12-09
 
 - **攻防工作流极致精简（1 步直取 Flag）**（`src/workflow.js`、`src/workflow-preflight.js`、`src/workflow-router.js`、`src/fgs-templates.js`）：

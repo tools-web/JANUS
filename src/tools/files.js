@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { localHost } from '../host.js';
 import { lineDiff } from '../diff.js';
+import { eolStyle, lastEol, restoreLineEndings } from '../eol.js';
 import { imageType, isBinary, resolvePath, sniffImageType, specialFileMessage, unreadableSpecial } from './fsutil.js';
 import { pdfToText } from '../pdf.js';
 import { applyAnchorEdit, applyEdit, formatHashline } from './editmatch.js';
@@ -435,12 +436,17 @@ export function makeFileTools(host, localRoots = []) {
                 if (d) {
                     oldText = d.text;
                     enc = d.enc;
-                    // 保持原文件的换行风格
-                    if (oldText.includes('\r\n'))
-                        content = content.replace(/\r?\n/g, '\r\n');
                 }
             }
-            const nlUnit = oldText.includes('\r\n') ? '\r\n' : '\n';
+            // 保持原文件的换行风格。2.10.1：CRLF/LF 混用的文件以前只要有一个 CRLF 就整份改成 CRLF ——
+            // 现在覆盖写时内容没变的行保留各自原来的换行，追加的内容跟随文件末尾那一行
+            const style = eolStyle(oldText);
+            const tailEol = style === 'mixed' ? (lastEol(oldText) ?? '\n') : style === 'crlf' ? '\r\n' : '\n';
+            if (style === 'crlf')
+                content = content.replace(/\r?\n/g, '\r\n');
+            else if (style === 'mixed')
+                content = isAppend ? content.replace(/\r?\n/g, tailEol) : restoreLineEndings(oldText, content);
+            const nlUnit = tailEol;
             const sep = isAppend && oldText.length > 0 && !oldText.endsWith('\n') && !content.startsWith('\n') && !content.startsWith('\r\n') ? nlUnit : '';
             const finalText = isAppend && st ? `${oldText}${sep}${content}` : content;
             await write(host, ctx, abs, before, finalText, enc);
@@ -580,7 +586,8 @@ export function makeFileTools(host, localRoots = []) {
                 result = r.result;
                 done.push({ ...r, newS: e.newS });
             }
-            await write(host, ctx, abs, raw, crlf ? result.replace(/\n/g, '\r\n') : result, d.enc);
+            // 2.10.1：CRLF/LF 混用的文件只动改到的行（以前只要有一个 CRLF，整份文件都被改成 CRLF）
+            await write(host, ctx, abs, raw, crlf ? restoreLineEndings(d.text, result) : result, d.enc);
             ctx.ui.diff(shown, text, result);
             // 给模型回改动处的片段（带最新 Hashline 锚点，最多 3 处），方便连续编辑无需重读整文件
             const lines = (result.endsWith('\n') ? result.slice(0, -1) : result).split('\n');

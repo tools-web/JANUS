@@ -2263,7 +2263,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.10.0（2026-12-09）'),
+        ...section('本版更新 · 2.10.1（2026-12-09）'),
+        group(
+            row('混用换行的文件编辑不再整份改写', '以前文件里只要有一个 CRLF，Edit / Write 就把整份文件改成 CRLF（LF 的 patch.sh 因此跑不起来）；现在混用的文件只动改到的行，没改的行保留原来的换行，全 CRLF / 全 LF 的文件行为不变'),
+            row('大文件 diff 准确', '大文件里相隔很远的几处小改动以前整段算作删掉再加回（改 2 行报成增删各 5.9 万行）；现在用 Myers 差分，几毫秒得出准确的增删行数'),
+            row('打包前全量测试门禁', '公开安装包打包前先跑本机全量测试（约半分钟），不全绿就停止打包；修复了 2.8–2.10 期间漏掉的 9 个失败测试（都是测试没跟上设计改动，产品无回归）'),
+        ),
+        ...section('2.10.0（2026-12-09）'),
         group(
             row('攻防模块极速夺旗重构（Flag-First · 零冗余流）', '新增 1 步直取工作流「极速夺旗（flag-rush）」，并将 ctf / race / web-pentest-ctf / binary-pwn-reverse / awd-attack-defense 全部折叠为 1 步直攻（team 折叠为 2 步并行直出、移除 verify 阶段），同时移出强制报告模板名单（requiresReportTemplate: false）；智能路由优先命中 flag-rush 与 race，FGS 探索同步新增 flag-rush 场景与 tpl-flag-rush 规划模板（关闭复核闸门）。'),
             row('默认仅保留 2 条夺旗流 · 精简首页与表单', '「工作流 → 攻防」与首页攻防模式默认仅展示「极速夺旗（flag-rush）」与「多题并发夺旗（race）」2 条核心流，其余 14 条旧版/审计/全链哨兵交付流默认折叠（可通过「显示其余 N 个旧版/审计流」按钮展开或搜索直达，自定义工作流不受影响）；CTF 快捷表单将授权范围改为可选，贴入 URL / nc / 附件即可一键开打。'),
