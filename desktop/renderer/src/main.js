@@ -39,6 +39,7 @@ import { openShortcutsModal } from './shortcuts-modal.js';
 import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
 import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
 import { openDefenseLabModal } from './defense-lab-modal.js';
+import { openJavaAuditModal } from './java-audit-modal.js';
 import { installMotionPause } from './motion-pause.js';
 /** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
 let splashFx = null;
@@ -2451,6 +2452,9 @@ async function send(text, atts) {
         if (cmd[1] === 'skill-doctor' || cmd[1] === 'skilldoctor') {
             return void openSkillDoctorModal(currentLoc());
         }
+        if (cmd[1] === 'java-audit' || cmd[1] === 'javaaudit' || cmd[1] === 'corvus') {
+            return void openJavaAuditModal(arg.trim() || currentLoc());
+        }
         if (cmd[1] === 'race') {
             const target = arg.trim();
             if (!target) {
@@ -3200,6 +3204,7 @@ function paletteCommands() {
         ] : []),
         { label: 'AgentShield 安全姿态与 MCP 指纹钉扎…', icon: 'shield-check', hint: '/shield · 0–100 评分与重钉', run: () => openInsightsModal('shield') },
         { label: '双层抗 AI 渗透防御台（欺骗 · 自适应 WAF · 覆盖率）…', icon: 'shield', hint: '/defense · 零 LLM 反代 / ModSecurity', run: () => openDefenseModal('deception') },
+        { label: 'Java 白盒代码审计工作台（15 类 · Gap 门禁 · 盲审）…', icon: 'search', hint: '/java-audit · 零编译索引 / SHA-256 锚点', run: () => openJavaAuditModal(currentLoc()) },
         { label: '程序性本能记忆（Instincts）管理…', icon: 'spark', hint: '/instincts · 置信度强化与清理', run: () => openInsightsModal('instincts') },
         { label: '技能库健康体检（Skill Doctor）…', icon: 'check', hint: '/skill-doctor · 缺头/重名/断链/注入静态检查', run: () => openSkillDoctorModal(currentLoc()) },
         { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 70+ 条实战卡与现成命令', run: () => openSapperModal('kb') },

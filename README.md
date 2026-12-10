@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.12.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.13.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **Java 白盒证据审计工作台（`/java-audit`）· Gap 硬门禁 · 去偏盲审 · 80% 预算软收尾（v2.13.0）** | 受 `Gary-yang1/Corvus` 公开架构启发（100% 干净室纯 Node.js/ESM 原创实现，未复制上游源码/正则/提示词/技能）：新增 **`src/java-audit-index.js`** 零编译扫描 Java/Spring/Servlet/MyBatis 源码（15 类安全预筛、薄 Servlet `doGet→doPost` 委派折叠去重、MyBatis XML `${}` 映射、高危依赖 × `import` 可达性、调用链查询与只读多 JDK 发现）；新增 **`src/java-audit-ledger.js`** 提供路径防穿越的 **SHA-256 代码锚点核验**、严格 `toolCallId` 来源、未闭合 **Gap 阻断 `confirmed` 硬门禁**、剥离主观偏见的盲审提示词、同根因多入口合并、按文件哈希增量复用与离线 `HTML`/`Markdown`/`JSON` 报告导出；在既有 `janus-java-decompiler` MCP 直接扩展 4 个只读工具（`java_source_index` / `java_call_trace` / `java_verify_anchor` / `java_discover_jdks`），配套 `skills/java-whitebox-audit/SKILL.md` 与四标签 **`/java-audit`**（别名 `/corvus`）弹窗；`src/agent.js` 新增一次性 **80% 会话预算软收尾提醒**（尾部 `<system-reminder>`，零前缀缓存击穿） |
 | **终端输出去噪折叠 · `/skill-doctor` · `StopFailure` Hook · `/race` 与 Cache TTL 界面（v2.12.0）** | 受 `rtk-ai/rtk` 与 Claude Code `v2.1.x` 启发（纯 Node 零依赖干净室实现）：新增 **`src/output-fold.js`** 仅对发给模型的冗长 Bash 输出做确定性去噪折叠（界面保留原文；归并 `\r` 进度条、折叠重复进度与连续测试通过/包安装刷屏，绕过 `cat`/`xxd`/`strings`/`objdump`/`git diff` 等精确命令，永不折叠 Flag、报错与 nmap `open` 端口，节省统计接入 `/context`）；新增 **`/skill-doctor`** 只读静态技能体检（frontmatter / 重名遮蔽 / 常驻前缀 Token / 相对引用断链 / 外部可疑指令）；`HOOK_EVENTS` 新增 **`StopFailure`**（按 `error_category` 匹配、用户中止不触发）；`team` 并行夺旗流启用 `race: 'flag'`、聊天栏新增 **`/race <目标>`** 一键竞速、Anthropic 设置页新增 **`Prompt Cache TTL (5m/1h)`** 下拉直选 |
 | **同题多模型竞速首旗即停 · Cache 断层诊断与空闲微压缩 · 死路去重 · 超长输出摘录（v2.11.0）** | 融合 2026 公开 Agent 工程实践（干净室零依赖实现）：`Task` 新增 `race_group` / `win_on`（`flag`/`first_done`）与云端 `model` 覆写，任一路率先命中非占位符 Flag 即自动中止其余冗余并行轨道（`isError: false`，本机单槽引擎严守单模型直跑）；新增 **Prompt Cache 7 层 SHA-256 断层归因追踪**（精确到工具增删改名）、可选 **`promptCacheTtl: '1h'`**（兼容代理 400 自动降级 `ephemeral`）与**云端 TTL 过期免费零 LLM 空闲微压缩**，遥测直入 `/context` 体检弹窗；新增**死路经验去重账本**（区分 `[auth]`/`[no-auth]`，重复失败尾部 1 行提醒不击穿前缀缓存，跨全量压缩保留 `<dead-end-ledger>`）；`spillOutput` 自动从被省略的中间段保真摘录 Flag 与编译/测试报错行 |
 | **丝滑：工具在跑时不再空转 · 长会话不卡 · 联网搜索有总时限（v2.10.4）** | 运行中的装饰动画改成只走合成器、窗口不在前台时暂停（一条 sleep 在跑时界面主线程约 12% → 1%）；流程图不再每次刷新都逼整页重排、Flag 播报只扫有变化的条目（8700 条的长会话一轮工具里卡顿 256 ms → 0）；联网搜索一次最多约 40 秒（以前最长卡了 260 秒） |

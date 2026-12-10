@@ -234,7 +234,7 @@ test('2.6.71 JAR decompiler MCP: inspect, audit sinks, search, read resource, bu
         });
         assert.equal(rpcOut[0].result.serverInfo.name, 'janus-java-decompiler');
         const toolNames = rpcOut[1].result.tools.map(t => t.name);
-        assert.deepEqual(toolNames, ['jar_inspect', 'jar_audit_sinks', 'jar_search', 'jar_decompile', 'jar_read_resource', 'jar_setup_decompiler']);
+        assert.deepEqual(toolNames, ['jar_inspect', 'jar_audit_sinks', 'jar_search', 'jar_decompile', 'jar_read_resource', 'jar_setup_decompiler', 'java_source_index', 'java_call_trace', 'java_verify_anchor', 'java_discover_jdks']);
         const decompileTool = rpcOut[1].result.tools.find(t => t.name === 'jar_decompile');
         assert.equal(decompileTool.annotations.readOnlyHint, true);
         assert.match(rpcOut[2].result.content[0].text, /flag\{jar_mcp_beats_jadx_2671\}/);

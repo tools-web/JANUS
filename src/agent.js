@@ -573,6 +573,8 @@ export class Agent {
         this.raceCoordinator = new RaceCoordinator();
         // 2.12.0：终端输出确定性去噪折叠统计（仅作用于发给模型的 shell tool_result，不影响界面原始输出）
         this.foldStats = { calls: 0, savedChars: 0 };
+        // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
+        this.budgetWindDownWarned = false;
         this.allow = o.allow ?? [];
         this.deny = o.deny ?? [];
         this.hooks = o.hooks;
@@ -2186,6 +2188,12 @@ export class Agent {
                 this.ui.warn(`已用满本会话预算（${used}）。先停下——在设置里可以调高或清空预算，再输入「继续」。`);
                 this.haltReason = `已用满本次预算（${used}）`;
                 return 'halt';
+            }
+            if (bs && bs.frac >= 0.8 && !this.budgetWindDownWarned) {
+                this.budgetWindDownWarned = true;
+                const pct = Math.round(bs.frac * 100);
+                this.ui.warn(`本会话预算已使用约 ${pct}%（软收尾阈值 80%），已提醒 JANUS 停止开启新任务并尽快汇总在途结论。`);
+                this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `<system-reminder>\n[Budget Wind-Down · ${pct}% used] You have consumed ${pct}% of the configured session budget. Stop claiming new subtasks, scans, or low-priority audit units. Wrap up in-flight evidence/verdicts and report concise confirmed findings plus any remaining open items before the 100% hard halt.\n</system-reminder>` }] });
             }
             if (!this.o.phasePolicy) await this.injectPending();
             if (signal.aborted) {
