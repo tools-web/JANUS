@@ -66,6 +66,7 @@ import { analyzeContextBudget } from '../../src/context-budget.js';
 import { DECEPTION_PRESETS, createDeceptionProxyServer, exportNginxDeceptionSnippet, generateOfflineDeceptionDraft, parseDeceptionConfig, scanWorkspaceRoutes, serializeDeceptionYaml, simulateDeception } from '../../src/deception-proxy.js';
 import { ADAPTIVE_BENCHMARK_DATASET, advanceAdaptiveRound, buildAdaptiveRuleRefinementPrompt, createAdaptiveDefenseLoop, evaluateWafRuleset, exportModSecurityRules, loadAdaptiveLoop, recordCrossValidation, runShadowValidation, saveAdaptiveLoop, synthesizeWafRuleFromSample } from '../../src/adaptive-waf.js';
 import { analyzeSessionTrajectory } from '../../src/trajectory-doctor.js';
+import { auditSkills, scanSkillEntries } from '../../src/skill-doctor.js';
 import { exportCrsSarifFile, summarizeCrsLedger } from '../../src/crs-ledger.js';
 import { BUILTIN_MCP } from '../../src/mcp.js';
 import { restoreWindowBounds } from './window-bounds.js';
@@ -76,7 +77,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.11.0';
+const VERSION = '2.12.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -2107,6 +2108,7 @@ async function start() {
                     cacheDiagnostics: typeof a.cacheReport === 'function' ? a.cacheReport() : null,
                     deadEnds: typeof a.deadEndReport === 'function' ? a.deadEndReport() : null,
                     races: typeof a.raceReport === 'function' ? a.raceReport() : null,
+                    outputFold: typeof a.foldReport === 'function' ? a.foldReport() : null,
                 };
             }
             const disk = loadSession(targetId);
@@ -2147,6 +2149,10 @@ async function start() {
                 disabledSkillsCount: disabledCount,
                 totalSkillsCount: skList.length,
             });
+        },
+        'harness.skillDoctor': (loc = '') => {
+            const cfg = manager.cfg || {};
+            return auditSkills(scanSkillEntries(loc || '', cfg.disabledSkills ?? []));
         },
         'bg.list': () => listBackground(),
         'bg.stop': id => void stopBackground(id),

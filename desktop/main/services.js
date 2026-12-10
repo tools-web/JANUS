@@ -166,6 +166,7 @@ export function configView(cfg = loadConfig()) {
             fromEnv: Boolean(key) && !own?.apiKey && !own?.authToken,
             maxTokens: own?.maxTokens,
             contextWindow: own?.contextWindow,
+            promptCacheTtl: own?.promptCacheTtl,
             declaredContextWindow: own?.capabilities?.contextWindow,
             editRevision: own ? profileRevision(name, own) : undefined,
             builtin: !own,
@@ -308,6 +309,10 @@ function applyProfile(cur, p) {
         delete next.thinking;
     else if (p.thinking !== undefined)
         next.thinking = p.thinking;
+    if (p.promptCacheTtl === null || p.promptCacheTtl === '')
+        delete next.promptCacheTtl;
+    else if (p.promptCacheTtl === '5m' || p.promptCacheTtl === '1h')
+        next.promptCacheTtl = p.promptCacheTtl;
     const key = p.apiKey?.trim();
     if (key === '-') {
         delete next.apiKey;
@@ -364,7 +369,7 @@ function applyProfile(cur, p) {
 // Existing profiles are projections: the UI also shows inferred settings,
 // environment fallbacks and neighbouring model names. Persist only user edits.
 const editableProfileFields = new Set(['type','baseURL','model','integration','apiMode',
-    'models','apiKey','auth','maxTokens','contextWindow','vision','thinking','priorityModels']);
+    'models','apiKey','auth','maxTokens','contextWindow','vision','thinking','promptCacheTtl','priorityModels']);
 function editStoredProfile(name, original, p) {
     if (!original || p.editRevision !== profileRevision(name, original))
         throw new Error('这份模型配置已在其他地方更改或删除，未覆盖。请重新打开设置，核对后再保存。');
@@ -388,7 +393,7 @@ function editStoredProfile(name, original, p) {
         if (Object.hasOwn(prepared, k) && prepared[k] !== undefined) next[k] = prepared[k];
         else delete next[k];
     };
-    for (const k of ['type','baseURL','model','integration','apiMode','contextWindow','maxTokens','vision','thinking'])
+    for (const k of ['type','baseURL','model','integration','apiMode','contextWindow','maxTokens','vision','thinking','promptCacheTtl'])
         if (fields.has(k)) take(k);
     if (fields.has('auth') || fields.has('apiKey')) {
         take('apiKey'); take('authToken');

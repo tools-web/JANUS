@@ -272,9 +272,12 @@ ${step.branches.map((b, i) => `${i + 1}. ${b.title}:\n${fill(b.prompt, inputs)}`
 
 When all of them are done, ${after}`,
         };
+    const raceNote = !opts.sequential && (step.race === 'flag' || step.race === 'first_done')
+        ? ` Pass the EXACT same race_group ("${wf.id}-${step.id}") and win_on ("${step.race}") on all ${n} Task calls so sibling tracks are automatically cancelled the instant one track ${step.race === 'flag' ? 'finds a real non-placeholder flag' : 'completes'}.`
+        : '';
     const how = opts.sequential
         ? `Run these ${n} sub-agents one after another (the local model serves one request at a time, so parallel calls would only queue): call the Task tool once per response, wait for its report, then start the next. Each prompt must be complete and self-contained (they can't see this conversation).`
-        : `Run these ${n} sub-agents in parallel: put all ${n} Task tool calls in a single response, one per item, each with a complete self-contained prompt (they can't see this conversation).`;
+        : `Run these ${n} sub-agents in parallel: put all ${n} Task tool calls in a single response, one per item, each with a complete self-contained prompt (they can't see this conversation).${raceNote}`;
     return {
         display: step.branches.map((b, i) => `${i + 1}. ${b.title}（${label(isMain(b.agent) ? 'explore' : b.agent)}）`).join('\n'),
         text: `${head}
@@ -969,7 +972,8 @@ export function normalize(raw, fallbackId = '') {
                     throw new Error(`「${title}」：并行步骤至少需要 2 个子任务`);
                 if (branches.some((b) => !b.prompt))
                     throw new Error(`「${title}」：每个子任务都要写要做什么`);
-                return { id: sid, kind: 'parallel', title, branches, prompt: s.prompt ? String(s.prompt) : undefined };
+                const race = s.race === 'flag' || s.race === 'first_done' ? s.race : undefined;
+                return { id: sid, kind: 'parallel', title, branches, ...(race ? { race } : {}), prompt: s.prompt ? String(s.prompt) : undefined };
             }
             case 'command': {
                 const command = String(s.command ?? '').trim();
@@ -1366,7 +1370,7 @@ export const BUILTIN_WORKFLOWS = [
         inputs: [{ name: '题目', label: '题目 / 难题 / 目标', placeholder: '卡住的难题、附件路径或靶机地址——4 路同时猛攻拿 Flag', multiline: true, required: true }],
         steps: [
             {
-                id: 'solve', kind: 'parallel', title: '四路并行猛攻',
+                id: 'solve', kind: 'parallel', title: '四路并行猛攻', race: 'flag',
                 branches: [
                     { title: '正攻', agent: 'steady', prompt: '直奔最可能的正解路线拿 Flag，不做多余探活与长报告，拿到立即原样输出：\n\n{{题目}}' },
                     { title: '激进', agent: 'aggressive', prompt: '抢时间：直接上收益最高的攻击/脚本开打，拿到真实 Flag 立刻原样输出：\n\n{{题目}}' },

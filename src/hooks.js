@@ -1,5 +1,5 @@
 import { decodeOutput } from './shell.js';
-export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreMcpUse', 'PostMcpUse', 'UserPromptSubmit', 'Stop', 'SubagentStop', 'PreCompact', 'SessionStart'];
+export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreMcpUse', 'PostMcpUse', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SubagentStop', 'PreCompact', 'SessionStart'];
 const MAX_OUT = 20_000;
 function matches(matcher, tool) {
     if (!matcher || matcher === '*' || tool === undefined)
@@ -28,8 +28,8 @@ export class Hooks {
     }
     async run(ev, payload, signal) {
         const res = { context: [], errors: [] };
-        // matcher 匹配的对象：工具事件是工具名，PreCompact 是 manual / auto，SubagentStop 是子 agent 类型
-        const tool = [payload.tool_name, payload.trigger, payload.subagent_type].find((v) => typeof v === 'string');
+        // matcher 匹配的对象：工具事件是工具名，PreCompact 是 manual / auto，SubagentStop 是子 agent 类型，StopFailure 是 error_category
+        const tool = [payload.tool_name, payload.trigger, payload.subagent_type, payload.error_category].find((v) => typeof v === 'string');
         const entries = (this.cfg[ev] ?? [])
             .filter(g => matches(g.matcher, tool))
             .flatMap(g => (g.hooks ?? []).filter(c => c?.command).map(c => ({

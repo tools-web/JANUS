@@ -11,6 +11,7 @@ import { appendAuditEntry } from './audit-ledger.js';
 import { truncateMiddle } from './tools/fsutil.js';
 import { longRunningKind } from './tools/bash.js';
 import { saveText, spillOutput } from './spill.js';
+import { foldShellOutput } from './output-fold.js';
 import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
 import { PromptCacheTracker } from './prompt-cache-guard.js';
 import { DeadEndBuffer } from './dead-end-memory.js';
@@ -570,6 +571,8 @@ export class Agent {
         this.cacheTracker = new PromptCacheTracker();
         this.deadEnds = new DeadEndBuffer();
         this.raceCoordinator = new RaceCoordinator();
+        // 2.12.0：终端输出确定性去噪折叠统计（仅作用于发给模型的 shell tool_result，不影响界面原始输出）
+        this.foldStats = { calls: 0, savedChars: 0 };
         this.allow = o.allow ?? [];
         this.deny = o.deny ?? [];
         this.hooks = o.hooks;
@@ -1437,8 +1440,21 @@ export class Agent {
             this.ui.status(null);
             if (this.abort.signal.aborted)
                 this.markInterrupted();
-            else
+            else {
                 this.ui.error(e?.message ?? String(e));
+                // 2.12.0（参考 Claude Code v2.1.x）：非用户中止导致的回合异常结束，触发只读通知型 StopFailure 生命周期 hook（永不二次抛错）
+                const hk = this.hooks ?? this.o.hooks;
+                const category = String(e?.category || (e?.code ? String(e.code) : 'error'));
+                if (hk?.has?.('StopFailure', category)) {
+                    await hk.run('StopFailure', {
+                        reason: String(e?.message ?? e).slice(0, 500),
+                        error_category: category,
+                        ...(Number(e?.status ?? e?.statusCode ?? 0) ? { status: Number(e?.status ?? e?.statusCode) } : {}),
+                        model: this.provider?.r?.model || '',
+                        turns: this.turnTools ?? 0,
+                    }, AbortSignal.timeout(10_000)).catch(() => { });
+                }
+            }
         }
         finally {
             // 这一轮用了备用模型：下一轮再试主模型
@@ -2107,6 +2123,9 @@ export class Agent {
     }
     raceReport() {
         return this.root.raceCoordinator.summary();
+    }
+    foldReport() {
+        return { ...this.root.foldStats, savedTokensEst: Math.round((this.root.foldStats.savedChars || 0) / 3) };
     }
     async runMicrocompact({ force = false, idleExpired = false } = {}) {
         const items = clearCandidates(this.messages, this.profile.keep);
@@ -3131,6 +3150,18 @@ export class Agent {
                     content = typeof content === 'string' ? content + REDACT_NOTE(masked) : [...content, { type: 'text', text: REDACT_NOTE(masked).trim() }];
             }
             if (typeof content === 'string') {
+                // 2.12.0（受 rtk-ai/rtk 启发）：仅对发给模型的冗长 Shell 输出做确定性去噪折叠（精确读取/hex/diff 自动绕过，Flag 与报错行永不折叠）
+                if (tool.shell && !this.o.phasePolicy && !out.pending && content.length >= 1600) {
+                    const folded = foldShellOutput(content, {
+                        command: String(input?.command ?? ''),
+                        flagFormats: this.root.o.flagFormats?.(),
+                    });
+                    if (folded.folded) {
+                        content = folded.text;
+                        this.root.foldStats.calls++;
+                        this.root.foldStats.savedChars += folded.savedChars;
+                    }
+                }
                 const spillAt = this.profile.spill;
                 const resultCap = this.profile.result;
                 if (!this.o.phasePolicy && content.length > spillAt && !NO_SPILL.has(tool.name)) {

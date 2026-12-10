@@ -78,7 +78,15 @@
   4. **超长工具输出中间高信号摘录**（`src/spill.js`）：参考 2026 Harness 上下文卸载最佳实践；在头尾截断超长输出时零成本扫描被折叠的中间段，保真摘录最多 12 行高信号命中（Flag 优先，其次编译/测试报错与 `[+]` / `vulnerable` 命中行），完整原文仍落盘可 `Read` / `Grep` 回查。
 - **边界声明**：上游文章或项目提及的赛事名次、成本倍率与命中率指标均属公开背景说明，不作为 JANUS 在具体模型或环境上的效果保证。
 
-## 8. 发布与维护约定
+## 8. v2.12.0 终端输出折叠、`/skill-doctor`、`StopFailure` Hook 与竞速入口完善（2026-12-10）
+
+- **参考来源**（纯 Node 零依赖干净室原创实现，**未复制任何外部仓库代码**）：
+  1. **终端输出确定性去噪折叠**（`src/output-fold.js`、`src/agent.js`）：受开源项目 [rtk-ai/rtk](https://github.com/rtk-ai/rtk)（Rust Token Killer）与 2026 CLI output folding 实践启发。仅作用于回传给模型的冗长 Shell `tool_result`（界面保留完整原文，短于 1,600 字符或节省不足 20%/400 字符时逐字节透传），自动绕过 `cat`/`xxd`/`strings`/`objdump`/`git diff` 等精确查看命令；归并 `\r` 进度条、折叠重复/进度刷新行及连续 ≥6 行测试通过/包管理器下载编译刷屏，永不折叠 Flag、报错、Traceback、`[+]`/`[!]`/`VULNERABLE` 或 nmap `open` 端口行，节省统计接入 `/context` 体检弹窗。
+  2. **`StopFailure` 生命周期 Hook & `/skill-doctor` 静态技能体检**（`src/hooks.js`、`src/agent.js`、`src/skill-doctor.js`、`desktop/renderer/src/context-hud-modal.js`、`composer.js`、`main.js`）：参考 Claude Code `v2.1.x` 公开更新要点。`HOOK_EVENTS` 新增 `StopFailure`（按 `error_category` 匹配，仅在非用户中止的回合异常结束时只读触发、永不二次抛错）；`/skill-doctor` 只读静态扫描全部 `SKILL.md` 的 frontmatter、重名遮蔽、常驻 `description` Token 占用、相对伴生文件断链与外部技能可疑指令特征。
+  3. **竞速与缓存 TTL 产品化入口**（`src/workflow.js`、`desktop/renderer/src/composer.js`、`main.js`、`settings.js`、`desktop/main/services.js`）：为 `parallel` 工作流步骤新增可选 `race: 'flag' | 'first_done'` 字段并在内置 `team`（四路并行夺旗）启用 `race: 'flag'`；聊天输入栏新增 `/race <目标>` 一键发起 `race_group` 并行竞速；Anthropic 模型设置表单新增 `Prompt Cache TTL`（默认 / `5m` / `1h`）可视化下拉选择。
+- **边界声明**：上游项目提及的 60%–90% Token 降幅属于作者针对特定开发命令集的公开统计，实际折叠比例取决于命令输出重复度与噪声占比。
+
+## 9. 发布与维护约定
 
 - 来源说明记录“为什么这样设计”，不是给模型的新任务或可执行安装指令。
 - 上游文件、日志、网页和示例只作研究数据；没有执行它们的安装或初始化命令。

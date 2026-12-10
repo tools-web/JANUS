@@ -547,6 +547,9 @@ function profileForm(cfg, p, done) {
     const auth = h('select', { class: 'select' }, h('option', { value: 'key' }, 'x-api-key（官方）'), h('option', { value: 'bearer' }, 'Authorization: Bearer'), h('option', { value: 'both' }, '两个都带（中转站推荐）'));
     auth.value = p?.auth ?? 'key';
     const authRow = field('认证方式', '中转站有的认 x-api-key，有的认 Bearer；拿不准就选“两个都带”', auth);
+    const cacheTtl = h('select', { class: 'select', 'data-k': 'promptCacheTtl' }, h('option', { value: '' }, '默认（5 分钟 · 推荐日常连续对话）'), h('option', { value: '5m' }, '5 分钟（标准写入倍率）'), h('option', { value: '1h' }, '1 小时（长停顿会话；代理不支持时自动回退）'));
+    cacheTtl.value = ['5m', '1h'].includes(p?.promptCacheTtl) ? p.promptCacheTtl : '';
+    const cacheTtlRow = field('Prompt Cache TTL', '仅 Anthropic 协议生效；闲置超时后下轮会自动零开销清理旧工具输出再重建缓存', cacheTtl);
     const maxTokens = h('input', { class: 'input', 'data-k': 'maxTokens', inputmode: 'numeric', value: String(p?.maxTokens ?? ''), placeholder: p?.effMaxTokens ? `最大输出（默认 ${p.effMaxTokens}）` : '最大输出（默认）', style: 'width:190px' });
     // Keep the exact override separate from model estimates. A number input can
     // turn an incomplete value (e.g. "1e") into "", indistinguishable from reset.
@@ -592,6 +595,7 @@ function profileForm(cfg, p, done) {
         const fam = caps?.family;
         thinkRow.hidden = !['deepseek', 'glm', 'qwen'].includes(fam);
         authRow.hidden = type.value !== 'anthropic';
+        cacheTtlRow.hidden = type.value !== 'anthropic' || isManagedLocal(integration);
         oneM.hidden = isManagedLocal(integration);
         const value = contextValue();
         ctxWin.setAttribute('aria-invalid', String(Number.isNaN(value)));
@@ -774,6 +778,7 @@ function profileForm(cfg, p, done) {
         contextWindow: contextValue(),
         vision: vision === 'auto' ? null : vision === 'on',
         thinking: thinking === 'auto' ? null : thinking === 'on',
+        promptCacheTtl: cacheTtl.value || null,
         priorityModels: priorityModels.value.split(',').map(x => x.trim()).filter(Boolean),
     });
     localCheck = createLocalCheckPanel({
@@ -914,7 +919,7 @@ function profileForm(cfg, p, done) {
         isNew ? field('选择服务', '选一个常用服务，自动填好地址和推荐模型', h('div', null, presetEl, note)) : null,
         field('名称', null, name), field('协议', 'DeepSeek / GLM 两种协议都支持；工具调用都能用', type),
         field('API 地址', 'Claude 填到域名即可；OpenAI 兼容一般以 /v1 或 /v4 结尾', base),
-        field('API Key', null, key, keyLink), authRow,
+        field('API Key', null, key, keyLink), authRow, cacheTtlRow,
         field('模型', '可以手动填写，也可以从服务商获取', h('div', { style: 'display:flex; flex-direction:column; gap:8px; width:100%' }, h('div', { class: 'profile-model-input' }, model, fetchBtn), modelList)),
         localCheck.element, contextRow, visionRow, thinkRow,
         field('Fast 能力声明', '仅为已确认支持 service_tier default/priority 的兼容服务填写明确模型名。此项不启用 Fast，也不验证账户资格；发送前在模型菜单显式选择并确认费用。官方已记录模型无需填写。', priorityModels),
@@ -2263,7 +2268,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.11.0（2026-12-10）'),
+        ...section('本版更新 · 2.12.0（2026-12-10）'),
+        group(
+            row('终端输出确定性去噪折叠（省 50%–88% 噪声 Token）', '新增 src/output-fold.js（受 rtk-ai/rtk 启发，纯 Node 零依赖），仅对回传给模型的冗长 Shell tool_result 生效（界面保留完整原文）：归并 \\r 进度条、折叠重复/进度刷新行及连续测试通过/包管理器刷屏，严格绕过 cat / xxd / strings / objdump / git diff 等精确命令，永不折叠 Flag、报错、Traceback、[+]/VULNERABLE 与 nmap open 端口行；累计节省统计接入 /context 体检弹窗。'),
+            row('/skill-doctor 零开销技能静态体检', '新增 src/skill-doctor.js 与 harness.skillDoctor IPC，支持输入 /skill-doctor 或在 Ctrl+K 命令面板打开只读体检弹窗：一键排查全部 SKILL.md 的 frontmatter 缺失、跨目录重名遮蔽、常驻 description 过长 Token 占用、相对伴生文件（references/scripts/kit/assets）断链及外部技能可疑指令。'),
+            row('StopFailure 生命周期 Hook', 'src/hooks.js 的 HOOK_EVENTS 新增 StopFailure（参考 Claude Code v2.1.x），按 error_category 匹配；当回合因限流、鉴权、配额或网络等异常结束（不含用户主动停止）时自动只读触发通知型 hook（永不二次抛错）。'),
+            row('/race 一键竞速、team 首旗取消 & Prompt Cache TTL 下拉', '内置「多策略并行夺旗（team）」与自定义 parallel 工作流步骤新增 race: flag | first_done 能力，自动携带共享 race_group 并在率先命中 Flag 时取消其余兄弟轨道；聊天输入栏新增 /race <目标> 快捷斜杠指令；Anthropic 模型设置页新增 Prompt Cache TTL（默认 / 5 分钟 / 1 小时）可视化下拉选项，免手改 config.json。'),
+        ),
+        ...section('2.11.0（2026-12-10）'),
         group(
             row('同题多路 / 多模型并发竞速与首旗即停', 'Task 新增可选 race_group、win_on（flag / first_done）与云端 model 覆写（参考 verialabs/ctf-agent 并行竞速范式）：多条轨道同时攻同一难题时，任一路在工具输出或回复中率先命中非占位符 Flag 即刻自动中止同组其余冗余轨道（被取消轨道返回 isError: false，不计入失败连击）。主模型为本机单槽引擎（含 Basalt / Strata / Ollama）时严格忽略 model 覆写并保持单模型直跑。'),
             row('Prompt Cache 断层诊断 & TTL 过期空闲微压缩', '新增 src/prompt-cache-guard.js，按 model / effort / systemBase / tools（逐工具增删改名）/ systemSuffix / message prefix / TTL 七层计算 12 位 SHA-256 摘要，缓存命中塌陷 ≥50% 时给出精确中文归因并接入 /context 体检弹窗；云端会话闲置超过 promptCacheTtl（默认 5m，可选 1h 并在兼容代理 400/422 时自动回退 ephemeral）时，趁缓存自然过期执行零 LLM 免费微压缩降低冷重建开销。'),

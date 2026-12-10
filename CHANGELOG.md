@@ -1,5 +1,25 @@
 # 版本说明
 
+## 2.12.0 · 终端输出确定性去噪折叠 · `/skill-doctor` 技能体检 · `StopFailure` Hook · `/race` 与 Cache TTL 界面入口 · 2026-12-10
+
+围绕「砍掉冗长终端噪声 Token + 补齐 Claude Code `v2.1.x` 运维可观测性 + 把 `v2.11.0` 竞速与缓存 TTL 变成开箱即用的界面入口」，纯 Node 零依赖干净室完成 4 项更新（来源与边界见 `docs/agent-integration-sources.md` 第 8 节）：
+
+- **终端输出确定性去噪折叠**（新增 `src/output-fold.js`，接入 `src/agent.js`、`desktop/main/main.js`、`desktop/renderer/src/context-hud-modal.js`；受 `rtk-ai/rtk` 启发）：
+  - **仅作用于回传给模型的冗长 Shell `tool_result`**（界面实时进度与完整输出一字不改），短于 1,600 字符或节省不足 20% / 400 字符时逐字节透传；
+  - 严格绕过 `cat` / `type` / `Get-Content` / `head` / `tail` / `sed` / `awk` / `xxd` / `hexdump` / `base64` / `strings` / `objdump` / `readelf` / `nm` / `git diff` / `git show` / `jq` 等精确读取命令，绝不破坏逆向、取证与代码 Diff 字节；
+  - 归并 `\r` 覆盖型进度条（`curl`/`wget`/`pip`/`git`/`docker`），折叠连续相同或仅数字/百分比/速度变化的进度刷新行（保留末态与 `×N` 计数），折叠连续 ≥6 行的测试通过刷屏（`✔`/`✓`/`PASS`/`ok`）与包管理器下载/编译套话；**永不折叠** Flag（含自定义 `flagFormats`）、报错、Traceback、`AssertionError`、`warning:`、`[+]`/`[!]`/`VULNERABLE` 与 nmap `open` 端口行；
+  - 累计折叠次数与节省 Token 估算直入 `/context` 体检弹窗的「运行时缓存断层与加速遥测」区块。
+- **`/skill-doctor` 零开销技能静态体检**（新增 `src/skill-doctor.js`，接入 `desktop/main/main.js`、`context-hud-modal.js`、`composer.js`、`main.js`；参考 Claude Code `v2.1.x`）：
+  - 新增 `harness.skillDoctor` 只读 IPC、斜杠命令 **`/skill-doctor`**（回车即开）与 `Ctrl+K` 命令面板入口；
+  - 静态扫描全部 `SKILL.md`（含被覆盖副本），输出 0–100 分（`A`–`F`）与常驻前缀描述估算 Token，检查 frontmatter 缺失、跨目录重名遮蔽、超长 `description`（>350 字符）、大体积正文（>12,000 字符）、相对伴生文件（`references/`、`scripts/`、`kit/`、`assets/`）断链，以及外部/用户自定义技能中的可疑指令特征。
+- **`StopFailure` 生命周期 Hook**（`src/hooks.js`、`src/agent.js`；参考 Claude Code `v2.1.x`）：
+  - `HOOK_EVENTS` 新增 `StopFailure`，matcher 支持按 `error_category`（如 `rate_limit|quota|auth`）匹配；仅在非用户中止导致的回合异常结束时异步只读触发（附 `reason`、`error_category`、`status`、`model`、`turns`，10 秒限时、永不二次抛错）。
+- **竞速与 Prompt Cache TTL 产品化入口**（`src/workflow.js`、`desktop/renderer/src/composer.js`、`main.js`、`settings.js`、`desktop/main/services.js`）：
+  - 工作流 `parallel` 步骤新增可选 `race: 'flag' | 'first_done'` 字段并支持 `normalize` 保留，内置 **`team`（多策略并行夺旗）** 默认启用 `race: 'flag'`，自动要求四路 `Task` 共用 `race_group: "team-solve"` 实现首旗即停；
+  - 聊天输入栏新增 **`/race <目标>`** 斜杠补全与一键派工指令，直接以 `race_group` + `win_on: "flag"` 发起多路并行竞速夺旗；
+  - Anthropic 模型设置页新增 **`Prompt Cache TTL`**（默认 / `5m` / `1h`）下拉选择并接入双端 `services.js` 持久化，免手改 `config.json`。
+- **测试**：新增 `test/janus-2120.test.mjs`（5 项测试）；本机全量 3,238 项门禁全绿；公开仓库 283 项：`277` 通过 / `0` 失败 / `6` 跳过（4.45 s）。
+
 ## 2.11.0 · 同题多模型竞速首旗即停 · Prompt Cache 断层诊断与空闲微压缩 · 死路经验去重 · 超长输出高信号摘录 · 2026-12-10
 
 综合 2026 年公开 Agent 工程实践（Anthropic *Lessons from Building Claude Code: Prompt Caching*、`verialabs/ctf-agent` 并行竞速思路、*PentestCode* / Manus 双记忆上下文工程与 Harness 上下文卸载最佳实践），零额外门禁、不破 `v2.10.0` 极速夺旗路径，纯 Node 零依赖干净室新增 4 项运行时提速与降本机制（归因与边界见 `docs/agent-integration-sources.md` 第 7 节）：
