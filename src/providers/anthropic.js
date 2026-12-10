@@ -2,6 +2,7 @@ import { createStreamRepeatGuard, emptyResponseError, emptyUsage, errorFromProvi
 import { endsWithMarkerPrefix, extractTextToolCalls, parseToolArgs, toolMarkerIndex } from './toolparse.js';
 import { assertImageCapability, assertImageFallbackAllowed } from '../image-policy.js';
 import { isLocalRuntime } from '../local-provider.js';
+import { anthropicCacheControl } from '../prompt-cache-guard.js';
 const newCallId = () => `toolu_${Math.random().toString(36).slice(2, 14)}`;
 /**
  * 2.6.12：工具块参数收尾（content_block_stop 时，或流结束时补一次）。官方接口开始时 input 为 {}、参数全在 input_json_delta 里；
@@ -57,6 +58,11 @@ export class AnthropicProvider {
             this.dropped.add(k);
             return true;
         }
+        // 2.11.0：部分 Anthropic 兼容代理尚未支持 cache_control.ttl（如 '1h'），收到 400/422 自动回退标准 ephemeral 断点
+        if (!this.dropped.has('cache_control_ttl') && (/\bttl\b/i.test(msg) && /cache_control|ephemeral|extra inputs|unknown field|unsupported|invalid/i.test(msg))) {
+            this.dropped.add('cache_control_ttl');
+            return true;
+        }
         return false;
     }
     body(req, noImage) {
@@ -64,7 +70,8 @@ export class AnthropicProvider {
         const mLow = model.toLowerCase();
         // 0.99.37：DeepSeek 这次开不开思考（和下面 body.thinking 同一个判断），开着才给别家的工具调用补占位思考
         const deepseekThinking = this.r.family === 'deepseek' && !(this.r.thinking === false || req.effort === 'off') && (this.r.thinking === true || /deepseek-(?:v4|flash|reasoner|r1)/.test(mLow));
-        const messages = toAnthropic(req.messages, model, { vision: noImage ? false : this.r.vision, claude: this.r.family === 'claude', family: this.r.family, deepseekThinking });
+        const cc = anthropicCacheControl(req.cacheTtl ?? this.r.promptCacheTtl, this.dropped.has('cache_control_ttl'));
+        const messages = toAnthropic(req.messages, model, { vision: noImage ? false : this.r.vision, claude: this.r.family === 'claude', family: this.r.family, deepseekThinking, cacheControl: cc });
         const tools = req.tools.map(t => ({ name: t.name, description: t.description, input_schema: t.schema }));
         if (this.r.webSearch && !req.noServerTools)
             tools.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 8 });
@@ -73,10 +80,10 @@ export class AnthropicProvider {
         // 动态尾巴（Work/Chat 模式后缀、运行策略）放在第二段，模式切换时不击穿整个 10K+ token 的静态 KV 缓存前缀
         const systemBlocks = req.systemBase && req.systemSuffix
             ? [
-                { type: 'text', text: req.systemBase, cache_control: { type: 'ephemeral' } },
+                { type: 'text', text: req.systemBase, cache_control: { ...cc } },
                 { type: 'text', text: req.systemSuffix },
             ]
-            : [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }];
+            : [{ type: 'text', text: req.system, cache_control: { ...cc } }];
         const body = {
             model,
             max_tokens: this.maxTokensCap ? Math.min(rawMax, this.maxTokensCap) : rawMax,
@@ -87,7 +94,7 @@ export class AnthropicProvider {
         if (tools.length) {
             // 2026 Prompt Caching 最佳实践：在最后一个 tool 上打缓存断点（tools + system + 最近 2 条 user = 4 个断点上限），
             // 切换 Work/Chat 模式或重载 Skills 时 4K~12K token 的工具 schema 前缀仍可 100% 命中缓存
-            tools[tools.length - 1].cache_control = { type: 'ephemeral' };
+            tools[tools.length - 1].cache_control = { ...cc };
             body.tools = tools;
         }
         // Claude 4.6+ / 5 系列：adaptive thinking（Opus 5.5 思考常开，不能关）
@@ -541,7 +548,7 @@ export function toAnthropic(messages, model, o = {}) {
             continue;
         const last = m.content[m.content.length - 1];
         if (last && CACHEABLE.has(last.type)) {
-            last.cache_control = { type: 'ephemeral' };
+            last.cache_control = o.cacheControl ? { ...o.cacheControl } : { type: 'ephemeral' };
             marks++;
         }
     }

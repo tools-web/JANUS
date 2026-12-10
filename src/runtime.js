@@ -815,12 +815,26 @@ export async function createRuntime(o) {
                 throw new Error(`Unknown subagent_type "${req.agentType}". Available: ${agents.map(a => a.name).join(', ')}`);
             // 模型：不写 / inherit = 和主会话一样；fast = 设置里的“子 Agent 模型”（没设就一样；主模型在本机且
             // 「本地模式下的子 Agent」选了本机时也一样，内容不出本机）；其他 = 智能体自己指定的模型名
-            const want = !def.model || def.model === 'inherit' ? undefined : def.model === 'fast' ? fastModelSpec(cfg, agent.provider.r) : def.model;
+            // 2.11.0：云端会话支持 Task(model="Profile/model") 异构多模型并行竞速（参考 verialabs/ctf-agent）；
+            // 主模型在本机（含 Basalt / Strata / Ollama 等单槽引擎）时严格忽略 req.model，且竞速不切往本机单槽服务以免冲刷 KV 缓存。
+            const reqModel = typeof req.model === 'string' && req.model.trim() && !isLocalRuntime(agent.provider.r)
+                ? req.model.trim()
+                : undefined;
+            const want = reqModel || (!def.model || def.model === 'inherit' ? undefined : def.model === 'fast' ? fastModelSpec(cfg, agent.provider.r) : def.model);
             let provider = agent.provider;
             if (want) {
-                const sp = parseModelSpec(cfg, agent.provider.r.name, want);
-                if (sp.name !== agent.provider.r.name || sp.model !== agent.provider.r.model)
-                    provider = createProvider(resolveProfile(cfg, sp.name, sp.model));
+                try {
+                    const sp = parseModelSpec(cfg, agent.provider.r.name, want);
+                    if (sp.name !== agent.provider.r.name || sp.model !== agent.provider.r.model) {
+                        const resolved = resolveProfile(cfg, sp.name, sp.model);
+                        if (!reqModel || !req.raceGroup || !isLocalRuntime(resolved))
+                            provider = createProvider(resolved);
+                    }
+                }
+                catch (err) {
+                    if (!reqModel)
+                        throw err;
+                }
             }
             // 交叉核验（0.19）：核验员用和主模型不同的服务跑，实现“别让 GLM 核验 GLM”（观察者独立性，arXiv 2607.17044）
             if (def.name === 'verifier' && cfg.crossVerify !== false) {

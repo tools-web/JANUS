@@ -517,6 +517,10 @@ export function resolveProfile(cfg, name, modelOverride) {
         headers: p.headers ?? {},
         extraBody: p.extraBody ?? {},
         webSearch: p.webSearch ?? (type === 'anthropic' && /api\.anthropic\.com/.test(baseURL)),
+        // 2.11.0：可选 Prompt Cache TTL（'5m' | '1h'），供 Anthropic cache_control 与 TTL 过期空闲微压缩使用
+        ...(['5m', '1h'].includes(p.promptCacheTtl ?? cfg.promptCacheTtl)
+            ? { promptCacheTtl: p.promptCacheTtl ?? cfg.promptCacheTtl }
+            : {}),
     };
 }
 export function needsSetup(r) {

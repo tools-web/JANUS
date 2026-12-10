@@ -52,7 +52,8 @@ const TASK_RULES = `- Sub-agents can't see this conversation: the prompt must be
 - Use sub-agents for broad research, independent subtasks and second opinions; do small, quick things yourself. Delegating also keeps your own context small: prefer it for searches that would read many files or produce long output.
 - run_in_background: true starts the sub-agent and returns immediately; you are notified with its report automatically when it finishes. Use it only for independent work while you continue with something else that does not touch the same files. Do not poll, sleep or wait for it — if there is nothing else to do, tell the user what is running and end your reply.
 - Every result includes an agent_id. To follow up with the same sub-agent (it keeps everything it already read and found), call Task again with resume set to that id and a new prompt — cheaper than starting over.
-- Users can directly open and chat with any spawned sub-agent (while it is running or after it finishes) to refine requirements. When a delegated task has open requirements that the user wants to refine directly with the sub-agent before edits happen, set interactive_refine: true (the sub-agent will propose a breakdown + clarifying questions and pause in awaiting_user status for the user to chat with it directly).`;
+- Users can directly open and chat with any spawned sub-agent (while it is running or after it finishes) to refine requirements. When a delegated task has open requirements that the user wants to refine directly with the sub-agent before edits happen, set interactive_refine: true (the sub-agent will propose a breakdown + clarifying questions and pause in awaiting_user status for the user to chat with it directly).
+- Parallel racing (first-wins): to race multiple strategies or cloud models on the same tough challenge/task, pass the exact same \`race_group\` string (and optional \`win_on\`: \`"flag"\` default or \`"first_done"\`, plus optional \`model\` like \`"Profile/model"\` on cloud sessions). The instant one track wins, all sibling tracks in that \`race_group\` are cancelled automatically to save time and tokens.`;
 /** Task 工具：派子 agent 去做一件独立的事，拿回报告。几个 Task 放在同一条回复里会并行执行。 */
 export function makeTaskTool(agents, defaultAgent = 'explore') {
     const names = agents.map(a => a.name);
@@ -71,17 +72,23 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
                 resume: { type: 'string', description: 'agent_id of an earlier sub-agent to continue with its full context' },
                 interactive_refine: { type: 'boolean', description: 'If true, have the sub-agent first analyze and propose clarifying questions, then pause in awaiting_user status so the user can directly chat with it to refine requirements before execution' },
                 timeout_seconds: { type: 'integer', description: 'Optional wall-clock budget in seconds (60..3600; default 900 foreground / 1800 background)' },
+                race_group: { type: 'string', description: 'Optional shared race bucket ID: when multiple parallel Task calls share a race_group, sibling tracks are automatically cancelled the instant one track wins' },
+                win_on: { type: 'string', enum: ['flag', 'first_done'], description: 'Race win trigger used with race_group: "flag" (default, cancel siblings on the first real non-placeholder flag) or "first_done" (cancel siblings once the first track finishes)' },
+                model: { type: 'string', description: 'Optional configured cloud model spec (e.g. "Profile/model" or model name) to race heterogeneous models in parallel; ignored on local single-model sessions' },
             },
             required: ['description', 'prompt'],
         },
         // 派出子 agent 本身不需要确认（它的每个工具调用各自走权限检查），并且可以和其他 Task 并行
         readOnly: true,
-        label: i => String(i.description ?? '') + (i.interactive_refine ? '  (待细化)' : '') + (i.run_in_background ? '  (后台)' : '') + (i.resume ? `  (续用 ${i.resume})` : ''),
+        label: i => String(i.description ?? '') + (i.race_group ? `  [竞速:${String(i.race_group).slice(0, 20)}]` : '') + (i.model ? `  (${String(i.model).slice(0, 28)})` : '') + (i.interactive_refine ? '  (待细化)' : '') + (i.run_in_background ? '  (后台)' : '') + (i.resume ? `  (续用 ${i.resume})` : ''),
         async run(input, ctx) {
             const rawSec = Number(input.timeout_seconds);
             const timeoutMs = Number.isFinite(rawSec) && rawSec > 0
                 ? Math.min(3_600, Math.max(60, Math.round(rawSec))) * 1000
                 : undefined;
+            const raceGroup = typeof input.race_group === 'string' && input.race_group.trim() ? input.race_group.trim().slice(0, 80) : undefined;
+            const winOn = input.win_on === 'first_done' ? 'first_done' : raceGroup ? 'flag' : undefined;
+            const model = typeof input.model === 'string' && input.model.trim() ? input.model.trim().slice(0, 120) : undefined;
             const r = await ctx.runSubagent({
                 prompt: String(input.prompt ?? ''),
                 description: String(input.description ?? 'task'),
@@ -90,6 +97,8 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
                 interactiveRefine: input.interactive_refine === true,
                 resume: typeof input.resume === 'string' && input.resume.trim() ? input.resume.trim() : undefined,
                 ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+                ...(raceGroup ? { raceGroup, winOn } : {}),
+                ...(model ? { model } : {}),
             });
             if (r.background) {
                 return {
@@ -103,6 +112,13 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
                 return {
                     content: (r.text || '(sub-agent is waiting for the user to refine requirements)') + note,
                     display: '待你细化需求',
+                    isError: false,
+                };
+            }
+            if (r.status === 'race_cancelled') {
+                return {
+                    content: r.text || '(Cancelled automatically because a sibling track in the same race_group already won.)',
+                    display: '同组已率先胜出',
                     isError: false,
                 };
             }

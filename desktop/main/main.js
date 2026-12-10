@@ -76,7 +76,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.10.4';
+const VERSION = '2.11.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -2094,15 +2094,20 @@ async function start() {
             const live = manager.live.get(targetId);
             if (live?.agent) {
                 const a = live.agent;
-                return analyzeSessionTrajectory({
-                    id: live.id,
-                    title: live.data?.customTitle || live.data?.title || '当前活跃会话',
-                    model: a.provider?.r?.model || live.data?.model || '',
-                    messages: a.messages || [],
-                    archived: a.archived || [],
-                    usage: a.usage || {},
-                    contextWindow: a.provider?.r?.contextWindow || defaultWin,
-                });
+                return {
+                    ...analyzeSessionTrajectory({
+                        id: live.id,
+                        title: live.data?.customTitle || live.data?.title || '当前活跃会话',
+                        model: a.provider?.r?.model || live.data?.model || '',
+                        messages: a.messages || [],
+                        archived: a.archived || [],
+                        usage: a.usage || {},
+                        contextWindow: a.provider?.r?.contextWindow || defaultWin,
+                    }),
+                    cacheDiagnostics: typeof a.cacheReport === 'function' ? a.cacheReport() : null,
+                    deadEnds: typeof a.deadEndReport === 'function' ? a.deadEndReport() : null,
+                    races: typeof a.raceReport === 'function' ? a.raceReport() : null,
+                };
             }
             const disk = loadSession(targetId);
             if (!disk) {

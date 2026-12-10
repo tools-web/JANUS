@@ -793,6 +793,14 @@ export function summaryMessageText(o) {
         parts.push(pinnedGov);
     if (o.flags?.length)
         parts.push(`Flag-like strings that appeared earlier (collected automatically, verbatim; not necessarily correct flags):\n${o.flags.map(f => `- ${f}`).join('\n')}`);
+    if (o.deadEnds?.length) {
+        const rows = o.deadEnds.map(e => {
+            const scope = e.scope ? ` [${e.scope}]` : '';
+            const times = (e.attempts ?? 1) > 1 ? ` ×${e.attempts}` : '';
+            return `- \`${e.label}\`${scope}${times} → ${e.reason}`;
+        });
+        parts.push(`Previously failed attempts kept across compaction (do NOT repeat verbatim under the same auth/scope condition; pivot strategy, auth context, or payload):\n<dead-end-ledger>\n${rows.join('\n')}\n</dead-end-ledger>`);
+    }
     const notesForView = o.notesView ?? o.notes;
     if (notesForView?.items?.length) {
         const nb = renderNotes(notesForView, 4000);

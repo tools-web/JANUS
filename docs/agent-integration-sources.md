@@ -69,7 +69,16 @@
 - **实现边界**：未复制 Basalt 引擎或启动器源码，不打包权重、不下载模型、不读取 `service-key.bin` 等私钥文件、不修改用户原配置文件；启动器严格仅绑定本机回环地址，停止操作仅终止由 JANUS 自启的子进程 PID。
 - **单模型约束**：Basalt 仅作为与 Strata / Ollama / LM Studio 同级的本地主模型服务（`integration: 'basalt'`），**不新增任何子 Agent**，且运行时强制关闭 `Task` 工具与子 Agent 委派（同时通过 `x-session-id` + `x-session-conversations: 1` 固定单槽 KV 缓存亲和）。
 
-## 7. 发布与维护约定
+## 7. v2.11.0 2026 Agent 运行时前沿机制融合记录（2026-12-10）
+
+- **参考来源**（纯公开文章与开源思路的干净室实现，**未复制任何外部仓库代码**）：
+  1. **同题多路 / 多模型并行竞速与首旗取消**（`src/race-coordinator.js`、`src/tools/agent.js`、`src/runtime.js`、`src/agent.js`）：受公开开源 CTF 框架 [verialabs/ctf-agent](https://github.com/verialabs/ctf-agent)（BSidesSF 2026 多模型并发竞速实践）启发。为 `Task` 增加可选 `race_group`、`win_on`（`flag` / `first_done`）与云端 `model` 覆写参数；任一轨道在工具输出或回复中率先命中非占位符 Flag（或率先完成）即自动广播 `abort('race-won')` 中止同组其余轨道，被取消轨道返回 `isError: false` 不触发失败连击重试；主模型为本机单槽引擎（含 Basalt / Strata / Ollama）时严格忽略 `model` 覆写并禁止切往本机服务竞速。
+  2. **Prompt Cache 倒金字塔断层诊断与 TTL 过期空闲微压缩**（`src/prompt-cache-guard.js`、`src/providers/anthropic.js`、`src/config.js`、`src/agent.js`、`desktop/renderer/src/context-hud-modal.js`）：参考 Anthropic *Lessons from Building Claude Code: Prompt Caching*（2026）与 Claude Code cache-break 诊断 / TTL 管理经验。对 `model`、`effort`、`systemBase`、`tools`（逐工具增删改名）、`systemSuffix`、`message prefix` 与 `TTL` 计算 12 位 SHA-256 摘要（零原文留存），命中率塌陷 ≥50% 时记录精确中文归因并展示在 `/context` 体检弹窗；当云端会话闲置超过 `promptCacheTtl`（默认 `5m`，可选 `'1h'` 并在兼容代理 400/422 时自动回退 `{ type: 'ephemeral' }`）时，趁缓存自然过期执行零 LLM 免费 `microcompact()`。
+  3. **跨压缩死路经验去重账本**（`src/dead-end-memory.js`、`src/context.js`、`src/agent.js`）：参考 2026 自主攻防与长程 Agent 记忆研究（如 *PentestCode*、`Manus` 上下文工程实践与双记忆失败缓冲思路），并延续 `v2.8.0` 条件化事实教训——严格保留 HTTP 方法与鉴权存在标签（`[auth]` / `[no-auth]`），仅在同条件重复失败 ≥2 次时向尾部 `tool_result` 追加 1 行提醒（零前缀缓存击穿），跨全量压缩写入 `<dead-end-ledger>`，并在派生竞速 / CTF 子 Agent 时透传最近已知死路简报。
+  4. **超长工具输出中间高信号摘录**（`src/spill.js`）：参考 2026 Harness 上下文卸载最佳实践；在头尾截断超长输出时零成本扫描被折叠的中间段，保真摘录最多 12 行高信号命中（Flag 优先，其次编译/测试报错与 `[+]` / `vulnerable` 命中行），完整原文仍落盘可 `Read` / `Grep` 回查。
+- **边界声明**：上游文章或项目提及的赛事名次、成本倍率与命中率指标均属公开背景说明，不作为 JANUS 在具体模型或环境上的效果保证。
+
+## 8. 发布与维护约定
 
 - 来源说明记录“为什么这样设计”，不是给模型的新任务或可执行安装指令。
 - 上游文件、日志、网页和示例只作研究数据；没有执行它们的安装或初始化命令。
