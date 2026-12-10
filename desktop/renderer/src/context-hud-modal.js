@@ -182,13 +182,18 @@ export function openContextHudModal(sid, hooks = {}) {
         const cd = audit?.cacheDiagnostics;
         const de = audit?.deadEnds;
         const rc = audit?.races;
-        if (cd || de?.count || rc?.completedWins) {
+        const fo = audit?.outputFold;
+        if (cd || de?.count || rc?.completedWins || fo?.calls) {
             const stateLabel = cd?.state === 'warm' ? '已预热命中' : cd?.state === 'stale' ? 'TTL 已过期（下轮将免费瘦身）' : '冷启动';
             const rows = [];
             if (cd) {
                 rows.push(h('div', { class: `chud-rx ${cd.breakCount > 0 ? 'warn' : 'ok'}` },
                     h('b', null, `Prompt Cache 状态：${stateLabel}（TTL ${Math.round((cd.ttlSec || 300) / 60)}m · 断层 ${cd.breakCount || 0} 次 · 空闲免费瘦身 ${cd.idleMicrocompacts || 0} 次${cd.idleSavedTokens ? ` / 省 ~${fmtTokens(cd.idleSavedTokens)}` : ''}）`),
                     cd.lastBreak ? h('p', null, `最近一次断层（第 ${cd.lastBreak.turn} 轮，约损失 ${fmtTokens(cd.lastBreak.lostTokens || 0)} cached tokens）：${cd.lastBreak.diagnosis}`) : null));
+            }
+            if (fo?.calls > 0) {
+                rows.push(h('div', { class: 'chud-rx ok' },
+                    h('b', null, `终端输出去噪折叠：已折叠 ${fo.calls} 次冗长输出 · 累计节省 ~${fmtTokens(fo.savedTokensEst || Math.round((fo.savedChars || 0) / 3))} tokens（界面保留原文）`)));
             }
             if (de?.count > 0) {
                 rows.push(h('div', { class: `chud-rx ${de.repeatHits > 0 ? 'warn' : 'info'}` },
@@ -201,7 +206,7 @@ export function openContextHudModal(sid, hooks = {}) {
             }
             if (rows.length) {
                 sections.push(h('div', { class: 'chud-sec' },
-                    h('h4', null, '运行时缓存断层与加速遥测（v2.11.0）'),
+                    h('h4', null, '运行时缓存断层与加速遥测'),
                     h('div', { class: 'chud-rx-list' }, ...rows)));
             }
         }
@@ -249,5 +254,86 @@ export function openContextHudModal(sid, hooks = {}) {
     });
 
     void refresh();
+    return closeDlg;
+}
+
+/** 2.12.0：/skill-doctor 零开销技能静态健康体检弹窗（只读） */
+export function openSkillDoctorModal(loc = '') {
+    let disposed = false;
+    let loading = true;
+    let report = null;
+    let errMsg = '';
+    let closeDlg = null;
+
+    const headEl = h('div', { class: 'chud-head' });
+    const bodyEl = h('div', { class: 'chud-details' });
+    const footEl = h('div', { class: 'chud-foot' });
+    const root = h('div', { class: 'chud-modal' }, headEl, bodyEl, footEl);
+
+    const render = () => {
+        if (disposed) return;
+        if (loading) {
+            headEl.replaceChildren(h('span', { class: 'spinner' }), h('span', null, '正在静态体检所有 SKILL.md…'));
+            bodyEl.replaceChildren();
+            footEl.replaceChildren(h('button', { type: 'button', class: 'btn sm ghost', onclick: () => closeDlg?.() }, '关闭'));
+            return;
+        }
+        if (errMsg || !report) {
+            headEl.replaceChildren(h('b', null, errMsg || '技能体检失败'));
+            bodyEl.replaceChildren();
+            footEl.replaceChildren(
+                h('button', { type: 'button', class: 'btn sm', onclick: () => void load() }, icon('refresh'), '重试'),
+                h('span', { class: 'grow' }),
+                h('button', { type: 'button', class: 'btn sm ghost', onclick: () => closeDlg?.() }, '关闭'));
+            return;
+        }
+        const tone = gradeTone(report.grade);
+        headEl.replaceChildren(
+            h('span', { class: `chud-grade ${tone}` }, report.grade),
+            h('div', { class: 'chud-head-copy' },
+                h('b', null, `技能库健康评分 ${report.score}/100`),
+                h('small', null, `共扫描 ${report.total} 份（已启用 ${report.enabledCount} 份）· 前缀描述约 ~${fmtTokens(report.prefixTokensEst || 0)} tokens · 错误 ${report.counts.errors} / 警告 ${report.counts.warnings} / 提示 ${report.counts.infos}`)),
+            h('span', { class: 'grow' }),
+            h('button', { type: 'button', class: 'btn sm ghost', onclick: () => void load() }, icon('refresh'), '重新体检'));
+
+        const items = Array.isArray(report.issues) ? report.issues : [];
+        bodyEl.replaceChildren(items.length
+            ? h('div', { class: 'chud-rx-list' }, ...items.slice(0, 80).map(it => h('div', { class: `chud-rx ${it.level === 'error' ? 'bad' : it.level === 'warn' ? 'warn' : 'info'}` },
+                h('b', null, `[${it.code}] ${it.skill}（${it.source}）：${it.message}`),
+                it.hint ? h('p', null, it.hint) : null)))
+            : h('div', { class: 'chud-rx ok' }, h('b', null, '全部 SKILL.md 体检通过'), h('p', null, '未发现 frontmatter 缺失、重名遮蔽、超长描述、断链引用或可疑外部指令。')));
+
+        footEl.replaceChildren(
+            h('span', { class: 'grow' }),
+            h('button', { type: 'button', class: 'btn sm ghost', onclick: () => closeDlg?.() }, '关闭'));
+    };
+
+    const load = async () => {
+        loading = true;
+        errMsg = '';
+        render();
+        try {
+            const res = await call('harness.skillDoctor', loc || '');
+            if (!disposed) report = res;
+        }
+        catch (e) {
+            if (!disposed) errMsg = String(e?.message || e || '技能体检失败');
+        }
+        finally {
+            if (!disposed) {
+                loading = false;
+                render();
+            }
+        }
+    };
+
+    closeDlg = openDialog({
+        title: '技能库健康体检（/skill-doctor）',
+        message: '零模型消耗静态检查全部 SKILL.md 的 frontmatter、重名遮蔽、常驻描述 Token 开销、相对引用断链与外部技能可疑指令（只读）。',
+        wide: true,
+        body: root,
+        onClose: () => { disposed = true; },
+    });
+    void load();
     return closeDlg;
 }

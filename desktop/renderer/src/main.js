@@ -33,7 +33,7 @@ import { TurnNavigator } from './turn-navigator.js';
 import { mergeHomeOptions, pendingSessionOptions } from './home-options.js';
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
-import { openContextHudModal } from './context-hud-modal.js';
+import { openContextHudModal, openSkillDoctorModal } from './context-hud-modal.js';
 import { openSapperKbModal } from './sapper-kb-modal.js';
 import { openShortcutsModal } from './shortcuts-modal.js';
 import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
@@ -2448,6 +2448,18 @@ async function send(text, atts) {
         if (cmd[1] === 'instincts' || cmd[1] === 'instinct') {
             return void openInsightsModal('instincts');
         }
+        if (cmd[1] === 'skill-doctor' || cmd[1] === 'skilldoctor') {
+            return void openSkillDoctorModal(currentLoc());
+        }
+        if (cmd[1] === 'race') {
+            const target = arg.trim();
+            if (!target) {
+                toast('用法：/race <靶机 URL / 附件路径 / 题目描述>（多路并行竞速，首旗自动取消冗余轨道）');
+                return;
+            }
+            const groupId = `race-${Date.now().toString(36).slice(-4)}`;
+            text = `【极速并发竞速夺旗 · race_group: \`${groupId}\` · 首旗即停】\n\n目标：\n${target}\n\n要求：同一轮回复内并行发出 3 条不同攻击/解题思路的 \`Task\` 调用（全部携带完全相同的 \`race_group: "${groupId}"\` 与 \`win_on: "flag"\`；若已配置多个可用云端模型，可分别为不同轨道指定 \`model\` 异构竞速；若当前为本机单槽模型则直接单流直攻不开子 Agent）。跳过连通性探测、建案与额外复核，任一轨道拿到真实 Flag 后其余轨道会自动取消，立即置顶原样输出真实 Flag 并结束。`;
+        }
         if (cmd[1] === 'blindspot' || cmd[1] === 'bs') {
             return void openSapperModal('blindspot');
         }
@@ -3189,6 +3201,7 @@ function paletteCommands() {
         { label: 'AgentShield 安全姿态与 MCP 指纹钉扎…', icon: 'shield-check', hint: '/shield · 0–100 评分与重钉', run: () => openInsightsModal('shield') },
         { label: '双层抗 AI 渗透防御台（欺骗 · 自适应 WAF · 覆盖率）…', icon: 'shield', hint: '/defense · 零 LLM 反代 / ModSecurity', run: () => openDefenseModal('deception') },
         { label: '程序性本能记忆（Instincts）管理…', icon: 'spark', hint: '/instincts · 置信度强化与清理', run: () => openInsightsModal('instincts') },
+        { label: '技能库健康体检（Skill Doctor）…', icon: 'check', hint: '/skill-doctor · 缺头/重名/断链/注入静态检查', run: () => openSkillDoctorModal(currentLoc()) },
         { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 70+ 条实战卡与现成命令', run: () => openSapperModal('kb') },
         { label: '盲点审计与跨题情报复用…', icon: 'shield', hint: '/blindspot · 零 Token 体检', run: () => openSapperModal('blindspot') },
         { label: '推理验证与多视角调度台…', icon: 'target', hint: '/verify · 能力依赖与独立复核', run: () => openSapperModal('reasoning') },
