@@ -11,6 +11,9 @@ import { appendAuditEntry } from './audit-ledger.js';
 import { truncateMiddle } from './tools/fsutil.js';
 import { longRunningKind } from './tools/bash.js';
 import { saveText, spillOutput } from './spill.js';
+import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
+import { PromptCacheTracker } from './prompt-cache-guard.js';
+import { DeadEndBuffer } from './dead-end-memory.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
 import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder, traceFromMessages } from './trace.js';
 import { validateInput, invalidInputMessage, recordToolError, toolRules } from './validate.js';
@@ -563,6 +566,10 @@ export class Agent {
         this.effort = o.effort;
         this.serviceTier = validateServiceTier(o.serviceTier);
         this.showThinking = o.showThinking ?? false;
+        // 2.11.0：Prompt Cache 断层根因追踪、跨压缩死路经验去重账本与同题并发竞速协调器（纯零依赖、零额外 LLM 开销）
+        this.cacheTracker = new PromptCacheTracker();
+        this.deadEnds = new DeadEndBuffer();
+        this.raceCoordinator = new RaceCoordinator();
         this.allow = o.allow ?? [];
         this.deny = o.deny ?? [];
         this.hooks = o.hooks;
@@ -2091,17 +2098,27 @@ export class Agent {
             this.ui.status(null);
         }
     }
-    async runMicrocompact({ force = false } = {}) {
+    /** 2.11.0：只读运行时遥测（供 /context HUD 展示，零模型消耗） */
+    cacheReport(now = Date.now()) {
+        return this.cacheTracker.summary(now);
+    }
+    deadEndReport() {
+        return this.root.deadEnds.summary();
+    }
+    raceReport() {
+        return this.root.raceCoordinator.summary();
+    }
+    async runMicrocompact({ force = false, idleExpired = false } = {}) {
         const items = clearCandidates(this.messages, this.profile.keep);
         if (!items.length) {
-            if (force)
+            if (force && !idleExpired)
                 this.lastPruneStats = { cleared: 0, saved: 0 };
             return 0;
         }
         // 缓存成本闸（0.18）：清理会让这一长段上下文的 KV 缓存失效、下一次请求整段重算。
-        // 所以省下的量要够多才值得——省得太少就先不清，等它继续涨、攒够了再清，或者直接交给压缩。
+        // 2.11.0（TTL-Aware 空闲微压缩）：若云端会话已闲置超 cache TTL，上游缓存已自然过期，此时清理零击穿代价，仅需 >=1500 tokens 即免费瘦身且不发摘要请求。
         const estSaved = Math.round(items.reduce((n, it) => n + it.text.length, 0) / 3);
-        const floor = force ? 0 : Math.max(6000, Math.floor(this.provider.r.contextWindow * 0.08));
+        const floor = idleExpired ? 1500 : force ? 0 : Math.max(6000, Math.floor(this.provider.r.contextWindow * 0.08));
         if (estSaved < floor)
             return 0;
         let file;
@@ -2112,12 +2129,18 @@ export class Agent {
                 this.archiveFiles.push(file);
         }
         catch { }
-        const summary = await this.summarizeEvicted(items, this.abort?.signal);
+        const summary = idleExpired ? '' : await this.summarizeEvicted(items, this.abort?.signal);
         const r = microcompact(this.messages, undefined, file, items, summary);
         const saved = Math.round(r.savedChars / 3);
         this.lastContext = Math.max(0, this.lastContext - saved);
-        this.lastPruneStats = { cleared: r.cleared, saved, file, summarized: Boolean(summary) };
-        this.ui.info(`已清理 ${r.cleared} 个较早的工具结果，腾出约 ${fmtTokens(saved)} tokens 上下文${summary ? '，并留了一段摘要' : ''}${file ? `（原文存档在 ${file}，模型需要时可以回查）` : '（需要时模型会重新读取）'}`);
+        this.lastPruneStats = { cleared: r.cleared, saved, file, summarized: Boolean(summary), idleExpired };
+        if (idleExpired) {
+            this.cacheTracker.noteIdleMicrocompact(saved);
+            this.ui.info(`缓存闲置已超 TTL，趁自然过期免费清理了 ${r.cleared} 个早期工具结果，省约 ${fmtTokens(saved)} tokens 冷重建输入${file ? `（原文存档：${file}）` : ''}`);
+        }
+        else {
+            this.ui.info(`已清理 ${r.cleared} 个较早的工具结果，腾出约 ${fmtTokens(saved)} tokens 上下文${summary ? '，并留了一段摘要' : ''}${file ? `（原文存档在 ${file}，模型需要时可以回查）` : '（需要时模型会重新读取）'}`);
+        }
         return saved;
     }
     /** 返回 'done' 表示模型自己结束了这一轮；'halt' 是被打断、被拒绝、原地打转、步数用完等（目标模式不接着追） */
@@ -2181,12 +2204,31 @@ export class Agent {
             let res;
             // 0.99.8（参考 ZCode streaming-tool-input-preview）：长参数还在流时显示草稿卡；这次调用一结束就撤掉
             const draft = this.ui.toolDraft ? draftThrottle(d => this.ui.toolDraft(d)) : null;
+            // 2.11.0：云端会话闲置超过 ephemeral cache TTL 时，上游前缀缓存已自然过期——趁此刻免费做一次零 LLM 微压缩降低冷重建输入
+            const onLocalNow = isLocalRuntime(this.provider.r);
+            const cacheTtl = this.provider.r?.promptCacheTtl;
+            if (!this.o.phasePolicy && !this.parent && !this.o.isSubagent && !onLocalNow) {
+                const idle = this.cacheTracker.isIdleExpired({ isLocal: false, ttlMs: cacheTtl });
+                if (idle.expired)
+                    await this.runMicrocompact({ idleExpired: true });
+            }
             let sentTools = [];
+            let pendingCacheCheck = null;
             try {
                 await this.maybeLoadSentinelTools();
                 const suffix = this.requestSuffix();
                 sentTools = this.toolDefs();
-                res = await this.raceWithAbort(this.provider.call({ system: this.system + suffix, systemBase: this.system, systemSuffix: suffix, cacheKey: this.cacheKey, messages: this.messages, tools: sentTools, knownTools: this.knownDeferredTools(sentTools), signal, effort: this.effort, serviceTier: this.serviceTier, showThinking: this.showThinking, noServerTools: Boolean(this.o.phasePolicy) || !this.web }, {
+                pendingCacheCheck = this.cacheTracker.beforeRequest({
+                    model: `${this.provider.r?.name ?? ''}/${this.provider.r?.model ?? ''}`,
+                    effort: this.effort ?? '',
+                    systemBase: this.system,
+                    systemSuffix: suffix,
+                    tools: sentTools,
+                    messages: this.messages,
+                    isLocal: onLocalNow,
+                    ttlMs: cacheTtl,
+                });
+                res = await this.raceWithAbort(this.provider.call({ system: this.system + suffix, systemBase: this.system, systemSuffix: suffix, cacheKey: this.cacheKey, ...(cacheTtl !== undefined ? { cacheTtl } : {}), messages: this.messages, tools: sentTools, knownTools: this.knownDeferredTools(sentTools), signal, effort: this.effort, serviceTier: this.serviceTier, showThinking: this.showThinking, noServerTools: Boolean(this.o.phasePolicy) || !this.web }, {
                     onText: d => this.ui.text(d),
                     onThinking: d => this.ui.thinking(d),
                     onToolInput: draft ? d => draft.push(d) : undefined,
@@ -2342,6 +2384,7 @@ export class Agent {
             if (res.timings)
                 this.lastSpeed = { ...res.timings, at: Date.now() };
             this.lastReplyAt = Date.now();
+            this.cacheTracker.afterResponse(res.usage, pendingCacheCheck, this.lastReplyAt);
             this.lastResponderProvider = this.provider;
             invalidToolArgRetries = 0;
             // 回复没收完整就断开了（流在结束事件之前关闭）：这半截不进历史、什么工具都不执行，自动重来这一步
@@ -3032,6 +3075,22 @@ export class Agent {
                 }
             }
             this.trackOutcome(tool, input, out, signal);
+            // 2.11.0：同题并发竞速轨道在工具输出率先出现真实非占位符 Flag 时，立刻中止同组其余冗余轨道（不等本轮文字收尾）
+            if (this._raceGroup && this.parent && !out.isError && !out.pending && rawToolText && tool.name !== 'TodoWrite' && tool.name !== 'Skill') {
+                this.root.raceCoordinator.checkText(this._raceGroup, this.subId, rawToolText, { formats: this.root.o.flagFormats?.() });
+            }
+            // 2.11.0：跨微压缩/跨压缩死路经验去重（带 HTTP 方法与鉴权存在标签，仅重复失败 >=2 次时向尾部 tool_result 追加 1 行提醒，零前缀缓存击穿）
+            let deadEndHint = '';
+            if (!out.pending && !signal.aborted && !this.o.phasePolicy) {
+                const de = this.root.deadEnds.observe({
+                    toolName: tool.name,
+                    input,
+                    text: rawToolText,
+                    isError: Boolean(out.isError),
+                    topic: this.challengeTopic || '',
+                });
+                deadEndHint = de.repeatHint;
+            }
             // 后台子 agent：界面上这一步保持“运行中”，完成时再更新
             if (!out.pending) {
                 ended = true;
@@ -3076,10 +3135,12 @@ export class Agent {
                 const resultCap = this.profile.result;
                 if (!this.o.phasePolicy && content.length > spillAt && !NO_SPILL.has(tool.name)) {
                     const hint = `Search it with Grep or read parts of it with Read (offset/limit) instead of re-running the command${this.o.makeSubagent ? '; for a large analysis, hand the file to an explore sub-agent' : ''}.`;
-                    content = (await spillOutput(this.host, content, tool.name, hint)) ?? truncateMiddle(content, resultCap);
+                    content = (await spillOutput(this.host, content, tool.name, hint, { flagFormats: this.root.o.flagFormats?.() })) ?? truncateMiddle(content, resultCap);
                 }
                 else if (content.length > resultCap)
                     content = truncateMiddle(content, resultCap);
+                if (deadEndHint)
+                    content = content ? `${content}\n${deadEndHint}` : deadEndHint;
                 if (!content)
                     content = '(empty)';
             }
@@ -3095,7 +3156,7 @@ export class Agent {
                     let text;
                     if (!this.o.phasePolicy && total > spillAt) {
                         const hint = `Search it with Grep or read parts of it with Read (offset/limit) instead of calling the tool again${this.o.makeSubagent ? '; for a large analysis, hand the file to an explore sub-agent' : ''}.`;
-                        text = (await spillOutput(this.host, joined, tool.name, hint)) ?? truncateMiddle(joined, resultCap);
+                        text = (await spillOutput(this.host, joined, tool.name, hint, { flagFormats: this.root.o.flagFormats?.() })) ?? truncateMiddle(joined, resultCap);
                     }
                     else if (total > resultCap)
                         text = truncateMiddle(joined, resultCap);
@@ -3934,8 +3995,16 @@ export class Agent {
         };
         const subSink = this._createSubEventSink(entry);
         let sub;
+        const subReqMeta = {
+            description: req.description,
+            agentType: type,
+            parentId: call.id,
+            onSubEvent: subSink.handle,
+            ...(req.model ? { model: req.model } : {}),
+            ...(req.raceGroup ? { raceGroup: req.raceGroup } : {}),
+        };
         try {
-            sub = this.o.makeSubagent({ description: req.description, agentType: type, parentId: call.id, onSubEvent: subSink.handle });
+            sub = this.o.makeSubagent(subReqMeta);
         }
         catch (err) {
             if (correctedFrom) {
@@ -3944,10 +4013,10 @@ export class Agent {
                 entry.type = type ?? 'agent';
                 correctedFrom = '';
                 correctedReason = '';
-                sub = this.o.makeSubagent({ description: req.description, agentType: type, parentId: call.id, onSubEvent: subSink.handle });
+                sub = this.o.makeSubagent({ ...subReqMeta, agentType: type });
             }
             else if (recovered?.type && !req.agentType)
-                sub = this.o.makeSubagent({ description: req.description, agentType: undefined, parentId: call.id, onSubEvent: subSink.handle });
+                sub = this.o.makeSubagent({ ...subReqMeta, agentType: undefined });
             else
                 throw err;
         }
@@ -4048,9 +4117,34 @@ export class Agent {
         if (delegateItem)
             this._emitSubEvent({ kind: 'item', agentId: id, callId: call.id, item: delegateItem });
         this._emitSubEvent({ kind: 'meta', agentId: id, callId: call.id, meta: this._subagentMeta(entry) });
+        const deadEndBrief = !prev && (req.raceGroup || challengeTopic || this.isFlagFirstMode())
+            ? this.root.deadEnds.formatSubagentBrief({ topic: challengeTopic || '' })
+            : '';
+        if (deadEndBrief) {
+            const firstMsg = sub.messages[0]?.content?.[0];
+            if (firstMsg?.type === 'text')
+                firstMsg.text += `\n\n${deadEndBrief}`;
+        }
         const ac = new AbortController();
         sub.abort = ac;
         entry.abort = ac;
+        const raceReg = req.raceGroup
+            ? this.root.raceCoordinator.register(req.raceGroup, {
+                id,
+                label: entry.description || entry.type || id,
+                model: sub.provider?.r?.model || '',
+                controller: ac,
+                winOn: req.winOn,
+                startedAt: entry.started,
+                onWin: w => {
+                    const who = w.model ? `${w.label}（${w.model}）` : w.label;
+                    this.ui.info?.(`🏁 竞速组「${w.group}」已由「${who}」率先${w.reason === 'flag' ? '夺旗' : '完成'}（${(w.elapsedMs / 1000).toFixed(1)}s），已自动终止 ${w.cancelledSiblings} 路并行轨道`);
+                },
+            })
+            : { active: false, group: '', alreadyWon: false, winner: null };
+        sub._raceGroup = raceReg.group;
+        if (raceReg.alreadyWon && raceReg.winner)
+            entry.raceWinner = raceReg.winner;
         // 跑在本机模型上的子 agent 另有一个更小的上限（默认 1）：本机引擎一次只算一个请求，
         // 几个子 agent 交替发请求会冲掉 KV 前缀缓存，每一步都要整段重算，反而更慢
         const onLocalEngine = isLocalRuntime(sub.provider?.r);
@@ -4178,20 +4272,38 @@ export class Agent {
                     sub.messages.push({ role: 'user', kind: 'hook', content: [{ type: 'text', text: `[SubagentStop hook feedback: the task is not finished yet]\n${r.block}` }] });
                     outcome = await sub.loop(ac.signal);
                 }
+                const raceWinner = raceReg.active ? this.root.raceCoordinator.winnerIfLost(raceReg.group, id) : null;
                 entry.status = entry.timedOut
                     ? 'timeout'
-                    : ac.signal.aborted
-                        ? 'stopped'
-                        : sub.blockedReport
-                            ? 'blocked'
-                            : outcome === 'done'
-                                ? (interactiveRefine && !entry._hadExecUserTurn ? 'awaiting_user' : 'done')
-                                : 'limited';
+                    : raceWinner
+                        ? 'race_cancelled'
+                        : ac.signal.aborted
+                            ? 'stopped'
+                            : sub.blockedReport
+                                ? 'blocked'
+                                : outcome === 'done'
+                                    ? (interactiveRefine && !entry._hadExecUserTurn ? 'awaiting_user' : 'done')
+                                    : 'limited';
+                if (raceWinner)
+                    entry.raceWinner = raceWinner;
+                if (raceReg.active && entry.status === 'done' && !ac.signal.aborted) {
+                    const finalTxt = lastAssistantText(sub.messages);
+                    this.root.raceCoordinator.checkText(raceReg.group, id, finalTxt, { formats: this.root.o.flagFormats?.() });
+                    if (req.winOn === 'first_done')
+                        this.root.raceCoordinator.noteCompleted(raceReg.group, id);
+                }
                 if (entry.status === 'awaiting_user')
                     this.ui.info?.(`子 Agent「${entry.description}」已整理好待细化问题，点击卡片「对话」可直接与它沟通确认需求`);
             }
             catch (e) {
-                entry.status = entry.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : 'failed';
+                const raceWinner = raceReg.active ? this.root.raceCoordinator.winnerIfLost(raceReg.group, id) : null;
+                if (raceWinner) {
+                    entry.status = 'race_cancelled';
+                    entry.raceWinner = raceWinner;
+                }
+                else {
+                    entry.status = entry.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : 'failed';
+                }
                 entry.error = formatFailureDetail(e, {
                     aborted: ac.signal.aborted,
                     timedOut: entry.timedOut,
@@ -4220,7 +4332,11 @@ export class Agent {
                 subSink.flush();
                 addUsage(this.usage, sub.usage);
                 entry.finished = Date.now();
-                entry.result = lastAssistantText(sub.messages);
+                entry.result = entry.status === 'race_cancelled' && entry.raceWinner
+                    ? formatRaceLostNote(entry.raceWinner, raceReg.group)
+                    : lastAssistantText(sub.messages);
+                if (raceReg.active)
+                    this.root.raceCoordinator.unregister(raceReg.group, id);
                 this._ensureFinalAssistantLogged(entry, entry.result);
                 if (entry.status === 'failed' && entry.error) {
                     const errItem = appendSubChatEntry(entry, { kind: 'notice', level: 'error', text: entry.error });
@@ -4276,6 +4392,13 @@ export class Agent {
             }
             if (signal?.aborted)
                 throw new Error('aborted');
+            if (entry.status === 'race_cancelled') {
+                return {
+                    text: entry.result || '(This sibling track was cancelled automatically because another track in the same race_group already won.)',
+                    agentId: id,
+                    status: 'race_cancelled',
+                };
+            }
             if (entry.status === 'stopped') {
                 return {
                     text: entry.result || '(This sub-agent was stopped individually by the user. Continue using results from any other sub-agents or try a different approach.)',
@@ -5196,10 +5319,12 @@ export class Agent {
         });
         const fullNotes = this.notesState();
         const fullTrace = this.traceState();
+        this.root.deadEnds.restore(pm?.deadEnds);
         const meta = {
             files: trackFiles(fresh, pm?.files),
             userMessages: keepRecent([...(pm?.userMessages ?? []), ...freshWords], 12_000),
             flags: findFlags(fresh, pm?.flags, this.o.flagFormats?.()),
+            deadEnds: this.root.deadEnds.toMeta(20),
             records: [...new Set([...(pm?.records ?? []), ...this.archiveFiles, ...(record ? [record] : [])])].slice(-8),
             // 2.6.20：meta.compact 存切分点 head 处的状态（不含保留原文的 tail），避免后续重放 [summary, ...tail] 时把 tail 里的 add/drop 重复执行两遍
             notes: this.notesState(undefined, undefined, head),

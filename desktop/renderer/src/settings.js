@@ -2263,7 +2263,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.10.4（2026-12-10）'),
+        ...section('本版更新 · 2.11.0（2026-12-10）'),
+        group(
+            row('同题多路 / 多模型并发竞速与首旗即停', 'Task 新增可选 race_group、win_on（flag / first_done）与云端 model 覆写（参考 verialabs/ctf-agent 并行竞速范式）：多条轨道同时攻同一难题时，任一路在工具输出或回复中率先命中非占位符 Flag 即刻自动中止同组其余冗余轨道（被取消轨道返回 isError: false，不计入失败连击）。主模型为本机单槽引擎（含 Basalt / Strata / Ollama）时严格忽略 model 覆写并保持单模型直跑。'),
+            row('Prompt Cache 断层诊断 & TTL 过期空闲微压缩', '新增 src/prompt-cache-guard.js，按 model / effort / systemBase / tools（逐工具增删改名）/ systemSuffix / message prefix / TTL 七层计算 12 位 SHA-256 摘要，缓存命中塌陷 ≥50% 时给出精确中文归因并接入 /context 体检弹窗；云端会话闲置超过 promptCacheTtl（默认 5m，可选 1h 并在兼容代理 400/422 时自动回退 ephemeral）时，趁缓存自然过期执行零 LLM 免费微压缩降低冷重建开销。'),
+            row('跨压缩死路经验去重账本（Dead-End Buffer）', '新增 src/dead-end-memory.js，自动记录已失败的命令 / HTTP 探测 / Edit 签名并严格区分 HTTP 方法与鉴权标签（[auth] / [no-auth]）；同条件重复失败 ≥2 次时仅向尾部 tool_result 追加 1 行换路提示（零前缀缓存击穿），同条件一旦成功自动清除；跨全量压缩写入 <dead-end-ledger>，并在派生竞速 / CTF 子 Agent 时透传最近已知死路简报。'),
+            row('超长工具输出中间段高信号保真摘录', 'spillOutput 在头尾截断超长工具输出（>30KB）并落盘前，零成本扫描被折叠的中间段，保真摘录最多 12 行高信号命中（Flag 与自定义赛题前缀优先，其次编译/测试报错与 [+]/vulnerable 行），避免关键线索埋在中间浪费 Recall 回合。'),
+        ),
+        ...section('2.10.4（2026-12-10）'),
         group(
             row('工具在跑时不再空转', '运行中的装饰动画改成只走合成器、能静态的就静态，窗口不在前台时循环动画暂停；一条 sleep 在跑时界面进程约 24% → 4%（后台约 0.5%）'),
             row('长会话跑工具不卡', '流程图不再每次刷新都逼整页重排、Flag 播报只扫有变化的条目、工作台刷新间隔随耗时自适应；8700 条的长会话一轮工具里卡顿 256 ms → 0'),

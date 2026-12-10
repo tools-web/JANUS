@@ -179,6 +179,32 @@ export function openContextHudModal(sid, hooks = {}) {
             tile('代码与读取健康', sum.qualityLabel, sum.qualitySub, ((audit?.tools?.duplicateReads?.length || 0) + (audit?.tools?.unverifiedEdits?.length || 0)) > 0 ? 'warn' : 'ok'));
 
         const sections = [];
+        const cd = audit?.cacheDiagnostics;
+        const de = audit?.deadEnds;
+        const rc = audit?.races;
+        if (cd || de?.count || rc?.completedWins) {
+            const stateLabel = cd?.state === 'warm' ? '已预热命中' : cd?.state === 'stale' ? 'TTL 已过期（下轮将免费瘦身）' : '冷启动';
+            const rows = [];
+            if (cd) {
+                rows.push(h('div', { class: `chud-rx ${cd.breakCount > 0 ? 'warn' : 'ok'}` },
+                    h('b', null, `Prompt Cache 状态：${stateLabel}（TTL ${Math.round((cd.ttlSec || 300) / 60)}m · 断层 ${cd.breakCount || 0} 次 · 空闲免费瘦身 ${cd.idleMicrocompacts || 0} 次${cd.idleSavedTokens ? ` / 省 ~${fmtTokens(cd.idleSavedTokens)}` : ''}）`),
+                    cd.lastBreak ? h('p', null, `最近一次断层（第 ${cd.lastBreak.turn} 轮，约损失 ${fmtTokens(cd.lastBreak.lostTokens || 0)} cached tokens）：${cd.lastBreak.diagnosis}`) : null));
+            }
+            if (de?.count > 0) {
+                rows.push(h('div', { class: `chud-rx ${de.repeatHits > 0 ? 'warn' : 'info'}` },
+                    h('b', null, `死路经验去重账本：已记 ${de.count} 条失败尝试${de.repeatHits ? ` · 已拦截提醒重复试错 ${de.repeatHits} 次` : ''}（跨压缩保留）`),
+                    de.recent?.length ? h('p', null, `最近：${de.recent.slice(-2).map(x => `${x.label}${x.scope ? ` [${x.scope}]` : ''} → ${x.reason}`).join('；')}`) : null));
+            }
+            if (rc?.completedWins > 0) {
+                rows.push(h('div', { class: 'chud-rx ok' },
+                    h('b', null, `并行竞速（First-Wins）：已完成 ${rc.completedWins} 组 · 自动终止 ${rc.totalCancelledSiblings || 0} 路冗余轨道`)));
+            }
+            if (rows.length) {
+                sections.push(h('div', { class: 'chud-sec' },
+                    h('h4', null, '运行时缓存断层与加速遥测（v2.11.0）'),
+                    h('div', { class: 'chud-rx-list' }, ...rows)));
+            }
+        }
         const rx = Array.isArray(audit?.prescriptions) ? audit.prescriptions : [];
         if (rx.length) {
             sections.push(h('div', { class: 'chud-sec' },

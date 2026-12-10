@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.10.4 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.11.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **同题多模型竞速首旗即停 · Cache 断层诊断与空闲微压缩 · 死路去重 · 超长输出摘录（v2.11.0）** | 融合 2026 公开 Agent 工程实践（干净室零依赖实现）：`Task` 新增 `race_group` / `win_on`（`flag`/`first_done`）与云端 `model` 覆写，任一路率先命中非占位符 Flag 即自动中止其余冗余并行轨道（`isError: false`，本机单槽引擎严守单模型直跑）；新增 **Prompt Cache 7 层 SHA-256 断层归因追踪**（精确到工具增删改名）、可选 **`promptCacheTtl: '1h'`**（兼容代理 400 自动降级 `ephemeral`）与**云端 TTL 过期免费零 LLM 空闲微压缩**，遥测直入 `/context` 体检弹窗；新增**死路经验去重账本**（区分 `[auth]`/`[no-auth]`，重复失败尾部 1 行提醒不击穿前缀缓存，跨全量压缩保留 `<dead-end-ledger>`）；`spillOutput` 自动从被省略的中间段保真摘录 Flag 与编译/测试报错行 |
 | **丝滑：工具在跑时不再空转 · 长会话不卡 · 联网搜索有总时限（v2.10.4）** | 运行中的装饰动画改成只走合成器、窗口不在前台时暂停（一条 sleep 在跑时界面主线程约 12% → 1%）；流程图不再每次刷新都逼整页重排、Flag 播报只扫有变化的条目（8700 条的长会话一轮工具里卡顿 256 ms → 0）；联网搜索一次最多约 40 秒（以前最长卡了 260 秒） |
 | **MCP 坏回复立刻报错 · 发出的消息立刻存盘（v2.10.3）** | MCP 服务回了一条解析不了的 JSON 时，以前对应的调用要干等到超时（外部 3 分钟、取证 10 分钟）；现在认出是哪次调用的回复就立刻报错并带上原文开头，认不出的在超时报错里一并说明。消息一发出就异步存一次盘：以前要等第一批工具跑完或这一轮结束，模型还在想时 JANUS 被结束，刚发的消息就没了。 |
 | **停下的搜索不再报“没找到” · 结束 JANUS 自己先确认（v2.10.2）** | 点停止时正在跑的 Grep / Glob 以前会被记成“没有匹配”（Windows 上被强制结束的 ripgrep 退出码正好是 1），下一轮模型当真；现在明说没搜完，ripgrep 被系统结束、远程搜索途中断线也照实报出。模型在本机执行 `taskkill /IM JANUS.exe`、`Stop-Process -Name JANUS`、`kill <主进程号>` 这类会让会话当场断掉的命令时先弹确认。改完文件的语法自检不再把解释器启动超时误报成空的语法错误；测试不再往系统临时目录留垃圾。 |

@@ -1,5 +1,24 @@
 # 版本说明
 
+## 2.11.0 · 同题多模型竞速首旗即停 · Prompt Cache 断层诊断与空闲微压缩 · 死路经验去重 · 超长输出高信号摘录 · 2026-12-10
+
+综合 2026 年公开 Agent 工程实践（Anthropic *Lessons from Building Claude Code: Prompt Caching*、`verialabs/ctf-agent` 并行竞速思路、*PentestCode* / Manus 双记忆上下文工程与 Harness 上下文卸载最佳实践），零额外门禁、不破 `v2.10.0` 极速夺旗路径，纯 Node 零依赖干净室新增 4 项运行时提速与降本机制（归因与边界见 `docs/agent-integration-sources.md` 第 7 节）：
+
+- **同题多路 / 多模型并发竞速与首旗即停**（新增 `src/race-coordinator.js`，接入 `src/tools/agent.js`、`src/runtime.js`、`src/agent.js`、`src/prompt.js`）：
+  - `Task` 新增可选 `race_group`（共享竞速组 ID）、`win_on`（`'flag'` 默认 / `'first_done'` 率先完成）与云端 `model` 覆写参数（支持 `"Profile/model"` 异构多模型并发打同一难题）；
+  - 自动过滤 `flag{}` / `flag{...}` / `flag{example}` / `flag{test_flag}` / `flag{your_flag_here}` 等占位符假旗；任一轨道在**工具输出阶段或最终回复**中率先命中非占位符 Flag（兼容 `flagFormats` 自定义赛题前缀）即原子宣告胜者并向同组兄弟轨道广播 `abort('race-won')`，被取消轨道返回 `isError: false` 清晰说明（不触发失败连击重试），全组退出后自动清理槽位；
+  - 主模型为本机单槽引擎（含 Basalt / Strata / Ollama）时严格忽略 `model` 覆写，且竞速不切往本机服务，完整守住 `v2.9.0` 单模型约束。
+- **Prompt Cache 分层断层根因追踪 & TTL 过期空闲微压缩**（新增 `src/prompt-cache-guard.js`，接入 `src/agent.js`、`src/providers/anthropic.js`、`src/config.js`、`desktop/main/main.js`、`desktop/renderer/src/context-hud-modal.js`）：
+  - 每次请求前对倒金字塔 7 层（`model` / `effort` / `systemBase` / `tools` 逐工具指纹 / `systemSuffix` / 消息前缀 / `TTL`）计算 12 位 SHA-256 摘要（零原文留存、零 LLM 开销）；当 `cacheRead` 相对上一轮塌陷 ≥50% 时记录断层事件与中文根因诊断（精确到 `+新增 -移除 ~变更` 工具名，前缀未变则标注 `provider_evicted`）；
+  - `resolveProfile` 与 `AnthropicProvider` 新增可选 `promptCacheTtl: '5m' | '1h'` 支持（默认 `5m`；显式配 `'1h'` 时附带 `cache_control.ttl = '1h'`，若兼容代理返回 400/422 提及 `ttl` 则自动降级为标准 `{ type: 'ephemeral' }`）；
+  - **TTL-Aware 空闲微压缩**：当云端会话闲置超过 TTL（上游缓存已自然过期）且可清理早期工具结果 ≥1,500 tokens 时，趁冷重建前自动执行一次零 LLM 摘要请求的免费 `microcompact()`（本机推理引擎不触发），减少冷重建输入与首字延迟；`/context` 体检弹窗新增 **「运行时缓存断层与加速遥测」** 区块展示缓存状态、最近断层归因、死路拦截与竞速统计。
+- **跨压缩死路经验去重账本（Dead-End Buffer）**（新增 `src/dead-end-memory.js`，接入 `src/agent.js`、`src/context.js`）：
+  - 确定性记录已失败的 Shell / HTTP 探测（含退出码 0 但返回 HTTP 401/403/404/405/429/5xx 或 WAF 拦截的 `curl`/`wget`/`WebFetch`，排除良性 `grep` exit 1）与 `Edit`/`Write` 失败签名（最多 40 条 LRU），严格保留 HTTP 方法与鉴权存在标签（`[auth]` vs `[no-auth]`），防止把无凭证 `403` 误合并到带凭证重试；
+  - 同条件重复失败 ≥2 次时仅向当前尾部 `tool_result` 追加 1 行 `[Dead-End ×N]` 换路提示（**零前缀缓存击穿**），同条件一旦成功自动移出账本；跨全量压缩持久化为 `<dead-end-ledger>`，并在派生竞速 / CTF 子 Agent 时透传最近已知死路简报。
+- **超长工具输出中间段高信号保真摘录**（`src/spill.js`、`src/agent.js`）：
+  - 新增 `extractMiddleSignals`，在 `spillOutput` 头尾截断超长输出并归档原文前，零成本扫描被折叠的中间段，按 **Flag（含自定义 `flagFormats`）优先 → 编译/测试报错与 `[+]` / `vulnerable` 命中行** 的顺序摘录最多 12 行（≤2,400 字符）嵌入省略提示块，避免关键线索落入中间盲区浪费额外 `Recall` / `Grep` 往返。
+- **测试**：新增 `test/janus-2110.test.mjs`（7 项测试）；本机全量 3,233 项：`3,227` 通过 / `0` 失败 / `6` 跳过（22.97 s）；公开仓库 278 项：`272` 通过 / `0` 失败 / `6` 跳过（4.43 s）。
+
 ## 2.10.4 · 丝滑：工具在跑时界面不再空转、长会话跑工具不再卡、联网搜索不再一卡几分钟 · 2026-12-10
 
 这一版全部按实测改：用真实的 JANUS 程序起隔离实例（独立数据目录、假模型服务），在一份 668 条消息、8747 个显示条目的长会话上，改前改后用同一个脚本背靠背对比。
