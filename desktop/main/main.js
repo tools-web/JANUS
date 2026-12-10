@@ -67,6 +67,8 @@ import { DECEPTION_PRESETS, createDeceptionProxyServer, exportNginxDeceptionSnip
 import { ADAPTIVE_BENCHMARK_DATASET, advanceAdaptiveRound, buildAdaptiveRuleRefinementPrompt, createAdaptiveDefenseLoop, evaluateWafRuleset, exportModSecurityRules, loadAdaptiveLoop, recordCrossValidation, runShadowValidation, saveAdaptiveLoop, synthesizeWafRuleFromSample } from '../../src/adaptive-waf.js';
 import { analyzeSessionTrajectory } from '../../src/trajectory-doctor.js';
 import { auditSkills, scanSkillEntries } from '../../src/skill-doctor.js';
+import { JAVA_AUDIT_CATEGORIES, discoverJdks, queryJavaCallTrace } from '../../src/java-audit-index.js';
+import { buildBlindChallengePrompt, buildUnitAuditPrompt, exportJavaAuditReport, loadJavaAuditState, mergeRootCauseFindings, recordBlindChallenge, recordJavaHypothesis, resetJavaAuditState, resolveJavaGap, scanAndSaveJavaAudit, setJavaHypothesisVerdict, verifyEvidenceAnchor } from '../../src/java-audit-ledger.js';
 import { exportCrsSarifFile, summarizeCrsLedger } from '../../src/crs-ledger.js';
 import { BUILTIN_MCP } from '../../src/mcp.js';
 import { restoreWindowBounds } from './window-bounds.js';
@@ -77,7 +79,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.12.0';
+const VERSION = '2.13.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -2154,6 +2156,67 @@ async function start() {
             const cfg = manager.cfg || {};
             return auditSkills(scanSkillEntries(loc || '', cfg.disabledSkills ?? []));
         },
+        // 2.13.0：Java / Spring / MyBatis 零编译白盒证据审计工作台 IPC（纯本地零额外 LLM 调用）
+        'javaAudit.meta': () => ({ categories: JAVA_AUDIT_CATEGORIES, jdks: discoverJdks() }),
+        'javaAudit.state': (loc = '') => {
+            if (!loc) return { state: null, categories: JAVA_AUDIT_CATEGORIES };
+            const state = loadJavaAuditState(loc);
+            if (!state) return { state: null, categories: JAVA_AUDIT_CATEGORIES };
+            const { methods: _omit, fileHashes: _hashes, ...lean } = state;
+            return { state: lean, mergedFindings: mergeRootCauseFindings(state.hypotheses || []), categories: JAVA_AUDIT_CATEGORIES };
+        },
+        'javaAudit.scan': ({ loc = '', skills = [], incremental = true } = {}) => {
+            const state = scanAndSaveJavaAudit(loc, { skills, incremental: incremental !== false });
+            const { methods: _omit, fileHashes: _hashes, ...lean } = state;
+            return { state: lean, mergedFindings: mergeRootCauseFindings(state.hypotheses || []), categories: JAVA_AUDIT_CATEGORIES };
+        },
+        'javaAudit.trace': ({ loc = '', target = '', depth = 3, limit = 40 } = {}) => {
+            const state = loadJavaAuditState(loc);
+            if (!state) throw new Error('请先对该目录执行零编译索引');
+            return queryJavaCallTrace(state, target, { depth: Number(depth) || 3, limit: Number(limit) || 40 });
+        },
+        'javaAudit.verifyAnchor': ({ loc = '', file = '', startLine = 1, endLine, quote = '', sha256 = '' } = {}) => (
+            verifyEvidenceAnchor(loc, { file, startLine: Number(startLine), endLine: endLine !== undefined ? Number(endLine) : Number(startLine), quote, sha256 })
+        ),
+        'javaAudit.recordHypothesis': ({ loc = '', input = {}, strict = true } = {}) => {
+            const hyp = recordJavaHypothesis(loc, input, { strict: strict !== false });
+            const state = loadJavaAuditState(loc);
+            return { hypothesis: hyp, mergedFindings: mergeRootCauseFindings(state?.hypotheses || []) };
+        },
+        'javaAudit.resolveGap': ({ loc = '', hypId = '', gapId = '', status = 'resolved', reason = '', by = 'reviewer' } = {}) => {
+            const hyp = resolveJavaGap(loc, hypId, gapId, { status, reason, by });
+            const state = loadJavaAuditState(loc);
+            return { hypothesis: hyp, mergedFindings: mergeRootCauseFindings(state?.hypotheses || []) };
+        },
+        'javaAudit.setVerdict': ({ loc = '', hypId = '', verdict = '', reason = '', by = 'reviewer' } = {}) => {
+            const hyp = setJavaHypothesisVerdict(loc, hypId, verdict, { reason, by });
+            const state = loadJavaAuditState(loc);
+            return { hypothesis: hyp, mergedFindings: mergeRootCauseFindings(state?.hypotheses || []) };
+        },
+        'javaAudit.recordChallenge': ({ loc = '', hypId = '', payload = {} } = {}) => {
+            const hyp = recordBlindChallenge(loc, hypId, payload);
+            const state = loadJavaAuditState(loc);
+            return { hypothesis: hyp, mergedFindings: mergeRootCauseFindings(state?.hypotheses || []) };
+        },
+        'javaAudit.unitPrompt': ({ loc = '', unitId = '' } = {}) => {
+            const state = loadJavaAuditState(loc);
+            const unit = state?.units?.find(u => u.id === unitId);
+            if (!unit) throw new Error(`未找到审计单元：${unitId}`);
+            return { prompt: buildUnitAuditPrompt(unit) };
+        },
+        'javaAudit.challengePrompt': ({ loc = '', hypId = '' } = {}) => {
+            const state = loadJavaAuditState(loc);
+            const hyp = state?.hypotheses?.find(x => x.id === hypId);
+            if (!hyp) throw new Error(`未找到假设：${hypId}`);
+            return { prompt: buildBlindChallengePrompt(hyp) };
+        },
+        'javaAudit.exportReport': ({ loc = '', format = 'html', writeToDisk = true } = {}) => {
+            const state = loadJavaAuditState(loc);
+            if (!state) throw new Error('无审计状态可导出，请先执行零编译索引');
+            return exportJavaAuditReport(state, format, { writeToDisk: Boolean(writeToDisk) });
+        },
+        'javaAudit.discoverJdks': () => ({ jdks: discoverJdks() }),
+        'javaAudit.reset': (loc = '') => ({ reset: resetJavaAuditState(loc) }),
         'bg.list': () => listBackground(),
         'bg.stop': id => void stopBackground(id),
         'bg.log': id => backgroundLog(id),

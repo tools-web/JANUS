@@ -2268,7 +2268,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.12.0（2026-12-10）'),
+        ...section('本版更新 · 2.13.0（2026-12-10）'),
+        group(
+            row('/java-audit Java 白盒证据审计工作台（15 类零编译预筛）', '受 Gary-yang1/Corvus 公开架构启发（100% 干净室零依赖 Node.js/ESM 原创实现），新增 src/java-audit-index.js 与四标签桌面工作台（/java-audit、别名 /corvus，支持 Ctrl+K 打开）：无需 mvn/gradle 编译即可完成 15 类安全预筛、薄 Servlet doGet→doPost 委派折叠去重、MyBatis XML ${} 映射、pom.xml/build.gradle 高危依赖 × import 可达性关联、调用链追踪与只读本机多 JDK 发现。'),
+            row('SHA-256 代码锚点、Gap 阻断门禁与去偏盲审账本', '新增 src/java-audit-ledger.js（原子落盘于 .janus-java-audit/audit-state.json）：程序级核验相对路径（防穿越）、逐字代码片段与 SHA-256 摘要，严格模式要求非空 toolCallId 来源；存在未闭合验证缺口（Gap）的假设锁定为 partial 并阻断直接 confirmed，直至全部 Gap 附理由解决/豁免；支持剥离主观摘要与置信度的去偏盲审提示词、同根因多入口合并、按文件哈希增量复用未变结论，以及离线独立 HTML / Markdown / JSON 报告导出。'),
+            row('内置 janus-java-decompiler MCP 扩展 4 个源码审计工具', '免新增后台进程，直接扩展 java_source_index（带 60 秒索引缓存）、java_call_trace、java_verify_anchor 与 java_discover_jdks 四个只读工具，并配套原创 skills/java-whitebox-audit/SKILL.md 证据审计流程技能（不干扰现有 2 条默认攻防极速夺旗流程与单模型 Basalt 约束）。'),
+            row('会话预算 80% 软收尾提醒（零前缀缓存击穿）', 'src/agent.js 在既有 100% 预算硬停之前新增一次性 80% 软收尾闸门：达到 80% 用量时发出 UI 提示并仅向消息尾部追加一条 <system-reminder>，引导停止领取新子任务并尽快汇总在途证据与结论；未设置会话预算时零开销、零影响。'),
+        ),
+        ...section('2.12.0（2026-12-10）'),
         group(
             row('终端输出确定性去噪折叠（省 50%–88% 噪声 Token）', '新增 src/output-fold.js（受 rtk-ai/rtk 启发，纯 Node 零依赖），仅对回传给模型的冗长 Shell tool_result 生效（界面保留完整原文）：归并 \\r 进度条、折叠重复/进度刷新行及连续测试通过/包管理器刷屏，严格绕过 cat / xxd / strings / objdump / git diff 等精确命令，永不折叠 Flag、报错、Traceback、[+]/VULNERABLE 与 nmap open 端口行；累计节省统计接入 /context 体检弹窗。'),
             row('/skill-doctor 零开销技能静态体检', '新增 src/skill-doctor.js 与 harness.skillDoctor IPC，支持输入 /skill-doctor 或在 Ctrl+K 命令面板打开只读体检弹窗：一键排查全部 SKILL.md 的 frontmatter 缺失、跨目录重名遮蔽、常驻 description 过长 Token 占用、相对伴生文件（references/scripts/kit/assets）断链及外部技能可疑指令。'),

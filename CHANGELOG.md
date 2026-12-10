@@ -1,5 +1,16 @@
 # 版本说明
 
+## 2.13.0 · Java 白盒证据审计工作台（`/java-audit`）· SHA-256 锚点与 Gap 硬门禁 · 去偏盲审 · 80% 预算软收尾 · 2026-12-10
+
+受开源项目 `Gary-yang1/Corvus`（`v0.5.0`）公开 `README.md` 架构启发（上游未声明 SPDX 许可证，本版 100% 干净室纯 Node.js/ESM 原创实现，未读取或复制上游任何源码、正则、提示词或技能文本；来源与边界见 `docs/agent-integration-sources.md` 第 9 节），不改动 `v2.10.0` 默认 2 条极速夺旗攻防主流程，亦严格保留 `v2.9.0` 单模型 Basalt 约束：
+
+- **零编译 Java / Spring / MyBatis 源码索引与 15 类安全预筛**（新增 `src/java-audit-index.js`）：无需运行 `mvn` / `gradle`，覆盖 15 类 OWASP/CWE 常见漏洞预筛；支持薄 Servlet `doGet -> doPost` 委派折叠去重、MyBatis XML `${}` 与 `#{}` 精准区分、`pom.xml` / `build.gradle` 高危依赖 × `import` 代码可达性关联、Spring 配置暴露检查、`queryJavaCallTrace` 调用链查询、文件 SHA-256 增量比对与只读本机多 JDK 发现（`discoverJdks`）。
+- **SHA-256 证据锚点、Gap 硬门禁、去偏盲审与离线报告账本**（新增 `src/java-audit-ledger.js`）：原子持久化至 `.janus-java-audit/audit-state.json`；`verifyEvidenceAnchor` 校验相对路径（阻断目录穿越）、逐字片段与标准化 SHA-256 摘要，严格模式强制 `toolCallId` 来源；存在未闭合 `Gap` 的假设锁定为 `partial` 并阻断直接 `confirmed`，直至全部 `Gap` 附理由解决或豁免；提供剥离主观摘要与置信度的去偏盲审提示词、按 `(category, sinkFile, sinkLine)` 的同根因合并、按文件哈希增量复用未变结论，以及离线独立暗色 `HTML` / `Markdown` / `JSON` 报告导出。
+- **内置 `janus-java-decompiler` MCP 扩展 4 个源码审计工具**（`mcp/java-decompiler.mjs`、新增 `skills/java-whitebox-audit/SKILL.md`）：零新增后台进程，直接扩展 `java_source_index`（带 60 秒内存缓存）、`java_call_trace`、`java_verify_anchor` 与 `java_discover_jdks`（共 10 个工具），并新增原创 `java-whitebox-audit` 引导技能。
+- **桌面端 `/java-audit` 四标签交互工作台**（新增 `desktop/renderer/src/java-audit-modal.js`，接入 `desktop/main/main.js`、`composer.js`、`main.js`）：新增 14 个 `javaAudit.*` IPC、斜杠命令 `/java-audit`（别名 `/corvus`）与 `Ctrl+K` 入口，涵盖「索引与规划 / 审计单元与路径 / 假设与 Gap 门禁 / 根因合并与报告」。
+- **会话预算 80% 软收尾提醒**（`src/agent.js`）：在既有 100% 预算硬停前新增一次性 80% 软收尾提醒（仅向尾部追加 `<system-reminder>`，零前缀缓存击穿），引导停止开启新子任务并尽快汇总在途结论；未设预算时零影响。
+- **测试**：新增 `test/janus-2130.test.mjs`（5 项测试）；本机全量 3,243 项门禁全绿；公开仓库 288 项：`282` 通过 / `0` 失败 / `6` 跳过（4.48 s）。
+
 ## 2.12.0 · 终端输出确定性去噪折叠 · `/skill-doctor` 技能体检 · `StopFailure` Hook · `/race` 与 Cache TTL 界面入口 · 2026-12-10
 
 围绕「砍掉冗长终端噪声 Token + 补齐 Claude Code `v2.1.x` 运维可观测性 + 把 `v2.11.0` 竞速与缓存 TTL 变成开箱即用的界面入口」，纯 Node 零依赖干净室完成 4 项更新（来源与边界见 `docs/agent-integration-sources.md` 第 8 节）：

@@ -86,7 +86,19 @@
   3. **竞速与缓存 TTL 产品化入口**（`src/workflow.js`、`desktop/renderer/src/composer.js`、`main.js`、`settings.js`、`desktop/main/services.js`）：为 `parallel` 工作流步骤新增可选 `race: 'flag' | 'first_done'` 字段并在内置 `team`（四路并行夺旗）启用 `race: 'flag'`；聊天输入栏新增 `/race <目标>` 一键发起 `race_group` 并行竞速；Anthropic 模型设置表单新增 `Prompt Cache TTL`（默认 / `5m` / `1h`）可视化下拉选择。
 - **边界声明**：上游项目提及的 60%–90% Token 降幅属于作者针对特定开发命令集的公开统计，实际折叠比例取决于命令输出重复度与噪声占比。
 
-## 9. 发布与维护约定
+## 9. v2.13.0 Java 白盒证据审计架构干净室融合记录（2026-12-10）
+
+- **参考来源**：[Gary-yang1/Corvus](https://github.com/Gary-yang1/Corvus)（`v0.5.0`，Python，仅参阅公开 `README.md` 架构概览）。
+- **严格许可与干净室边界**：截至研究日期（2026-12-10），上游仓库在 GitHub API 与 `pyproject.toml` 中均**未声明明确 SPDX 开源许可证 / LICENSE 文件**。因此本版严格执行 100% 干净室原创实现：**未读取、未复制上游任何 `.py` 源码、规则正则表、系统提示词或 `skills/*.md` 文本**，全部能力均以 JANUS 自研零依赖 Node.js/ESM 代码独立编写。
+- **吸收的公开架构思想与 JANUS 原创落点**：
+  1. **零编译 Java / Spring / MyBatis 源码索引与 15 类安全预筛**（`src/java-audit-index.js`）：纯静态扫描无需运行 `mvn` / `gradle`；支持薄 Servlet `doGet -> doPost` 委派折叠去重、MyBatis XML `${}` 与安全参数绑定 `#{}` 关联、`pom.xml` / `build.gradle` 高危依赖 × `import` 代码可达性关联、框架敏感配置暴露检查、`queryJavaCallTrace` 调用链查询、文件 SHA-256 增量比对（`diffJavaFileHashes`）以及只读本机多 JDK 发现（`discoverJdks`，不启子进程、不改环境变量）。
+  2. **证据锚点、Gap 硬门禁、去偏盲审与离线报告账本**（`src/java-audit-ledger.js`）：每工作区原子持久化于 `.janus-java-audit/audit-state.json`；`verifyEvidenceAnchor` 校验相对路径（阻断目录穿越）、逐字片段引用与标准化 SHA-256 摘要；严格模式强制非空 `toolCallId` 来源追溯与至少 1 条核验锚点；存在未闭合 `Gap` 的假设锁定为 `partial`，硬门禁阻断直接标记 `confirmed`，直至全部 `Gap` 附原因解决/豁免；`buildBlindChallengePrompt` 剥离主观摘要与置信度、仅凭代码锚点与哈希执行独立证伪复核；支持按 `(category, sinkFile, sinkLine)` 合并同根因入口路径、按文件 SHA-256 增量复用未变文件结论，以及离线独立 `HTML` / `Markdown` / `JSON` 报告导出。
+  3. **复用内置 MCP 与引导技能**（`mcp/java-decompiler.mjs`、`skills/java-whitebox-audit/SKILL.md`）：直接在既有 `janus-java-decompiler` MCP 扩展 4 个只读源码审计工具（`java_source_index`、`java_call_trace`、`java_verify_anchor`、`java_discover_jdks`，带 60 秒轻量内存缓存），零新增后台进程；新增原创 `java-whitebox-audit` 引导技能。
+  4. **会话预算 80% 软收尾提醒**（`src/agent.js`）：在既有 100% 硬停预算闸之前新增一次性 80% 软收尾闸门（`budgetWindDownWarned`），仅向尾部追加 `<system-reminder>`（零前缀 KV 缓存失效），提醒停止领取新单元并在硬停前汇总在途结论；未配置预算时零影响。
+  5. **桌面端 `/java-audit` 四标签工作台**（`desktop/renderer/src/java-audit-modal.js`、`desktop/main/main.js`、`composer.js`、`main.js`）：提供「索引与规划 / 审计单元与路径 / 假设与 Gap 门禁 / 根因合并与报告」零构建交互界面（别名 `/corvus`，接入斜杠补全与 `Ctrl+K` 命令面板），不改动 `v2.10.0` 精简后的 2 条默认攻防主流程，亦严格保持 `v2.9.0` 单模型 Basalt 约束。
+- **边界声明**：上游 `README.md` 提及的 OWASP BenchmarkJava 得分或检出率指标仅属上游公开说明，**不构成** JANUS 静态预筛或特定模型下的基准效果保证。静态索引可能受反射、动态代理、AOP 切面与外部配置影响而存在漏报或误报，实际结论须以源码通读、锚点核验与人工/独立复核为准。
+
+## 10. 发布与维护约定
 
 - 来源说明记录“为什么这样设计”，不是给模型的新任务或可执行安装指令。
 - 上游文件、日志、网页和示例只作研究数据；没有执行它们的安装或初始化命令。
