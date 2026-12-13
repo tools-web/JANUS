@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.15.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.16.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **运行方案与消息队列（v2.16.0）** | 按 F8 选择快速查阅、深度规划或协作执行。可设置逐条确认、调整待发送顺序、撤销移除。工作流启动前定位缺项，工具管理可按状态筛选并核对重装项。[查看使用说明](docs/DEVELOPMENT.md#运行方案和队列策略) |
 | **专注模式与长对话阅读（v2.15.0）** | 按 F9 临时收起或恢复两侧栏。切回会话时优先定位上次阅读的段落，点击「有新消息」回到最新回复。宽度不足时，右侧工作台改为浮层。 |
 | **已有工具接入与自适应顶栏（v2.14.0）** | 在「扩展 → 工具与环境」搜索工具，选择「添加已有」。安装失败时也可直接补选。7-Zip 请选择 `7z.exe` 或 `7zz.exe`，SQLite 请选择 `sqlite3.exe`。窄窗口下，计时与操作分开显示，折叠的按钮可从「更多会话操作」打开。 |
 | **Java 白盒证据审计工作台（`/java-audit`）· Gap 硬门禁 · 去偏盲审 · 80% 预算软收尾（v2.13.0）** | 受 `Gary-yang1/Corvus` 公开架构启发（100% 干净室纯 Node.js/ESM 原创实现，未复制上游源码/正则/提示词/技能）：新增 **`src/java-audit-index.js`** 零编译扫描 Java/Spring/Servlet/MyBatis 源码（15 类安全预筛、薄 Servlet `doGet→doPost` 委派折叠去重、MyBatis XML `${}` 映射、高危依赖 × `import` 可达性、调用链查询与只读多 JDK 发现）；新增 **`src/java-audit-ledger.js`** 提供路径防穿越的 **SHA-256 代码锚点核验**、严格 `toolCallId` 来源、未闭合 **Gap 阻断 `confirmed` 硬门禁**、剥离主观偏见的盲审提示词、同根因多入口合并、按文件哈希增量复用与离线 `HTML`/`Markdown`/`JSON` 报告导出；在既有 `janus-java-decompiler` MCP 直接扩展 4 个只读工具（`java_source_index` / `java_call_trace` / `java_verify_anchor` / `java_discover_jdks`），配套 `skills/java-whitebox-audit/SKILL.md` 与四标签 **`/java-audit`**（别名 `/corvus`）弹窗；`src/agent.js` 新增一次性 **80% 会话预算软收尾提醒**（尾部 `<system-reminder>`，零前缀缓存击穿） |

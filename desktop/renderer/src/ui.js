@@ -348,14 +348,28 @@ export function openDialog(o) {
         o.onClose?.();
     };
     const key = (e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented && !composing(e)
-            && topDialogLayer() === ov && !document.querySelector('.menu')) {
+        if (e.key !== 'Escape' && !(o.containKeys && e.key === 'Tab')) return;
+        if (e.defaultPrevented || composing(e) || topDialogLayer() !== ov || document.querySelector('.menu')) return;
+        if (e.key === 'Escape') {
             e.stopPropagation();
             close();
+        } else if (o.containKeys && e.key === 'Tab') {
+            const items = [...ov.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]')]
+                .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+            const i = items.indexOf(document.activeElement);
+            if (i < 0 || (e.shiftKey ? i === 0 : i === items.length - 1)) {
+                e.preventDefault();
+                (e.shiftKey ? items.at(-1) : items[0])?.focus();
+            }
         }
     };
     const ov = overlay(close);
     const composing = dialogComposition(ov);
+    if (o.containKeys) {
+        // Preserve native text editing and stop workbench shortcuts (e.g.
+        // Ctrl+N) from moving the session while this form owns the keyboard.
+        ov.addEventListener('keydown', e => e.stopPropagation());
+    }
     ov.appendChild(h('div', { class: `dialog ${o.wide ? 'wide' : ''}`, role: 'dialog', 'aria-modal': 'true' }, h('h3', null, o.title), o.message ? h('p', null, o.message) : null, o.body));
     document.body.appendChild(ov);
     document.addEventListener('keydown', key, true);

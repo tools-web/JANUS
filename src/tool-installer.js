@@ -320,6 +320,7 @@ export function buildInstallPlan(domain = 'all', appCfg = {}, forensicsCfgOverri
                 tier: t.tier,
                 cmd: t.cmd,
                 source: t.source,
+                stale: t.stale,
                 found: t.found,
                 path: t.path,
                 hint: t.hint,

@@ -1,0 +1,200 @@
+/* The editor graph also uses .wf-preview. Keep the run dialog independent. */
+.overlay:has(> .dialog > .workflow-launch) {
+    align-items: center;
+    padding: 12px;
+}
+.dialog.wide:has(> .workflow-launch) {
+    display: flex;
+    flex-direction: column;
+    width: min(996px, 100%);
+    max-height: min(90dvh, 920px);
+    overflow: hidden;
+    padding: 0;
+}
+.dialog:has(> .workflow-launch) > h3 {
+    flex: none;
+    margin: 0;
+    padding: 17px 22px 7px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.workflow-launch {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-wrap: anywhere;
+}
+.wfl-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 18px;
+    flex: none;
+    padding: 0 22px 12px;
+    font-size: 12px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+}
+.wfl-context, .wfl-progress, .wfl-counts, .wfl-locate, .wfl-back {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.wfl-overview .i, .wfl-counts .i, .wfl-back .i {
+    flex: none;
+    width: 14px;
+    height: 14px;
+}
+.wfl-value {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.wfl-progress {
+    color: var(--amber);
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    min-height: 26px;
+}
+.wfl-progress.complete { color: var(--accent-ink); }
+.wfl-step-count { display: none; font-weight: 400; color: var(--muted); }
+.wfl-locate, .wfl-back {
+    font-size: 12px;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    border-radius: 7px;
+    padding: 5px 8px;
+}
+.wfl-locate:hover, .wfl-back:hover { background: var(--hover); }
+.wfl-content {
+    display: grid;
+    min-height: 0;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+.wfl-form, .wfl-rail {
+    min-width: 0;
+    min-height: 0;
+    padding: 18px 22px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 12px;
+}
+.wfl-form .form-grid {
+    grid-template-columns: minmax(76px, 19%) minmax(0, 1fr);
+    gap: 12px;
+}
+.wfl-form .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.wfl-form .seg button { padding: 0 3px; justify-content: center; white-space: nowrap; }
+.wfl-form :is(.select, .workflow-run-model) { max-width: 100%; width: 100%; }
+.wfl-form :is(.input, .textarea) { margin-bottom: 0; }
+.wfl-form .wspick { min-width: 0; }
+.wfl-form .wspick .i { flex-shrink: 0; }
+.wfl-form .wfl-note { margin: 12px 0 0; }
+.wfl-star { color: var(--red); }
+.wfl-heading {
+    margin: 18px 0 12px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+}
+.wfl-rail {
+    padding: 18px;
+    background: var(--sunken);
+    border-left: 1px solid var(--line);
+    scroll-padding-top: 48px;
+}
+.wfl-counts { color: var(--ink-2); font-size: 12.5px; font-weight: 550; }
+.wfl-counts .i { color: var(--accent-ink); }
+.wfl-rail .workflow-run-steps {
+    max-height: none;
+    overflow: visible;
+    gap: 0;
+    padding: 0;
+    margin-top: 10px;
+    border: 0;
+    background: transparent;
+}
+.wfl-rail .workflow-run-steps .r {
+    padding: 9px 0;
+    line-height: 1.45;
+}
+.wfl-rail .r + .r { border-top: 1px solid var(--line); }
+.wfl-rail .r .t { white-space: normal; }
+.wfl-rail .r .i, .wfl-rail .r .n { flex: none; }
+.wfl-rail .r .achip { max-width: 38%; overflow: hidden; text-overflow: ellipsis; }
+.wfl-review:has(.workflow-preflight[hidden]) { display: none; }
+.wfl-back {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin-left: auto;
+    background: var(--raised);
+    box-shadow: 0 0 0 1px var(--line);
+}
+.wfl-review .workflow-preflight {
+    padding: 12px;
+    margin: 8px 0 18px;
+    background: var(--raised);
+}
+.wfl-review .workflow-preflight-commands { max-height: none; overflow: visible; }
+.wfl-review :is(.workflow-preflight-note, .workflow-preflight-context) { font-size: 12px; margin: 6px 0; }
+.workflow-launch .actions {
+    flex: none;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 0;
+    border-top: 1px solid var(--line);
+    padding: 12px 18px;
+}
+.wfl-stage { margin-right: auto; font-size: 12px; color: var(--muted); }
+.wfl-stage:empty { display: none; }
+.workflow-launch :is(button, input, textarea, select):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+/* On compact windows one scroll container owns the form and the preview.
+   The summary and launch controls stay reachable at either end. */
+@media (max-width: 830px) {
+    .dialog.wide:has(> .workflow-launch) { max-height: calc(100dvh - 24px); }
+    .wfl-step-count { display: inline; }
+    .wfl-content {
+        display: block;
+        overflow: auto;
+        overscroll-behavior: contain;
+        scroll-padding-block: 46px 12px;
+    }
+    .wfl-form, .wfl-rail { overflow: visible; padding: 16px; }
+    .wfl-rail { border: 0; border-top: 1px solid var(--line); }
+    .wfl-stage:not(:empty) { flex: 1 0 100%; }
+}
+@media (max-width: 600px) {
+    .wfl-overview {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 8px;
+        padding: 0 14px 10px;
+    }
+    .wfl-overview .wfl-context { grid-column: 1; }
+    .wfl-progress { grid-column: 2; grid-row: 1 / 3; }
+    .wfl-form .form-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .wfl-form .form-grid > label { padding-top: 6px; }
+    .workflow-launch .actions { gap: 6px; padding: 10px; }
+    .workflow-launch .actions .btn { padding-inline: 9px; }
+}
+@media (max-width: 400px) {
+    .wfl-form .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .wfl-progress { display: grid; grid-template-columns: auto auto; gap: 2px 6px; }
+    .wfl-locate { grid-column: 1 / -1; justify-content: center; }
+}
+@media (max-height: 390px) {
+    .dialog.wide:has(> .workflow-launch) { overflow: auto; max-height: calc(100dvh - 24px); }
+    .workflow-launch { flex-shrink: 0; }
+    .wfl-content { display: block; overflow: visible; }
+    .wfl-form, .wfl-rail { overflow: visible; padding: 12px; }
+}

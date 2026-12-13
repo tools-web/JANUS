@@ -80,7 +80,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.15.0';
+const VERSION = '2.16.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -1846,8 +1846,12 @@ async function start() {
                         const input = {};
                         if (patch.builtinMcp)
                             input.builtinMcp = patch.builtinMcp;
-                        if (patch.mcpServers && Object.keys(patch.mcpServers).length)
+                        if (patch.mcpServers && Object.keys(patch.mcpServers).length) {
+                            // A settings window may have saved a server since the review opened.
+                            if (Object.keys(patch.mcpServers).some(name => Object.hasOwn(cur.mcpServers ?? {}, name)))
+                                throw new Error('同名 MCP 已配置，未覆盖。请刷新工具列表后重试。');
                             input.mcpServers = { ...(cur.mcpServers ?? {}), ...patch.mcpServers };
+                        }
                         if (Array.isArray(patch.enableSkills) && patch.enableSkills.length) {
                             const enableSet = new Set(patch.enableSkills);
                             input.disabledSkills = (cur.disabledSkills ?? []).filter(s => !enableSet.has(s));

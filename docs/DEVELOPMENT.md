@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.15.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.16.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -50,6 +50,30 @@ npm start -- "--user-data-dir=$lab\chromium"
 | `sidebar-list.js` | 按会话和分组标识复用列表节点。 |
 | `transcript-stream.js` | 追加未完成的正文或代码，收到完整答复后以 Markdown 解析结果为准。 |
 | `turn-navigator.js` | 根据当前可见消息定位轮次，更新活动刻度。 |
+
+## 运行方案和队列策略
+
+首页的「运行方案」、会话输入框的权限菜单和 F8 打开同一个面板。下面的预设只请求相应的会话参数，模型服务决定实际支持的思考力度。
+
+| 方案 | 权限 | 思考力度 |
+| --- | --- | --- |
+| 快速查阅 | 计划模式 | 低 |
+| 深度规划 | 计划模式 | 高 |
+| 协作执行 | 询问权限 | 中 |
+
+只想调整队列时可以不选方案。网页工具开关默认保持现状，勾选关闭只影响内置网页搜索和抓取。模型服务、MCP 和终端的网络访问由各自配置控制。工作流启动窗口使用独立的模型和权限选项。
+
+- `run-policy.js` 只输出相对当前会话的差异。常用方案仅保存预设编号、队列偏好和网页工具关闭选项，使用时需显式载入并应用。
+- `run-setup.js` 展示运行前后的差异，通过现有状态接口读取 MCP 注册数量。读取时不发起模型请求。服务已连接不代表其中的每个工具都能成功调用。
+- `input-queue.js` 以会话队列对象区分界面状态。待发送消息、逐条确认选项和撤销记录保留在当前窗口内存中。最近一次移除后 20 秒内最多可撤销 5 条。退出前请处理未发送消息。
+- `main.js` 在运行转为空闲时判断是否接续。停止、错误、等待响应、未成功完成的工作流、需在本地处理的指令都会暂停自动发送。空输入框显式发送时，逐条确认仅处理队首一条。普通对话运行期间可能将消息补充进本轮，工作流运行期间不接受队列插入。
+- `workflow-launch.js` 负责核对和定位输入、显示阶段及预览。工具管理的检索和选中状态由 `tool-setup-model.js` 分开维护，`tool-setup-review.js` 负责安装前确认。
+
+## 设计参考
+
+- 参考 [Anthropic 对工作流与 Agent 的区分](https://www.anthropic.com/research/building-effective-agents)和 [OpenCode 的规划与执行入口](https://github.com/anomalyco/opencode#agents)，JANUS 将普通会话方案与有固定步骤的工作流分开，并沿用现有权限系统。
+- [VS Code 的队列交互](https://github.com/microsoft/vscode-docs/blob/main/docs/chat/chat-overview.md)区分了排队和运行中补充。JANUS 保留原有发送习惯，另提供逐条确认、键盘排序和撤销。
+- 结合 [Anthropic 的工具设计文章](https://www.anthropic.com/research/writing-tools-for-agents)，用筛选和摘要减少一次展示的无关信息。Windows 识别路径参考 [Scoop 目录结构](https://github.com/ScoopInstaller/Scoop/wiki/Scoop-Folder-Layout)、[7-Zip 清单](https://github.com/ScoopInstaller/Main/blob/master/bucket/7zip.json)、[SQLite 清单](https://github.com/ScoopInstaller/Main/blob/master/bucket/sqlite.json)及 [Chocolatey 安装说明](https://docs.chocolatey.org/en-us/choco/setup/)。发现文件后仍需自行核对来源与版本。
 
 ## 如何验证
 
