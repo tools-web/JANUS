@@ -1295,6 +1295,10 @@ export class Manager {
             workflow: this.wfView(l),
             exploration: l.data.fgs ? fgsView(l.data.fgs) : null,
             failed: Boolean(l.lastError) && !running,
+            // A stopped or halted turn is not always an error. Preserve the
+            // distinction for the queue even when the transcript is folded.
+            turnInterrupted: !running && (['aborted', 'halt', 'error'].includes(a.lastOutcome?.status) ||
+                a.messages.at(-1)?.kind === 'interrupt'),
             pinned: l.data.pinned,
             goal: a.goal ? { text: a.goal.text, check: a.goal.check, maxRounds: a.goal.maxRounds, rounds: a.goal.rounds, status: a.goal.status, last: a.goal.last } : undefined,
         };

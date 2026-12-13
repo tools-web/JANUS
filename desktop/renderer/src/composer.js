@@ -899,7 +899,7 @@ export class Composer {
                         : dom === 'forensics'
                             ? '指定检材路径（E01/内存/PCAP/手机/数据库）或案件目标…（已开启原始检材只读保全）'
                             : '让 JANUS 帮你做点什么…（编程 · 电子取证 · 攻防 CTF）';
-            this.ta.placeholder = !st ? idlePlaceholder : busyNow ? '运行中 · Enter 把消息加入队列，可编辑后发送…' : '回复 JANUS…';
+            this.ta.placeholder = !st ? idlePlaceholder : busyNow ? '运行中 · ' + (S.prefs.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter') + ' 加入消息队列…' : '回复 JANUS…';
         }
         this.syncRing(st);
         this.updateSend();
@@ -928,10 +928,13 @@ export class Composer {
             this.sendBtn.replaceChildren(icon(mode === 'stop' ? 'stop' : 'up'));
         this.sendMode = mode;
         this.sendBtn.className = `send ${mode === 'stop' ? 'stop' : ''} ${mode === 'sendq' ? 'sendq' : ''}`;
-        this.sendBtn.title = pending || failed || mismatched ? (running ? '停止当前运行（草稿中的附件保留）' : pending ? '正在读取附件，完成后再发送' : mismatched ? '附件属于原项目，请切回原项目或移除附件后再发送' : '有失败附件，请重试或移除失败项后再发送') : mode === 'enqueue' ? '运行中：加入消息队列（Enter）；再按一次 Enter 立刻发出'
-            : mode === 'sendq' ? `立刻发送队列里的 ${qlen} 条（Enter）`
+        const key = S.prefs.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter';
+        const queueAction = this.hk.state()?.workflow?.active ? '工作流结束后可发送队列'
+            : this.hk.queueManual?.() ? '仅提交队首一条' : running ? '将队列补充到本轮' : '发送首条，后续逐轮接续';
+        this.sendBtn.title = pending || failed || mismatched ? (running ? '停止当前运行（草稿中的附件保留）' : pending ? '正在读取附件，完成后再发送' : mismatched ? '附件属于原项目，请切回原项目或移除附件后再发送' : '有失败附件，请重试或移除失败项后再发送') : mode === 'enqueue' ? '加入消息队列（' + key + '）'
+            : mode === 'sendq' ? queueAction + '（' + key + '）'
                 : mode === 'stop' ? '停止（Esc）'
-                    : '发送（Enter）';
+                    : '发送（' + key + '）';
         this.sendBtn.disabled = mode === 'none' || Boolean((pending || failed || mismatched) && !running);
         if (this.stopBtn)
             this.stopBtn.hidden = !(running && mode !== 'stop');
@@ -1083,6 +1086,7 @@ export class Composer {
             const wantsSend = ctrlSend ? e.ctrlKey || e.metaKey : !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
             if (wantsSend) {
                 e.preventDefault();
+                if (e.repeat) return;
                 if (this.pendingAttachments() || this.failedAttachments() || this.mismatchedAttachments())
                     return this.submit();
                 // 输入框空、队列里有 → 再按一次 Enter 立刻发出（双击 Enter 发送）
@@ -1331,7 +1335,10 @@ export class Composer {
                 closeMenu();
                 void this.setMode(m.id);
             } }, h('span', { class: 'di' }, icon(m.icon)), h('span', { class: 'dt' }, h('b', null, m.label), h('small', null, m.desc)), h('span', { class: 'meter', title: `自主程度 ${m.level}/5` }, [1, 2, 3, 4, 5].map(i => h('i', { class: i <= m.level ? 'f' : '' }))))));
-        showMenu(this.modeBtn, [{ header: '自主程度 · Shift+Tab 切换' }, { node: dial }], { above: true, width: 380 });
+        showMenu(this.modeBtn, [
+            { label: '运行方案…', icon: 'sliders', desc: 'F8', sub: '权限、思考力度与队列', onClick: () => this.hk.runSetup?.() },
+            { header: '自主程度 · Shift+Tab 切换' }, { node: dial },
+        ], { above: true, width: 380 });
     }
     /** 0.29：把当前会话的做法总结成一个可复用的 Skill——先生成草稿，弹预览让用户看/改，确认再存（不再是黑箱直存） */
     async saveAsSkill() {
@@ -1369,6 +1376,7 @@ export class Composer {
                         this.insert('/');
                     this.updatePopup();
                 } },
+            { label: '运行方案…', icon: 'sliders', desc: 'F8', onClick: () => this.hk.runSetup?.() },
             { label: '运行工作流…', icon: 'flow', desc: '/wf', onClick: () => this.hk.openWorkflowPicker?.() },
             { label: '投放新题 / 平台爬题…', icon: 'target', desc: '/ctf', onClick: () => this.hk.challengeHub?.() },
             { label: '一键导出某个题目 WP…', icon: 'book', desc: '/wp', disabled: !this.hk.state()?.id, onClick: () => this.hk.exportWp?.() },

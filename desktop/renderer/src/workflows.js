@@ -8,12 +8,15 @@ import { prepareDomainTask, templateDomain } from './workbench-domains.js';
 import { writingTemplateInfo, filterWorkflowCatalog, loadPinnedWorkflows, sortWorkflowsWithPins, togglePinnedWorkflow } from './workflow-catalog.js';
 import { openWorkflowHistory } from './workflow-history-ui.js';
 import { workflowPreflight } from './workflow-preflight.js';
+import { createWorkflowLaunch } from './workflow-launch.js';
 import { defaultRunProfile, isLocalProfile, libraryModeNote, runModeHint, runnableProfiles } from './workflow-mode.js';
 import { categoryBadgeInfo, filterSecurityFlagWorkflows, workflowCategory, workflowWorkspaceMode } from './workspace-mode.js';
 import { DEFAULT_REPORT_TEMPLATES, SENTINEL_METHODS, normalizeReportTemplates, safeSentinelCall, validateReportTemplateSelection } from './sentinel-ipc.js';
 
 /** 判断工程/报告类工作流是否必须强制选择报告模板（不阻断普通编程/测试与极速夺旗工作流） */
 export function requiresReportTemplate(w, options = {}) {
+    if (w?.reportTemplate?.required === true || (w?.requiresReportTemplate !== false &&
+        w?.inputs?.some(inp => inp.name === 'reportTemplateId' && inp.required === true))) return true;
     if (options?.requireReportTemplate === true || w?.requireReportTemplate === true || w?.requiresReportTemplate === true) return true;
     if (options?.requireReportTemplate === false || w?.requireReportTemplate === false || w?.requiresReportTemplate === false) return false;
     if (w?.kind === 'engineering' || w?.category === 'report') return true;
@@ -545,12 +548,13 @@ export function runDialog(w, hk, presetLoc, options = {}) {
     const originalLoc = loc;
     const writing = writingTemplateInfo(w);
     const sourceNote = writing ? h('p', { class: 'field-hint wf-template-source', role: 'status' }) : null;
-    const locBtn = h('button', { class: 'wspick' });
+    const locBtn = h('button', { class: 'wspick', type: 'button' });
     const drawLoc = () => {
         if (sourceNote) sourceNote.textContent = loc === originalLoc
             ? ['所选模板：' + writing.label, writing.note].filter(Boolean).join('。')
             : '打开时的模板：' + writing.label + '。项目已切换，新项目的同名模板可能不同。';
         locBtn.replaceChildren(icon(isRemote(loc) ? 'server' : 'folder'), h('span', null, loc ? locLabel(loc) : '选择项目…'), icon('down'));
+        locBtn.title = loc || '选择项目';
         if (fillLastBtn)
             fillLastBtn.hidden = Boolean(options.initialInputs) || !fields.length || !loadLastInputs(w.id, loc);
     };
@@ -558,26 +562,19 @@ export function runDialog(w, hk, presetLoc, options = {}) {
     let projectMenu;
     const openProject = (start = 'first') => workspaceMenu(locBtn, {
         current: loc,
-        formPicker: draft ? start : undefined,
-        pick: l => {
-            if (submitting || closed) return;
-            changeDiscoveryProject(l);
-            loc = l;
-            drawLoc();
-            invalidatePreview();
-        },
+        formPicker: start,
+        pick: selectProject,
         openFolder: async () => {
             const dir = await call('project.pick');
-            if (dir && !submitting && !closed) {
-                changeDiscoveryProject(dir);
-                loc = dir;
-                drawLoc();
-                invalidatePreview();
-            }
+            if (dir) selectProject(dir);
         },
         addServer: () => hk.addServer(),
     });
-    const fields = (domain ? domain.fields.map(f => ({ ...f, multiline: true })) : w.inputs).map((inp, i) => {
+    const needTemplate = requiresReportTemplate(w, options);
+    // The validated selector owns reportTemplateId. Never submit a second,
+    // independently edited text field for the same workflow input.
+    const declarations = domain ? domain.fields.map(f => ({ ...f, multiline: true })) : w.inputs;
+    const fields = declarations.filter(inp => !needTemplate || inp.name !== 'reportTemplateId').map((inp, i) => {
         const inputId = `workflow-run-${i}`;
         const el = inp.multiline
             ? h('textarea', { id: inputId, class: 'textarea', style: 'font-family: var(--font); min-height: 74px', placeholder: inp.placeholder ?? '', maxLength: 16000 })
@@ -590,20 +587,18 @@ export function runDialog(w, hk, presetLoc, options = {}) {
     const draft = bindDailyDraft(dailyDraftScope(w, options, S.screen === 'session' ? S.current : null), loc, fields,
         invalidatePreview, () => submitting || closed);
     locBtn.addEventListener('click', () => {
-        if (draft && projectMenu?.el.isConnected) projectMenu.close(true);
+        if (projectMenu?.el.isConnected) projectMenu.close(true);
         else projectMenu = openProject();
     });
-    if (draft) {
-        locBtn.setAttribute('aria-haspopup', 'menu');
-        locBtn.setAttribute('aria-expanded', 'false');
-        locBtn.addEventListener('keydown', e => {
-            if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey ||
-                (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
-            e.preventDefault();
-            e.stopPropagation();
-            projectMenu = openProject(e.key === 'ArrowUp' ? 'last' : 'first');
-        });
-    }
+    locBtn.setAttribute('aria-haspopup', 'menu');
+    locBtn.setAttribute('aria-expanded', 'false');
+    locBtn.addEventListener('keydown', e => {
+        if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey ||
+            (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        projectMenu = openProject(e.key === 'ArrowUp' ? 'last' : 'first');
+    });
     fillLastBtn = fields.length ? h('button', {
         class: 'btn sm ghost workflow-fill-last',
         type: 'button',
@@ -615,9 +610,19 @@ export function runDialog(w, hk, presetLoc, options = {}) {
             if (!prev)
                 return;
             draft?.beforeFill();
+            if (needTemplate && !tplSelect.disabled && typeof prev.reportTemplateId === 'string' &&
+                validateReportTemplateSelection(prev.reportTemplateId, reportTemplates).ok) {
+                tplSelect.value = prev.reportTemplateId;
+                void onSelectReportTemplate(tplSelect.value);
+            }
             for (const f of fields)
                 if (typeof prev[f.inp.name] === 'string')
                     f.el.value = prev[f.inp.name];
+            if (commandField) {
+                commandEditSeq++;
+                if (commandField.value !== appliedCheck?.command) appliedCheck = null;
+                invalidateDiscovery('已填入上次输入，旧发现结果已清除。');
+            }
             invalidatePreview();
             draft?.afterFill();
             toast('已填入上次输入');
@@ -641,13 +646,17 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         if (discover) discover.disabled = submitting;
         discoveryMessage(message);
     }
-    function changeDiscoveryProject(nextLoc) {
-        if (nextLoc === loc) return;
+    function selectProject(nextLoc) {
+        if (submitting || closed || nextLoc === loc) return;
         draft?.switchProject(nextLoc);
         // Never carry an unchanged auto-filled command into another project.
         if (appliedCheck && commandField?.value === appliedCheck.command) commandField.value = '';
         appliedCheck = null;
         invalidateDiscovery('项目已变化，发现结果已清除；未手改的自动填入命令也已清除。请重新发现。');
+        loc = nextLoc;
+        drawLoc();
+        if (needTemplate) void loadTemplates();
+        invalidatePreview();
     }
     commandField?.addEventListener('input', () => {
         commandEditSeq++;
@@ -717,13 +726,24 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         }
     }
     let mode = domain ? 'ask' : 'edits';
-    const modeSeg = h('div', { class: 'seg' });
-    const drawMode = () => modeSeg.replaceChildren(...[['edits', '自动编辑'], ['auto', '自动模式'], ['ask', '逐个确认'], ['yolo', '跳过权限']].map(([m, l]) => h('button', { class: mode === m ? 'on' : '', onclick: () => {
-            if (submitting || closed) return;
+    const permissions = { edits: '自动编辑', auto: '自动模式', ask: '逐个确认', yolo: '跳过权限' };
+    const modeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '新会话权限' });
+    const modeButtons = Object.entries(permissions).map(([m, label]) => {
+        const button = h('button', { type: 'button', onclick: () => {
+            if (submitting || closed || mode === m) return;
             mode = m;
             drawMode();
             invalidatePreview();
-        } }, l)));
+        } }, label);
+        modeSeg.appendChild(button);
+        return { m, button };
+    });
+    function drawMode() {
+        for (const { m, button } of modeButtons) {
+            button.className = mode === m ? 'on' : '';
+            button.setAttribute('aria-pressed', String(mode === m));
+        }
+    }
     drawMode();
     // 在哪个模型上跑：默认服务，或任一能用的服务（含本机模型）。只影响“开始运行”新建的工作流会话。
     const runnable = runnableProfiles(S.config);
@@ -741,14 +761,13 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         invalidatePreview();
     });
     drawModelHint();
-    const needTemplate = requiresReportTemplate(w, options);
     let reportTemplates = [...DEFAULT_REPORT_TEMPLATES];
-    let reportTemplateId = String(options?.initialTemplateId ?? '').trim();
-    let reportTemplateValid = Boolean(reportTemplateId && validateReportTemplateSelection(reportTemplateId, reportTemplates).ok);
+    let reportTemplateId = String(options.initialTemplateId ?? options.initialInputs?.reportTemplateId ?? '').trim();
+    let reportTemplateValid = false, templateEpoch = 0, validationEpoch = 0;
     const tplSelect = needTemplate ? h('select', { class: 'select', 'aria-label': '强制报告模板（必选）', 'data-testid': 'workflow-report-template-select' }) : null;
     const tplGuard = needTemplate ? h('div', { class: 'wf-tpl-guard-msg', role: 'status', 'data-testid': 'workflow-report-template-guard' }) : null;
     const tplWrap = needTemplate ? h('div', { class: 'wf-tpl-field' }, tplSelect, tplGuard) : null;
-    const go = h('button', { class: 'btn primary workflow-run-start' }, icon('play'), '开始运行');
+    const go = h('button', { type: 'button', class: 'btn primary workflow-run-start' }, icon('play'), '新建会话运行');
     function syncStartEnabled() {
         if (submitting) return;
         const blockedByAtts = hasAttachments();
@@ -757,6 +776,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         if (blockedByAtts) go.title = '附件保留在输入框中，请填入输入框后一起发送';
         else if (blockedByTpl) go.title = '必须先选择一个通过校验的报告模板才能启动工程';
         else go.title = '';
+        launch.refresh();
     }
     function paintTemplateOptions() {
         if (!tplSelect) return;
@@ -787,6 +807,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         syncStartEnabled();
     }
     async function onSelectReportTemplate(nextId) {
+        const epoch = ++validationEpoch;
         reportTemplateId = String(nextId || '').trim();
         reportTemplateValid = false;
         updateTemplateGuardText();
@@ -794,7 +815,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         const local = validateReportTemplateSelection(reportTemplateId, reportTemplates);
         if (!local.ok) return;
         const res = await safeSentinelCall(call, SENTINEL_METHODS.reportValidateTemplate, { templateId: reportTemplateId, projectId: loc }, { valid: true });
-        if (closed || reportTemplateId !== nextId) return;
+        if (closed || epoch !== validationEpoch) return;
         if (res.ok) {
             reportTemplateValid = res.data?.valid !== false && res.data?.ok !== false;
             updateTemplateGuardText(reportTemplateValid ? '' : String(res.data?.reason || res.data?.error || '报告模板校验未通过'));
@@ -808,24 +829,32 @@ export function runDialog(w, hk, presetLoc, options = {}) {
             updateTemplateGuardText(res.error);
         }
     }
-    if (needTemplate) {
+    async function loadTemplates() {
+        const epoch = ++templateEpoch;
+        // Selections are scoped to the project. A late A → B → A reply must
+        // never certify a different request for the same project or template.
+        validationEpoch++;
+        reportTemplateValid = false;
+        tplSelect.disabled = true;
+        tplGuard.className = 'wf-tpl-guard-msg';
+        tplGuard.textContent = '正在读取项目报告模板…';
+        syncStartEnabled();
+        const res = await safeSentinelCall(call, SENTINEL_METHODS.reportListTemplates, { projectId: loc }, DEFAULT_REPORT_TEMPLATES);
+        if (closed || epoch !== templateEpoch) return;
+        reportTemplates = normalizeReportTemplates(res.ok ? res.data : DEFAULT_REPORT_TEMPLATES);
+        if (!validateReportTemplateSelection(reportTemplateId, reportTemplates).ok) reportTemplateId = '';
         paintTemplateOptions();
-        tplSelect.addEventListener('change', () => void onSelectReportTemplate(tplSelect.value));
-        void safeSentinelCall(call, SENTINEL_METHODS.reportListTemplates, { projectId: loc }, DEFAULT_REPORT_TEMPLATES).then(res => {
-            if (closed) return;
-            reportTemplates = normalizeReportTemplates(res.ok ? res.data : DEFAULT_REPORT_TEMPLATES);
-            paintTemplateOptions();
-            updateTemplateGuardText();
-        });
+        tplSelect.disabled = false;
+        if (reportTemplateId) await onSelectReportTemplate(reportTemplateId);
+        else updateTemplateGuardText();
     }
     const preview = h('section', { class: 'workflow-preflight', hidden: true, 'aria-live': 'polite' });
-    function revealPreview() {
-        preview.hidden = false;
-        const target = preview.querySelector('.workflow-preflight-issue.error') ?? preview.querySelector('.workflow-preflight-status');
-        target?.scrollIntoView({ block: 'start', behavior: 'instant' });
-    }
+    let stale = false;
     function invalidatePreview() {
-        if (!preview.hidden) preview.replaceChildren(h('p', { class: 'workflow-preflight-status' }, '输入、项目或权限已变化，请重新检查。旧预览已清除。'));
+        launch.refresh();
+        if (preview.hidden || stale) return;
+        stale = true;
+        preview.replaceChildren(h('p', { class: 'workflow-preflight-status' }, '设置或输入已变化，旧预览已清除。请重新检查。'));
     }
     for (const f of fields) f.el.addEventListener('input', invalidatePreview);
     const collect = () => {
@@ -838,18 +867,27 @@ export function runDialog(w, hk, presetLoc, options = {}) {
                 throw new Error(`请填写${f.inp.label || f.inp.name}`);
             }
         }
-        return domain ? prepareDomainTask(domain.id, values, loc) : {
+        const prepared = domain ? prepareDomainTask(domain.id, values, loc) : {
             inputs: values,
             text: [`任务模板：${w.name}`, ...fields.filter(f => f.el.value.trim()).map(f => `${f.inp.label || f.inp.name}：\n${f.el.value}`)].join('\n\n'),
         };
+        if (needTemplate) {
+            if (!reportTemplateValid || !validateReportTemplateSelection(reportTemplateId, reportTemplates).ok) {
+                tplSelect.focus();
+                throw new Error('请选择通过校验的报告模板');
+            }
+            prepared.inputs.reportTemplateId = reportTemplateId;
+            prepared.text += '\n\n报告模板 · ' + reportTemplateId;
+        }
+        return prepared;
     };
     const hasAttachments = () => Boolean(options.hasAttachments?.());
     const inspect = () => {
-        preview.hidden = false;
+        stale = false;
         try {
             const prepared = collect();
             const report = workflowPreflight(w, prepared.inputs);
-            const permission = { edits: '自动编辑', auto: '自动模式', ask: '逐个确认', yolo: '跳过权限' }[mode];
+            const permission = permissions[mode];
             preview.replaceChildren(...[
                 h('p', { class: 'workflow-preflight-status', role: 'status' }, report.ok ? '静态检查通过（未执行）' : '运行前检查未通过'),
                 h('p', { class: 'workflow-preflight-context' }, `项目：${loc}\n权限：${permission}${provider ? `\n模型：${provider}` : ''}`),
@@ -860,11 +898,11 @@ export function runDialog(w, hk, presetLoc, options = {}) {
                     h('span', { class: 'workflow-preflight-note' }, c.dynamic ? '含运行时变量，实际值将在执行该步骤时产生' : '按当前输入展开的静态命令'),
                     h('pre', { class: 'workflow-preflight-command-text' }, c.text)))) : h('p', { class: 'workflow-preflight-note' }, '此工作流没有直接命令节点；AI 步骤内的工具行为无法在此预先展开。'),
             ].filter(Boolean));
-            revealPreview();
+            launch.reveal();
             return { prepared, report };
         } catch (e) {
             preview.replaceChildren(h('p', { class: 'workflow-preflight-status', role: 'alert' }, '运行前检查未通过'), h('p', { class: 'workflow-preflight-issue error' }, String(e?.message ?? e)));
-            revealPreview();
+            launch.reveal();
             throw e;
         }
     };
@@ -872,42 +910,77 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         if (submitting || closed) return;
         try { inspect(); } catch { /* The inline diagnostic already identifies the field. */ }
     } }, icon('check'), '运行前检查');
-    const fill = options.prepare ? h('button', { class: `btn ${hasAttachments() ? 'primary' : 'ghost'}`, onclick: () => {
+    const fill = options.prepare ? h('button', { type: 'button', class: `btn ${hasAttachments() ? 'primary' : 'ghost'}`, onclick: () => {
         if (submitting || closed) return;
         try {
             const prepared = collect();
+            options.prepare(prepared, loc);
             if (!domain)
                 saveLastInputs(w.id, loc, prepared.inputs);
-            options.prepare(prepared, loc);
             close();
         }
         catch (e) { errorToast(e); }
     } }, icon('edit'), '填入输入框') : null;
-    if (hasAttachments()) {
-        go.disabled = true;
-        go.title = '附件保留在输入框中，请填入输入框后一起发送';
-    }
-    if (needTemplate) updateTemplateGuardText();
-    const cancel = h('button', { class: 'btn ghost workflow-run-cancel', onclick: () => close() }, '取消');
+    const cancel = h('button', { type: 'button', class: 'btn ghost workflow-run-cancel', onclick: () => close() }, '取消');
+    const inputLabel = (text, required, id) => h('label', { for: id }, text,
+        required ? h('span', { class: 'wfl-star', 'aria-hidden': 'true' }, ' *') : null);
+    const form = h('section', { class: 'wfl-form', 'aria-label': '工作流输入与运行设置' },
+        w.description ? h('p', null, w.description) : null, sourceNote, draft?.bar ?? null,
+        !domain && options.domain ? h('p', { class: 'notice' }, '此工作流已被自定义版本覆盖，使用它自己的输入项。') : null,
+        hasAttachments() ? h('p', { class: 'notice' }, '新会话无法携带当前附件。请填入输入框后一起发送。') : null,
+        h('div', { class: 'form-grid' },
+            inputLabel('项目', true), h('div', { class: 'wf-loc-row' }, locBtn, fillLastBtn),
+            tplWrap ? [inputLabel('报告模板', true), tplWrap] : null,
+            fields.map(({ inp, inputId, el }) => {
+                const label = inp.label || inp.name;
+                const optional = writing && !inp.required && !/可选|optional/i.test(label);
+                return [inputLabel(label + (optional ? '（可选）' : ''), inp.required, inputId),
+                    el === commandField ? h('div', null, el, discovery) : el];
+            })),
+        h('div', { class: 'wfl-heading' }, '新会话设置'),
+        h('div', { class: 'form-grid' },
+            inputLabel('权限'), h('div', null, modeSeg,
+                h('div', { class: 'field-hint' }, '填写范围不会自动放行命令、网络、上传或部署。')),
+            modelSel ? [inputLabel('模型'), h('div', null, modelSel, modelHint)] : null),
+        fill ? h('p', { class: 'field-hint wfl-note' },
+            '“填入输入框”只更新当前草稿，保留附件和原有设置。由你确认后发送。') : null,
+        w.scope === 'project' && w.steps.some(x => x.kind === 'command')
+            ? h('div', { class: 'notice warn wfl-note' }, icon('shield'),
+                h('span', null, `这个工作流来自项目文件（${w.path ?? '.solo/workflows'}），里面的命令运行前会先问你。`)) : null);
+    const steps = h('div', { class: 'wf-preview workflow-run-steps', role: 'list' },
+        w.steps.map((s, i) => h('div', { class: 'r', role: 'listitem' },
+            h('span', { class: 'n' }, String(i + 1)), icon(KIND_ICON[s.kind]),
+            h('span', { class: 't', title: s.title }, s.title), stepWho(s))));
+    const launch = createWorkflowLaunch({
+        workflow: w, project: locBtn, template: tplSelect, form, fields, steps, preview, actions: [cancel, fill, check, go],
+        read: () => ({ loc, permission: permissions[mode], profile: runnable.find(p => p.name === provider),
+            templateReady: reportTemplateValid }),
+    });
+    if (needTemplate) {
+        tplSelect.addEventListener('change', () => void onSelectReportTemplate(tplSelect.value));
+        void loadTemplates();
+    } else syncStartEnabled();
     const close = openDialog({
         title: `运行「${w.name}」`,
-        message: w.description,
+        body: launch.body,
+        containKeys: true,
         wide: true,
         onClose: () => {
             closed = true;
             discoverySeq++;
-            if (draft) projectMenu?.close();
+            projectMenu?.close();
             draft?.close();
             if (!dispatched && catalogTrigger?.isConnected) catalogTrigger.focus();
             if (dispatched && submitting) toast('启动请求已发出，关闭窗口不会取消它。请在会话列表查看结果，需要停止时使用会话中的停止按钮。', 'info', 6500);
         },
-        body: h('div', null,
-            sourceNote,
-            draft?.bar ?? null,
-            domain ? h('p', { class: 'field-hint' }, '模板只描述任务范围，实际动作仍经过权限检查。“填入输入框”保留草稿和附件，由你发送；“开始运行”新建工作流会话。') : options.domain ? h('p', { class: 'notice' }, '此工作流已被自定义版本覆盖，使用它自己的输入项。') : null,
-            hasAttachments() ? h('p', { class: 'notice' }, '当前附件仍在输入框中。本工作流接口不携带附件，请先填入输入框后一起发送。') : null,
-            h('div', { class: 'form-grid' }, h('label', null, '项目'), h('div', { class: 'wf-loc-row' }, locBtn, fillLastBtn), ...(tplWrap ? [h('label', null, '报告模板', h('span', { style: 'color: var(--red)' }, ' *')), tplWrap] : []), ...fields.flatMap(f => [h('label', { for: f.inputId }, f.inp.label || f.inp.name, writing && !f.inp.required && !/可选|optional/i.test(f.inp.label || f.inp.name) ? '（可选）' : null, f.inp.required ? h('span', { style: 'color: var(--red)' }, ' *') : null), f.el === commandField ? h('div', null, f.el, discovery) : f.el]), h('label', null, '权限'), h('div', null, modeSeg, h('div', { class: 'field-hint' }, '这里的权限仅用于“开始运行”；填入输入框保留当前会话权限。填写范围不会自动放行命令、网络、上传或部署。')), ...(modelSel ? [h('label', null, '模型'), h('div', null, modelSel, modelHint)] : [])), w.scope === 'project' && w.steps.some(x => x.kind === 'command') ? h('div', { class: 'notice warn', style: 'margin: 14px 0 0' }, icon('shield'), h('span', null, `这个工作流来自项目文件（${w.path ?? '.solo/workflows'}），里面的命令运行前会先问你。`)) : null, h('div', { class: 'wf-preview workflow-run-steps' }, h('div', { class: 'h' }, `${w.steps.length} 个步骤`), w.steps.map((s, i) => h('div', { class: 'r' }, h('span', { class: 'n' }, String(i + 1)), icon(KIND_ICON[s.kind]), h('span', { class: 't' }, s.title), stepWho(s)))), preview, h('div', { class: 'actions' }, cancel, fill, check, go)),
     });
+    launch.body.closest?.('.dialog')?.setAttribute('aria-label', `运行「${w.name}」`);
+    const controls = [go, check, locBtn, fillLastBtn, tplSelect, modelSel, fill,
+        ...fields.map(f => f.el), ...modeSeg.children].filter(Boolean);
+    function lockInputs(locked) {
+        draft?.disable(locked);
+        for (const el of controls) el.disabled = locked;
+    }
     go.addEventListener('click', async () => {
         if (submitting || closed) return;
         try {
@@ -921,20 +994,22 @@ export function runDialog(w, hk, presetLoc, options = {}) {
             }
             const { prepared: { inputs }, report } = inspect();
             if (!report.ok) return;
-            if (!domain)
-                saveLastInputs(w.id, loc, inputs);
             submitting = true;
             dispatched = false;
             invalidateDiscovery('启动过程已开始，旧发现结果已清除。需要时可重新发现。');
-            cancel.textContent = '关闭（取消此次启动）';
-            draft?.disable(true);
-            go.disabled = check.disabled = locBtn.disabled = true;
-            if (tplSelect) tplSelect.disabled = true;
-            if (modelSel) modelSel.disabled = true;
-            for (const f of fields) f.el.disabled = true;
-            for (const b of modeSeg.children) b.disabled = true;
-            if (fill) fill.disabled = true;
+            cancel.textContent = '取消启动';
+            lockInputs(true);
+            if (w.scope === 'project' && loc !== originalLoc) {
+                launch.phase('正在核对项目工作流…');
+                const list = await call('workflows.list', loc);
+                if (closed) return;
+                // Project-local IDs may resolve to different files in two workspaces.
+                const other = list.find(item => item.id === w.id && item.scope === 'project');
+                if (!other || JSON.stringify([other.inputs, other.steps]) !== JSON.stringify([w.inputs, w.steps]))
+                    throw new Error('新项目找不到相同的工作流定义。请切回原项目，或从新项目的工作流库重新打开。');
+            }
             if (appliedCheck && commandField.value === appliedCheck.command) {
+                launch.phase('正在复核检查脚本…');
                 let r;
                 try { r = await call('workflows.discoverChecks', loc); }
                 catch (e) {
@@ -949,38 +1024,39 @@ export function runDialog(w, hk, presetLoc, options = {}) {
                 }
             }
             if (closed) return;
+            options.checkContext?.();
+            if (hasAttachments()) throw new Error('请使用“填入输入框”保留附件并一起发送');
             dispatched = true;
-            cancel.textContent = '关闭（不停止已提交运行）';
+            launch.phase('启动已提交，关闭窗口不会停止运行');
+            cancel.textContent = '关闭';
             const runOpts = { ...(provider ? { provider } : {}), ...(needTemplate && reportTemplateId ? { reportTemplateId } : {}) };
             const sid = await call('workflows.run', loc, w.id, inputs, mode, ...(Object.keys(runOpts).length ? [runOpts] : []));
+            if (!domain) saveLastInputs(w.id, loc, inputs);
             draft?.submitted();
             if (!closed) { submitting = false; close(); await hk.opened(sid); }
         }
         catch (e) {
             if (!closed) {
+                stale = false;
+                dispatched = false;
                 preview.replaceChildren(h('p', { class: 'workflow-preflight-status', role: 'alert' }, '未能开始运行'), h('p', { class: 'workflow-preflight-issue error' }, String(e?.message ?? e)));
-                revealPreview();
+                launch.reveal();
             }
             else errorToast(e);
         }
         finally {
-            submitting = false;
-            if (!closed) {
-                syncStartEnabled();
-                draft?.disable(false);
-                check.disabled = locBtn.disabled = false;
+            if (submitting && !closed) {
+                lockInputs(false);
+                launch.phase();
                 if (discover) discover.disabled = false;
-                if (tplSelect) tplSelect.disabled = false;
-                if (modelSel) modelSel.disabled = false;
-                for (const f of fields) f.el.disabled = false;
-                for (const b of modeSeg.children) b.disabled = false;
-                if (fill) fill.disabled = false;
                 cancel.textContent = '取消';
             }
+            submitting = false;
+            if (!closed) syncStartEnabled();
         }
     });
     if (draft) draft.focus();
-    else fields[0]?.el?.focus();
+    else (loc && fields[0]?.el || locBtn).focus();
 }
 // ───────────────────────── 编辑器 ─────────────────────────
 const newId = () => `s${Math.random().toString(36).slice(2, 7)}`;

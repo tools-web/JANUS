@@ -40,6 +40,12 @@ export async function runSetupQueue({ dialog, plan, request, actions, complete, 
     let finished = false;
     let cancelled = false;
     let interrupted = false;
+    let onlyPending = false;
+    const toggle = h('button', { type: 'button', class: 'btn sm', 'aria-pressed': 'false', onclick: () => {
+        onlyPending = !onlyPending;
+        summarize();
+        list.scrollTop = 0;
+    } });
 
     function summarize() {
         const rows = [...items.values()];
@@ -47,6 +53,11 @@ export async function runSetupQueue({ dialog, plan, request, actions, complete, 
         const failed = rows.filter(row => row.status === 'error').length;
         count.textContent = ready + ' / ' + rows.length + ' 就绪';
         if (!finished) return;
+        if (ready === rows.length) onlyPending = false;
+        toggle.hidden = ready === rows.length;
+        toggle.setAttribute('aria-pressed', String(onlyPending));
+        toggle.textContent = onlyPending ? '显示全部' : '只看未完成（' + (rows.length - ready) + '）';
+        for (const row of rows) nodes.get(row.id).hidden = onlyPending && row.status === 'done';
         title.textContent = interrupted ? '配置中断' : cancelled ? '安装已取消'
             : ready === rows.length ? '配置完成' : '部分任务未完成';
         activity.textContent = ['已就绪 ' + ready + ' 项', failed ? '失败 ' + failed + ' 项' : '',
@@ -77,6 +88,7 @@ export async function runSetupQueue({ dialog, plan, request, actions, complete, 
                 Object.assign(item, { linked: true, status: 'done', detail: tool.path });
                 paint(item);
                 summarize();
+                list.focus({ preventScroll: true });
             }) : null);
     }
 
@@ -87,24 +99,45 @@ export async function runSetupQueue({ dialog, plan, request, actions, complete, 
 
     items.forEach(paint);
     summarize();
-    const off = onEvent(event => {
-        if (event?.type !== 'install-progress' || event.jobId !== jobId || event.done) return;
+    function update(event) {
         setProgress(event.overallPercent);
         if (!event.itemId) return;
+        if (items.get(event.itemId)?.linked) return;
         const item = progressUpdate(items.get(event.itemId), event);
         items.set(item.id, item);
         paint(item);
         if (['done', 'error', 'cancelled'].includes(item.status)) summarize();
         else activity.textContent = (labels[item.status] || '正在处理') + ' · ' + item.label;
+    }
+    // Coalesce byte notifications without delaying phase changes. A late frame
+    // must not overwrite an extraction, failure, or final install result.
+    const downloads = new Map();
+    let frame = 0;
+    function flush() {
+        frame = 0;
+        downloads.forEach(update);
+        downloads.clear();
+    }
+    const off = onEvent(event => {
+        if (event?.type !== 'install-progress' || event.jobId !== jobId || event.done) return;
+        if (event.itemStatus === 'downloading') {
+            downloads.set(event.itemId, event);
+            if (!frame) frame = requestAnimationFrame(flush);
+        } else {
+            downloads.delete(event.itemId);
+            update(event);
+        }
     });
     let result;
     try {
         result = await call('tools.installStart', { ...request, jobId });
     } catch (error) {
         interrupted = true;
-        result = { failed: [{ id: '__error__', label: '安装流程', error: error.message }] };
+        result = { failed: [{ id: '__error__', label: '安装流程', error: error?.message || String(error) }] };
     } finally {
         off();
+        if (frame) cancelAnimationFrame(frame);
+        downloads.clear();
     }
     cancelled = Boolean(result.cancelled);
     finishQueue(items, result);
@@ -114,7 +147,7 @@ export async function runSetupQueue({ dialog, plan, request, actions, complete, 
     summarize();
     complete();
     const done = h('button', { type: 'button', class: 'btn primary', onclick: close }, '完成');
-    footer.replaceChildren(summary,
+    footer.replaceChildren(summary, toggle,
         h('button', { type: 'button', class: 'btn', onclick: back }, '返回工具列表'), done);
-    done.focus();
+    (toggle.hidden ? done : toggle).focus();
 }

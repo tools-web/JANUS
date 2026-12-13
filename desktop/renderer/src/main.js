@@ -33,7 +33,10 @@ import { createTypingTracker, focusedPermAnswer, permKeyAllowed } from './perm-k
 import { createSentinelHubView } from './sentinel-panel.js';
 import { ChatFlagTicker } from './chat-flag-ticker.js';
 import { TurnNavigator } from './turn-navigator.js';
-import { mergeHomeOptions, pendingSessionOptions } from './home-options.js';
+import { openRunSetup } from './run-setup.js';
+import { queueTransition } from './run-policy.js';
+import { createInputQueue } from './input-queue.js';
+import { effectiveHomeOptions, mergeHomeOptions, pendingSessionOptions } from './home-options.js';
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
 import { openContextHudModal, openSkillDoctorModal } from './context-hud-modal.js';
@@ -352,6 +355,8 @@ const composer = new Composer({
     enqueue: (text, atts) => void enqueue(text, atts),
     flushQueue: () => void flushQueue(),
     queueLen: () => inputQueue().length,
+    queueManual: () => manualQueues.has(draftKey),
+    runSetup: showRunSetup,
     editLastQueued: () => editLastQueued(),
     stop: () => stopCurrent(),
     cwd: () => currentLoc(),
@@ -398,6 +403,64 @@ let openSeq = 0;
 const drafts = new Map();
 let draftKey = 'home';
 const pausedQueues = new Set();
+// The choice belongs to this window and session. A failed or stopped turn can
+// pause an automatic queue without changing the user's delivery preference.
+const manualQueues = new Set();
+const flushing = new Set();
+const queueView = createInputQueue(queueEl, {
+    current: currentView, busy,
+    paused: v => pausedQueues.has(v.sid),
+    manual: v => manualQueues.has(v.sid),
+    sendKey: () => S.prefs?.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter',
+    toggleManual: v => {
+        if (flushing.has(v.sid)) return toast('正在提交队列，请稍后切换');
+        setDelivery(v.sid, !manualQueues.has(v.sid));
+        renderDock(v);
+    },
+    refresh: renderDock, edit: editQueued,
+    hasDraft: () => Boolean(composer.ta.value || composer.atts.length || composer.pendingAttachments() ||
+        composer.failedAttachments() || composer.mismatchedAttachments()),
+    focusDraft: () => composer.ta.focus(),
+});
+function setDelivery(key, manual) {
+    if (manual) manualQueues.add(key);
+    else manualQueues.delete(key);
+}
+function runSnapshot() {
+    const v = currentView();
+    const sid = v?.sid || null;
+    const loc = currentLoc();
+    const options = v?.state || effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
+    const manual = manualQueues.has(sid || 'home');
+    const profile = S.config?.profiles?.find(p => p.name === options.provider);
+    const locked = busy(v) || flushing.has(sid) ? '本轮运行中，结束后可以更换方案。'
+        : v?.offline || v?.connecting ? '连接会话后可以更换方案。'
+        : v?.perms.length || v?.questions.length ? '请先回应正在等待的请求。' : '';
+    const key = JSON.stringify([S.screen, S.current, openSeq, sid, loc, options.mode, options.web, options.provider,
+        options.model, options.effort, options.serviceTier, manual, locked]);
+    return { sid, loc, options, profile, manual, key, locked };
+}
+function showRunSetup() {
+    if (!['home', 'session'].includes(S.screen) || (S.screen === 'session' && !currentView()))
+        return toast('请在首页或会话中打开运行方案');
+    openRunSetup({
+        snapshot: runSnapshot, settings: openSettings,
+        tools: () => void openToolSetupWizard({ domain: currentWorkspaceMode() === 'chat' ? 'daily' : currentWorkDomain() === 'auto' ? 'all' : currentWorkDomain() }),
+        apply: async (before, patch, manual) => {
+            if (before.locked || runSnapshot().key !== before.key) throw new Error('当前会话已变化，请重新选择');
+            if (before.sid) {
+                if (Object.keys(patch).length) await call('chat.options', before.sid, patch);
+                setDelivery(before.sid, manual);
+                if (currentView()?.sid === before.sid) renderDock(currentView());
+            } else {
+                S.homeOptions = mergeHomeOptions(S.homeOptions, patch, S.config);
+                setDelivery('home', manual);
+                composer.sync();
+                composer.scheduleWfHint();
+            }
+        },
+    });
+}
 const stopEpochs = new Map();
 const detachedQueues = new Map();
 let draftEditRevision = 0;
@@ -1057,7 +1120,9 @@ function renderHome() {
     // 0.99.12：只留项目和领域护栏；工具箱在左边图标栏「扩展」，目标 / 探索在输入框「+」菜单（会话里也一样能用）
     const deckHead = h('div', { class: 'home-deck-head' },
         wsPick,
-        workGuardPill);
+        workGuardPill,
+        h('button', { type: 'button', class: 'run-entry', title: '配置权限、思考力度与队列（F8）', onclick: showRunSetup },
+            icon('sliders'), '运行方案', h('kbd', null, 'F8')));
     // 领域自适应 2×2 聚焦行动卡（零重复、零截断）
     const activeCards = isChat ? CHAT_HOME_CARDS : (wdomMeta.cards ?? WORK_DOMAIN_MODES[0].cards);
     const actionGrid = h('div', { class: `home-actions-grid${isChat ? ' is-chat' : ''}`, 'aria-label': isChat ? '按日常场景开始' : '快速开始' },
@@ -1373,6 +1438,7 @@ function showShortcuts() {
         newSession: () => { closeSettings(); void newSession(); },
         find: () => openFind(),
         view: () => void setView(),
+        runSetup: showRunSetup,
         focusMode: () => setFocusMode(!focusMode),
         jumpError: () => jumpTranscriptError(1),
         jumpTurn: () => jumpTranscriptTurn(-1),
@@ -1405,6 +1471,7 @@ function viewMenu() {
     const curFilter = transcript.filterMode || 'all';
     showMenu(toolbarAnchor(viewBtn), [
         { header: '对话视图' },
+        { label: '运行方案…', icon: 'sliders', desc: 'F8', onClick: showRunSetup },
         { label: '专注模式', icon: 'eye', checked: focusMode, desc: 'F9', onClick: () => setFocusMode(!focusMode) },
         ...VIEWS.map(x => ({ label: x.label, sub: x.sub, icon: x.icon, checked: x.id === cur, onClick: () => void setView(x.id) })),
         { sep: true },
@@ -1857,13 +1924,7 @@ function autoContinuePill(auto, onSnooze) {
     return el;
 }
 function renderQueueAndHints(v) {
-    const qq = v?.queue ?? [];
-    queueEl.hidden = !qq.length;
-    if (qq.length) {
-        queueEl.replaceChildren(h('div', { class: 'q-head' }, icon('clock'), h('span', null, `消息队列 · ${qq.length} 条 · ${pausedQueues.has(v.sid) ? '已暂停自动发送，按 Enter 继续' : '轮末自动发，按 Enter 立刻发'}`)), ...qq.map((q, i) => h('div', { class: 'qrow' }, h('button', { class: 'q-edit', title: '点击放回输入框编辑', onclick: () => editQueued(v, i) }, q.atts?.length ? h('span', { class: 'q-att', title: `${q.atts.length} 个附件` }, icon('file')) : null, h('span', { class: 'q-t' }, q.text || '（空）')), h('button', { class: 'q-x', title: '删除', onclick: () => { v.queue.splice(i, 1); renderDock(v); } }, icon('x')))));
-    }
-    else
-        queueEl.replaceChildren();
+    queueView.render(v);
     renderGoalBar(goalEl, v?.state.goal, goalHooks);
     renderOffline(v);
     if (!v?.state.running && !v?.state.workflow?.active && (v?.state.bgAgents || v?.state.bgCommands)) {
@@ -1977,7 +2038,7 @@ function pruneViews() {
     for (const [id, v] of S.views) {
         if (extra <= 0)
             break;
-        if (id === S.current || busy(v) || v.queue.length || v.perms.length || v.questions.length)
+        if (id === S.current || busy(v) || flushing.has(id) || v.queue.length || v.perms.length || v.questions.length)
             continue;
         S.views.delete(id);
         extra--;
@@ -2168,7 +2229,7 @@ async function openSession(id, recoveryEdit = null) {
     const latest = () => seq === openSeq && !removingSessionIds.has(id)
         && (recoveryEdit === null || draftEditRevision === recoveryEdit && S.screen === 'home');
     const prev = currentView();
-    if (prev && prev.sid !== id && !prev.items.length && !prev.state.running) {
+    if (prev && prev.sid !== id && !prev.items.length && !busy(prev) && !prev.queue.length && !flushing.has(prev.sid)) {
         // 没说过话的空会话，切走就丢掉
         const dropId = prev.sid;
         S.views.delete(dropId);
@@ -2204,7 +2265,7 @@ async function newSession(loc) {
     if (dir)
         S.homeCwd = dir;
     const prev = currentView();
-    if (prev && !prev.items.length && !prev.state.running) {
+    if (prev && !prev.items.length && !busy(prev) && !prev.queue.length && !flushing.has(prev.sid)) {
         S.views.delete(prev.sid);
         void call('session.remove', prev.sid);
     }
@@ -2219,10 +2280,15 @@ async function ensureSession(opts = {}) {
         return v.sid;
     if (!S.homeCwd)
         throw new Error('先选择一个项目文件夹');
+    const original = S.homeOptions;
     const pending = pendingSessionOptions(S.homeOptions);
+    const manual = manualQueues.has('home');
     const id = await createSessionAt(S.homeCwd, pending || undefined);
-    if (pending)
-        S.homeOptions = {};
+    setDelivery(id, manual);
+    if (S.homeOptions === original) {
+        manualQueues.delete('home');
+        if (pending) S.homeOptions = {};
+    }
     // 2.6.65：若由首页其他入口（如 /goal）触发建会话且输入框里尚有未发草稿/附件，连同带入新会话，不丢回首页
     const carryHome = draftKey === 'home' && !opts.dropHomeDraft ? composer.takeDraft() : null;
     if (carryHome) {
@@ -2297,6 +2363,11 @@ async function newWorktree(loc, branchArg) {
     });
 }
 const BUILTIN_LOCAL = new Set(['prune', 'compact', 'context', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'ctf', 'addchal', 'wp', 'writeup', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
+// A renderer command or project note must go through the local dispatcher.
+function needsLocalDispatch(item) {
+    return !item.atts?.length && /^#\s+[^\n]+$/.test(item.text)
+        || BUILTIN_LOCAL.has(/^\/([\w.-]+)/.exec(item.text)?.[1]);
+}
 /** 运行中 Enter 把消息放进消息队列，这一轮结束后自动按顺序发送（参考 Codex）；若其实已空闲就直接发 */
 async function enqueue(text, atts) {
     const owner = inputOwner();
@@ -2307,7 +2378,8 @@ async function enqueue(text, atts) {
         const v = S.views.get(id);
         if (!v)
             throw new Error('原会话已关闭，输入尚未发送');
-        if (!busy(v))
+        if (!busy(v) && currentView() === v && !manualQueues.has(id) && !pausedQueues.has(id) &&
+            (stopEpochs.get(id) ?? 0) === owner.stopEpoch)
             return void send(text, atts);
         v.queue.push({ text, atts });
         if (id === S.current) {
@@ -2352,44 +2424,45 @@ function editLastQueued() {
         composer.updateSend();
     return q;
 }
-/** 立刻发送队列（双击 Enter / 点发送）：运行中把每条插进当前这一轮（steer），空闲就第一条开跑、其余留队列接力 */
+// An explicit send while busy may steer chat. Workflows and pending user
+// decisions keep their own ordering. Do not inject input into either one.
 async function flushQueue() {
     const v = currentView();
-    const stopEpoch = stopEpochs.get(v?.sid) ?? 0;
-    const queue = inputQueue();
-    if (!queue.length)
-        return;
-    if (!v) {
-        const first = queue.shift();
-        await send(first.text, first.atts);
-        composer.updateSend();
-        return;
-    }
-    if (busy(v)) {
-        const items = v.queue.splice(0, v.queue.length);
+    const key = v?.sid || 'home';
+    const queue = inputQueue(key);
+    if (!queue.length || flushing.has(key)) return;
+    if (v?.state.workflow?.active) return toast('工作流结束后可发送队列消息');
+    if (v?.perms.length || v?.questions.length || v?.state.waiting) return toast('请先回应当前请求');
+    const epoch = stopEpochs.get(key) ?? 0;
+    flushing.add(key);
+    try {
+        if (!busy(v)) {
+            const first = queue.shift();
+            if (v) renderDock(v);
+            await send(first.text, first.atts);
+            return;
+        }
+        if (needsLocalDispatch(queue[0])) return toast('本地指令需要在本轮结束后单独发送');
+        const items = queue.splice(0, manualQueues.has(key) ? 1 : queue.length);
         renderDock(v);
-        const keep = [];
-        for (const it of items) {
-            if ((stopEpochs.get(v.sid) ?? 0) !== stopEpoch) {
-                keep.push(it);
-                continue;
+        for (let i = 0; i < items.length; i++) {
+            const live = S.views.get(key);
+            const it = items[i];
+            if (needsLocalDispatch(it) || !live?.state.running || live.state.workflow?.active || live.perms.length || live.questions.length ||
+                live.state.waiting || (stopEpochs.get(key) ?? 0) !== epoch ||
+                !(await call('chat.steer', key, it.text, it.atts).catch(() => false))) {
+                inputQueue(key).unshift(...items.slice(i));
+                if (!busy(S.views.get(key))) pausedQueues.add(key);
+                if (currentView()?.sid === key) toast('未能插入本轮的消息已留在队首');
+                break;
             }
-            if (!(await call('chat.steer', v.sid, it.text, it.atts).catch(() => false)))
-                keep.push(it); // 插不进当前轮的（/命令等）留着，轮末自动发
-            else if ((stopEpochs.get(v.sid) ?? 0) === stopEpoch)
-                pausedQueues.delete(v.sid);
+            if ((stopEpochs.get(key) ?? 0) === epoch) pausedQueues.delete(key);
         }
-        if (keep.length)
-            v.queue.push(...keep);
-        if (currentView() === v) {
-            renderDock(v);
-            toBottom();
-        }
-    }
-    else {
-        const first = v.queue.shift();
-        renderDock(v);
-        await send(first.text, first.atts);
+        if (currentView()?.sid === key) toBottom();
+    } finally {
+        flushing.delete(key);
+        if (currentView()?.sid === key) renderDock(currentView());
+        else if (draftKey === key) composer.updateSend();
     }
 }
 async function send(text, atts) {
@@ -2600,6 +2673,10 @@ async function send(text, atts) {
                 preserveUnsent(owner, text, atts);
                 return toast('会话还打不开（原因见输入框上方），消息没有发出去，已放回输入框');
             }
+        }
+        if ((stopEpochs.get(id) ?? 0) !== owner.stopEpoch) {
+            preserveUnsent(owner, text, atts);
+            return toast('已停止，未提交的消息已保留');
         }
         if (v.state.workflow?.active) {
             preserveUnsent(owner, text, atts);
@@ -3226,6 +3303,7 @@ function paletteCommands() {
     const list = [
         { label: '新建会话', icon: 'plus', keys: 'Ctrl+N', run: () => void newSession() },
         { label: '打开项目文件夹…', icon: 'folder', keys: 'Ctrl+Shift+O', run: () => void pickProject(S.screen !== 'session') },
+        ...(['home', 'session'].includes(S.screen) ? [{ label: '运行方案…', icon: 'sliders', keys: 'F8', hint: '计划、协作、权限、队列、MCP', run: showRunSetup }] : []),
         { label: '快速运行工作流…', icon: 'flow', hint: '/wf', run: () => void openWorkflowPicker() },
         { label: '工作流', icon: 'flow', hint: '模板、我的工作流', run: () => go('workflows') },
         { label: '定时任务', icon: 'calendar', run: () => go('tasks') },
@@ -3806,6 +3884,7 @@ function applyEvent(ev) {
         case 'state': {
             const was = busy(v);
             const wasRunning = v.state.running;
+            const wasWorkflow = Boolean(v.state.workflow?.active);
             v.state = ev.state;
             v.lastPushedState = ev.state;
             const now = busy(v);
@@ -3830,18 +3909,25 @@ function applyEvent(ev) {
             }
             else if (was && !now)
                 S.unread.add(v.sid);
-            // 一轮结束：发出排队的消息
-            if (was && !now && v.queue.length && !v.perms.length && !pausedQueues.has(v.sid)) {
-                const q = v.queue.shift();
-                if (isCur)
-                    renderDock(v);
-                void call('chat.send', v.sid, q.text, q.atts).catch(error => {
-                    v.queue.unshift(q);
+            if (was && !now && v.queue.length) {
+                const action = queueTransition(v, wasWorkflow, manualQueues.has(v.sid),
+                    pausedQueues.has(v.sid) || needsLocalDispatch(v.queue[0]));
+                if (action === 'pause') {
                     pausedQueues.add(v.sid);
-                    errorToast(error);
-                    if (currentView()?.sid === v.sid)
-                        renderDock(currentView());
-                });
+                    if (isCur) renderDock(v);
+                } else if (action === 'send' && !flushing.has(v.sid)) {
+                    const q = v.queue.shift();
+                    flushing.add(v.sid);
+                    if (isCur) renderDock(v);
+                    void call('chat.send', v.sid, q.text, q.atts).catch(error => {
+                        inputQueue(v.sid).unshift(q);
+                        pausedQueues.add(v.sid);
+                        errorToast(error);
+                    }).finally(() => {
+                        flushing.delete(v.sid);
+                        if (currentView()?.sid === v.sid) renderDock(currentView());
+                    });
+                }
             }
             updateSidebarRow(v.state);
             break;
@@ -3935,6 +4021,7 @@ function updateSidebarRow(st) {
 // ───────── 快捷键 ─────────
 const typingTracker = createTypingTracker();
 document.addEventListener('keydown', e => {
+    if (document.querySelector('.overlay:not(.leaving) :is(.workflow-launch,.run-setup,.ts-dialog)')) return;
     const typingBefore = typingTracker.note(e);
     const mod = e.ctrlKey || e.metaKey;
     const inField = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
@@ -3947,6 +4034,12 @@ document.addEventListener('keydown', e => {
         return;
     }
     if (pendingRule && !mod && !e.altKey && /^[yna]$/i.test(e.key)) return;
+    if (e.key === 'F8' && !mod && !e.altKey && !e.shiftKey && !e.isComposing && !e.defaultPrevented &&
+        ['home', 'session'].includes(S.screen) && !document.querySelector('.overlay, .settings-ov, .dialog, .menu')) {
+        e.preventDefault();
+        if (!e.repeat) showRunSetup();
+        return;
+    }
     if (e.key === 'F9' && !mod && !e.altKey && !e.shiftKey && S.screen === 'session' && !e.isComposing &&
         !e.defaultPrevented && !document.querySelector('.overlay, .settings-ov, .dialog, .menu')) {
         e.preventDefault();

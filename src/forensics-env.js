@@ -1890,9 +1890,19 @@ function detectWindowsCli(id, customRoot, pfDirs, drives, localApp) {
         ...programs.map(dir => path.join(dir, 'WinGet')),
     ];
     const custom = customRoot ? [customRoot, path.join(customRoot, 'ForensicsTools')] : [];
+    // Some Windows package managers update PATH only in newly opened shells.
+    // Use exact installation/command paths. Never walk a user's home directory.
+    const scoop = [process.env.SCOOP || path.join(os.homedir(), 'scoop'),
+        process.env.SCOOP_GLOBAL || (process.env.ProgramData && path.join(process.env.ProgramData, 'scoop'))]
+        .filter(root => root && path.isAbsolute(root));
+    const chocolatey = process.env.ChocolateyInstall ||
+        (process.env.ProgramData && path.join(process.env.ProgramData, 'chocolatey'));
     const dirs = [
         ...programs.map(dir => path.join(dir, folders[0])),
         ...winget.map(dir => path.join(dir, 'Links')),
+        ...scoop.flatMap(dir => [path.join(dir, 'apps', id === 'sevenzip' ? '7zip' : 'sqlite', 'current'),
+            path.join(dir, 'shims')]),
+        ...(chocolatey && path.isAbsolute(chocolatey) ? [path.join(chocolatey, 'bin')] : []),
         ...custom.flatMap(dir => [dir, path.join(dir, 'bin'), ...folders.flatMap(folder =>
             [path.join(dir, folder), path.join(dir, folder, 'bin')])]),
         ...drives.map(drive => path.join(drive + '\\', folders[0])),
@@ -2838,7 +2848,12 @@ export function resolveForensicsTool(spec, cfg = loadForensicsConfig()) {
     const candidate = value => {
         if (!cli) return value;
         const file = value.replace(/^"(.+)"$/, '$1');
-        return path.isAbsolute(file) && cli.fileName.test(path.basename(file)) ? firstExisting([file]) : '';
+        if (!path.isAbsolute(file)) return '';
+        if (cli.fileName.test(path.basename(file))) return firstExisting([file]);
+        // Explicit directory settings are common after migrating a portable install.
+        // Only accept the known console executables in that directory or its bin/.
+        if (/\.(?:exe|bat|cmd|msi)$/i.test(file)) return '';
+        return firstExisting([file, path.join(file, 'bin')].flatMap(dir => cli.files.map(name => path.join(dir, name))));
     };
     let source = 'config';
     let resolved = candidate(configured);

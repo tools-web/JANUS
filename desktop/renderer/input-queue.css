@@ -1,0 +1,111 @@
+/* Constrain the queue independently of the transcript and the draft. */
+.queue.input-queue {
+    container: input-queue / inline-size;
+    gap: 0;
+    min-width: 0;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--surface) 78%, var(--bg));
+    color: var(--ink-2);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+.input-queue :is(.iq-header, .iq-row) { display: flex; align-items: center; gap: 2px; }
+.input-queue button {
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 28px;
+    transition: background-color var(--t-fast), color var(--t-fast);
+}
+.input-queue button:enabled:hover { background-color: var(--hover); color: var(--ink); }
+.input-queue button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.input-queue button:disabled { opacity: 1; }
+.input-queue svg { width: 14px; height: 14px; flex: none; }
+.input-queue :is(.iq-toggle, .iq-edit) { min-width: 0; justify-content: flex-start; padding: 2px 7px; }
+.input-queue .iq-toggle { flex: none; }
+.iq-toggle > svg { transition: transform var(--t-fast); }
+.iq-toggle[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.iq-toggle:disabled > svg { display: none; }
+.iq-label { flex: none; font-weight: 600; }
+.iq-count {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    line-height: 18px;
+    font-weight: 600;
+    font-size: 11px;
+}
+.iq-status { flex: 1; min-width: 0; color: var(--muted); font-size: 11.5px; }
+.iq-paused .iq-status { color: var(--amber); }
+.iq-paused .iq-count { background: var(--amber-soft); color: var(--amber); }
+.iq-policy {
+    display: flex;
+    padding: 2px;
+    gap: 2px;
+    border-radius: 8px;
+    background: var(--sunken);
+}
+.iq-policy button {
+    flex: none;
+    padding: 2px 7px;
+    min-height: 24px;
+    font-size: 11.5px;
+    color: var(--muted);
+    border-radius: 6px;
+}
+.input-queue .iq-policy button[aria-pressed="true"] {
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    color: var(--accent-ink);
+    font-weight: 600;
+}
+.input-queue .iq-undo { margin-left: auto; padding: 2px 8px; flex: none; color: var(--accent-ink); }
+.iq-list {
+    margin: 2px 0 0;
+    padding: 2px 0 0;
+    list-style: none;
+    border-top: 1px solid var(--line-soft);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    max-height: clamp(36px, 16vh, 108px);
+}
+.iq-row { border-radius: 8px; }
+.iq-row:focus-within { background-color: var(--sunken); }
+.input-queue .iq-edit { flex: 1; gap: 9px; min-height: 32px; font-size: 13px; text-align: left; }
+.iq-position { flex: none; min-width: 14px; font-size: 11px; color: var(--muted); text-align: center; }
+.iq-row:first-child .iq-position { color: var(--accent-ink); font-weight: 600; }
+.iq-preview, .iq-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iq-files { display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: auto; font-size: 11px; color: var(--muted); }
+.input-queue .iq-action { width: 28px; flex: none; color: var(--muted); }
+.input-queue .iq-action:disabled { opacity: .3; }
+.iq-down > svg { transform: rotate(180deg); }
+.input-queue .iq-remove:hover { color: var(--red); background: var(--red-soft); }
+.iq-feedback { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@container input-queue (max-width: 476px) {
+    .iq-header { flex-wrap: wrap; }
+    .iq-header .iq-status { flex: 1 0 100%; order: 1; padding: 0 7px 2px; white-space: normal; }
+    .iq-header .iq-policy { margin-left: auto; }
+    .iq-header .iq-policy:not([hidden]) + .iq-undo { margin-left: 0; }
+}
+@container input-queue (max-width: 330px) {
+    .input-queue .iq-toggle { gap: 4px; padding-inline: 3px; }
+    .iq-policy button { padding-inline: 4px; }
+    .input-queue .iq-undo { padding-inline: 5px; }
+    .iq-undo svg { display: none; }
+    .input-queue .iq-edit { padding-inline: 3px; gap: 5px; }
+}
+@media (max-height: 600px) {
+    .iq-list { max-height: 37px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .input-queue button, .iq-toggle > svg { transition: none; }
+}

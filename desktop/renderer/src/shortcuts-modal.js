@@ -20,6 +20,7 @@ export const SHORTCUT_GROUPS = [
     {
         title: '工作台与面板控制',
         items: [
+            { keys: ['F8'], label: '配置运行方案与消息队列', action: 'runSetup' },
             { keys: ['F9'], label: '专注模式 · 临时收起或恢复两侧栏', action: 'focusMode' },
             { keys: ['Ctrl', 'J'], label: '展开 / 收起右侧工作台', action: 'panel' },
             { keys: ['Ctrl', 'B'], label: '展开 / 收起左侧会话栏', action: 'sidebar' },
@@ -35,6 +36,8 @@ export const SHORTCUT_GROUPS = [
         title: '运行与快捷操作',
         items: [
             { keys: ['Shift', 'Tab'], label: '快速轮换权限模式（输入框聚焦）' },
+            { keys: ['Ctrl', '↑ / ↓'], label: '调整待发送消息顺序（队列聚焦）' },
+            { keys: ['Ctrl', 'Z'], label: '撤销移除消息（队列聚焦）' },
             { keys: ['Ctrl', 'T'], label: '快速切换思考力度（输入框聚焦）' },
             { keys: ['Ctrl', '.'], label: '停止当前生成或后台子 Agent' },
             { keys: ['Esc'], label: '空闲焦外停止生成 / 清空侧栏筛选' },
