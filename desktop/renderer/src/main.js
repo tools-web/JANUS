@@ -1,5 +1,6 @@
 import { PromptSnapshotReads, addPendingCard } from './prompt-snapshot.js';
 import { sessionProgress, mergeLiveProgress } from './session-progress.js';
+import { createSessionToolbar } from './session-toolbar.js';
 import { call, onEvent } from './api.js';
 import { currentRunTool, recordVisibleUpdate, runObservation } from './run-observation.js';
 import { S, currentLoc, currentView, emit, makeView, on } from './state.js';
@@ -200,14 +201,18 @@ function syncWsOpenSplit(loc, remote = false, isSession = false) {
                 ? { label: '在此目录新建会话', icon: 'plus', onClick: () => void newSession(clean) }
                 : { label: '切换工作区文件夹…', icon: 'folder2', onClick: () => void pickProject(true) },
         );
-        showMenu(wsOpenSplit, items, { width: 290, align: 'right' });
+        showMenu(toolbarAnchor(wsOpenSplit), items, { width: 290, alignRight: true });
     };
 }
 const topDock = h('div', { class: 'top-dock no-drag', hidden: true }, shareBtn, termBtn, panelBtn);
 // 顶部状态条（只在顶栏保留独有的项目/案件上下文，和输入框重复的字段隐藏）
 const EFFORT_LABEL = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
 const statusBar = h('div', { class: 'statusbar no-drag', hidden: true });
-const topbar = h('header', { class: 'topbar drag' }, leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar, h('div', { class: 'grow' }), subagentsPill, challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, topSep, wsOpenSplit, topDock);
+const { el: topbar, anchor: toolbarAnchor } = createSessionToolbar({
+    leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar,
+    subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
+    topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
+});
 const scroller = h('div', { class: 'scroller' });
 const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
 const queueEl = h('div', { class: 'queue', hidden: true });
@@ -1187,6 +1192,7 @@ function renderTopForPage(title) {
     openSeq++;
     statusBar.hidden = true;
     titleBtn.hidden = !title;
+    titleBtn.title = title || '';
     titleBtn.replaceChildren(h('span', null, title));
     titleBtn.onclick = null;
     wsBtn.hidden = true;
@@ -1290,7 +1296,7 @@ function refreshPlanMenu(v, p) {
 function planMenu() {
     const v = currentView(), p = v && sessionProgress(v.state, v.items);
     if (!p) return void togglePanel('tasks', true);
-    const popup = showMenu(stepsPill, planItems(p), {width:360, alignRight:true});
+    const popup = showMenu(toolbarAnchor(stepsPill), planItems(p), {width:360, alignRight:true});
     livePlan = {sid:v.sid, popup, key:JSON.stringify([p.header,p.rows,p.note])};
 }
 function syncViewBtn() {
@@ -1355,7 +1361,7 @@ function showShortcuts() {
 function viewMenu() {
     const cur = S.prefs.view ?? 'normal';
     const curFilter = transcript.filterMode || 'all';
-    showMenu(viewBtn, [
+    showMenu(toolbarAnchor(viewBtn), [
         { header: '对话视图' },
         ...VIEWS.map(x => ({ label: x.label, sub: x.sub, icon: x.icon, checked: x.id === cur, onClick: () => void setView(x.id) })),
         { sep: true },
@@ -1474,12 +1480,13 @@ function syncTopDomainPill() {
                 { label: '打开编程开发工具箱（Rust 引擎 / Biome / Semgrep）', icon: 'code', onClick: () => openSettings('coding') },
             );
         }
-        showMenu(domainPill, items, { width: 320 });
+        showMenu(toolbarAnchor(domainPill), items, { width: 320 });
     };
 }
 function renderTop(v) {
     const st = v.state;
     titleBtn.hidden = false;
+    titleBtn.title = st.title ? `${st.title} · 会话菜单` : '会话菜单';
     titleBtn.replaceChildren(h('span', null, st.title), icon('down'));
     titleBtn.onclick = () => sessionMenu();
     syncTopDomainPill();
@@ -1506,7 +1513,7 @@ function renderTop(v) {
     stepsPill.classList.toggle('wf-stopped', Boolean(w && !w.active && !w.finished && w.title !== '失败'));
     if (progress) {
         const glyph = w ? (w.active ? 'flow' : w.finished ? 'check' : w.title === '失败' ? 'alert' : 'stop') : progress.kind === 'activity' ? 'pulse' : 'list';
-        stepsPill.replaceChildren(icon(glyph), h('span', {class:'long',style:'max-width:min(25vw,360px);overflow:hidden;text-overflow:ellipsis'}, progress.label), h('span', {class:'short'}, progress.short),
+        stepsPill.replaceChildren(icon(glyph), h('span', {class:'long'}, progress.label), h('span', {class:'short'}, progress.short),
             ...(progress.total ? [h('span', {class:'mini'}, h('i', {style:`width:${progress.done/progress.total*100}%`}))] : []));
         stepsPill.title = progress.hint;
         stepsPill.setAttribute('aria-label', progress.hint);
@@ -1537,7 +1544,7 @@ function renderTop(v) {
 /** 上下文的组成（类似 Claude Code 的 /context） */
 function wsMenu(st) {
     const remote = Boolean(st.remote);
-    showMenu(wsBtn, [
+    showMenu(toolbarAnchor(wsBtn), [
         { header: locLabel(st.cwd) },
         ...(st.remote ? [{ label: st.remote.connected ? `已连接 ${st.remote.label}` : `未连接 ${st.remote.label}`, icon: 'server', disabled: true, onClick() { } }] : []),
         { label: '在这个项目里新建会话', icon: 'plus', onClick: () => void newSession(st.cwd) },
@@ -1549,7 +1556,7 @@ function wsMenu(st) {
     ], { width: 290 });
 }
 function shareMenu(v) {
-    showMenu(shareBtn, [
+    showMenu(toolbarAnchor(shareBtn), [
         { label: '复制为 Markdown', icon: 'copy', onClick: () => void act(async () => copyText(await call('session.markdown', v.sid))) },
         { label: '复核此会话的行动…', icon: 'history', onClick: () => openSettings('audit', { sessionId: v.sid }) },
         { label: '导出某个题目 WP…', icon: 'book', onClick: () => openChallengeWriteupModal(v.sid) },
@@ -4094,13 +4101,13 @@ async function boot() {
             const card = h('div', { class: 'dfir-env-notice', role: 'status' },
                 h('div', { class: 'dfir-en-body' },
                     h('b', null, `工具箱环境自检：已自动就绪 ${r.readyCount}/${r.totalCount} 项工具`),
-                    h('small', null, `另有 ${r.coreMissing.length} 项推荐扩展未安装（如 ${names}${more}），可按需从官网下载并一键识别。`)),
+                    h('small', null, `另有 ${r.coreMissing.length} 项推荐扩展未安装（如 ${names}${more}），可直接添加已有程序，或按需安装。`)),
                 h('div', { class: 'dfir-en-acts' },
                     h('button', { class: 'btn sm primary', onclick: () => {
                         card.remove();
                         void call('prefs.set', { forensicsEnvNotified: true }).catch(() => { });
                         void openToolSetupWizard({ domain: 'all' });
-                    } }, icon('zap'), '一键化安装'),
+                    } }, icon('zap'), '工具与环境'),
                     h('button', { class: 'btn sm', onclick: () => {
                         card.remove();
                         void call('prefs.set', { forensicsEnvNotified: true }).catch(() => { });

@@ -1,527 +1,258 @@
-// 模块一键化环境安装向导弹窗：
-// 让用户自主选择「一键自动安装」或「自己手动安装」，自由选盘符与安装目录，勾选软件 CLI / 内置 MCP / 专属 Skills，并提供实时进度条与取消能力。
-import { call, onEvent } from './api.js';
-import { dismiss, h, icon } from './dom.js';
+import { call } from './api.js';
+import { clear, dismiss, h, icon } from './dom.js';
 import { errorToast, toast } from './ui.js';
+import { createSelection, installRequest, matchesTool } from './tool-setup-model.js';
+import { runSetupQueue } from './tool-setup-progress.js';
 
-const DOMAIN_TABS = [
-    { id: 'coding', label: '编程开发', icon: 'code' },
-    { id: 'security', label: '攻防安全', icon: 'target' },
-    { id: 'forensics', label: '电子取证', icon: 'shield' },
-    { id: 'ir', label: '应急响应', icon: 'pulse' },
-    { id: 'daily', label: 'Chat 日常', icon: 'spark' },
-    { id: 'all', label: '全部模块', icon: 'layers' },
+const domains = [
+    ['all', '全部模块'], ['coding', '编程开发'], ['security', '攻防安全'],
+    ['forensics', '电子取证'], ['ir', '应急响应'], ['daily', '日常'],
 ];
-
-function joinRoot(driveRoot, folder = 'SoloTools') {
-    const base = String(driveRoot || '').replace(/[\\/]+$/, '');
-    if (!base) return folder;
-    return base.includes(':') ? `${base}\\${folder}` : `${base}/${folder}`;
-}
+const sources = { config: '已配置', path: 'PATH', env: '环境变量', auto: '自动识别' };
+const option = ([value, label]) => h('option', { value }, label);
+const button = (label, onclick, glyph, props) => h('button',
+    { type: 'button', class: 'btn sm', onclick, ...props }, glyph ? icon(glyph) : null, label);
 
 export async function openToolSetupWizard({ domain = 'all', onComplete } = {}) {
-    let activeDomain = DOMAIN_TABS.some(t => t.id === domain) ? domain : 'all';
-    let mode = 'auto'; // 'auto' | 'manual'
-    let stage = 'setup'; // 'setup' | 'installing' | 'done'
-    let plan = null;
-    let installRoot = '';
-    let selectedTools = new Set();
-    let selectedMcps = new Set();
-    let selectedExtMcps = new Set();
-    let enableSkillsChecked = true;
-    let activeJobId = '';
-    let unsub = null;
-    let finalResults = null;
+    if (document.querySelector('.tool-setup:not(.leaving)')) return;
+    if (!domains.some(([id]) => id === domain)) domain = 'all';
+    const opener = document.activeElement;
+    const dialog = h('div', { class: 'dialog ts-dialog', role: 'dialog', tabindex: -1,
+        'aria-modal': 'true', 'aria-label': '工具与环境' });
+    const overlay = h('div', { class: 'overlay tool-setup' }, dialog);
+    document.body.append(overlay);
+    let stage = 'loading', dirty = false, choosing = false;
+    let plan, selected, root = '', page = 'tools', query = '', filter = 'all';
+    let list, counter, summary, start, tabs;
 
-    // 实时进度项状态映射
-    const itemStates = new Map();
-
-    const ov = h('div', { class: 'overlay setup-wiz-ov' });
-    const dlg = h('div', { class: 'dialog setup-wiz', role: 'dialog', 'aria-modal': 'true', 'aria-label': '一键化环境安装向导' });
-    ov.appendChild(dlg);
-    document.body.appendChild(ov);
-
-    const close = () => {
-        if (stage === 'installing')
-            return;
-        document.removeEventListener('keydown', onKey, true);
-        unsub?.();
-        unsub = null;
-        dismiss(ov);
-    };
-    const onKey = (e) => {
-        if (e.key === 'Escape' && stage !== 'installing') {
-            e.stopPropagation();
+    function close() {
+        if (stage === 'installing' || stage === 'closed' || choosing) return;
+        stage = 'closed';
+        document.removeEventListener('keydown', keydown, true);
+        dismiss(overlay);
+        if (opener?.isConnected) opener.focus();
+        if (dirty) onComplete?.();
+    }
+    function keydown(event) {
+        if (event.key === 'Escape') {
+            event.stopPropagation();
+            event.preventDefault();
             close();
         }
-    };
-    ov.addEventListener('click', (e) => {
-        if (e.target === ov && stage !== 'installing')
-            close();
-    });
-    document.addEventListener('keydown', onKey, true);
+        if (event.key === 'Tab') {
+            const focusable = [...dialog.querySelectorAll('button, input, select, [tabindex="0"]')]
+                .filter(el => !el.disabled && el.getClientRects().length);
+            const index = focusable.indexOf(document.activeElement);
+            if (index < 0 || (event.shiftKey ? index === 0 : index === focusable.length - 1)) {
+                event.preventDefault();
+                (event.shiftKey ? focusable.at(-1) : focusable[0])?.focus();
+            }
+        }
+    }
+    document.addEventListener('keydown', keydown, true);
+    overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
 
-    async function loadPlan(dom) {
-        activeDomain = dom;
-        dlg.replaceChildren(
-            h('div', { class: 'sw-loading' }, icon('spark'), h('span', null, '正在扫描本机磁盘与模块环境…')),
-        );
+    async function load(next, refresh = false, reset = false) {
+        stage = 'loading';
+        dialog.replaceChildren(h('div', { class: 'ts-empty', role: 'status' }, '正在识别已有工具…'));
+        dialog.focus();
         try {
-            plan = await call('tools.installPlan', activeDomain);
-            if (!installRoot)
-                installRoot = plan.defaultRoot || 'D:\\SoloTools';
-            // 默认勾选所有尚未安装且支持一键安装的开源 CLI（若全装好则不默认勾，但允许用户手动勾选重装）
-            selectedTools = new Set(plan.items.filter(i => !i.found && i.autoInstallable).map(i => i.id));
-            selectedMcps = new Set(plan.builtinMcps.filter(m => !m.enabled).map(m => m.name));
-            selectedExtMcps = new Set((plan.externalMcps || []).filter(m => !m.added).map(m => m.name));
-            enableSkillsChecked = (plan.skills?.disabledCount ?? 0) > 0;
-            render();
+            const data = await call('tools.installPlan', next, refresh);
+            if (stage === 'closed') return;
+            const changed = plan?.domain !== data.domain;
+            if (changed || reset) {
+                selected = createSelection(data, reset ? 'none' : 'missing');
+                page = 'tools';
+                query = '';
+                filter = 'all';
+            } else {
+                // Keep opt-outs on rescan, and never turn a missing selection into a reinstall.
+                const ready = new Set(plan.items.filter(t => t.found).map(t => t.id));
+                for (const item of data.items)
+                    if (item.found && !ready.has(item.id)) selected.tools.delete(item.id);
+            }
+            plan = data;
+            root ||= data.defaultRoot;
+            if (refresh) dirty = true;
+        } catch (error) {
+            if (stage === 'closed') return;
+            errorToast(error);
+            if (!plan) { close(); return; }
         }
-        catch (e) {
-            errorToast(e);
-            close();
-        }
+        stage = 'setup';
+        render();
     }
 
-    function totalSelectedCount() {
-        return selectedTools.size + selectedMcps.size + selectedExtMcps.size + (enableSkillsChecked && plan?.skills?.total ? 1 : 0);
+    function actions(item, linked) {
+        const choose = button(item.found && !linked ? '更改路径' : '添加已有', async () => {
+            if (choosing) return;
+            choosing = true;
+            choose.disabled = true;
+            try {
+                const result = await call('tools.chooseExisting', item.id);
+                if (!result) return;
+                dirty = true;
+                Object.assign(item, result);
+                selected.tools.delete(item.id);
+                if (linked) linked();
+                else {
+                    const top = list.scrollTop;
+                    paintList();
+                    list.scrollTop = top;
+                    (list.querySelector('[data-tool="' + item.id + '"] button') || list).focus({ preventScroll: true });
+                }
+                toast('已添加 ' + item.label);
+            } catch (error) {
+                errorToast(error);
+            } finally {
+                choosing = false;
+                choose.disabled = false;
+            }
+        }, null, { title: '选择已有的 ' + (item.cmd || item.label) + ' 程序',
+            'aria-label': (item.found && !linked ? '更改路径 ' : '添加已有 ') + item.label });
+        return h('div', { class: 'ts-actions' }, choose,
+            item.downloadUrl ? button('官网', () => void call('shell.external', item.downloadUrl).catch(errorToast),
+                'external', { class: 'btn sm ghost', title: item.downloadLabel || '访问官方网站' }) : null);
     }
 
-    function renderSetup() {
-        const autoItems = plan.items.filter(x => x.autoInstallable);
-        const manualItems = plan.items.filter(x => !x.autoInstallable);
-        const missingManual = manualItems.filter(x => !x.found);
-        const missingAll = plan.items.filter(x => !x.found);
-
-        const header = h('div', { class: 'sw-head' },
-            h('div', { class: 'sw-title-wrap' },
-                h('h3', null, icon('spark'), '模块环境一键化安装向导'),
-                h('p', { class: 'sw-lead' }, '把软件 CLI、内置 MCP 与专属 Skills 一次性配齐；可自由选择安装盘符，也可切换为自己手动安装。')),
-            h('button', { type: 'button', class: 'icon-btn sm', title: '关闭', 'aria-label': '关闭', onclick: close }, icon('x')));
-
-        // 1. 顶部模式选择：一键自动安装 vs 自己手动安装
-        const modeCards = h('div', { class: 'sw-mode-grid', role: 'radiogroup', 'aria-label': '安装方式选择' },
-            h('button', {
-                type: 'button',
-                class: `sw-mode-card${mode === 'auto' ? ' on' : ''}`,
-                'aria-pressed': String(mode === 'auto'),
-                onclick: () => { mode = 'auto'; render(); },
-            },
-            h('span', { class: 'sw-mc-ic' }, icon('zap')),
-            h('span', { class: 'sw-mc-copy' },
-                h('b', null, '一键自动安装', h('span', { class: 'sw-tag-rec' }, '推荐')),
-                h('small', null, '选好盘符和目录，自动从官方源下载解压 CLI、启用内置 MCP 与 Skills，全程带进度条'))),
-            h('button', {
-                type: 'button',
-                class: `sw-mode-card${mode === 'manual' ? ' on' : ''}`,
-                'aria-pressed': String(mode === 'manual'),
-                onclick: () => { mode = 'manual'; render(); },
-            },
-            h('span', { class: 'sw-mc-ic' }, icon('external')),
-            h('span', { class: 'sw-mc-copy' },
-                h('b', null, '自己手动安装'),
-                h('small', null, '只看当前模块缺失软件清单与官方下载直链，自己安装好后一键重新探测识别'))));
-
-        // 2. 模块切换条
-        const domTabs = h('div', { class: 'sw-dom-tabs', role: 'tablist' },
-            ...DOMAIN_TABS.map(t => h('button', {
-                type: 'button',
-                role: 'tab',
-                class: `sw-dom-tab${activeDomain === t.id ? ' on' : ''}`,
-                'aria-selected': String(activeDomain === t.id),
-                onclick: () => void loadPlan(t.id),
-            }, icon(t.icon), h('span', null, t.label))));
-
-        if (mode === 'manual') {
-            const manualList = missingAll.length
-                ? h('div', { class: 'sw-manual-list' },
-                    ...missingAll.map(it => h('div', { class: 'sw-man-row' },
-                        h('div', { class: 'sw-man-copy' },
-                            h('b', null, it.label, h('span', { class: `dfir-pill ${it.tier === 'core' ? 'warn' : ''}` }, it.tier === 'core' ? '推荐' : '可选')),
-                            h('small', null, it.installHint || it.hint)),
-                        it.downloadUrl ? h('button', { type: 'button', class: 'btn sm', onclick: () => void call('shell.external', it.downloadUrl) }, icon('external'), it.downloadLabel || '官网下载') : null)))
-                : h('div', { class: 'sw-all-ready' }, icon('check'), h('span', null, `当前「${plan.domainLabel}」所有 ${plan.summary.totalTools} 项软件均已就绪，无需额外手动安装！`));
-
-            dlg.replaceChildren(
-                header,
-                modeCards,
-                domTabs,
-                h('div', { class: 'sw-body' },
-                    h('div', { class: 'sw-sec-h' }, h('b', null, `缺失软件官方下载清单（${missingAll.length} 项未安装 / 共 ${plan.summary.totalTools} 项）`)),
-                    manualList),
-                h('div', { class: 'sw-foot' },
-                    h('button', { type: 'button', class: 'btn ghost', onclick: close }, '关闭'),
-                    h('button', { type: 'button', class: 'btn primary', onclick: async () => {
-                        const res = await call('tools.autoDetect', activeDomain === 'all' ? undefined : activeDomain).catch(errorToast);
-                        if (res) {
-                            toast(`探测完成：已就绪 ${res.readyCount}/${res.totalCount} 项`);
-                            await loadPlan(activeDomain);
-                            onComplete?.();
-                        }
-                    } }, icon('refresh'), '我装好了，重新自动探测')));
-            return;
-        }
-
-        // 3. 一键自动安装：盘符 + 路径选择器
-        const pathInput = h('input', {
-            class: 'input mono sw-path-inp',
-            value: installRoot,
-            placeholder: '例如：D:\\SoloTools',
-            oninput: (e) => { installRoot = e.target.value; },
-        });
-        const driveRow = h('div', { class: 'sw-drives' },
-            ...(plan.drives || []).map(d => {
-                const active = installRoot.toUpperCase().startsWith(d.root.toUpperCase());
-                return h('button', {
-                    type: 'button',
-                    class: `sw-drive-chip${active ? ' on' : ''}`,
-                    onclick: () => {
-                        installRoot = joinRoot(d.root, 'SoloTools');
-                        render();
-                    },
-                },
-                h('b', null, d.letter === '~' ? '用户目录' : `${d.letter} 盘`),
-                h('small', null, d.freeGb ? `剩 ${d.freeGb} GB` : ''),
-                d.recommended ? h('em', null, '推荐') : null);
-            }));
-
-        const pathSection = h('div', { class: 'sw-card' },
-            h('div', { class: 'sw-sec-h' },
-                h('b', null, '选择安装位置（盘符与文件夹）'),
-                h('span', { class: 'sw-hint' }, '所有软件与 uv/npm 隔离环境均安装到该目录下，不污染系统盘')),
-            driveRow,
-            h('div', { class: 'sw-path-row' },
-                pathInput,
-                h('button', {
-                    type: 'button',
-                    class: 'btn',
-                    onclick: async () => {
-                        const dir = await call('forensics.pickDir', '选择 JANUS 工具安装文件夹').catch(errorToast);
-                        if (dir) {
-                            installRoot = dir;
-                            render();
-                        }
-                    },
-                }, icon('folder'), '浏览文件夹…')));
-
-        // 4. 安装内容勾选区（CLI 软件 + 内置 MCP + Skills）
-        const quickSel = h('div', { class: 'sw-qsel' },
-            h('button', { type: 'button', class: 'btn sm ghost', onclick: () => {
-                selectedTools = new Set(autoItems.filter(i => !i.found && i.tier === 'core').map(i => i.id));
-                render();
-            } }, '只选缺失推荐'),
-            h('button', { type: 'button', class: 'btn sm ghost', onclick: () => {
-                selectedTools = new Set(autoItems.filter(i => !i.found).map(i => i.id));
-                selectedMcps = new Set(plan.builtinMcps.map(m => m.name));
-                selectedExtMcps = new Set((plan.externalMcps || []).filter(m => !m.added).map(m => m.name));
-                enableSkillsChecked = true;
-                render();
-            } }, '全选缺失项'),
-            h('button', { type: 'button', class: 'btn sm ghost', onclick: () => {
-                selectedTools = new Set(autoItems.map(i => i.id));
-                selectedMcps = new Set(plan.builtinMcps.map(m => m.name));
-                selectedExtMcps = new Set((plan.externalMcps || []).map(m => m.name));
-                enableSkillsChecked = true;
-                render();
-            } }, '全选（含重装）'),
-            h('button', { type: 'button', class: 'btn sm ghost', onclick: () => {
-                selectedTools.clear();
-                selectedMcps.clear();
-                selectedExtMcps.clear();
-                enableSkillsChecked = false;
-                render();
-            } }, '清空'));
-
-        const toolChecklist = h('div', { class: 'sw-checklist' },
-            ...autoItems.map(it => {
-                const checked = selectedTools.has(it.id);
-                return h('label', { class: `sw-chk-row${it.found ? ' installed' : ''}${checked ? ' picked' : ''}` },
-                    h('input', {
-                        type: 'checkbox',
-                        checked,
-                        onchange: (e) => {
-                            if (e.target.checked) selectedTools.add(it.id);
-                            else selectedTools.delete(it.id);
-                            render();
-                        },
-                    }),
-                    h('span', { class: 'sw-chk-main' },
-                        h('b', null,
-                            it.label,
-                            it.found
-                                ? h('span', { class: 'dfir-pill ok' }, '已就绪')
-                                : h('span', { class: `dfir-pill ${it.tier === 'core' ? 'warn' : ''}` }, it.tier === 'core' ? '推荐' : '可选'),
-                            it.strategy === 'winget' ? h('span', { class: 'dfir-pill' }, 'Winget') : null),
-                        h('small', null, it.hint)),
-                    it.sizeHint ? h('span', { class: 'sw-size' }, it.sizeHint) : null);
-            }));
-
-        const extrasList = [];
-        for (const m of plan.builtinMcps) {
-            const checked = selectedMcps.has(m.name);
-            extrasList.push(h('label', { class: `sw-chk-row${m.enabled ? ' installed' : ''}${checked ? ' picked' : ''}` },
-                h('input', {
-                    type: 'checkbox',
-                    checked,
-                    onchange: (e) => {
-                        if (e.target.checked) selectedMcps.add(m.name);
-                        else selectedMcps.delete(m.name);
-                        render();
-                    },
-                }),
-                h('span', { class: 'sw-chk-main' },
-                    h('b', null, `内置 MCP · ${m.label}`, m.enabled ? h('span', { class: 'dfir-pill ok' }, '已启用') : h('span', { class: 'dfir-pill warn' }, '待开启')),
-                    h('small', null, m.desc))));
-        }
-        for (const m of (plan.externalMcps || [])) {
-            const checked = selectedExtMcps.has(m.name);
-            extrasList.push(h('label', { class: `sw-chk-row${m.added ? ' installed' : ''}${checked ? ' picked' : ''}` },
-                h('input', {
-                    type: 'checkbox',
-                    checked,
-                    onchange: (e) => {
-                        if (e.target.checked) selectedExtMcps.add(m.name);
-                        else selectedExtMcps.delete(m.name);
-                        render();
-                    },
-                }),
-                h('span', { class: 'sw-chk-main' },
-                    h('b', null, `精选外置 MCP · ${m.label}`, m.added ? h('span', { class: 'dfir-pill ok' }, '已配置') : h('span', { class: 'dfir-pill warn' }, '免 Key 一键装')),
-                    h('small', null, m.desc))));
-        }
-        if (plan.skills?.total) {
-            extrasList.push(h('label', { class: `sw-chk-row${!plan.skills.disabledCount ? ' installed' : ''}${enableSkillsChecked ? ' picked' : ''}` },
-                h('input', {
-                    type: 'checkbox',
-                    checked: enableSkillsChecked,
-                    onchange: (e) => {
-                        enableSkillsChecked = e.target.checked;
-                        render();
-                    },
-                }),
-                h('span', { class: 'sw-chk-main' },
-                    h('b', null, `模块专属 Skills（共 ${plan.skills.total} 个）`, !plan.skills.disabledCount ? h('span', { class: 'dfir-pill ok' }, '已全部启用') : h('span', { class: 'dfir-pill warn' }, `待启用 ${plan.skills.disabledCount} 个`)),
-                    h('small', null, '确保当前模块所有配套内置技能处于开启状态，对话与工作流可随时自动调用'))));
-        }
-
-        const manualNote = missingManual.length
-            ? h('details', { class: 'sw-manual-details' },
-                h('summary', null, icon('info'), `另有 ${missingManual.length} 项需官网手动安装的大型 / 商业软件（点击展开下载链接）`),
-                h('div', { class: 'sw-manual-mini' },
-                    ...missingManual.map(it => h('div', { class: 'sw-man-row compact' },
-                        h('div', { class: 'sw-man-copy' }, h('b', null, it.label), h('small', null, it.manualReason || it.installHint)),
-                        it.downloadUrl ? h('button', { type: 'button', class: 'btn sm ghost', onclick: () => void call('shell.external', it.downloadUrl) }, icon('external'), '官网') : null))))
-            : null;
-
-        const selCount = totalSelectedCount();
-        const selParts = [
-            selectedTools.size ? `${selectedTools.size} 项软件` : '',
-            (selectedMcps.size + selectedExtMcps.size) ? `${selectedMcps.size + selectedExtMcps.size} 项 MCP` : '',
-            enableSkillsChecked && plan.skills?.total ? '专属 Skills' : '',
-        ].filter(Boolean);
-        dlg.replaceChildren(
-            header,
-            modeCards,
-            domTabs,
-            h('div', { class: 'sw-body' },
-                pathSection,
-                h('div', { class: 'sw-card' },
-                    h('div', { class: 'sw-sec-h' },
-                        h('b', null, `可一键自动安装的开源 CLI（已就绪 ${autoItems.filter(x => x.found).length}/${autoItems.length}）`),
-                        quickSel),
-                    toolChecklist),
-                extrasList.length ? h('div', { class: 'sw-card' },
-                    h('div', { class: 'sw-sec-h' }, h('b', null, '配套内置 MCP 与专属 Skills')),
-                    h('div', { class: 'sw-checklist' }, ...extrasList)) : null,
-                manualNote),
-            h('div', { class: 'sw-foot' },
-                h('span', { class: 'sw-foot-stat' }, selCount
-                    ? `已勾选 ${selParts.join(' · ')}`
-                    : (plan.summary.missingAutoCount === 0 && !plan.builtinMcps.some(m => !m.enabled) && !plan.skills?.disabledCount
-                        ? '当前模块已全部就绪，可按需手动勾选重装'
-                        : '请先勾选至少一项要安装的软件、MCP 或 Skills')),
-                h('button', { type: 'button', class: 'btn ghost', onclick: close }, '取消'),
-                h('button', {
-                    type: 'button',
-                    class: 'btn primary',
-                    disabled: selCount === 0,
-                    onclick: () => void startInstall(),
-                }, icon('zap'), selCount ? `开始一键安装（${selCount} 项）` : '无可安装项')));
+    function updateSummary() {
+        const { tools, builtin, external, skills } = selected;
+        const n = tools.size + builtin.size + external.size + Number(skills);
+        const ready = plan.items.filter(t => t.found).length;
+        const reinstall = plan.items.filter(t => t.found && tools.has(t.id)).length;
+        counter.textContent = ready + ' / ' + plan.items.length + ' 已识别';
+        tabs.children[0].textContent = '软件工具 ' + tools.size;
+        tabs.children[1].textContent = 'MCP 与技能 ' + (n - tools.size);
+        summary.textContent = [
+            tools.size + ' 个工具', (builtin.size + external.size) + ' 个 MCP', skills ? '模块技能' : '',
+            reinstall ? '含 ' + reinstall + ' 项重装' : '',
+        ].filter(Boolean).join(' · ');
+        start.disabled = !n;
+        start.textContent = n ? '开始安装（' + n + '）' : '请选择项目';
     }
 
-    // ── 实时进度条界面（Installing & Done） ──
-    const progFill = h('div', { class: 'sw-prog-fill', style: 'width:0%' });
-    const progPct = h('b', { class: 'sw-prog-pct' }, '0%');
-    const progMsg = h('div', { class: 'sw-prog-msg' }, '准备开始安装…');
-    const progList = h('div', { class: 'sw-prog-list' });
-    const progFoot = h('div', { class: 'sw-foot' });
-
-    function paintProgressList() {
-        const rows = [...itemStates.values()].map(st => {
-            const badgeCls = st.status === 'done' ? 'ok' : st.status === 'error' ? 'bad' : st.status === 'cancelled' ? 'warn' : (st.status === 'pending' ? '' : 'warn');
-            const badgeTxt = st.status === 'done' ? '已就绪'
-                : st.status === 'error' ? '失败'
-                : st.status === 'cancelled' ? '已取消'
-                : st.status === 'downloading' ? `下载中 ${st.percent || 0}%`
-                : st.status === 'extracting' ? '解压中…'
-                : st.status === 'installing' ? '安装中…'
-                : st.status === 'running' ? '准备中…'
-                : '等待中';
-            return h('div', { class: `sw-pr-row st-${st.status}` },
-                h('span', { class: 'sw-pr-ic' }, icon(st.status === 'done' ? 'check' : st.status === 'error' ? 'x' : st.status === 'pending' ? 'clock' : 'zap')),
-                h('div', { class: 'sw-pr-copy' },
-                    h('b', null, st.label),
-                    st.detail ? h('small', null, st.detail) : null),
-                h('span', { class: `dfir-pill ${badgeCls}` }, badgeTxt),
-                st.status === 'error' && st.downloadUrl
-                    ? h('button', { type: 'button', class: 'btn sm ghost', onclick: () => void call('shell.external', st.downloadUrl) }, icon('external'), '官网')
-                    : null);
-        });
-        progList.replaceChildren(...rows);
+    function checkbox(name, checked, change) {
+        return h('input', { type: 'checkbox', checked, 'aria-label': name,
+            onchange: event => {
+                change(event.target.checked);
+                if (page === 'tools' && filter === 'selected') paintList();
+                else updateSummary();
+            } });
+    }
+    function toolRow(item) {
+        const id = item.id;
+        const status = item.found ? (sources[item.source] || '已就绪')
+            : !item.autoInstallable ? '需手动添加' : item.tier === 'core' ? '推荐' : '未识别';
+        const path = item.found ? item.path : item.path ? '路径失效 · ' + item.path : '';
+        const detail = path || [item.strategy === 'winget' ? 'WinGet' : '', item.sizeHint, item.hint || item.installHint].filter(Boolean).join(' · ');
+        return h('div', { class: 'ts-row', role: 'listitem', 'data-tool': id },
+            item.autoInstallable ? checkbox((item.found ? '重装 ' : '安装 ') + item.label, selected.tools.has(id),
+                on => on ? selected.tools.add(id) : selected.tools.delete(id))
+                : h('span', { class: 'ts-manual', title: '可添加本地程序或前往官网' }, icon('folder')),
+            h('div', { class: 'ts-info' }, h('b', null, item.label),
+                h('small', { class: path ? 'ts-path' : '', title: detail }, detail)),
+            h('span', { class: 'ts-state' + (item.found ? ' is-ready' : '') }, status),
+            actions(item));
+    }
+    function extraRows() {
+        const group = (label, items, set, key) => items.map(item => h('label', { class: 'ts-row ts-extra', role: 'listitem' },
+            checkbox(item.label, set.has(item.name), on => on ? set.add(item.name) : set.delete(item.name)),
+            h('div', { class: 'ts-info' }, h('b', null, label + ' · ' + item.label), h('small', null, item.desc)),
+            h('span', { class: 'ts-state' + (item[key] ? ' is-ready' : '') }, item[key] ? '已配置' : '未配置')));
+        return [
+            ...group('内置 MCP', plan.builtinMcps, selected.builtin, 'enabled'),
+            ...group('外置 MCP', plan.externalMcps, selected.external, 'added'),
+            ...(plan.skills?.total ? [h('label', { class: 'ts-row ts-extra', role: 'listitem' },
+                checkbox('启用模块技能', selected.skills, on => { selected.skills = on; }),
+                h('div', { class: 'ts-info' }, h('b', null, '模块技能 · ' + plan.skills.total + ' 项'),
+                    h('small', null, '启用此模块的全部配套技能')),
+                h('span', { class: 'ts-state' }, plan.skills.disabledCount ? '待启用 ' + plan.skills.disabledCount : '已启用'))] : []),
+        ];
     }
 
-    function renderProgressFrame() {
-        const isDone = stage === 'done';
-        const titleTxt = isDone
-            ? (finalResults?.cancelled ? '安装已取消' : '一键安装完成')
-            : '正在一键化安装模块环境…';
-        dlg.replaceChildren(
-            h('div', { class: 'sw-head' },
-                h('div', { class: 'sw-title-wrap' },
-                    h('h3', null, icon(isDone ? 'check' : 'zap'), titleTxt),
-                    h('p', { class: 'sw-lead' }, `安装目标目录：${installRoot}`)),
-                isDone ? h('button', { type: 'button', class: 'icon-btn sm', onclick: () => { close(); onComplete?.(); } }, icon('x')) : null),
-            h('div', { class: 'sw-body' },
-                h('div', { class: 'sw-prog-card' },
-                    h('div', { class: 'sw-prog-top' }, progMsg, progPct),
-                    h('div', { class: 'sw-prog-track' }, progFill)),
-                progList),
-            progFoot);
-        paintProgressList();
-        if (isDone) {
-            const okN = finalResults?.installed?.length ?? 0;
-            const failN = finalResults?.failed?.length ?? 0;
-            const mcpTotal = (finalResults?.mcpsEnabled?.length ?? 0) + (finalResults?.externalMcpsAdded?.length ?? 0);
-            const summaryParts = [
-                okN ? `成功 ${okN} 项软件` : '',
-                mcpTotal ? `配置 ${mcpTotal} 项 MCP` : '',
-                finalResults?.skillsEnabled?.length ? `启用 ${finalResults.skillsEnabled.length} 个 Skills` : '',
-                failN ? `${failN} 项失败` : '',
-            ].filter(Boolean);
-            progFoot.replaceChildren(
-                h('span', { class: 'sw-foot-stat' }, summaryParts.join(' · ') || '已全部就绪'),
-                h('button', { type: 'button', class: 'btn primary', onclick: () => { close(); onComplete?.(); } }, icon('check'), '完成并刷新'));
-        }
-        else {
-            progFoot.replaceChildren(
-                h('span', { class: 'sw-foot-stat' }, '请保持网络连接，安装过程中可随时安全取消'),
-                h('button', {
-                    type: 'button',
-                    class: 'btn',
-                    onclick: async (e) => {
-                        e.currentTarget.disabled = true;
-                        e.currentTarget.textContent = '正在取消…';
-                        await call('tools.installCancel', activeJobId).catch(() => { });
-                    },
-                }, '取消安装'));
-        }
+    function paintList() {
+        const rows = page === 'tools'
+            ? plan.items.filter(item => matchesTool(item, query, filter, selected)).map(toolRow) : extraRows();
+        list.replaceChildren(...(rows.length ? rows : [h('div', { class: 'ts-empty' }, '没有符合条件的项目')]));
+        updateSummary();
     }
 
-    async function startInstall() {
-        const root = String(installRoot || '').trim();
-        if (!root) {
-            toast('请先填写或选择一个有效的安装文件夹路径');
-            return;
-        }
+    function install() {
+        if (stage !== 'setup' || choosing) return;
+        const request = installRequest(plan, selected, root);
+        if (!request.installRoot) return toast('请先选择安装目录');
         stage = 'installing';
-        activeJobId = `inst-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        itemStates.clear();
-        for (const id of selectedTools) {
-            const it = plan.items.find(x => x.id === id);
-            if (it)
-                itemStates.set(id, { id, label: it.label, status: 'pending', percent: 0, detail: it.subdir ? `${root}\\${it.subdir.replace(/\//g, '\\')}` : root, downloadUrl: it.downloadUrl });
-        }
-        if (selectedMcps.size)
-            itemStates.set('__mcp__', { id: '__mcp__', label: `启用 ${selectedMcps.size} 项内置 MCP`, status: 'pending', percent: 0, detail: [...selectedMcps].join(', ') });
-        if (selectedExtMcps.size)
-            itemStates.set('__ext_mcp__', { id: '__ext_mcp__', label: `配置 ${selectedExtMcps.size} 项外置推荐 MCP`, status: 'pending', percent: 0, detail: [...selectedExtMcps].join(', ') });
-        if (enableSkillsChecked && plan.skills?.total)
-            itemStates.set('__skills__', { id: '__skills__', label: `启用 ${plan.skills.total} 个模块专属 Skills`, status: 'pending', percent: 0, detail: '确保全部配套内置技能已开启' });
-
-        progFill.style.width = '2%';
-        progPct.textContent = '2%';
-        progMsg.textContent = '正在初始化安装队列…';
-        renderProgressFrame();
-
-        unsub?.();
-        unsub = onEvent(ev => {
-            if (ev?.type !== 'install-progress' || ev.jobId !== activeJobId)
-                return;
-            const pct = Math.max(0, Math.min(100, Number(ev.overallPercent) || 0));
-            progFill.style.width = `${pct}%`;
-            progPct.textContent = `${pct}%`;
-            if (ev.message)
-                progMsg.textContent = ev.message;
-            if (ev.itemId) {
-                const prev = itemStates.get(ev.itemId) || { id: ev.itemId, label: ev.itemLabel || ev.itemId, status: 'running', percent: 0 };
-                prev.status = ev.itemStatus || prev.status;
-                if (typeof ev.itemPercent === 'number')
-                    prev.percent = ev.itemPercent;
-                if (ev.path)
-                    prev.detail = ev.path;
-                else if (ev.error)
-                    prev.detail = ev.error;
-                else if (ev.downloadedBytes && ev.totalBytes)
-                    prev.detail = `${(ev.downloadedBytes / 1048576).toFixed(1)} MB / ${(ev.totalBytes / 1048576).toFixed(1)} MB`;
-                if (ev.downloadUrl)
-                    prev.downloadUrl = ev.downloadUrl;
-                itemStates.set(ev.itemId, prev);
-                paintProgressList();
-            }
+        void runSetupQueue({
+            dialog, plan, request, actions, close,
+            complete() { dirty = true; stage = 'done'; },
+            back: () => void load(plan.domain, true, true),
+        }).catch(error => {
+            errorToast(error);
+            stage = 'setup';
+            render();
         });
-
-        try {
-            finalResults = await call('tools.installStart', {
-                jobId: activeJobId,
-                domain: activeDomain,
-                installRoot: root,
-                toolIds: [...selectedTools],
-                enableMcps: [...selectedMcps],
-                enableExternalMcps: [...selectedExtMcps],
-                enableSkills: enableSkillsChecked ? (plan.skills?.names ?? []) : [],
-            });
-            stage = 'done';
-            progFill.style.width = '100%';
-            progPct.textContent = '100%';
-            renderProgressFrame();
-            if (!finalResults.cancelled) {
-                const mcpCount = (finalResults.mcpsEnabled?.length ?? 0) + (finalResults.externalMcpsAdded?.length ?? 0);
-                const parts = [
-                    finalResults.installed.length ? `成功 ${finalResults.installed.length} 项软件` : '',
-                    mcpCount ? `配置 ${mcpCount} 项 MCP` : '',
-                    finalResults.skillsEnabled.length ? `启用 ${finalResults.skillsEnabled.length} 个 Skills` : '',
-                ].filter(Boolean);
-                toast(`一键安装完成：${parts.join(' · ') || '已全部就绪'}`);
-            }
-        }
-        catch (e) {
-            stage = 'done';
-            finalResults = { installed: [], failed: [{ id: 'err', label: '安装流程', error: String(e?.message ?? e) }], mcpsEnabled: [], skillsEnabled: [], cancelled: false };
-            progMsg.textContent = `安装出错：${e?.message ?? e}`;
-            renderProgressFrame();
-            errorToast(e);
-        }
-        finally {
-            unsub?.();
-            unsub = null;
-        }
     }
 
     function render() {
-        if (!plan) return;
-        if (stage === 'setup') renderSetup();
-        else renderProgressFrame();
-    }
+        const scope = h('select', { 'aria-label': '选择模块', onchange: event => void load(event.target.value) },
+            ...domains.map(option));
+        scope.value = plan.domain;
+        counter = h('span', { class: 'ts-count' });
+        const heading = h('div', { class: 'ts-heading' },
+            h('h3', null, '工具与环境'), scope, counter,
+            button('重新识别', () => void load(plan.domain, true), 'refresh', { class: 'btn sm ghost' }),
+            button('', close, 'x', { class: 'icon-btn sm', 'aria-label': '关闭' }));
 
-    await loadPlan(activeDomain);
+        const tab = id => button('', () => {
+            if (id === page) return;
+            page = id;
+            render();
+            tabs.querySelector('[aria-pressed="true"]').focus();
+        }, null, { class: 'ts-tab', 'aria-pressed': String(page === id) });
+        tabs = h('div', { class: 'ts-tabs', role: 'group', 'aria-label': '配置类型' }, tab('tools'), tab('extras'));
+        const presets = h('select', { 'aria-label': '批量选择', onchange: event => {
+            const value = event.target.value;
+            if (!value) return;
+            selected = createSelection(plan, value);
+            event.target.value = '';
+            paintList();
+        } }, ...[['', '批量选择'], ['core', '只选缺失推荐工具'], ['missing', '全选模块缺失项'],
+            ['all', '全选模块（含重装）'], ['none', '清空全部勾选']].map(option));
+        const search = h('input', { type: 'search', value: query, placeholder: '搜索名称、命令或路径',
+            'aria-label': '搜索工具', oninput: event => { query = event.target.value; paintList(); list.scrollTop = 0; } });
+        const state = h('select', { 'aria-label': '筛选工具', onchange: event => {
+            filter = event.target.value;
+            paintList();
+            list.scrollTop = 0;
+        } }, ...[['all', '全部状态'], ['missing', '未识别'], ['ready', '已就绪'], ['selected', '已勾选']].map(option));
+        state.value = filter;
+        list = h('div', { class: 'ts-list', tabindex: 0, role: 'list', 'aria-label': page === 'tools' ? '软件工具' : '服务与技能' });
+
+        const folder = h('input', { value: root, class: 'ts-path', 'aria-label': '安装目录',
+            oninput: event => { root = event.target.value; drive.value = ''; } });
+        const drive = h('select', { 'aria-label': '选择安装盘符', onchange: () => {
+            if (!drive.value) return;
+            const sep = drive.value.includes(':') ? '\\' : '/';
+            root = drive.value.replace(/[\\/]+$/, '') + sep + 'SoloTools';
+            folder.value = root;
+        } }, option(['', '盘符']), ...plan.drives.map(d => option([d.root, (d.letter === '~' ? '用户目录' : d.letter + ' 盘')
+            + (d.freeGb ? ' · ' + d.freeGb + ' GB 可用' : '') + (d.recommended ? ' · 推荐' : '')])));
+        summary = h('span', { class: 'ts-summary', role: 'status' });
+        start = button('', install, null, { class: 'btn primary' });
+        clear(dialog, heading,
+            h('div', { class: 'ts-nav' }, tabs, presets),
+            page === 'tools' ? h('div', { class: 'ts-filter' },
+                h('label', null, icon('search'), search), state) : null,
+            list,
+            h('div', { class: 'ts-location', title: 'WinGet 工具可能安装在系统管理的目录' },
+                h('span', null, '安装到'), drive, folder,
+                button('浏览', async () => {
+                    const dir = await call('forensics.pickDir', '选择工具安装目录').catch(errorToast);
+                    if (dir) { folder.value = root = dir; drive.value = ''; }
+                }, 'folder')),
+            h('div', { class: 'ts-foot' }, summary, button('关闭', close, null, { class: 'btn ghost' }), start));
+        paintList();
+        dialog.focus();
+    }
+    await load(domain);
 }

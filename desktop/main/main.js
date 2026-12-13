@@ -44,6 +44,7 @@ import { checkComputerEnv, makeComputerTool } from './computer.js';
 import { ForensicsMountManager } from './forensics-mounts.js';
 import { autoDetectAndSaveForensics, clearToolPathCache, forensicsConfigFile, loadForensicsConfig, resolveDomainTools, resolveForensicsTools, saveForensicsConfig } from '../../src/forensics-env.js';
 import { buildInstallPlan, runInstallPlan } from '../../src/tool-installer.js';
+import { chooseExistingTool } from './existing-tool.js';
 import { nativeStackStatus, runAccelBench } from '../../src/native-accel.js';
 import { buildCaseIndex, findCaseIndexes, runChainCheck, searchCaseIndex, syncToCrossCase } from '../../src/forensics-index.js';
 import { applyImports, detectImports } from './importer.js';
@@ -79,7 +80,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.13.0';
+const VERSION = '2.14.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -1819,7 +1820,11 @@ async function start() {
                 ...resolveDomainTools(domain, detected.config),
             };
         },
-        'tools.installPlan': (domain) => buildInstallPlan(domain || 'all', manager.cfg),
+        'tools.installPlan': (domain, refresh = false) => {
+            if (refresh) clearToolPathCache();
+            return buildInstallPlan(domain || 'all', manager.cfg);
+        },
+        'tools.chooseExisting': id => chooseExistingTool(dialog, win ?? undefined, id),
         'tools.installStart': async (opts = {}) => {
             const jobId = String(opts.jobId || `inst-${Date.now()}`);
             const ac = new AbortController();
@@ -1830,6 +1835,7 @@ async function start() {
                     domain: opts.domain || 'all',
                     installRoot: opts.installRoot,
                     toolIds: Array.isArray(opts.toolIds) ? opts.toolIds : [],
+                    reinstallIds: Array.isArray(opts.reinstallIds) ? opts.reinstallIds : [],
                     enableMcps: Array.isArray(opts.enableMcps) ? opts.enableMcps : [],
                     enableExternalMcps: Array.isArray(opts.enableExternalMcps) ? opts.enableExternalMcps : [],
                     enableSkills: Array.isArray(opts.enableSkills) ? opts.enableSkills : [],

@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.6.63 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.14.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -30,6 +30,13 @@ npm start -- "--user-data-dir=$lab\chromium"
 `npm ci` 按锁文件安装应用依赖，`npm install --no-save electron@44.5.1` 单独安装桌面运行时。若重新执行 `npm ci`，请重新安装 Electron。首次下载运行时失败时，检查网络与 npm 输出，必要时运行 `npx install-electron --no`。不要关闭证书校验。
 
 外部分析工具、WSL、浏览器扩展和 Rust 加速器按需准备，不是打开直聊所必需的。源码仓库不含原 Windows 安装器工程的完整发布环境，不能据此推断可逐字节重建安装包。应用中的历史更新记录可能描述未随本仓库分发的组件。
+
+## 工具管理和会话顶栏
+
+- `desktop/main/existing-tool.js` 只接收目录内的工具 ID。主进程负责弹出系统文件选择器、校验和保存单项路径。选择文件不会启动它。
+- `src/forensics-env.js` 解析工具路径并管理缓存。`src/tool-installer.js` 处理安装任务、复查和进度事件。
+- `desktop/renderer/src/tool-setup-model.js` 管理选择和队列状态，`tool-setup-wizard.js` 展示工具列表，`tool-setup-progress.js` 订阅当前任务的事件。`tool-setup.css` 负责弹窗布局。
+- `desktop/renderer/src/session-toolbar.js` 复用会话已有操作，`session-toolbar.css` 按容器宽度决定哪些操作收进菜单。
 
 ## 如何验证
 
