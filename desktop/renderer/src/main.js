@@ -6,13 +6,14 @@ import { createSessionToolbar } from './session-toolbar.js';
 import { call, onEvent } from './api.js';
 import { currentRunTool, recordVisibleUpdate, runObservation } from './run-observation.js';
 import { S, currentLoc, currentView, emit, makeView, on } from './state.js';
-import { ago, clear, debounce, dismiss, enter, enterEach, fmtElapsed, fmtTokens, greeting, h, icon, iconBtn, isRemote, locLabel, locName, logo, modelLabel } from './dom.js';
+import { ago, clear, debounce, dismiss, enter, fmtElapsed, fmtTokens, h, icon, iconBtn, isRemote, locLabel, locName, modelLabel } from './dom.js';
 import { Transcript, TRANSCRIPT_FILTERS, draftVerb, renderDiff, toolName, toolVerb } from './transcript.js';
 import { Composer, MODES } from './composer.js';
 import { Sidebar } from './sidebar.js';
 import { Panel } from './panel.js';
 import { Terminal } from './terminal.js';
-import { applyAppearance, closeSettings, openSettings, settingsOpen, setDraftExportPreparation } from './settings.js';
+import { closeSettings, openSettings, settingsOpen, setDraftExportPreparation } from './settings-gateway.js';
+import { applyAppearance } from './appearance.js';
 import { editInstructions, renderProjects, renderTasks } from './pages.js';
 import { loadAgents, renderWorkflows, runDialog } from './workflows.js';
 import { workspaceMenu } from './remote.js';
@@ -21,7 +22,10 @@ import { goalDialog, parseGoalArg, renderGoalBar } from './goal.js';
 import { WORKBENCH_DOMAINS, mergeDomainDraft } from './workbench-domains.js';
 import { CHAT_HOME_CARDS, WORK_DOMAIN_MODES, normalizeWorkDomain, normalizeWorkspaceMode } from './workspace-mode.js';
 import { openHomeBrief } from './home-brief.js';
-import { mountSplash } from './splash.js';
+import { openCommandCenter } from './command-center.js';
+import { createStartWorkspace } from './start-workspace.js';
+import { appendStarter } from './start-model.js';
+import { workflowTarget } from './workflow-target.js';
 import { createDraftSync } from './draft-sync.js';
 import { mountDraftNotice } from './draft-notice.js';
 import { isLocalProfile, subagentsStayLocal } from './workflow-mode.js';
@@ -47,9 +51,6 @@ import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
 import { openDefenseLabModal } from './defense-lab-modal.js';
 import { openJavaAuditModal } from './java-audit-modal.js';
 import { installMotionPause } from './motion-pause.js';
-/** 0.83：首页字符云（点空白处涟漪拂过）；0.66 时被关掉过，用户要回来了 */
-let splashFx = null;
-// ───────── 布局 ─────────
 const app = document.getElementById('app');
 const layout = h('div', { class: 'layout' });
 const showSideBtn = iconBtn('sidebar', '显示侧边栏（Ctrl+B）', () => setSidebar(true));
@@ -277,13 +278,15 @@ const transcript = new Transcript({
     stopWorkflow: () => stopCurrent(),
     resumeWorkflow: (opts) => S.current && void act(() => call('workflows.resume', S.current, opts)),
     skipWorkflowStep: async () => {
-        if (!S.current)
+        const target = workflowTarget(currentView());
+        if (!target)
             return;
         if (await confirmDialog({ title: '跳过当前步骤？', message: '当前步骤会标记为「跳过」，工作流将从下一步继续运行。', ok: '跳过并继续' }))
-            void act(() => call('workflows.resume', S.current, { action: 'skip' }));
+            resumeSelectedRun(target, { action: 'skip' });
     },
     runWorkflowFrom: async (i) => {
-        if (!S.current)
+        const target = workflowTarget(currentView());
+        if (!target)
             return;
         const stepTitle = currentView()?.state.workflow?.steps?.[i]?.title ?? `第 ${i + 1} 步`;
         const note = await promptDialog({
@@ -295,10 +298,11 @@ const transcript = new Transcript({
         });
         if (note === null)
             return;
-        void act(() => call('workflows.resume', S.current, { fromIndex: i, ...(note.trim() ? { guidance: note.trim() } : {}) }));
+        resumeSelectedRun(target, { fromIndex: i, ...(note.trim() ? { guidance: note.trim() } : {}) });
     },
     resumeWorkflowWithGuidance: async () => {
-        if (!S.current)
+        const target = workflowTarget(currentView());
+        if (!target)
             return;
         const note = await promptDialog({
             title: '补充说明并继续工作流',
@@ -309,17 +313,23 @@ const transcript = new Transcript({
         });
         if (!note?.trim())
             return;
-        void act(() => call('workflows.resume', S.current, { guidance: note.trim() }));
+        resumeSelectedRun(target, { guidance: note.trim() });
     },
     rerunWorkflow: async (run) => {
-        const loc = currentLoc();
+        const loc = currentLoc(), sid = S.current;
         const list = await call('workflows.list', loc).catch(() => []);
+        if (currentView()?.sid !== sid || currentLoc() !== loc) return toast('项目或会话已切换，请重新选择');
         const w = list.find(x => x.id === run.id);
         if (!w)
             return toast('找不到对应的工作流模板');
         runDialog(w, wfHooks, loc || undefined, { initialInputs: run.inputs });
     },
 });
+function resumeSelectedRun(target, options) {
+    if (workflowTarget(currentView())?.key !== target.key)
+        return toast('工作流或步骤已变化，请核对后再继续');
+    void act(() => call('workflows.resume', target.sid, options));
+}
 /** 会话忙：模型在回复，或者工作流在跑 */
 function busy(v) {
     return Boolean(v && (v.state.running || v.state.workflow?.active));
@@ -445,7 +455,7 @@ function showRunSetup() {
         return toast('请在首页或会话中打开运行方案');
     openRunSetup({
         snapshot: runSnapshot, settings: openSettings,
-        tools: () => void openToolSetupWizard({ domain: currentWorkspaceMode() === 'chat' ? 'daily' : currentWorkDomain() === 'auto' ? 'all' : currentWorkDomain() }),
+        tools: showToolSetup,
         apply: async (before, patch, manual) => {
             if (before.locked || runSnapshot().key !== before.key) throw new Error('当前会话已变化，请重新选择');
             if (before.sid) {
@@ -618,8 +628,12 @@ const rail = new Rail({
         S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' });
     }),
     meMenu: anchor => sidebar.meMenu(anchor, { beside: true }),
-    toolSetup: () => void openToolSetupWizard({ domain: currentWorkspaceMode() === 'chat' ? 'daily' : (currentWorkDomain() === 'auto' ? 'all' : currentWorkDomain()) }),
+    toolSetup: showToolSetup,
 });
+function showToolSetup() {
+    const domain = currentWorkDomain();
+    return openToolSetupWizard({ domain: currentWorkspaceMode() === 'chat' ? 'daily' : domain === 'auto' ? 'all' : domain });
+}
 function currentWorkspaceMode() {
     return normalizeWorkspaceMode(S.prefs?.workspaceMode);
 }
@@ -1056,138 +1070,88 @@ function renderAll() {
     if (S.screen === 'projects' || S.screen === 'automation')
         go(S.screen);
 }
-const DOMAIN_SUBS = {
-    code: '需求实现与测试验收',
-    ctf: '极速直攻 · 拿 Flag 优先',
-    awdp: '防守修复与健康检查',
-    forensics: '检材分析与证据链',
-};
-// ───────── 首屏（0.92.0 极简旗舰命令工作台） ─────────
+let startPage = null;
 function renderHome() {
-    S.screen = 'home';
-    chatFlagTicker.hide();
-    turnNav.hide();
-    renderTopForPage('');
-    dock.hidden = true;
-    const loc = S.homeCwd;
-    const wsPick = h('button', { class: 'wspick', title: loc ? locLabel(loc) : '选择项目' }, icon(isRemote(loc) ? 'server' : 'folder'), h('span', null, loc ? locName(loc) : '选择项目…'), icon('down'));
-    wsPick.addEventListener('click', () => workspaceMenu(wsPick, {
-        current: loc,
-        pick: l => {
-            S.homeCwd = l;
-            renderHome();
-            void composer.refreshCommands();
-        },
-        openFolder: () => void pickProject(true),
-        addServer: () => openSettings('connections'),
-    }));
+    const loc = S.homeCwd || '';
     const wmode = currentWorkspaceMode();
     const wdom = currentWorkDomain();
     const wdomMeta = WORK_DOMAIN_MODES.find(m => m.id === wdom) ?? WORK_DOMAIN_MODES[0];
     const isChat = wmode === 'chat';
-    const recent = S.sessions.filter(s => s.cwd === loc && !s.archivedAt).slice(0, 1);
-    const user = S.boot.user && S.boot.user.length <= 16 ? `，${S.boot.user}` : '';
+    const key = JSON.stringify([loc, wmode, wdom, S.prefs?.securityScope]);
+    // Changing a theme, zoom or sidebar preference must not remount the editor
+    // or reset focus/filter state. A new project creates a new page owner.
+    if (S.screen === 'home' && startPage?.el.isConnected && startPage.key === key) {
+        startPage.update(S.sessions);
+        composer.sync();
+        syncComposerModePlaceholder();
+        return;
+    }
+    S.screen = 'home';
+    composer.clearWfHint();
+    composer.hidePopup();
+    chatFlagTicker.hide();
+    turnNav.hide();
+    renderTopForPage('');
+    dock.hidden = true;
     swapDraft('home');
-    // Work 领域模式切换条（自动 / 编程 / 攻防 / 取证）
-    const workDomainBar = !isChat
-        ? h('div', { class: 'wdom-seg', role: 'radiogroup', 'aria-label': 'Work 领域工作模式' },
-            WORK_DOMAIN_MODES.map(m => h('button', {
-                type: 'button',
-                class: `m-${m.id}${wdom === m.id ? ' on' : ''}`,
-                title: m.title,
-                'aria-pressed': String(wdom === m.id),
-                onclick: () => void setWorkDomain(m.id),
-            }, icon(m.icon), h('span', null, m.label))))
-        : null;
-    // 领域确定性护栏状态胶囊（攻防 RoE Scope / 取证 Write-Blocker / 应急遏制 HITL）
     const workGuardPill = !isChat && wdom === 'security'
         ? h('button', {
             type: 'button',
-            class: `wdom-guard-pill is-security${S.prefs?.securityScope ? ' armed' : ''}`,
+            class: `start-guard is-security${S.prefs?.securityScope ? ' armed' : ''}`,
             title: S.prefs?.securityScope ? `当前攻防授权范围（RoE）：${S.prefs.securityScope}（点击修改）` : '点击设定攻防授权靶标范围（RoE Scope）',
             onclick: () => void openSecurityScopeDialog(),
         }, h('i', { class: 'gp-dot' }), icon('shield'), h('span', null, S.prefs?.securityScope ? `RoE: ${S.prefs.securityScope}` : '设 RoE 范围'))
         : !isChat && wdom === 'forensics'
-            ? h('span', { class: 'wdom-guard-pill is-forensics armed', title: '电子取证只读护栏已生效：禁止直接覆写/篡改原始检材文件' }, h('i', { class: 'gp-dot' }), icon('shield-check'), h('span', null, '只读写保护'))
+            ? h('span', { class: 'start-guard is-forensics armed', title: '电子取证只读护栏已生效：禁止直接覆写/篡改原始检材文件' }, h('i', { class: 'gp-dot' }), icon('shield-check'), h('span', null, '只读写保护'))
             : !isChat && wdom === 'ir'
                 ? h('button', {
                     type: 'button',
-                    class: 'wdom-guard-pill is-ir armed',
+                    class: 'start-guard is-ir armed',
                     title: '应急响应遏制护栏已生效（NIST SP 800-61r3）：杀进程 / 防火墙封禁 / 禁用账号 / 停服务 / 重启等高影响动作强制人工审批，严禁清空日志与证据',
                     onclick: () => openSettings('ir'),
                 }, h('i', { class: 'gp-dot' }), icon('pulse'), h('span', null, '遏制审批 HITL'))
                 : null;
     // 0.99.12：只留项目和领域护栏；工具箱在左边图标栏「扩展」，目标 / 探索在输入框「+」菜单（会话里也一样能用）
-    const deckHead = h('div', { class: 'home-deck-head' },
-        wsPick,
-        workGuardPill,
-        h('button', { type: 'button', class: 'run-entry', title: '配置权限、思考力度与队列（F8）', onclick: showRunSetup },
-            icon('sliders'), '运行方案', h('kbd', null, 'F8')));
-    // 领域自适应 2×2 聚焦行动卡（零重复、零截断）
-    const activeCards = isChat ? CHAT_HOME_CARDS : (wdomMeta.cards ?? WORK_DOMAIN_MODES[0].cards);
-    const actionGrid = h('div', { class: `home-actions-grid${isChat ? ' is-chat' : ''}`, 'aria-label': isChat ? '按日常场景开始' : '快速开始' },
-        activeCards.map(c => h('button', {
-            type: 'button',
-            class: `home-action-card tone-${c.tone || (isChat ? 'chat' : wdom)}`,
-            title: c.sub,
-            onclick: () => {
-                if (c.workflowId)
-                    void runWorkflowByName(c.workflowId, c.domain);
-                else if (c.prompt) {
-                    composer.setText(c.prompt, composer.atts);
-                    composer.focus();
-                }
+    const homeRecoverySlot = h('section', { class: 'home-recovery', hidden: true, 'aria-label': '上次中断的会话' });
+    const page = createStartWorkspace({
+        loc, user: S.boot.user?.length <= 16 ? S.boot.user : '',
+        chat: isChat, domain: wdomMeta, modes: WORK_DOMAIN_MODES,
+        cards: isChat ? CHAT_HOME_CARDS : wdomMeta.cards,
+        guard: workGuardPill, editor: composer.el, recovery: homeRecoverySlot,
+        hooks: {
+            project: anchor => workspaceMenu(anchor, {
+                current: loc,
+                pick: l => {
+                    if (!anchor.isConnected || l === loc) return;
+                    S.homeCwd = l;
+                    renderHome();
+                    void composer.refreshCommands();
+                },
+                openFolder: () => void pickProject(true, () => anchor.isConnected && S.screen === 'home' && S.homeCwd === loc),
+                addServer: () => openSettings('connections'),
+            }),
+            domain: next => void setWorkDomain(next),
+            open: id => void openSession(id),
+            runSetup: showRunSetup,
+            brief: () => openHomeBrief({ workspaceMode: wmode, workDomain: wdom,
+                getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
+            tools: showToolSetup,
+            challenge: () => openChallengeHub(challengeHubHooks),
+            search: openSearch,
+            workflows: () => go('workflows', isChat ? 'chat' : wdom === 'auto' ? 'work' : wdom),
+            templates: project => call('workflows.list', project),
+            start: card => {
+                if (card.workflowId) return void runWorkflowByName(card.workflowId, card.domain, card.exact);
+                if (!card.prompt) return;
+                composer.setText(appendStarter(composer.ta.value, card.prompt), composer.atts);
+                composer.ta.dispatchEvent(new Event('input', { bubbles: true }));
+                composer.focus();
             },
         },
-        h('span', { class: 'hac-ic' }, icon(c.icon)),
-        h('span', { class: 'hac-copy' },
-            h('b', null, c.label),
-            h('small', null, c.sub)),
-        icon('right', 'hac-go'))));
-    // 底部极简一行元信息条：1-click 继续最近会话（或快捷键提示） + 全部工作流入口
-    const lastSession = recent[0];
-    const metaRow = h('div', { class: 'home-meta-row' },
-        lastSession
-            ? h('button', { type: 'button', class: 'home-resume', title: `继续最近会话：${lastSession.title || '新会话'}`, onclick: () => void openSession(lastSession.id) },
-                icon('history', 'hr-ic'),
-                h('span', { class: 'hr-lbl' }, '继续'),
-                h('span', { class: 'hr-ttl' }, lastSession.title || '新会话'),
-                h('span', { class: 'hr-age' }, ago(lastSession.updated)),
-                icon('right', 'hr-go'))
-            : h('div', { class: 'home-keys', 'aria-hidden': 'true' },
-                h('span', null, h('kbd', null, 'Ctrl K'), ' 命令'),
-                h('span', null, h('kbd', null, '/'), ' 斜杠指令'),
-                h('span', null, h('kbd', null, '@'), ' 引用文件')),
-        h('span', { class: 'grow' }),
-        !isChat
-            ? h('button', { type: 'button', class: 'home-wf-link', title: '批量投放新题或登录 CTF 平台自动爬题做题（/ctf）', onclick: () => openChallengeHub(challengeHubHooks) },
-                icon('target'),
-                h('span', null, '赛题投放 / 爬题'))
-            : null,
-        h('button', {
-            type: 'button', class: 'home-wf-link', title: '填写目标、材料和验收标准，只追加到当前草稿',
-            onclick: () => openHomeBrief({ workspaceMode: wmode, workDomain: wdom,
-                getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
-        }, icon('edit'), h('span', null, '任务简报')),
-        h('button', { type: 'button', class: 'home-wf-link', onclick: () => go('workflows', isChat ? 'chat' : (wdom === 'auto' ? 'work' : wdom)) },
-            h('span', null, isChat ? '全部日常工作流' : (wdom === 'auto' ? '浏览全部工作流' : `${wdomMeta.label}工作流`)),
-            icon('right')));
-    const homeRecoverySlot = h('section', { class: 'home-recovery', hidden: true, 'aria-label': '待恢复或待细化会话' });
-    const homeEl = h('div', { class: 'home' },
-        h('div', { class: 'home-aura', 'aria-hidden': 'true' }),
-        h('div', { class: 'home-inner' },
-            // 0.99.12：去掉和侧栏 Work / Chat 重复的模式徽章、宣传副标题；问候 + 领域切换就够了
-            h('header', { class: 'home-hero' },
-                h('h1', null, logo(), `JANUS · ${greeting()}${user}`),
-                workDomainBar),
-            h('section', { class: 'home-deck', 'aria-label': '命令输入台' },
-                deckHead,
-                composer.el),
-            homeRecoverySlot,
-            h('section', { class: 'home-starters', 'aria-label': '快速开始' },
-                actionGrid,
-                metaRow)));
-    scroller.replaceChildren(homeEl);
+    });
+    startPage = { ...page, key };
+    scroller.replaceChildren(page.el);
+    page.update(S.sessions);
     // 2.7.1：零自动请求异步发现近期中断或存在 awaiting_user 待细化子 Agent 的会话，供显式确认续跑
     const recSeq = ++homeRecoverySeq;
     void call('session.interrupted', { maxAgeHours: 72, limit: 4 }).then(rows => {
@@ -1238,7 +1202,7 @@ function renderHome() {
                             class: 'btn sm sc-btn-wait',
                             onclick: async () => {
                                 await openSession(it.id);
-                                openSubagentChat();
+                                if (viewingNow(it.id)) openSubagentChat();
                             },
                         }, icon('message'), '去细化') : null,
                         h('button', {
@@ -1256,15 +1220,11 @@ function renderHome() {
     panel.drawTabs();
     if (panel.isOpen)
         void panel.render();
-    const first = shown('home');
-    if (first)
-        enterEach(homeEl.querySelector('.home-inner')?.children ?? []);
-    // 0.92.0：移除字符雨 Canvas，改用柔和领域氛围光晕（CSS .home-aura）
-    splashFx?.dispose();
-    splashFx = null;
+    shown('home');
     composer.sync();
     syncComposerModePlaceholder();
     syncWsOpenSplit(loc, isRemote(loc), false);
+    if (composer.ta.value) composer.scheduleWfHint();
     composer.focus();
 }
 // ───────── 顶栏 ─────────
@@ -1279,6 +1239,7 @@ function reportLocation(sid) {
     });
 }
 function renderTopForPage(title) {
+    startPage = null;
     reading.detach();
     stopReturn();
     setFocusMode(false);
@@ -1344,7 +1305,7 @@ function paintRun(v) {
         runPill.title = cur?.label ? `${what}：${cur.label}` : what;
         runPill.onclick = cur ? () => transcript.reveal(cur.id) : () => toBottom();
     }
-    syncRunTimer(true);
+    syncRunTimer(!waiting && !document.hidden);
 }
 function paintRunPill(cls, what, tail) {
     if (runPill.className !== cls)
@@ -1366,7 +1327,18 @@ function paintRunPill(cls, what, tail) {
 let runTimer = 0;
 function syncRunTimer(on) {
     if (on && !runTimer)
-        runTimer = setInterval(() => paintRun(currentView()), 1000);
+        runTimer = setInterval(() => {
+            const v = currentView();
+            if (document.hidden || !busy(v) || v.perms.length || v.questions.length)
+                return syncRunTimer(false);
+            // Elapsed time is the only pill field which changes without an event.
+            // Do not search the entire transcript or recreate listeners on a tick.
+            if (v.started && runPillT.isConnected) {
+                const age = fmtElapsed(Date.now() - v.started);
+                if (runPillT.textContent !== age) runPillT.textContent = age;
+            }
+            paintRunObservation(v);
+        }, 1000);
     else if (!on && runTimer) {
         clearInterval(runTimer);
         runTimer = 0;
@@ -1628,7 +1600,6 @@ function renderTop(v) {
         stepsPill.title = progress.hint;
         stepsPill.setAttribute('aria-label', progress.hint);
     }
-    paintRun(v);
     // 联网
     syncSubagentsPill(v);
     syncWsOpenSplit(st.cwd, Boolean(st.remote), true);
@@ -1993,12 +1964,13 @@ async function reconnect(id) {
 }
 /** 状态行：运行中且没有在等你确认时显示 */
 function syncStatus(v) {
-    transcript.setStatus(v.state.status, v.state.running && !v.perms.length && !v.questions.length, v.started);
+    transcript.setStatus(v.state.status, v.state.running && !v.perms.length && !v.questions.length, v.started, busy(v));
     if (!v.state.running)
         v.draft = null;
     transcript.setDraft(v.draft ?? null);
 }
 function renderSession(v) {
+    startPage = null;
     reading.detach();
     stopReturn();
     toBottomBtn.classList.remove('fresh');
@@ -2044,9 +2016,14 @@ function pruneViews() {
         extra--;
     }
 }
+let sessionListRevision = 0;
 async function refreshSessions() {
-    S.sessions = await call('session.list');
+    const revision = ++sessionListRevision;
+    const sessions = await call('session.list');
+    if (revision !== sessionListRevision) return;
+    S.sessions = sessions;
     sidebar.render();
+    startPage?.update(sessions);
 }
 const refreshSessionsSoon = debounce(() => void refreshSessions(), 150);
 /**
@@ -2261,6 +2238,7 @@ async function openSession(id, recoveryEdit = null) {
     await connectSession(id, false, latest);
 }
 async function newSession(loc) {
+    openSeq++; // Cancel older peek requests even when reusing the same home page.
     const dir = loc ?? currentLoc();
     if (dir)
         S.homeCwd = dir;
@@ -2280,10 +2258,13 @@ async function ensureSession(opts = {}) {
         return v.sid;
     if (!S.homeCwd)
         throw new Error('先选择一个项目文件夹');
+    const origin = openSeq;
     const original = S.homeOptions;
     const pending = pendingSessionOptions(S.homeOptions);
     const manual = manualQueues.has('home');
     const id = await createSessionAt(S.homeCwd, pending || undefined);
+    if (openSeq !== origin)
+        throw new Error('创建期间工作位置已改变，已取消发送');
     setDelivery(id, manual);
     if (S.homeOptions === original) {
         manualQueues.delete('home');
@@ -2336,10 +2317,10 @@ async function createSessionAt(loc, createOpts) {
         throw new Error(`没有发送：项目文件夹不存在（${loc}）`);
     }
 }
-async function pickProject(stayHome = false) {
+async function pickProject(stayHome = false, current = () => true) {
     await act(async () => {
         const dir = await call('project.pick');
-        if (!dir)
+        if (!dir || !current())
             return;
         S.prefs.recentProjects = [dir, ...S.prefs.recentProjects.filter(x => x !== dir)];
         S.homeCwd = dir;
@@ -2472,8 +2453,10 @@ async function send(text, atts) {
     const mem = !atts.length && text.match(/^#\s+([^\n]+)$/);
     if (mem) {
         const loc = currentLoc();
-        if (!loc)
-            return toast('先选择一个项目');
+        if (!loc) {
+            preserveUnsent(owner, text, atts);
+            return toast('先选择一个项目，输入已保留');
+        }
         try {
             const file = await call('memory.append', loc, mem[1].trim());
             toast(`已记到 ${file.split(/[\\/]/).pop()}：${mem[1].trim().slice(0, 40)}`);
@@ -2687,13 +2670,14 @@ async function send(text, atts) {
             if (await call('chat.steer', id, text, atts).catch(() => false)) {
                 if ((stopEpochs.get(id) ?? 0) === owner.stopEpoch)
                     pausedQueues.delete(id);
-                return toBottom();
+                if (viewingNow(id)) toBottom();
+                return;
             }
-            v.queue.push({ text, atts });
-            renderDock(v);
+            inputQueue(id).push({ text, atts });
+            if (currentView()?.sid === id) renderDock(currentView());
             return;
         }
-        toBottom();
+        if (viewingNow(id)) toBottom();
         await call('chat.send', id, text, atts);
         if ((stopEpochs.get(id) ?? 0) === owner.stopEpoch)
             pausedQueues.delete(id);
@@ -2706,20 +2690,21 @@ async function send(text, atts) {
     }
 }
 /** /workflow 名字：按名字或 id 找工作流，弹出运行对话框 */
-async function runWorkflowByName(q, domain) {
+async function runWorkflowByName(q, domain, exact = false) {
     const loc = currentLoc();
-    const originDraftKey = draftKey;
+    const originDraftKey = draftKey, generation = openSeq;
     try {
         const list = await call('workflows.list', loc);
+        if (generation !== openSeq || draftKey !== originDraftKey || currentLoc() !== loc) return toast('工作位置已更换，请重新选择工作流');
         const key = q.trim().toLowerCase();
-        const w = key ? list.find(x => x.id.toLowerCase() === key || x.name.toLowerCase() === key) ?? list.find(x => x.name.toLowerCase().includes(key) || x.id.toLowerCase().includes(key)) : undefined;
+        const w = exact ? list.find(item => item.id === q) : key ? list.find(x => x.id.toLowerCase() === key || x.name.toLowerCase() === key) ?? list.find(x => x.name.toLowerCase().includes(key) || x.id.toLowerCase().includes(key)) : undefined;
         if (!w) {
             if (key)
                 toast(`没有找到工作流「${q}」`);
             return go('workflows');
         }
         const checkContext = () => {
-            if (draftKey !== originDraftKey) throw new Error('当前会话已切换，请重新打开任务模板');
+            if (generation !== openSeq || draftKey !== originDraftKey) throw new Error('当前会话已切换，请重新打开任务模板');
               if (currentLoc() !== loc) throw new Error('当前项目已切换，请重新打开任务模板');
         };
         if (domain) checkContext();
@@ -3319,7 +3304,7 @@ function paletteCommands() {
         { label: 'Agent 全面自检与自优化…', icon: 'pulse', hint: '/doctor', run: () => void send('/doctor', []) },
         { label: '从当前会话提炼可复用技能…', icon: 'spark', hint: '/learn', run: () => void learnCommand('') },
         { label: '新建隔离 Git Worktree 会话…', icon: 'branch', hint: '/worktree', run: () => void newWorktree(currentLoc()) },
-        { label: '一键化安装模块环境（软件 / MCP / Skills）…', icon: 'zap', hint: '选盘符 + 进度条', run: () => void openToolSetupWizard({ domain: currentWorkspaceMode() === 'chat' ? 'daily' : (currentWorkDomain() === 'auto' ? 'all' : currentWorkDomain()) }) },
+        { label: '一键化安装模块环境（软件 / MCP / Skills）…', icon: 'zap', hint: '选盘符 + 进度条', run: showToolSetup },
         { label: '检查在线更新与自动升级配置…', icon: 'download', hint: 'GitHub / latest.json', run: () => openSettings('about') },
         { label: '行动复核：查看时间线与导出…', icon: 'shield-check', hint: '审计账本 / SHA-256', run: () => openSettings('audit') },
         { label: '编程开发工具箱…', icon: 'code', hint: 'Work 编程', run: () => openSettings('coding') },
@@ -3370,136 +3355,10 @@ function paletteCommands() {
     return list;
 }
 function openSearch() {
-    // Repeated Ctrl+K belongs to this search, not a second overlay.
-    const active = [...document.querySelectorAll('.session-palette')].find(n => !n.classList.contains('leaving'));
-    if (active) { active.querySelector('input')?.focus(); return; }
-    const opener = document.activeElement;
-    const input = h('input', { placeholder: '搜索会话，或输入要执行的操作（如：工作流、深色、终端）…' });
-    const results = h('div', { class: 'results' });
-    let sel = 0, navigated = false;
-    let rows = [];
-    let sessions = [];
-    let cmds = paletteCommands();
-    // 工作流也作为操作：“运行工作流：X”
-    void call('workflows.list', currentLoc()).then(list => {
-        if (closed || !ov.isConnected) return;
-        cmds = [...cmds, ...list.map(w => ({ label: `运行工作流：${w.name}`, icon: w.icon || 'flow', hint: [writingTemplateInfo(w)?.label, w.description].filter(Boolean).join(' · '), run: () => runDialog(w, wfHooks, currentLoc() || undefined) }))];
-        refresh();
-    }).catch(() => { });
-    const match = (text, q) => {
-        if (!q)
-            return true;
-        const t = text.toLowerCase();
-        return q.split(/\s+/).every(w => t.includes(w));
-    };
-    const draw = () => {
-        const out = [];
-        let lastKind = '';
-        rows.forEach((r, i) => {
-            if (r.kind !== lastKind) {
-                out.push(h('div', { class: 'pal-h' }, r.kind === 'cmd' ? '操作' : '会话'));
-                lastKind = r.kind;
-            }
-            out.push(r.kind === 'cmd'
-                ? h('button', { class: `res cmd ${i === sel ? 'sel' : ''}`, onclick: () => pick(r) }, h('div', { class: 't' }, icon(r.cmd.icon), h('span', { class: 'l' }, r.cmd.label), r.cmd.hint ? h('span', { class: 'hint-i' }, r.cmd.hint) : null, r.cmd.keys ? h('span', { class: 'w kbd' }, r.cmd.keys) : null))
-                : h('button', { class: `res ${i === sel ? 'sel' : ''}`, onclick: () => pick(r) }, h('div', { class: 't' }, icon('history'), h('span', { class: 'l' }, r.title || '新会话'), h('span', { class: 'w' }, `${locName(r.cwd)} · ${ago(r.updated)}`)), r.snippet && r.snippet !== r.title ? h('div', { class: 's' }, r.snippet) : null));
-        });
-        if (!rows.length)
-            out.push(h('div', { class: 'empty', style: 'padding:12px' }, '没有找到'));
-        results.replaceChildren(...out);
-        results.querySelector('.res.sel')?.scrollIntoView({ block: 'nearest' });
-    };
-    const refresh = () => {
-        if (closed || editing()) return;
-        // A late history or command response must not move an explicit keyboard
-        // selection onto a different action at the same numeric index.
-        const selected = navigated ? rows[sel] : null;
-        const q = input.value.trim().toLowerCase();
-        const c = cmds.filter(x => match(`${x.label} ${x.hint ?? ''}`, q)).slice(0, q ? 12 : 8);
-        rows = [...c.map(cmd => ({ kind: 'cmd', cmd })), ...sessions];
-        if (selected) {
-            const index = rows.findIndex(r => r.kind === selected.kind &&
-                (r.kind === 'cmd' ? r.cmd === selected.cmd : r.id === selected.id));
-            sel = index < 0 ? 0 : index;
-            navigated = index >= 0;
-        } else sel = 0;
-        draw();
-    };
-    const local = () => {
-        const q = input.value.trim().toLowerCase();
-        sessions = S.sessions.filter(s => !s.archivedAt && match(s.title, q)).slice(0, q ? 20 : 8).map(s => ({ kind: 'ses', id: s.id, title: s.title, snippet: '', cwd: s.cwd, updated: s.updated }));
-        navigated = false;
-        sel = 0;
-        refresh();
-    };
-    let searchRevision = 0, closed = false;
-    const deep = debounce(async revision => {
-        const current = () => !closed && ov.isConnected && revision === searchRevision;
-        const q = input.value.trim();
-        if (!q || !current()) return;
-        let more;
-        try {
-            more = await call('session.search', q);
-        } catch {
-            return; // The immediate local title matches remain usable.
-        }
-        if (!current() || q !== input.value.trim()) return;
-        // A history hit can match both title and body. Keep one row per session
-        // in local-first order, with the first matching history snippet.
-        const hits = new Map();
-        for (const hit of more) if (!hits.has(hit.id)) hits.set(hit.id, hit);
-        sessions = sessions.map(row => {
-            const hit = hits.get(row.id);
-            hits.delete(row.id);
-            return hit ? { ...row, ...hit, kind: 'ses' } : row;
-        });
-        for (const hit of hits.values()) sessions.push({ ...hit, kind: 'ses' });
-        refresh();
-    }, 220);
-    const close = (restore = true) => {
-        if (closed) return;
-        closed = true;
-        dismiss(ov);
-        if (restore && opener?.isConnected && !opener.closest?.('.leaving'))
-            opener.focus?.({ preventScroll: true });
-    };
-    const pick = (r) => {
-        if (closed || editing() || !rows.includes(r)) return;
-        close(false);
-        if (r.kind === 'cmd')
-            r.cmd.run();
-        else
-            void openSession(r.id);
-    };
-    const editing = bindCommittedSearch(input, () => {
-        if (closed) return;
-        local();
-        deep(searchRevision);
-    }, () => { ++searchRevision; });
-    input.addEventListener('keydown', e => {
-        if (closed || e.defaultPrevented) return;
-        if (editing(e)) { e.stopPropagation?.(); return; }
-        if (e.key === 'Escape') {
-            e.preventDefault?.();
-            e.stopPropagation?.();
-            close();
-        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault?.();
-            if (!rows.length) return;
-            navigated = true;
-            sel = Math.max(0, Math.min(rows.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1)));
-            draw();
-        } else if (e.key === 'Enter' && rows[sel]) {
-            e.preventDefault?.();
-            e.stopPropagation?.();
-            pick(rows[sel]);
-        }
+    openCommandCenter({
+        commands: paletteCommands, openSession, bindCommittedSearch,
+        openWorkflow: (w, loc) => runDialog(w, wfHooks, loc || undefined),
     });
-    const foot = h('div', { class: 'pal-foot' }, h('span', null, h('b', null, '↑↓'), ' 选择'), h('span', null, h('b', null, 'Enter'), ' 打开'), h('span', null, h('b', null, 'Esc'), ' 关闭'));
-    const ov = h('div', { class: 'overlay session-palette', onmousedown: e => { if (e.target === ov) { e.preventDefault(); close(); } } }, h('div', { class: 'palette' }, h('div', { class: 'pin' }, icon('search'), input), results, foot));
-    document.body.appendChild(ov);
-    local();
-    input.focus();
 }
 // Invalidate outstanding lookups as soon as composition begins, but never
 // search unfinished text. Chromium can emit a final input after compositionend.
@@ -3866,7 +3725,7 @@ function applyEvent(ev) {
                 }
                 // 若末帧增量在会话结束事件之后到达，立即同步冲刷，避免等待下一帧或丢末段
                 if (!busy(v))
-                    transcript.flushPending?.();
+                    transcript.finishStreams?.();
             }
             break;
         }
@@ -3895,8 +3754,6 @@ function applyEvent(ev) {
             else if (!v.state.running)
                 v.started = undefined;
             if (isCur) {
-                if (!now)
-                    transcript.finishStreams?.();
                 renderTop(v);
                 syncStatus(v);
                 transcript.setActions(!now, Boolean(v.state.failed));
@@ -3980,12 +3837,15 @@ function applyEvent(ev) {
             break;
         }
     }
-    if (isCur && v.state.running && v.state.workflow && !v.state.workflow.active && !v.state.todos?.length &&
+    if (isCur && v.state.running &&
         ((ev.type === 'item' && ev.item.kind === 'tool') ||
          (ev.type === 'patch' && (ev.patch.status || ev.patch.label) && v.byId.get(ev.id)?.kind === 'tool'))) {
         // Tool start/finish can arrive without a state event. Never infer workflow steps from it.
-        renderTop(v);
-        if (panel.isOpen && S.panelTab === 'tasks') panel.update();
+        paintRun(v);
+        if (v.state.workflow && !v.state.workflow.active && !v.state.todos?.length) {
+            renderTop(v);
+            if (panel.isOpen && S.panelTab === 'tasks') panel.update();
+        }
     }
     if (isCur && pinned) {
         if (ev.type === 'state' && !busy(v))
@@ -3997,7 +3857,10 @@ function applyEvent(ev) {
         toBottomBtn.classList.add('fresh');
 }
 document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && S.screen === 'session') {
+    if (document.hidden) return syncRunTimer(false);
+    if (S.screen === 'session') {
+        const current = currentView();
+        if (current) paintRun(current);
         transcript.flushPending?.();
         if (pinned)
             flushFollowBottom();
@@ -4011,11 +3874,13 @@ window.addEventListener('focus', () => {
 installMotionPause();
 function updateSidebarRow(st) {
     const s = S.sessions.find(x => x.id === st.id);
-    if (s && (s.running !== st.running || s.waiting !== st.waiting || s.title !== st.title)) {
-        s.running = st.running;
+    const running = Boolean(st.running || st.workflow?.active);
+    if (s && (s.running !== running || s.waiting !== st.waiting || s.title !== st.title)) {
+        s.running = running;
         s.waiting = st.waiting;
         s.title = st.title;
         sidebar.render();
+        startPage?.update(S.sessions);
     }
 }
 // ───────── 快捷键 ─────────
@@ -4297,5 +4162,5 @@ window.addEventListener('beforeunload', event => {
     closeSettings();
 });
 void boot().catch(e => {
-    app.replaceChildren(h('div', { class: 'home' }, h('div', { class: 'home-inner' }, h('h1', null, 'JANUS 启动失败'), h('p', { class: 'hint' }, String(e?.message ?? e)))));
+    app.replaceChildren(h('div', { class: 'startup-error' }, h('div', null, h('h1', null, 'JANUS 启动失败'), h('p', { class: 'hint' }, String(e?.message ?? e)))));
 });

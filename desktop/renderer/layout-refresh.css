@@ -5,7 +5,7 @@
 .linux .layout:not(.panel-open) .topbar { padding-right: 148px; }
 .win .layout.panel-open .topbar,
 .linux .layout.panel-open .topbar { padding-right: 12px; }
-.main:has(> .scroller > :is(.home, .auto-page, div > .page-view)) .topbar {
+.main:has(> .scroller > :is(.auto-page, div > .page-view)) .topbar {
   border-bottom-color: transparent;
   background: transparent;
 }
@@ -516,14 +516,11 @@
   transition: border-color var(--t), box-shadow var(--t);
 }
 .composer:hover { border-color: color-mix(in srgb, var(--line-strong) 72%, var(--ink)); }
-.composer:focus-within,
-.home .composer:focus-within {
+.composer:focus-within {
   border-color: color-mix(in srgb, var(--accent) 46%, var(--line-strong));
   box-shadow: var(--edge), var(--shadow-input), 0 0 0 3px color-mix(in srgb, var(--accent) 11%, transparent);
 }
 .composer textarea { font-size: 14.5px; line-height: 1.56; }
-.home .composer { padding: 15px 12px 10px 16px; }
-.home .composer textarea { min-height: 54px; }
 
 .cbar { margin-top: 10px; gap: 3px; }
 .cbar > .icon-btn { width: 30px; height: 30px; border-radius: 8px; }
@@ -639,175 +636,10 @@
 
 .dock .hint { opacity: 0.78; font-size: 11px; }
 
-/* ---------- 5. 聚焦首页：中央指挥台 + 4 格任务卡 + 底部锚定免责 ---------- */
-.home {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  padding: clamp(36px, 8vh, 84px) clamp(20px, 4cqw, 56px) 22px;
-}
-.home-inner {
-  width: 100%;
-  max-width: 740px;
-  margin: auto auto 0;
-}
-.home .splash { display: block; opacity: 0.45; }
-.home h1 {
-  font-size: clamp(23px, 2.5cqw, 28px);
-  font-weight: 640;
-  letter-spacing: -0.025em;
-  margin: 0 0 20px;
-  gap: 12px;
-  justify-content: flex-start;
-}
-.home h1 .brand-mark { width: 32px; height: 32px; border-radius: 9px; box-shadow: var(--shadow-sm); }
-
-.home-ctx { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-height: 30px; flex-wrap: wrap; }
-.home .wspick {
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink-2);
-  font-size: 12.5px;
-  font-weight: 540;
-  box-shadow: var(--edge), var(--shadow-sm);
-}
-.home .wspick .i:first-child { color: var(--accent-ink); }
-.home .wspick:hover { background: var(--raised); border-color: var(--line-strong); color: var(--ink); }
-.home-ctx-actions { display: inline-flex; align-items: center; gap: 4px; }
-.home-ctx-actions .ctx-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12.3px;
-  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
-}
-.home-ctx-actions .ctx-btn:hover { background: var(--surface); border-color: var(--line); color: var(--ink); }
-.home-ctx-actions .ctx-btn .i { width: 13.5px; height: 13.5px; color: var(--faint); transition: color var(--t-fast); }
-.home-ctx-actions .ctx-btn:hover .i { color: var(--accent-ink); }
-
-.home-starters { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
-
-/* 4 格结构化任务卡 */
-.home-domain-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-@media (max-width: 760px) {
-  .home-domain-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-.home-domain-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 11px 11px 10px;
-  border-radius: 11px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  text-align: left;
-  color: var(--ink);
-  box-shadow: var(--edge), var(--shadow-sm);
-  transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast), box-shadow var(--t-fast);
-}
-.home-domain-card:hover {
-  background: var(--surface);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--line-strong));
-  transform: translateY(-1px);
-  box-shadow: var(--edge), var(--shadow);
-}
-.home-domain-card:active { transform: translateY(0) scale(0.99); }
-.hdc-ic {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  background: var(--sunken);
-  color: var(--muted);
-  transition: background var(--t-fast), color var(--t-fast);
-}
-.hdc-ic .i { width: 14.5px; height: 14.5px; }
-.home-domain-card:hover .hdc-ic { background: var(--accent-soft); color: var(--accent-ink); }
-.hdc-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.hdc-copy b { font-size: 12.8px; font-weight: 600; color: var(--ink); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hdc-copy small { font-size: 11.2px; color: var(--faint); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* 单行轻量快捷栏 */
-.home-quick-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 3px;
-  padding: 2px 0;
-}
-.home-quick-row button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12.2px;
-  transition: background var(--t-fast), color var(--t-fast);
-}
-.home-quick-row button .i { width: 13px; height: 13px; color: var(--faint); transition: color var(--t-fast); }
-.home-quick-row button:hover { background: var(--hover); color: var(--ink); }
-.home-quick-row button:hover .i { color: var(--accent-ink); }
-.home-quick-row button.more { color: var(--faint); font-weight: 520; }
-.home-quick-row button.more:hover { color: var(--accent-ink); }
-
-.home-recent {
-  margin-top: 22px;
-  padding: 12px 10px 8px;
-  border-radius: 12px;
-  border: 1px solid var(--line-soft);
-  background: color-mix(in srgb, var(--surface) 58%, transparent);
-}
-.home-recent .h {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--faint);
-  margin: 0 0 6px 6px;
-}
-.home-recent .r {
-  border-radius: 8px;
-  padding: 7px 8px;
-  font-size: 12.8px;
-  gap: 8px;
-}
-.home-recent .r .rc-ic { width: 13.5px; height: 13.5px; color: var(--faint); flex: none; }
-.home-recent .r .rc-go { width: 13px; height: 13px; color: var(--faint); opacity: 0; flex: none; transition: opacity var(--t-fast), transform var(--t-fast); }
-.home-recent .r:hover .rc-go { opacity: 0.85; transform: translateX(2px); }
-.home-recent .r .w { font-family: var(--mono); font-size: 10.8px; }
-
-.home-foot {
-  margin-top: auto;
-  padding-top: 28px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--faint);
-  opacity: 0.72;
-}
-
 .exploration-dialog-host .exploration-panel { padding: 4px 0 0; }
 
 /* ---------- 6. 对话流精修：气泡、紧凑通知胶囊、清爽文件变更卡 ---------- */
-.scroller:not(:has(> .home)) { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px); mask-image: linear-gradient(to bottom, transparent 0, #000 16px); }
+.scroller:not(:has(> .start-workspace)) { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px); mask-image: linear-gradient(to bottom, transparent 0, #000 16px); }
 
 .msg.user .bubble {
   background: var(--bubble);
@@ -1213,54 +1045,6 @@ body.resizing-v { user-select: none; cursor: row-resize; }
   background: color-mix(in srgb, #0284c7 14%, var(--surface));
 }
 
-.home-mode-tag {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 560;
-  letter-spacing: 0;
-  vertical-align: middle;
-  margin-left: 2px;
-}
-.home-mode-tag.m-work {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-}
-.home-mode-tag.m-chat {
-  background: color-mix(in srgb, #38bdf8 14%, transparent);
-  color: #38bdf8;
-  border: 1px solid color-mix(in srgb, #38bdf8 34%, transparent);
-}
-[data-dark="0"] .home-mode-tag.m-chat { color: #0284c7; }
-.wdom-seg { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); }
-.wdom-seg button { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
-.wdom-seg button:hover { color: var(--ink); background: var(--hover); }
-.wdom-seg button.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 560; }
-.wdom-seg button .i { width: 13px; height: 13px; }
-.wdom-guard-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 7px; font-size: 11.5px; background: var(--accent-soft); color: var(--accent-ink); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); cursor: pointer; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wdom-guard-pill:hover { filter: brightness(1.08); }
-
-.home-domain-card {
-  transition: transform var(--t-fast), border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
-}
-.home-domain-card:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--line-strong));
-  box-shadow: var(--shadow-sm);
-}
-.home-domain-grid.is-chat .home-domain-card:hover {
-  border-color: color-mix(in srgb, #38bdf8 42%, var(--line-strong));
-}
-.home-domain-grid.is-chat .home-domain-card .hdc-ic {
-  color: #38bdf8;
-  background: color-mix(in srgb, #38bdf8 12%, var(--sunken));
-}
-[data-dark="0"] .home-domain-grid.is-chat .home-domain-card .hdc-ic { color: #0284c7; }
-
 .badge.mode-chat {
   background: color-mix(in srgb, #38bdf8 14%, transparent);
   color: #38bdf8;
@@ -1324,10 +1108,6 @@ body.resizing-v { user-select: none; cursor: row-resize; }
 [data-dark="0"] .wf-mode-pill.m-security.on { color: #b45309; }
 .wf-mode-pill.m-forensics.on { color: #a78bfa; }
 [data-dark="0"] .wf-mode-pill.m-forensics.on { color: #6d28d9; }
-[data-wmode="chat"] .home .composer:focus-within {
-  border-color: color-mix(in srgb, #38bdf8 48%, var(--line-strong));
-  box-shadow: 0 0 0 3px color-mix(in srgb, #38bdf8 12%, transparent), var(--shadow-sm);
-}
 
 /* ---------- 18. 输入框智能推荐工作流条 ---------- */
 .wf-auto-hint {
@@ -1847,16 +1627,6 @@ body.resizing-v { user-select: none; cursor: row-resize; }
   color: var(--on-primary, #fff);
   font: 700 10.5px/16px var(--mono);
   text-align: center;
-}
-.home-chal-pill {
-  background: var(--surface);
-  color: var(--ink-2);
-  border-color: var(--line-strong);
-}
-.home-chal-pill:hover {
-  color: var(--accent-ink);
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--line-strong));
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
 }
 .chub-root {
   display: flex;

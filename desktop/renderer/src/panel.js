@@ -14,7 +14,7 @@ import { renderDiff, toolName } from './transcript.js';
 import { confirmDialog, errorToast, openDialog, promptDialog, showMenu, toast } from './ui.js';
 import { highlight, markdown } from './markdown.js';
 import { agentInfo } from './workflows.js';
-import { openSettings } from './settings.js';
+import { openSettings } from './settings-gateway.js';
 import { indexChildrenByParent } from './task-index.js';
 import { OcrReviewSection } from './ocr-review.js';
 import { domainForWorkflow, orderActivityTabs } from './workbench-domains.js';
@@ -1164,42 +1164,34 @@ export class Panel {
             return;
         const v = currentView();
         const sid = v?.sid ?? '';
-        // Commit display-only records in this state event; keep the rest of the running panel throttled.
-        if (S.panelTab === 'tasks' && this.tasksWrap && this.body?.firstChild === this.tasksWrap)
-            this.refreshStepsResults(v);
-        else if (S.panelTab === 'board') this.refreshBoardResults(v);
         const running = Boolean(v?.state?.running || v?.state?.workflow?.active);
         const sidChanged = sid !== this.lastUpdateSid;
         this.lastUpdateSid = sid;
-        const flushRender = () => {
+        const flushRender = (tabsReady = false) => {
             this.updateTimer = 0;
             this.lastUpdateAt = Date.now();
             if (this.isOpen && ['exploration', 'tasks', 'agents', 'log', 'evidence', 'board'].includes(S.panelTab)) {
                 const t0 = performance.now();
-                void this.render();
+                void this.render(tabsReady);
                 this.renderCost = Panel.smoothCost(this.renderCost, performance.now() - t0);
             }
         };
-        if (immediate || !running || sidChanged) {
-            if (this.updateTimer) {
-                clearTimeout(this.updateTimer);
-                this.updateTimer = 0;
-            }
-            flushRender();
-            return;
-        }
         const elapsed = Date.now() - this.lastUpdateAt;
         const gap = Panel.refreshGap(this.renderCost);
-        if (elapsed >= gap) {
-            if (this.updateTimer) {
-                clearTimeout(this.updateTimer);
-                this.updateTimer = 0;
-            }
-            flushRender();
+        if (immediate || !running || sidChanged || elapsed >= gap) {
+            clearTimeout(this.updateTimer);
+            // This synchronous path already drew the tabs above. The full
+            // render also refreshes any display-only records for this pane.
+            flushRender(true);
+            return;
         }
-        else if (!this.updateTimer) {
+        // During throttling, keep those records current. Delayed renders
+        // must recompute navigation because the session may have changed.
+        if (S.panelTab === 'tasks' && this.tasksWrap && this.body?.firstChild === this.tasksWrap)
+            this.refreshStepsResults(v);
+        else if (S.panelTab === 'board') this.refreshBoardResults(v);
+        if (!this.updateTimer)
             this.updateTimer = setTimeout(flushRender, gap - elapsed);
-        }
     }
     /** 自动跟随：运行中第一次出现比赛 / 证据 / 改动，面板关着、这条会话里没被手动关过、窗口够宽（不盖住对话），就打开到那一页 */
     follow() {
@@ -1218,10 +1210,10 @@ export class Panel {
         if (this.isOpen && S.panelTab === 'files')
             void this.render();
     }
-    async render() {
+    async render(tabsReady = false) {
         if (!this.isOpen)
             return;
-        this.drawTabs();
+        if (tabsReady !== true) this.drawTabs();
         clearInterval(this.timer);
         const v = currentView();
         const generation = this.renderGeneration = (this.renderGeneration ?? 0) + 1;

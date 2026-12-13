@@ -1,3 +1,5 @@
+import { applyAppearance } from './appearance.js';
+export { applyAppearance };
 import { readCustodyView } from './custody-view.js';
 import { auditReviewPage } from './audit-review.js';
 import { createMitmCenterView, createReportCenterView, createTrafficAuditView, createVulnHubView, createWorkLinkGoalView } from './sentinel-panel.js';
@@ -289,15 +291,6 @@ async function generalPage(el) {
     ]);
 }
 // ───────────────────────── 外观 ─────────────────────────
-export function applyAppearance(p) {
-    const d = document.documentElement;
-    d.style.setProperty('--fs', `${p.fontSize}px`);
-    d.dataset.font = p.transcriptFont;
-    d.dataset.width = p.width;
-    d.dataset.motion = p.motion;
-    d.dataset.view = p.view ?? 'normal';
-    d.dataset.accent = p.accent || '';
-}
 async function appearancePage(el) {
     const p = S.prefs;
     const sizes = [['sm', '小号', 14], ['md', '中等', 15], ['lg', '大号', 16.5]];
@@ -2268,7 +2261,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.16.0（2026-12-13）'),
+        ...section('本版更新 · 2.17.0（2026-12-13）'),
+        group(
+            row('项目首页', '在本项目、全部和进行中的会话间切换。工作流可以只看收藏，收起下方列表后会记住你的偏好。'),
+            row('统一输入框', '根据分栏宽度收纳辅助按钮，模型、权限和发送入口保留。长草稿随可用宽度重新换行。'),
+            row('命令面板 · Ctrl + K', '支持查找会话、操作和工作流，Alt + 1 到 4 快速切换分类。'),
+            row('工具目录 · F8', '展开 MCP 摘要，按服务、工具名称和连接状态筛选，查看简短故障提示。'),
+            row('运行与切换', '设置页面按需加载。等待人工回应不再提前结束流式显示，确认恢复工作流时重新核对会话及步骤。')),
+        ...section('2.16.0（2026-12-13）'),
         group(
             row('运行方案 · F8', '快速查阅、深度规划、协作执行。应用前可比较权限、思考力度和网页开关，常用方案可手动载入。'),
             row('消息队列', '选择自动接续或逐条确认。在队列内用 Ctrl + ↑ / ↓ 排序，Ctrl + Z 撤销移除。'),

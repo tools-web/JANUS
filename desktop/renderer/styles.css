@@ -1,6 +1,6 @@
 /* Solo desktop: coherent neutral light/dark surfaces and restrained semantic accents.
    A 4px spacing rhythm, compact controls and readable content share one root theme.
-   Existing motion preferences govern transitions; the default home background is static. */
+   Existing motion preferences govern transitions. */
 :root {
   --bg: #ffffff;
   --side: #f3f4f6;
@@ -715,8 +715,6 @@ a { color: var(--accent-ink); }
 .composer.drop { border-color: var(--accent); box-shadow: 0 0 0 3px var(--sel), var(--edge), var(--shadow-input); }
 .composer textarea { display: block; width: 100%; border: 0; outline: none; background: transparent; resize: none; font-size: 15px; line-height: 1.55; min-height: 24px; max-height: 40vh; padding: 2px 4px 0 2px; font-family: var(--font); color: var(--ink); }
 .composer textarea::placeholder { color: var(--faint); }
-.home .composer { padding: 16px 12px 10px 16px; }
-.home .composer textarea { min-height: 52px; }
 /* Attachment cards stay readable without crowding the composer. */
 .composer .atts { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; max-width: 100%; max-height: min(176px, 28vh); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 4px; margin: -4px -4px 8px; }
 .composer .atts[hidden] { display: none; }
@@ -780,31 +778,12 @@ a { color: var(--accent-ink); }
 .todo-strip .bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.4s var(--ease); }
 .todo-strip .cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 
-/* ───────── 首屏 ───────── */
-.home { min-height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 40px var(--gutter) 14vh; animation: fade 0.25s var(--ease); }
-.home-inner { width: 100%; max-width: 700px; margin: 0 auto; }
-.home h1 { font-family: var(--serif); font-weight: 400; font-size: 36px; letter-spacing: -0.015em; margin: 0 0 30px; text-wrap: balance; text-align: center; color: var(--ink); display: flex; align-items: center; justify-content: center; gap: 14px; line-height: 1.2; }
-.home h1 .brand-mark { width: 32px; height: 32px; }
-.home-row { display: flex; align-items: center; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
-.home-row .hint { text-align: right; }
+/* ───────── 项目选择器 ───────── */
 .wspick { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--ink-2); font-size: 13px; max-width: 100%; transition: border-color var(--t-fast), background var(--t-fast), color var(--t-fast); }
 .wspick:hover { border-color: var(--line-strong); background: var(--hover); color: var(--ink); }
 .wspick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wspick .i { width: 15px; height: 15px; color: var(--muted); }
 .wspick .i:last-child { width: 13px; height: 13px; }
-.suggest { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; justify-content: center; }
-.suggest button { display: inline-flex; align-items: center; gap: 7px; height: 32px; border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 0 14px 0 12px; color: var(--muted); font-size: 13px; transition: border-color var(--t-fast), background var(--t-fast), color var(--t-fast), transform var(--t-fast); }
-.suggest button:hover { color: var(--ink); border-color: var(--line-strong); background: var(--surface); }
-.suggest button:active { transform: scale(0.98); }
-.suggest .i { width: 14px; height: 14px; color: var(--faint); transition: color var(--t-fast); }
-.suggest button:hover .i { color: var(--accent); }
-.home-recent { margin-top: 34px; }
-.home-recent .h { font-size: 12px; color: var(--faint); margin: 0 0 6px 10px; display: flex; align-items: center; gap: 6px; }
-.home-recent .h .i { width: 13px; height: 13px; }
-.home-recent .r { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; border-radius: 9px; padding: 8px 10px; text-align: left; color: var(--ink-2); font-size: 13.5px; transition: background var(--t-fast), color var(--t-fast); }
-.home-recent .r:hover { background: var(--hover); color: var(--ink); }
-.home-recent .r .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.home-recent .r .w { color: var(--faint); font-size: 12px; flex: none; }
 
 /* ───────── 页面（项目、工作流、定时任务） ───────── */
 .page-view { max-width: 920px; margin: 0 auto; padding: 32px 36px 64px; animation: fade 0.22s var(--ease); }
@@ -1250,15 +1229,6 @@ a { color: var(--accent-ink); }
 .steps-pill.wf { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 .steps-pill.wf .i { color: var(--accent); }
 
-/* 首屏：工作流快捷入口 */
-.suggest.wf-quick { margin-top: 6px; align-items: center; gap: 2px; }
-.suggest.wf-quick .lbl { display: inline-flex; align-items: center; gap: 5px; color: var(--faint); font-size: 12.5px; margin-right: 4px; }
-.suggest.wf-quick .lbl .i { width: 13px; height: 13px; }
-.suggest.wf-quick button { border: 0; height: 28px; padding: 0 8px; font-size: 12.5px; color: var(--muted); border-radius: 8px; }
-.suggest.wf-quick button:hover { background: var(--hover); }
-.suggest.wf-quick button .i { display: none; }
-.suggest.wf-quick button.more { color: var(--faint); }
-
 /* ───────── 模型服务：预设、模型列表、能力标签、自检 ───────── */
 .presets { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .pgroup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -1465,38 +1435,12 @@ a { color: var(--accent-ink); }
 .msg-actions button.took:hover { background: var(--hover); color: var(--ink-2); }
 .status-line .el { white-space: nowrap; }
 
-/* ───────── 0.21 首页字符场（点一下散开） ───────── */
-.home { position: relative; }
+/* ───────── 可选字符场 ───────── */
 .splash { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
-.home-inner { position: relative; z-index: 1; }
 :root { --splash-ink: #3d3d3a; --splash-max: 0.13; }
 @media (prefers-color-scheme: dark) { :root:not([data-dark="0"]) { --splash-ink: #e8e6dc; --splash-max: 0.16; } }
 :root[data-dark="1"] { --splash-ink: #e8e6dc; --splash-max: 0.16; }
 :root[data-dark="0"] { --splash-ink: #3d3d3a; --splash-max: 0.13; }
-
-/* 字符场上的建议按钮 / 项目选择加实底，背后的字不透出来 */
-.home .suggest:not(.wf-quick) button, .home .wspick { background: var(--bg); }
-.home .suggest:not(.wf-quick) button:hover, .home .wspick:hover { background: var(--surface); }
-
-/* 0.66 Calm start screen. Theme is inherited; original artwork stays in assets for rollback. */
-.home { min-height: 100%; position: relative; justify-content: center; align-items: stretch; padding: clamp(36px, 7vh, 76px) clamp(20px, 4cqw, 64px) 48px; }
-.home::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; background-image: linear-gradient(155deg, var(--home-wash), transparent 72%); }
-.home-inner { width: 100%; max-width: 720px; margin-inline: auto; }
-.home h1 { justify-content: flex-start; text-align: left; font-family: var(--font); font-size: clamp(26px, 3.6cqw, 34px); font-weight: 600; margin-bottom: 26px; color: var(--ink); }
-.home h1 .brand-mark { width: 34px; height: 34px; flex: none; border-radius: 9px; object-fit: cover; }
-.home .splash { display: none; }
-.home .suggest { justify-content: flex-start; }
-.home .suggest:not(.wf-quick) button, .home .wspick { background: var(--surface); border-color: var(--line); color: var(--ink-2); }
-.home .suggest:not(.wf-quick) button:hover, .home .wspick:hover { background: var(--hover); border-color: var(--line-strong); }
-.home .suggest.wf-quick button { border-radius: 8px; background: transparent; color: var(--muted); }
-.home .suggest.wf-quick button:hover { background: var(--hover); color: var(--ink); }
-.home .composer { border-color: var(--line-strong); background: var(--surface); box-shadow: var(--shadow-input); }
-.home .composer:focus-within { border-color: var(--accent); }
-.home .home-recent { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); }
-.home .hint { color: var(--muted); }
-@container workspace (max-width: 600px) { .home { justify-content: flex-start; padding: 32px 20px; } .home .home-row .hint { flex-basis: 100%; text-align: left; margin-top: 6px; } }
-@container workspace (max-width: 400px) { .home { padding-inline: 14px; } .home h1 { gap: 10px; font-size: 25px; } }
-@media (max-height: 700px) { .home { justify-content: flex-start; padding-top: 28px; padding-bottom: 24px; } .home h1 { font-size: 28px; margin-bottom: 20px; } .home .home-recent { margin-top: 20px; } }
 
 /* 0.22 输入栏「电脑操作」快捷开关（参考 ZCode） */
 .cpill.comp { color: var(--muted); }
@@ -1604,9 +1548,9 @@ a { color: var(--accent-ink); }
 .overlay.leaving > *, .settings-ov.leaving > * { animation: dlgOut 0.17s var(--ease) forwards; }
 
 /* 按压回弹：用独立的 scale 属性，不和元素已有的 transform 打架 */
-.icon-btn, .cpill, .nav-item, .pchip, .suggest button, .atab { transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast), opacity var(--t-fast), transform var(--t-fast), scale 0.22s var(--spring); }
+.icon-btn, .cpill, .nav-item, .pchip, .atab { transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast), opacity var(--t-fast), transform var(--t-fast), scale 0.22s var(--spring); }
 .btn { transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast), scale 0.22s var(--spring); }
-:is(.btn, .icon-btn, .cpill, .nav-item, .pchip, .suggest button, .atab):active:not(:disabled) { scale: 0.965; }
+:is(.btn, .icon-btn, .cpill, .nav-item, .pchip, .atab):active:not(:disabled) { scale: 0.965; }
 
 /* 页面进场交给外层容器（只在切到这个页面时播一次）；列表刷新时页面本身不再整体闪一下 */
 .scroller > div > .page-view, .auto-body .page-view { animation: none; }

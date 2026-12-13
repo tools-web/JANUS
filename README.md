@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.16.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.17.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -52,6 +52,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **项目工作区（v2.17.0）** | 首页切换项目会话和收藏工作流。Ctrl + K 快速查找会话、操作和工作流。F8 展开 MCP，按状态和工具名筛选。窄分栏保留输入和发送入口。[界面与架构说明](docs/DEVELOPMENT.md#工作区与语言选型) |
 | **运行方案与消息队列（v2.16.0）** | 按 F8 选择快速查阅、深度规划或协作执行。可设置逐条确认、调整待发送顺序、撤销移除。工作流启动前定位缺项，工具管理可按状态筛选并核对重装项。[查看使用说明](docs/DEVELOPMENT.md#运行方案和队列策略) |
 | **专注模式与长对话阅读（v2.15.0）** | 按 F9 临时收起或恢复两侧栏。切回会话时优先定位上次阅读的段落，点击「有新消息」回到最新回复。宽度不足时，右侧工作台改为浮层。 |
 | **已有工具接入与自适应顶栏（v2.14.0）** | 在「扩展 → 工具与环境」搜索工具，选择「添加已有」。安装失败时也可直接补选。7-Zip 请选择 `7z.exe` 或 `7zz.exe`，SQLite 请选择 `sqlite3.exe`。窄窗口下，计时与操作分开显示，折叠的按钮可从「更多会话操作」打开。 |

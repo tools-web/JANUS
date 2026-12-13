@@ -100,20 +100,6 @@
 .panel-head .panel-title { font-size: 13px; font-weight: 600; color: var(--ink); }
 .panel-head .panel-head-ic { display: none; }
 
-/* ---------- 5. 首页：问候 + 领域切换 + 输入框 + 紧凑的快速开始 ---------- */
-/* 内容在可视区稍偏上居中（旧规则 margin-top:auto 会把变矮的首页压到底部） */
-.home-inner { margin: auto !important; padding-bottom: 6vh; }
-.home-hero h1 { font-size: 26px !important; margin: 0 0 16px !important; letter-spacing: -0.01em; }
-.home-hero { margin-bottom: 4px; }
-.home-deck-head:not(:has(> :nth-child(2))) .wspick { margin-right: auto; }
-.home-actions-grid { gap: 8px !important; }
-.home-action-card { padding: 9px 12px !important; gap: 11px !important; border-radius: 10px !important; }
-.home-action-card .hac-ic { width: 30px !important; height: 30px !important; border-radius: 8px !important; flex: none; }
-.home-action-card .hac-ic .i { width: 16px; height: 16px; }
-.home-action-card .hac-copy { min-width: 0; }
-.home-action-card .hac-copy b { font-size: 13px; }
-.home-action-card .hac-copy small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
-
 /* ---------- 6. 输入框下面没有提示时不占地方 ---------- */
 .dock .hint:empty { display: none; }
 
