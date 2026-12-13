@@ -103,7 +103,7 @@ export const FORENSICS_TOOLS = [
         downloadUrl: 'https://www.7-zip.org/download.html',
         downloadLabel: '7-Zip 官网',
         hint: '加密压缩包（含 AES-256 Zip）、镜像与固件解压检验',
-        installHint: '安装 7-Zip 后自动定位 7z.exe',
+        installHint: '选择 7z.exe 或 7zz.exe 命令行程序，图形界面 7zFM.exe 不适用',
     },
     {
         id: 'python',
@@ -1859,13 +1859,75 @@ function findExeShallow(dir, fileRe, maxDepth = 2) {
     return '';
 }
 
+// WinGet 可能只创建链接，也可能把便携程序直接放在带源标识的包目录里。
+// 不启动程序，不遍历整块磁盘，只进入对应包名下的一层子目录。
+const windowsCli = {
+    sevenzip: {
+        files: ['7z.exe', '7zz.exe'],
+        folders: ['7-Zip', '7zip', 'sevenzip', '7z'],
+        packageName: /^7zip\.7zip(?:_|$)/i,
+        fileName: /^7zz?\.exe$/i,
+    },
+    sqlite3: {
+        files: ['sqlite3.exe'],
+        folders: ['SQLite', 'sqlite3', 'sqlite-tools'],
+        packageName: /^SQLite\.SQLite(?:_|$)/i,
+        fileName: /^sqlite3\.exe$/i,
+    },
+};
+
+function detectWindowsCli(id, customRoot, pfDirs, drives, localApp) {
+    const { files, folders, packageName, fileName } = windowsCli[id];
+    const programs = [...new Set([
+        ...pfDirs,
+        process.env.ProgramW6432,
+        localApp && path.join(localApp, 'Programs'),
+        ...(customRoot ? [path.join(path.parse(customRoot).root, 'Program Files'),
+            path.join(path.parse(customRoot).root, 'Program Files (x86)')] : []),
+    ].filter(Boolean))];
+    const winget = [
+        ...(localApp ? [path.join(localApp, 'Microsoft', 'WinGet')] : []),
+        ...programs.map(dir => path.join(dir, 'WinGet')),
+    ];
+    const custom = customRoot ? [customRoot, path.join(customRoot, 'ForensicsTools')] : [];
+    const dirs = [
+        ...programs.map(dir => path.join(dir, folders[0])),
+        ...winget.map(dir => path.join(dir, 'Links')),
+        ...custom.flatMap(dir => [dir, path.join(dir, 'bin'), ...folders.flatMap(folder =>
+            [path.join(dir, folder), path.join(dir, folder, 'bin')])]),
+        ...drives.map(drive => path.join(drive + '\\', folders[0])),
+    ];
+    const direct = firstExisting(dirs.flatMap(dir => files.map(file => path.join(dir, file))));
+    if (direct) return direct;
+    for (const base of winget) {
+        const packages = path.join(base, 'Packages');
+        try {
+            for (const entry of fs.readdirSync(packages, { withFileTypes: true })) {
+                if (!entry.isDirectory() || !packageName.test(entry.name)) continue;
+                const hit = findExeShallow(path.join(packages, entry.name), fileName, 1);
+                if (hit) return hit;
+            }
+        } catch { /* WinGet 目录不存在或无权限 */ }
+    }
+    // 兼容已有桌面工具附带的命令行程序，优先使用独立安装的版本。
+    if (id === 'sevenzip')
+        return firstExisting(pfDirs.map(pf => path.join(pf, 'Honglian', 'APPAnalysis', 'bin', '7z', '7z.exe')));
+    return firstExisting(pfDirs.flatMap(pf => ['WebMatrixV5', 'WebMatrixV4'].map(version =>
+        path.join(pf, 'Honglian', version, 'Python3', 'Library', 'bin', 'sqlite3.exe'))));
+}
+
 /** 跨机器自动探测标准安装目录下的常见取证工具（仅扫描通用系统/厂商安装目录，不含任何个人路径） */
-export function autoDetectToolPath(spec) {
+export function autoDetectToolPath(spec, installRoot) {
     const id = typeof spec === 'string' ? spec : spec?.id;
     if (!id)
         return '';
-    if (autoCache.has(id))
-        return autoCache.get(id);
+    const winCli = process.platform === 'win32' && Object.hasOwn(windowsCli, id);
+    const root = winCli ? String(installRoot ?? loadForensicsConfig().installRoot) : '';
+    const cacheKey = winCli ? id + '\0' + root : id;
+    if (autoCache.has(cacheKey)) {
+        const cached = autoCache.get(cacheKey);
+        if (!winCli || !cached || firstExisting([cached])) return cached;
+    }
 
     let hit = '';
     if (process.platform === 'win32') {
@@ -1877,6 +1939,11 @@ export function autoDetectToolPath(spec) {
             ...drives.map(d => `${d}\\Program Files (x86)`),
         ].filter(Boolean))];
         const localApp = process.env.LOCALAPPDATA || '';
+        if (winCli) {
+            hit = detectWindowsCli(id, path.isAbsolute(root) ? root : '', pfDirs, drives, localApp);
+            autoCache.set(cacheKey, hit);
+            return hit;
+        }
         const lovelyDirs = [...new Set([
             ...drives.map(d => `${d}\\lovelyhouse`),
             ...drives.map(d => `${d}\\LovelyHouse`),
@@ -1942,21 +2009,6 @@ export function autoDetectToolPath(spec) {
                 break;
             case 'tshark':
                 hit = firstExisting(pfDirs.map(pf => path.join(pf, 'Wireshark', 'tshark.exe')));
-                break;
-            case 'sevenzip':
-                hit = firstExisting([
-                    ...pfDirs.map(pf => path.join(pf, '7-Zip', '7z.exe')),
-                    ...pfDirs.map(pf => path.join(pf, 'Honglian', 'APPAnalysis', 'bin', '7z', '7z.exe')),
-                ]);
-                break;
-            case 'sqlite3':
-                hit = firstExisting([
-                    ...(localApp ? [path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'sqlite3.exe')] : []),
-                    ...pfDirs.map(pf => path.join(pf, 'Honglian', 'WebMatrixV5', 'Python3', 'Library', 'bin', 'sqlite3.exe')),
-                    ...pfDirs.map(pf => path.join(pf, 'Honglian', 'WebMatrixV4', 'Python3', 'Library', 'bin', 'sqlite3.exe')),
-                    ...pfDirs.map(pf => path.join(pf, 'SQLite', 'sqlite3.exe')),
-                    ...drives.map(d => `${d}\\sqlite\\sqlite3.exe`),
-                ]);
                 break;
             case 'python':
                 hit = findOnPath('python') || findOnPath('python3') || '';
@@ -2777,56 +2829,59 @@ export function autoDetectToolPath(spec) {
     return hit;
 }
 
+/** 安装前后只复查当前工具，避免重复枚举全部模块。 */
+export function resolveForensicsTool(spec, cfg = loadForensicsConfig()) {
+    const configured = typeof cfg.tools?.[spec.id] === 'string' ? cfg.tools[spec.id].trim() : '';
+    const envVal = typeof process.env[spec.env] === 'string' ? process.env[spec.env].trim() : '';
+    const cli = process.platform === 'win32' && Object.hasOwn(windowsCli, spec.id) ? windowsCli[spec.id] : null;
+    // 已迁移或误选图形版的路径不能挡住后续识别。其他工具保持原有优先级。
+    const candidate = value => {
+        if (!cli) return value;
+        const file = value.replace(/^"(.+)"$/, '$1');
+        return path.isAbsolute(file) && cli.fileName.test(path.basename(file)) ? firstExisting([file]) : '';
+    };
+    let source = 'config';
+    let resolved = candidate(configured);
+    if (!resolved) {
+        source = 'env';
+        resolved = candidate(envVal);
+    }
+    if (!resolved) {
+        source = 'path';
+        for (const file of cli ? cli.files : [spec.cmd]) {
+            resolved = candidate(findOnPath(file));
+            if (resolved) break;
+        }
+    }
+    if (!resolved) {
+        resolved = candidate(autoDetectToolPath(spec, cfg.installRoot));
+        source = resolved ? 'auto' : 'unset';
+    }
+    const found = Boolean(resolved && fs.existsSync(resolved));
+    return {
+        id: spec.id,
+        label: spec.label,
+        category: spec.category,
+        domain: spec.domain || 'forensics',
+        workspace: spec.workspace || (spec.domain === 'daily' ? 'chat' : 'work'),
+        tier: spec.tier,
+        env: spec.env,
+        cmd: spec.cmd,
+        hint: spec.hint,
+        installHint: spec.installHint,
+        downloadUrl: spec.downloadUrl,
+        downloadLabel: spec.downloadLabel,
+        configured,
+        path: resolved,
+        source,
+        found,
+        stale: Boolean(configured && (source !== 'config' || !found)),
+    };
+}
+
 export function resolveForensicsTools(cfgOverride) {
     const cfg = cfgOverride ?? loadForensicsConfig();
-    return FORENSICS_TOOLS.map(spec => {
-        const configured = typeof cfg.tools?.[spec.id] === 'string' ? cfg.tools[spec.id].trim() : '';
-        const envVal = typeof process.env[spec.env] === 'string' ? process.env[spec.env].trim() : '';
-        let resolved = '';
-        let source = 'unset';
-        if (configured) {
-            resolved = configured;
-            source = 'config';
-        }
-        else if (envVal) {
-            resolved = envVal;
-            source = 'env';
-        }
-        else {
-            const onPath = findOnPath(spec.cmd);
-            if (onPath) {
-                resolved = onPath;
-                source = 'path';
-            }
-            else {
-                const autoHit = autoDetectToolPath(spec);
-                if (autoHit) {
-                    resolved = autoHit;
-                    source = 'auto';
-                }
-            }
-        }
-        const exists = Boolean(resolved && fs.existsSync(resolved));
-        return {
-            id: spec.id,
-            label: spec.label,
-            category: spec.category,
-            domain: spec.domain || 'forensics',
-            workspace: spec.workspace || (spec.domain === 'daily' ? 'chat' : 'work'),
-            tier: spec.tier,
-            env: spec.env,
-            cmd: spec.cmd,
-            hint: spec.hint,
-            installHint: spec.installHint,
-            downloadUrl: spec.downloadUrl,
-            downloadLabel: spec.downloadLabel,
-            configured,
-            path: resolved,
-            source,
-            found: exists,
-            stale: Boolean(configured && !exists),
-        };
-    });
+    return FORENSICS_TOOLS.map(spec => resolveForensicsTool(spec, cfg));
 }
 
 /** 按业务域（forensics / security / daily）获取工具状态与缺失项官方下载清单 */
@@ -3121,7 +3176,7 @@ export function autoDetectAndSaveForensics() {
     const nextTools = { ...cur.tools };
     const addedTools = [];
     for (const t of resolved) {
-        const curValid = Boolean(cur.tools[t.id] && fs.existsSync(cur.tools[t.id]));
+        const curValid = t.source === 'config' && t.found;
         if (!curValid && t.found && t.path) {
             nextTools[t.id] = t.path;
             addedTools.push({ id: t.id, label: t.label, path: t.path, source: t.source });

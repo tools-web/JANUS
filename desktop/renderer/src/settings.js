@@ -2268,7 +2268,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.13.0（2026-12-10）'),
+        ...section('本版更新 · 2.14.0（2026-12-13）'),
+        group(
+            row('添加已有工具', '从「扩展 → 工具与环境」选择本地程序。若安装时未识别，可在失败行直接添加。7-Zip 请选择 7z.exe 或 7zz.exe，SQLite 请选择 sqlite3.exe。'),
+            row('安装队列与进度', '可按名称、命令或路径查找工具。总体进度按任务步骤计算，单个文件的下载进度按字节计算。'),
+            row('自适应会话顶栏', '运行计时独立显示，标题和会话计划按可用空间缩短。在窄窗口中可通过「更多会话操作」访问收起的按钮。')),
+        ...section('2.13.0（2026-12-10）'),
         group(
             row('/java-audit Java 白盒证据审计工作台（15 类零编译预筛）', '受 Gary-yang1/Corvus 公开架构启发（100% 干净室零依赖 Node.js/ESM 原创实现），新增 src/java-audit-index.js 与四标签桌面工作台（/java-audit、别名 /corvus，支持 Ctrl+K 打开）：无需 mvn/gradle 编译即可完成 15 类安全预筛、薄 Servlet doGet→doPost 委派折叠去重、MyBatis XML ${} 映射、pom.xml/build.gradle 高危依赖 × import 可达性关联、调用链追踪与只读本机多 JDK 发现。'),
             row('SHA-256 代码锚点、Gap 阻断门禁与去偏盲审账本', '新增 src/java-audit-ledger.js（原子落盘于 .janus-java-audit/audit-state.json）：程序级核验相对路径（防穿越）、逐字代码片段与 SHA-256 摘要，严格模式要求非空 toolCallId 来源；存在未闭合验证缺口（Gap）的假设锁定为 partial 并阻断直接 confirmed，直至全部 Gap 附理由解决/豁免；支持剥离主观摘要与置信度的去偏盲审提示词、同根因多入口合并、按文件哈希增量复用未变结论，以及离线独立 HTML / Markdown / JSON 报告导出。'),
@@ -3123,7 +3128,7 @@ async function aboutPage(el) {
         ...section('0.99.12（2026-11-23）'),
         group(
             row('界面重新排布：一行五块，每个入口只出现一次', '从左到右：全局图标栏 │ 会话列表 │ 对话 │ 工作台 │ 工作台图标栏。以前「项目 / 工作流 / 定时任务」、MCP / Skills / 子 Agent 快捷条、头像 / 用量 / 主题 / 设置都挤在会话侧栏里，会话列表只剩一半高度；首页的模式徽章、领域切换和大卡片又在重复同一件事。'),
-            row('左边：常驻的全局图标栏', '从上到下：logo（回首页）、新建会话、会话列表（显示 / 隐藏，同 Ctrl+B）、项目、工作流、定时任务、扩展（MCP、Skills、子 Agent、各领域工具箱、一键安装环境、浏览器、电脑操作、权限），底部是用量、主题、设置（有新版本时亮一个点）、头像菜单。侧栏收起后这条还在，不用再到顶栏找按钮。菜单从图标右边弹出，不挡住图标栏。'),
+            row('左边：常驻的全局图标栏', '从上到下：logo（回首页）、新建会话、会话列表（显示 / 隐藏，同 Ctrl+B）、项目、工作流、定时任务、扩展（MCP、Skills、子 Agent、各领域工具箱、工具与环境、浏览器、电脑操作、权限），底部是用量、主题、设置（有新版本时亮一个点）、头像菜单。侧栏收起后这条还在，不用再到顶栏找按钮。菜单从图标右边弹出，不挡住图标栏。'),
             row('会话侧栏只放会话', '顶上是「会话」标题和 Work / Chat 切换，下面新建 + 搜索，然后整列都是会话（等你处理的置顶）。侧栏收窄到 232px，两条图标栏加起来后对话区宽度和以前差不多。'),
             row('右边：工作台一页一个图标', '以前工作台是「工作台 · 步骤」标题 +「步骤 ▾ / 变更 / 文件」页签 + 里面又一排「步骤 / 子 Agent / 记录 / 后台」，三层。现在最右边一条竖向图标栏：上面是步骤、子 Agent、记录、后台，分隔线下是变更、文件和这次任务用得上的成果页（比赛、证据、探索，有内容才出现），其余收进「…」。点一下打开那一页，再点同一个图标收起；面板只剩一行标题。顶栏的「工作台」按钮因此去掉，Ctrl+J 照旧。Windows 右上角的窗口按钮下面不放任何按钮。'),
             row('首页和输入框', '首页只留问候、领域切换（自动 / 编程 / 攻防 / 取证 / 应急）、输入框和紧凑的快速开始。「目标」「深度探索」挪进输入框的「+」菜单，首页和会话里都在同一个地方；「工具箱」挪进左边的「扩展」。去掉了常驻的"solo 是 AI，可能会出错"，输入框下面只在有用时显示提示（运行中怎么停、工作流状态等）。'),
@@ -3433,12 +3438,12 @@ async function forensicsPage(el) {
             const ready = res.chain.readyTools;
             const total = res.chain.totalTools;
             const miss = res.chain.missingTools?.length ?? 0;
-            toast(`扫描完成：${ready}/${total} 项工具就绪（本次新增 ${res.addedTools.length} 项工具、${res.addedDirs.length} 个目录${miss ? `；另有 ${miss} 项可点「一键化安装环境」安装` : ''}）`);
+            toast(`扫描完成：${ready}/${total} 项工具就绪（本次新增 ${res.addedTools.length} 项工具、${res.addedDirs.length} 个目录${miss ? `；另有 ${miss} 项可点「工具与环境」安装` : ''}）`);
         }
         catch (e) { errorToast(e); }
         finally { autoDetectBtn.disabled = false; }
     } }, icon('spark'), '一键自动探测');
-    const oneClickInstallBtn = h('button', { class: 'btn primary', onclick: () => void openToolSetupWizard({ domain: 'forensics', onComplete: () => void reloadAll() }) }, icon('zap'), '一键化安装环境…');
+    const oneClickInstallBtn = h('button', { class: 'btn primary', onclick: () => void openToolSetupWizard({ domain: 'forensics', onComplete: () => void reloadAll() }) }, icon('zap'), '工具与环境…');
 
     const buildIndexBtn = h('button', { class: 'btn', onclick: async () => {
         const dir = await call('forensics.pickDir', '选择要建库的检材 / 导出目录').catch(errorToast);
@@ -3765,12 +3770,12 @@ async function renderToolboxModulePage(el, opts) {
             const res = await call('tools.autoDetect', opts.domain);
             status = res;
             paintAll();
-            toast(`扫描完成：${res.readyCount}/${res.totalCount} 项工具就绪${res.missingTools.length ? `（另有 ${res.missingTools.length} 项可点「一键化安装环境」安装）` : ''}`);
+            toast(`扫描完成：${res.readyCount}/${res.totalCount} 项工具就绪${res.missingTools.length ? `（另有 ${res.missingTools.length} 项可点「工具与环境」安装）` : ''}`);
         }
         catch (e) { errorToast(e); }
         finally { detectBtn.disabled = false; }
     } }, icon('spark'), '一键自动探测');
-    const oneClickBtn = h('button', { class: 'btn primary', onclick: () => void openToolSetupWizard({ domain: opts.domain, onComplete: () => void reloadAll() }) }, icon('zap'), '一键化安装环境…');
+    const oneClickBtn = h('button', { class: 'btn primary', onclick: () => void openToolSetupWizard({ domain: opts.domain, onComplete: () => void reloadAll() }) }, icon('zap'), '工具与环境…');
 
     append(el, [
         ...title(opts.title, opts.lead),
@@ -4111,7 +4116,7 @@ async function irPage(el) {
         domain: 'ir',
         title: '应急响应工具箱（Work · IR / SOC 模块）',
         lead: '归属 Work 工作台蓝队防御方向：遵循 NIST SP 800-61 Rev. 3（CSF 2.0）、MITRE ATT&CK × D3FEND 与 CISA Playbooks，集成 osquery、Sysinternals、Sigma CLI、Zircolite、Loki、Suricata、Zeek 与 KAPE，配套 HITL 遏制审批护栏与威胁狩猎工作流。',
-        summaryDesc: '在新电脑上一键自动扫描本机蓝队应急 CLI 工具，也可点「一键化安装环境…」自主选择盘符与目录自动配齐。',
+        summaryDesc: '在新电脑上一键自动扫描本机蓝队应急 CLI 工具，也可点「工具与环境…」自主选择盘符与目录自动配齐。',
         toolMetricLabel: '应急工具链',
         toolsSectionTitle: '开源蓝队应急排查、Sigma/YARA 狩猎与网络检测 CLI',
         mcpLinks: IR_MCP_LINKS,

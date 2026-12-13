@@ -49,7 +49,7 @@ export class Rail {
             { label: '子 Agent', icon: 'bot', onClick: () => hk.settings('agents') },
             { sep: true },
             { header: '工具箱' },
-            { label: '一键安装环境…', icon: 'zap', desc: '软件·MCP·Skills', onClick: () => hk.toolSetup() },
+            { label: '工具与环境…', icon: 'zap', desc: '添加已有 · 安装', onClick: () => hk.toolSetup() },
             { label: '编程开发', icon: 'code', onClick: () => hk.settings('coding') },
             { label: '攻防安全', icon: 'target', onClick: () => hk.settings('security') },
             { label: '电子取证', icon: 'shield', onClick: () => hk.settings('forensics') },

@@ -1,0 +1,121 @@
+/* Measure the usable title bar after the side panels and native window controls. */
+.topbar.session-toolbar {
+  container: topbar / inline-size;
+  gap: 6px;
+}
+.session-toolbar > .grow { min-width: 18px; }
+.session-toolbar .ws {
+  flex: 0 1 auto;
+  min-width: 80px;
+  max-width: min(220px, 15cqw);
+  overflow: hidden;
+}
+.session-toolbar .ws .br { max-width: 45%; }
+.session-toolbar .ttl {
+  flex: 0 1 auto;
+  min-width: 90px;
+  max-width: min(360px, 32cqw);
+  gap: 4px;
+  padding-inline: 5px;
+}
+.session-toolbar :is(.ttl, .ws, .steps-pill, .pillbtn) > .i { flex: none; }
+.session-toolbar .top-domain-pill { max-width: 125px; margin-left: 0; }
+.session-toolbar .statusbar { max-width: 150px; }
+.session-toolbar :is(.tdp-lbl, .ttl span, .sb-seg span, .lbl, .chal-badge, .steps-pill .short, .steps-pill .long) {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+/* Only the activity label can shrink inside the pill. The clock keeps its
+   own intrinsic width, including the minutes when a task passes an hour. */
+.session-toolbar .run-pill {
+  flex: none;
+  max-width: 180px;
+  gap: 6px;
+  height: 26px;
+  margin: 0;
+  padding-inline: 9px;
+  overflow: hidden;
+}
+.session-toolbar .run-pill .rp-t {
+  display: inline;
+  font-size: 11px;
+  line-height: 1.25;
+  opacity: 1;
+}
+.session-toolbar .steps-pill { max-width: 184px; gap: 6px; }
+.session-toolbar .pillbtn { flex: none; padding-inline: 7px; }
+.session-toolbar .sc-top-pill { max-width: 126px; }
+.session-toolbar .chal-btn { max-width: 128px; }
+.session-toolbar .chal-badge { flex: none; max-width: 38px; }
+.session-toolbar .view-btn { max-width: 94px; }
+.session-toolbar .ws-open-split { margin: 0; }
+.session-toolbar .st-more {
+  display: none;
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-2);
+}
+.session-toolbar .st-more[aria-expanded="true"] { background: var(--hover); }
+
+@container topbar (width < 1480px) {
+  .session-toolbar .ws { min-width: 52px; }
+  .session-toolbar .run-pill { max-width: 154px; }
+  .session-toolbar .steps-pill { max-width: 142px; }
+  .session-toolbar .steps-pill .short { display: block; }
+  .session-toolbar :is(.steps-pill .long, .ws .br, .sc-top-pill .lbl, .view-btn .lbl) { display: none; }
+  .session-toolbar :is(.sc-top-pill, .view-btn) { justify-content: center; width: 32px; }
+}
+@container topbar (width < 1180px) {
+  .session-toolbar .ws { flex: none; min-width: 0; max-width: none; padding-inline: 8px; }
+  .session-toolbar :is(.ws span:not(.st), .top-crumb-sep, .statusbar, .pillbtn .lbl) { display: none; }
+  .session-toolbar .steps-pill { max-width: 128px; }
+  .session-toolbar .run-pill { max-width: 138px; }
+  .session-toolbar .ttl { min-width: 78px; }
+}
+@container topbar (width < 980px) {
+  .session-toolbar :is(.kb-btn, .wp-btn, .view-btn) { display: none; }
+  .session-toolbar .top-dock:not([hidden]) + .st-more { display: inline-grid; }
+  .session-toolbar .steps-pill { max-width: 116px; }
+  .session-toolbar .steps-pill .mini { display: none; }
+}
+@container topbar (width < 850px) {
+  .session-toolbar :is(.ws-open-split, .top-sep) { display: none; }
+  .session-toolbar .run-pill:not(.wait):has(.rp-t) .rp-what { display: none; }
+  .session-toolbar .run-pill { max-width: 110px; }
+  .session-toolbar .top-domain-pill { max-width: 104px; }
+}
+@container topbar (width < 740px) {
+  .session-toolbar :is(.chal-btn, .top-dock) { display: none; }
+  .session-toolbar .chal-btn.has-new:not([hidden]) ~ .st-more::after {
+    content: "";
+    position: absolute;
+    inset: 2px 2px auto auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .session-toolbar .steps-pill { max-width: 98px; padding-inline: 7px; }
+  .session-toolbar .ttl { min-width: 62px; }
+}
+@container topbar (width < 550px) {
+  .session-toolbar :is(.ws, .sc-top-pill, .steps-pill) { display: none; }
+  .session-toolbar .ttl { max-width: 46cqw; }
+}
+@container topbar (width < 405px) {
+  .session-toolbar .top-domain-pill { display: none; }
+  .session-toolbar .ttl { min-width: 0; }
+  .session-toolbar > .grow { min-width: 0; }
+}
+@container topbar (width < 230px) {
+  .session-toolbar .ttl { padding: 0; }
+  .session-toolbar .run-pill { max-width: 45cqw; padding-inline: 5px; }
+  .session-toolbar .run-pill .rp-dot { display: none; }
+}

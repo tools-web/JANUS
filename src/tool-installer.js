@@ -12,6 +12,7 @@ import {
     autoDetectToolPath,
     clearToolPathCache,
     loadForensicsConfig,
+    resolveForensicsTool,
     resolveForensicsTools,
     saveForensicsConfig,
 } from './forensics-env.js';
@@ -317,6 +318,8 @@ export function buildInstallPlan(domain = 'all', appCfg = {}, forensicsCfgOverri
                 label: t.label,
                 domain: t.domain,
                 tier: t.tier,
+                cmd: t.cmd,
+                source: t.source,
                 found: t.found,
                 path: t.path,
                 hint: t.hint,
@@ -550,6 +553,60 @@ function findExecutableForInstall(id, existingResolved, installRoot) {
     return '';
 }
 
+// WinGet 不一定把程序装到所选目录，也不会刷新当前 Electron 进程的 PATH。
+// 每次复查只看这一个工具，并重新读取本轮中可能刚由用户指定的配置。
+function refreshWindowsCli(spec) {
+    clearToolPathCache();
+    const current = resolveForensicsTool(spec);
+    return current.found ? current.path : '';
+}
+
+async function installWingetTool(spec, recipe, { reinstall, execImpl, signal, emitProg }) {
+    if (process.platform !== 'win32')
+        throw new Error('WinGet 静默安装仅适用于 Windows 10/11');
+    const { id, label } = spec;
+    const cli = id === 'sevenzip' || id === 'sqlite3';
+    if (cli && !reinstall) {
+        const existing = refreshWindowsCli(spec);
+        if (existing) return { finalBin: existing, reused: true };
+    }
+    emitProg({
+        stage: 'installing', itemId: id, itemLabel: label, itemStatus: 'installing', itemPercent: 35,
+        message: `正在通过 Windows WinGet 静默安装 ${recipe.wingetId}…`,
+    });
+    const args = ['install', '--id', recipe.wingetId, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements'];
+    let alreadyInstalled = false;
+    try {
+        await execImpl('winget.exe', args, { signal });
+    }
+    catch (err) {
+        if (signal?.aborted) throw new Error('安装已取消');
+        const out = [err?.stdout, err?.stderr, err?.message].join('\n');
+        alreadyInstalled = /already installed|no (?:applicable|available) upgrade|已安装|没有可用的升级/i.test(out);
+        if (!alreadyInstalled) {
+            // WinGet 的提示语言不固定。非重装时，文件确已就绪即可使用。
+            const existing = cli && !reinstall && refreshWindowsCli(spec);
+            if (existing) return { finalBin: existing, reused: true };
+            throw new Error(`WinGet 安装失败：${String(err?.message || err).split(/\r?\n/)[0].slice(0, 120)}`);
+        }
+    }
+    if (signal?.aborted) throw new Error('安装已取消');
+    if (cli) {
+        const finalBin = refreshWindowsCli(spec);
+        if (!finalBin)
+            throw new Error(`WinGet 已结束，尚未找到 ${id === 'sevenzip' ? '7z.exe 或 7zz.exe' : 'sqlite3.exe'}。可选择已有工具指定路径。`);
+        return { finalBin, reused: alreadyInstalled };
+    }
+
+    clearToolPathCache();
+    let finalBin = autoDetectToolPath(spec) || '';
+    if (!finalBin && process.env.LOCALAPPDATA) {
+        const link = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', `${spec.cmd}.exe`);
+        if (fs.existsSync(link)) finalBin = link;
+    }
+    return { finalBin, reused: false };
+}
+
 /**
  * 执行模块一键安装任务：按序安装勾选的 CLI 软件（落到用户选定的盘符/目录）、启用内置 MCP、启用模块 Skills，全程回调实时进度。
  */
@@ -558,6 +615,7 @@ export async function runInstallPlan({
     domain = 'all',
     installRoot,
     toolIds = [],
+    reinstallIds = [],
     enableMcps = [],
     enableExternalMcps = [],
     enableSkills = [],
@@ -568,9 +626,10 @@ export async function runInstallPlan({
 } = {}) {
     const fetchImpl = deps.fetchImpl ?? fetch;
     const execImpl = deps.execImpl ?? execFileAsync;
-    const rootDir = path.resolve(String(installRoot || '').trim() || defaultInstallRoot());
-    if (!path.isAbsolute(rootDir))
-        throw new Error(`安装目录必须是绝对路径：${rootDir}`);
+    const requestedRoot = String(installRoot || '').trim() || defaultInstallRoot();
+    if (!path.isAbsolute(requestedRoot))
+        throw new Error(`安装目录必须是绝对路径：${requestedRoot}`);
+    const rootDir = path.resolve(requestedRoot);
     fs.mkdirSync(rootDir, { recursive: true });
     // 持久化用户的安装根目录，下次打开自动记忆并参与探测
     saveForensicsConfig({ installRoot: rootDir });
@@ -643,6 +702,7 @@ export async function runInstallPlan({
 
         try {
             let finalBin = '';
+            let reused = false;
             const destDir = recipe.subdir ? path.join(rootDir, recipe.subdir) : path.join(rootDir, id);
 
             if (recipe.strategy === 'github-zip' || recipe.strategy === 'direct-zip') {
@@ -876,27 +936,8 @@ export async function runInstallPlan({
                 finalBin = batFile;
             }
             else if (recipe.strategy === 'winget') {
-                if (process.platform !== 'win32')
-                    throw new Error('Winget 静默安装仅适用于 Windows 10/11');
-                emitProg({ stage: 'installing', itemId: id, itemLabel: spec.label, itemStatus: 'installing', itemPercent: 35, message: `正在通过 Windows Winget 静默安装 ${recipe.wingetId}…` });
-                const wingetArgs = ['install', '--id', recipe.wingetId, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements'];
-                try {
-                    await execImpl('winget.exe', wingetArgs, { signal });
-                }
-                catch (we) {
-                    const outText = `${we?.stdout || ''}\n${we?.stderr || ''}\n${we?.message || ''}`;
-                    // Winget 返回 "already installed" / "No available upgrade" 时直接继续定位即可
-                    if (!/already installed|no applicable upgrade|已安装|没有可用的升级/i.test(outText))
-                        throw new Error(`Winget 安装失败（可点右侧官网手动下载）：${String(we?.message || we).split(/\r?\n/)[0].slice(0, 120)}`);
-                }
-                clearToolPathCache();
-                finalBin = autoDetectToolPath(spec) || '';
-                if (!finalBin && process.env.LOCALAPPDATA) {
-                    const linksDir = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links');
-                    const candLink = path.join(linksDir, `${spec.cmd}.exe`);
-                    if (fs.existsSync(candLink))
-                        finalBin = candLink;
-                }
+                const reinstall = Array.isArray(reinstallIds) && reinstallIds.includes(id);
+                ({ finalBin, reused } = await installWingetTool(spec, recipe, { reinstall, execImpl, signal, emitProg }));
             }
 
             if (!finalBin || !fs.existsSync(finalBin))
@@ -904,7 +945,7 @@ export async function runInstallPlan({
 
             installedPaths[id] = finalBin;
             saveForensicsConfig({ tools: { [id]: finalBin } });
-            results.installed.push({ id, label: spec.label, path: finalBin });
+            results.installed.push({ id, label: spec.label, path: finalBin, ...(reused ? { reused: true } : {}) });
             completedSteps++;
             emitProg({
                 stage: 'tool-done',
@@ -913,7 +954,8 @@ export async function runInstallPlan({
                 itemStatus: 'done',
                 itemPercent: 0,
                 path: finalBin,
-                message: `✓ ${spec.label} 已安装就绪`,
+                ...(reused ? { reused: true } : {}),
+                message: reused ? `✓ 已使用现有 ${spec.label}` : `✓ ${spec.label} 已安装就绪`,
             });
         }
         catch (e) {
@@ -938,6 +980,13 @@ export async function runInstallPlan({
         }
     }
 
+    function finishConfigStep(stage, itemId, itemLabel, message) {
+        completedSteps++;
+        const failure = results.failed.find(row => row.id === itemId);
+        emitProg({ stage, itemId, itemLabel, itemStatus: failure ? 'error' : 'done',
+            itemPercent: 0, message: failure?.error || message, error: failure?.error });
+    }
+
     // ── Phase 2: 内置 MCP 一键启用 ──
     if (!results.cancelled && enableMcps.length && applyConfigPatch) {
         emitProg({ stage: 'mcp', itemId: '__mcp__', itemLabel: '内置 MCP 服务', itemStatus: 'running', itemPercent: 50, message: `正在启用 ${enableMcps.length} 项内置 MCP…` });
@@ -951,8 +1000,7 @@ export async function runInstallPlan({
         catch (e) {
             results.failed.push({ id: '__mcp__', label: '内置 MCP 启用', error: String(e?.message ?? e) });
         }
-        completedSteps++;
-        emitProg({ stage: 'mcp-done', itemId: '__mcp__', itemLabel: '内置 MCP 服务', itemStatus: 'done', itemPercent: 0, message: `✓ 已启用 ${results.mcpsEnabled.length} 项内置 MCP` });
+        finishConfigStep('mcp-done', '__mcp__', '内置 MCP 服务', `✓ 已启用 ${results.mcpsEnabled.length} 项内置 MCP`);
     }
 
     // ── Phase 2.5: 精选免 Key 外置推荐 MCP 一键配置 ──
@@ -977,8 +1025,7 @@ export async function runInstallPlan({
         catch (e) {
             results.failed.push({ id: '__ext_mcp__', label: '外置 MCP 配置', error: String(e?.message ?? e) });
         }
-        completedSteps++;
-        emitProg({ stage: 'ext-mcp-done', itemId: '__ext_mcp__', itemLabel: '外置推荐 MCP', itemStatus: 'done', itemPercent: 0, message: `✓ 已配置 ${results.externalMcpsAdded.length} 项外置 MCP` });
+        finishConfigStep('ext-mcp-done', '__ext_mcp__', '外置推荐 MCP', `✓ 已配置 ${results.externalMcpsAdded.length} 项外置 MCP`);
     }
 
     // ── Phase 3: 模块专属 Skills 一键启用 ──
@@ -991,8 +1038,7 @@ export async function runInstallPlan({
         catch (e) {
             results.failed.push({ id: '__skills__', label: 'Skills 启用', error: String(e?.message ?? e) });
         }
-        completedSteps++;
-        emitProg({ stage: 'skills-done', itemId: '__skills__', itemLabel: '模块专属 Skills', itemStatus: 'done', itemPercent: 0, message: `✓ 已启用 ${results.skillsEnabled.length} 个模块专属 Skills` });
+        finishConfigStep('skills-done', '__skills__', '模块专属 Skills', `✓ 已启用 ${results.skillsEnabled.length} 个模块专属 Skills`);
     }
 
     // ── Phase 4: 刷新缓存与最终全盘探测 ──
