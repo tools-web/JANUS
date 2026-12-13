@@ -6,7 +6,7 @@ import { showMenu } from './ui.js';
 export function createSessionToolbar({
     leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar,
     subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
-    topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
+    focusBtn, topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
 }) {
     let popup;
     const more = h('button', {
@@ -24,7 +24,7 @@ export function createSessionToolbar({
         leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar,
         h('div', { class: 'grow', 'aria-hidden': 'true' }),
         subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
-        topSep, wsOpenSplit, topDock, more);
+        focusBtn, topSep, wsOpenSplit, topDock, more);
 
     // A control explicitly hidden by the current mode must stay unavailable.
     // A control hidden by a container query can still open a nested menu.

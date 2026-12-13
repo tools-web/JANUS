@@ -65,28 +65,28 @@ export function extractUserTurns(items) {
 /**
  * 根据滚动容器与各已挂载用户轮次的顶部偏移，确定当前视口对应的轮次 ID。
  */
-export function resolveActiveTurnId(turns, positions, { scrollTop = 0, clientHeight = 0, scrollHeight = 0 } = {}) {
+export function resolveActiveTurnId(turns, positions, { scrollTop = 0, clientHeight = 0, scrollHeight = 0, firstIndex = 0 } = {}) {
     if (!Array.isArray(turns) || !turns.length)
         return '';
     if (scrollHeight > 0 && clientHeight > 0 && scrollHeight - clientHeight - scrollTop <= 24)
         return turns[turns.length - 1].id;
     const anchor = scrollTop + Math.min(180, Math.max(72, clientHeight * 0.28));
-    let activeId = '';
-    for (const t of turns) {
-        const top = positions.get(t.id);
-        if (top == null)
-            continue;
-        if (top <= anchor)
-            activeId = t.id;
-        else if (!activeId) {
-            activeId = t.id;
-            break;
-        }
-        else {
-            break;
+    // 仅测量二分查找命中的轮次。DOM 会在折叠、改宽和补历史时移动，不能缓存像素位置。
+    let lo = firstIndex, hi = turns.length - 1, before = '', after = '';
+    while (lo <= hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        let i = mid;
+        let top = positions.get(turns[i].id);
+        while (top == null && ++i <= hi) top = positions.get(turns[i].id);
+        if (i <= hi && top <= anchor) {
+            before = turns[i].id;
+            lo = i + 1;
+        } else {
+            if (i <= hi) after = turns[i].id;
+            hi = mid - 1;
         }
     }
-    return activeId || turns[turns.length - 1].id;
+    return before || after || turns[turns.length - 1].id;
 }
 
 export class TurnNavigator {
@@ -98,7 +98,8 @@ export class TurnNavigator {
     hooks;
     turns = [];
     btns = new Map();
-    sig = '';
+    sessionId = '';
+    painted = null;
     activeId = '';
     hoveredIdx = -1;
     visible = false;
@@ -120,6 +121,10 @@ export class TurnNavigator {
 
     hide() {
         this.visible = false;
+        if (this.scrollRaf) {
+            cancelAnimationFrame(this.scrollRaf);
+            this.scrollRaf = 0;
+        }
         this.el.hidden = true;
         this.clearHover();
     }
@@ -132,7 +137,9 @@ export class TurnNavigator {
         const turns = extractUserTurns(view.items);
         if (!turns.length) {
             this.turns = [];
-            this.sig = '';
+            this.sessionId = '';
+            this.activeId = '';
+            this.painted = null;
             this.btns.clear();
             this.railEl.replaceChildren();
             this.hide();
@@ -140,12 +147,23 @@ export class TurnNavigator {
         }
         this.visible = true;
         this.el.hidden = false;
-        const nextSig = `${view.sid}|${turns.map(t => `${t.id}:${t.preview.length}:${t.attCount}:${t.steer ? 1 : 0}`).join('|')}`;
-        if (nextSig !== this.sig) {
-            this.sig = nextSig;
+        const samePrefix = this.sessionId === view.sid && this.turns.every((prev, i) => {
+            const next = turns[i];
+            return next && prev.id === next.id && prev.preview === next.preview &&
+                prev.attCount === next.attCount && prev.steer === next.steer && prev.ts === next.ts;
+        });
+        if (!samePrefix || turns.length !== this.turns.length) {
+            const start = samePrefix ? this.turns.length : 0;
+            if (!samePrefix) {
+                this.clearHover();
+                this.btns.clear();
+                this.painted = null;
+                if (this.sessionId !== view.sid) this.activeId = '';
+            }
+            this.sessionId = view.sid;
             this.turns = turns;
-            this.btns.clear();
-            const nodes = turns.map((t, idx) => {
+            const nodes = turns.slice(start).map(t => {
+                const idx = t.index - 1;
                 const btn = h('button', {
                     type: 'button',
                     class: 'turn-tick',
@@ -161,7 +179,9 @@ export class TurnNavigator {
                 this.btns.set(t.id, btn);
                 return btn;
             });
-            this.railEl.replaceChildren(...nodes);
+            if (samePrefix) {
+                for (const node of nodes) this.railEl.appendChild(node);
+            } else this.railEl.replaceChildren(...nodes);
             if (!this.activeId || !this.btns.has(this.activeId))
                 this.activeId = turns[turns.length - 1].id;
             this.paintActive();
@@ -181,7 +201,6 @@ export class TurnNavigator {
         const t = this.turns[idx];
         if (!t || !btn)
             return;
-        this.hoveredIdx = idx;
         this.applyProximity(idx);
         const badges = [];
         badges.push(h('span', { class: 'turn-nav-idx' }, `#${t.index}`));
@@ -204,35 +223,40 @@ export class TurnNavigator {
     }
 
     clearHover() {
-        if (this.hoveredIdx >= 0) {
-            this.hoveredIdx = -1;
-            this.applyProximity(-1);
-        }
+        if (this.hoveredIdx >= 0) this.applyProximity(-1);
         this.tipEl.hidden = true;
     }
 
     applyProximity(hoverIdx) {
-        let i = 0;
-        for (const btn of this.btns.values()) {
+        if (this.hoveredIdx === hoverIdx) return;
+        const affected = new Set();
+        for (const center of [this.hoveredIdx, hoverIdx])
+            if (center >= 0) for (let i = center - 1; i <= center + 1; i++) affected.add(i);
+        this.hoveredIdx = hoverIdx;
+        for (const i of affected) {
+            const btn = this.btns.get(this.turns[i]?.id);
+            if (!btn) continue;
             const dist = hoverIdx >= 0 ? Math.abs(i - hoverIdx) : 99;
             btn.classList.toggle('hovered', dist === 0);
             btn.classList.toggle('near', dist === 1);
-            i++;
         }
     }
 
     paintActive() {
-        for (const [id, btn] of this.btns) {
-            const on = id === this.activeId;
-            btn.classList.toggle('on', on);
-            if (on)
-                btn.setAttribute('aria-current', 'location');
-            else
-                btn.removeAttribute('aria-current');
-        }
         const activeBtn = this.btns.get(this.activeId);
-        if (activeBtn && this.railEl.scrollHeight > this.railEl.clientHeight + 2)
-            activeBtn.scrollIntoView?.({ block: 'nearest' });
+        if (!activeBtn || this.painted === activeBtn) return;
+        // 只滚动刻度条。scrollIntoView 还会移动上层可滚动容器。
+        const rail = this.railEl;
+        if (rail.scrollHeight > rail.clientHeight + 2) {
+            const parent = rail.getBoundingClientRect(), tick = activeBtn.getBoundingClientRect();
+            if (tick.top < parent.top) rail.scrollTop += tick.top - parent.top;
+            else if (tick.bottom > parent.bottom) rail.scrollTop += tick.bottom - parent.bottom;
+        }
+        this.painted?.classList.toggle('on', false);
+        this.painted?.removeAttribute('aria-current');
+        activeBtn.classList.toggle('on', true);
+        activeBtn.setAttribute('aria-current', 'location');
+        this.painted = activeBtn;
     }
 
     scheduleSyncActive() {
@@ -257,23 +281,30 @@ export class TurnNavigator {
         const getEl = this.hooks.getTurnElement;
         if (!scroller || typeof getEl !== 'function')
             return;
-        const scRect = scroller.getBoundingClientRect?.();
-        const positions = new Map();
-        for (const t of this.turns) {
-            const node = getEl(t.id);
-            if (!node || !node.isConnected)
-                continue;
-            const r = node.getBoundingClientRect?.();
-            if (r && scRect)
-                positions.set(t.id, r.top - scRect.top + scroller.scrollTop);
-            else if (typeof node.offsetTop === 'number')
-                positions.set(t.id, node.offsetTop);
+        const filter = scroller.firstElementChild?.dataset?.filter;
+        if (filter === 'code' || filter === 'errors') return;
+        const { scrollTop, clientHeight, scrollHeight } = scroller;
+        let firstIndex = 0, scRect;
+        if (scrollHeight - clientHeight - scrollTop > 24) {
+            // 很长的会话只挂载尾段。用当前首条提问跳过未挂载的整段前缀。
+            if (!getEl(this.turns[0].id)?.isConnected) {
+                const first = scroller.querySelector?.('.msg.user[data-id]');
+                firstIndex = Number(this.btns.get(first?.dataset?.id)?.dataset.idx) || 0;
+            }
+            scRect = scroller.getBoundingClientRect?.();
         }
-        const nextId = resolveActiveTurnId(this.turns, positions, {
-            scrollTop: scroller.scrollTop,
-            clientHeight: scroller.clientHeight,
-            scrollHeight: scroller.scrollHeight,
-        });
+        const nextId = resolveActiveTurnId(this.turns, {
+            get(id) {
+                const node = getEl(id);
+                if (!node?.isConnected) return;
+                const rect = node.getBoundingClientRect?.();
+                if (rect && scRect) {
+                    if (rect.width === 0 && rect.height === 0) return;
+                    return rect.top - scRect.top + scrollTop;
+                }
+                return node.offsetTop;
+            },
+        }, { scrollTop, clientHeight, scrollHeight, firstIndex });
         if (nextId && nextId !== this.activeId) {
             this.activeId = nextId;
             this.paintActive();

@@ -230,7 +230,10 @@ export function debounce(fn, ms) {
 export function imgSrc(i) {
     return `data:${i.media_type};base64,${i.data}`;
 }
-const reducedMotion = () => document.documentElement.dataset.motion === 'reduced' || (document.documentElement.dataset.motion === 'system' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+export function reducedMotion() {
+    const mode = globalThis.document?.documentElement?.dataset?.motion ?? 'system';
+    return mode === 'reduced' || (mode === 'system' && !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+}
 /** 展开 / 收起时平滑地改变高度（代替直接切换 hidden） */
 export function slide(el, open) {
     const prev = el._slide;
