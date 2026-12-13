@@ -1,5 +1,6 @@
-import { clear, esc, fmtElapsed, fmtMs, h, icon, iconBtn, imgSrc, locParts, slide } from './dom.js';
-import { markdown, scanBlocks } from './markdown.js';
+import { clear, esc, fmtElapsed, fmtMs, h, icon, iconBtn, imgSrc, locParts, reducedMotion, slide } from './dom.js';
+import { markdown } from './markdown.js';
+import { settleReply, streamReply } from './transcript-stream.js';
 import { copyText, viewImage } from './ui.js';
 import { agentChip, agentInfo, workflowCard } from './workflows.js';
 import { addChildToIndex, indexChildrenByParent } from './task-index.js';
@@ -85,12 +86,6 @@ const OLDER_CHUNK = 150;
 const AUTO_RENDER_MAX = 300;
 /** 浏览器空闲时执行（最迟 200ms 后） */
 const idle = (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => fn(), { timeout: 200 }) : setTimeout(fn, 16));
-/** HTML 字符串 → 节点列表 */
-function htmlNodes(html) {
-    const t = document.createElement('template');
-    t.innerHTML = html;
-    return [...t.content.childNodes];
-}
 /** 思考内容的第一行（收起时显示在标题上） */
 const previewMarks = /[#*`>]/g;
 const firstLine = (text) => {
@@ -397,7 +392,8 @@ export class Transcript {
     renderOlder(items, end, gen) {
         let rendered = items.length - end;
         const step = () => {
-            if (gen !== this.gen)
+            // A jump to a previous turn can load this range before idle fires.
+            if (gen !== this.gen || this.olderEnd !== end)
                 return;
             if (rendered >= AUTO_RENDER_MAX) {
                 this.olderEnd = end;
@@ -502,7 +498,8 @@ export class Transcript {
             parts.push(`第 ${this.stepN} 步`);
         if (ms >= 2000)
             parts.push(fmtElapsed(ms));
-        this.statusEl.textContent = parts.join(' · ');
+        const elapsed = parts.join(' · ');
+        if (this.statusEl.textContent !== elapsed) this.statusEl.textContent = elapsed;
     }
     stopClock() {
         clearInterval(this.clock);
@@ -550,7 +547,7 @@ export class Transcript {
                         if (!tg.open)
                             this.setGroupOpen(tg, true, true);
                     }
-                    turn[0]?.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    turn[0]?.el.scrollIntoView({ behavior: reducedMotion() ? 'instant' : 'smooth', block: 'start' });
                 });
             last.append(took);
         }
@@ -569,7 +566,8 @@ export class Transcript {
             this.refreshStatus();
             this.clock ||= setInterval(() => this.tick(), 1000);
         }
-        this.el.appendChild(this.status);
+        if (this.el.lastElementChild !== this.status)
+            this.el.appendChild(this.status);
         if (!running) {
             this.stopClock();
             this.finishStreams();
@@ -677,8 +675,10 @@ export class Transcript {
                 this.refreshStatus();
             return;
         }
-        if (it.kind === 'assistant' && !this.batching && this.target === this.el)
-            queueMicrotask(() => this.refreshStatus());
+        if (it.kind === 'assistant' && !this.batching && this.target === this.el) {
+            const gen = this.gen;
+            queueMicrotask(() => { if (gen === this.gen) this.refreshStatus(); });
+        }
         const el = this.render(it);
         if (!el)
             return;
@@ -707,7 +707,14 @@ export class Transcript {
             return this.updateSub(it);
         if (it.kind === 'assistant' || it.kind === 'thinking') {
             this.pendingMd.delete(id);
+            if (!this.pendingMd.size) this.cancelMdSchedule();
+            const stream = this.streams.get(id);
             this.streams.delete(id);
+            const md = it.kind === 'assistant' && el.querySelector('.md');
+            if (md && 'innerHTML' in md) {
+                settleReply(md, it.text ?? '', stream);
+                return;
+            }
         }
         else if (it.kind === 'tool' && it.status !== 'running') {
             this.pendingOut.delete(id);
@@ -736,7 +743,12 @@ export class Transcript {
         if (field === 'progress' && it.kind === 'tool') {
             // 命令输出：最多每 100ms 刷新一次（大段输出时每帧重排很费）
             this.pendingOut.add(id);
-            this.outTimer ||= setTimeout(() => this.flushOut(), 100);
+            if (!this.outTimer) {
+                const timer = setTimeout(() => {
+                    if (this.outTimer === timer) this.flushOut();
+                }, 100);
+                this.outTimer = timer;
+            }
             return;
         }
         if (it.kind === 'assistant' || it.kind === 'thinking') {
@@ -747,6 +759,7 @@ export class Transcript {
     pendingOut = new Set();
     outTimer = 0;
     cancelMdSchedule() {
+        this.mdFrame = null;
         if (this.raf) {
             if (typeof cancelAnimationFrame === 'function')
                 cancelAnimationFrame(this.raf);
@@ -766,12 +779,14 @@ export class Transcript {
     }
     /** 双轨调度：前台按 rAF 逐帧合批，后台切窗/高负载 rAF 被挂起时由 60ms 定时器兜底冲刷 */
     scheduleMdFlush() {
-        if (!this.raf && typeof requestAnimationFrame === 'function') {
-            this.raf = requestAnimationFrame(() => this.flushMd());
-        }
-        if (!this.mdTimer) {
-            this.mdTimer = setTimeout(() => this.flushMd(), 60);
-        }
+        if (this.mdFrame) return;
+        const frame = () => {
+            if (this.mdFrame === frame) this.flushMd();
+        };
+        this.mdFrame = frame;
+        this.mdTimer = setTimeout(frame, 60);
+        if (typeof requestAnimationFrame === 'function')
+            this.raf = requestAnimationFrame(frame);
     }
     /** 强制同步冲刷全部待渲染的流式文字与工具进度（不依赖 rAF 或定时器） */
     flushPending() {
@@ -788,16 +803,27 @@ export class Transcript {
         }
         if (!this.pendingOut.size)
             return;
-        const ids = [...this.pendingOut];
-        this.pendingOut.clear();
-        for (const id of ids) {
+        // Read geometry before writing. Scrolling up in a long result pauses
+        // auto-follow for that result without affecting the main transcript.
+        const changes = [];
+        for (const id of this.pendingOut) {
             const it = this.items.get(id);
             const out = this.els.get(id)?.querySelector('.live-out');
             if (!out || it?.kind !== 'tool')
                 continue;
-            out.textContent = (it.progress ?? '').slice(-20000);
-            out.scrollTop = out.scrollHeight;
+            const text = (it.progress ?? '').slice(-20000);
+            const before = out.textContent;
+            if (text !== before)
+                changes.push({ out, text, before, follow: out.scrollHeight - out.clientHeight - out.scrollTop <= 6 });
         }
+        this.pendingOut.clear();
+        for (const { out, text, before } of changes) {
+            if (out.firstChild?.nodeType === 3 && text.startsWith(before))
+                out.firstChild.appendData(text.slice(before.length));
+            else out.textContent = text;
+        }
+        for (const { out, follow } of changes)
+            if (follow) out.scrollTop = out.scrollHeight;
     }
     /** 流式文字每帧最多刷新一次（rAF 或兜底定时器任一先到即刷新） */
     flushMd() {
@@ -849,83 +875,42 @@ export class Transcript {
             }
         }
     }
-    /**
-     * 流式回答的增量渲染：Markdown 在“代码块外的空行”处切开，两边分别渲染的结果和整体渲染一样。
-     * 所以已经完整的段落只渲染、插入一次，之后每帧只重渲染最后一段（长回答不再越写越卡，也能边输出边选中文字）。
-     */
     streams = new Map();
     renderStreaming(id, text, md) {
-        let st = this.streams.get(id);
-        if (!st || st.md !== md || text.length < st.scan) {
-            md.textContent = '';
-            st = { done: 0, scan: 0, blocks: { fence: null, list: false }, tail: [], html: '', tailHtml: '', md };
-            this.streams.set(id, st);
-        }
-        const scan = scanBlocks(text, st.scan, st.blocks);
-        st.scan = scan.pos;
-        const boundary = scan.boundary;
-        if (boundary > st.done) {
-            const html = markdown(text.slice(st.done, boundary));
-            st.html += html;
-            const nodes = htmlNodes(html);
-            const anchor = st.tail[0] ?? null;
-            for (const n of nodes)
-                md.insertBefore(n, anchor && anchor.parentNode === md ? anchor : null);
-            st.done = boundary;
-        }
-        const tailHtml = markdown(text.slice(st.done));
-        if (tailHtml !== st.tailHtml) {
-            for (const n of st.tail)
-                n.parentNode?.removeChild(n);
-            st.tail = htmlNodes(tailHtml);
-            md.append(...st.tail);
-            st.tailHtml = tailHtml;
-        }
+        this.streams.set(id, streamReply(this.streams.get(id), text, md));
     }
-    /** 回答输出完：先强制冲刷所有挂起增量，再校对整体渲染结果，并兜底校验末条回复必达 DOM */
+    /** 结束事件与最终 patch 都可以先到，按实际挂载的回答节点和文本去重。 */
     finishStreams() {
-        this.flushPending();
-        const checked = new Set();
-        for (const [id, st] of this.streams) {
-            checked.add(id);
-            const it = this.items.get(id);
-            if (it?.kind === 'assistant') {
-                const md = st.md?.isConnected ? st.md : this.els.get(id)?.querySelector('.md');
-                if (!md || !md.isConnected)
-                    continue;
-                try {
-                    const full = markdown(it.text ?? '');
-                    if (full !== st.html + st.tailHtml || md.innerHTML !== full)
-                        md.innerHTML = full;
-                }
-                catch (e) {
-                    this.renderFailed(it, e);
-                }
-            }
+        // A pending answer already has its final text. Skip a provisional
+        // repaint immediately before the synchronous final render.
+        const answers = new Set(this.streams.keys());
+        for (const id of this.pendingMd) {
+            if (this.items.get(id)?.kind !== 'assistant' || !this.els.get(id)?.isConnected) continue;
+            answers.add(id);
+            this.pendingMd.delete(id);
         }
-        this.streams.clear();
-        // 兜底核对最后一条已挂载的 assistant 回复（覆盖首帧尚未进入 streams 或高负载跳帧场景）
+        this.flushPending();
+        const finish = (id, stream) => {
+            const it = this.items.get(id);
+            if (it?.kind !== 'assistant') return;
+            const md = this.els.get(id)?.querySelector('.md');
+            if (!md?.isConnected) return;
+            try {
+                settleReply(md, it.text ?? '', stream);
+            } catch (error) {
+                this.renderFailed(it, error);
+            }
+        };
+        for (const id of answers)
+            finish(id, this.streams.get(id));
+        // Cover a final reply delivered before its first animation frame.
         for (let i = this.itemList.length - 1; i >= 0; i--) {
             const ref = this.itemList[i];
-            if (!ref || ref.kind !== 'assistant')
-                continue;
-            if (checked.has(ref.id))
-                break;
-            const it = this.items.get(ref.id);
-            const el = this.els.get(ref.id);
-            const md = el?.querySelector?.('.md');
-            if (it && typeof it.text === 'string' && it.text && md && md.isConnected) {
-                try {
-                    const full = markdown(it.text);
-                    if (md.innerHTML !== full)
-                        md.innerHTML = full;
-                }
-                catch (e) {
-                    this.renderFailed(it, e);
-                }
-            }
+            if (ref?.kind !== 'assistant') continue;
+            if (!answers.has(ref.id)) finish(ref.id);
             break;
         }
+        this.streams.clear();
     }
     render(it) {
         switch (it.kind) {
@@ -960,7 +945,7 @@ export class Transcript {
                 return el;
             }
             case 'assistant':
-                return h('div', { class: 'msg ai' }, h('div', { class: 'md', html: markdown(it.text) }), h('div', { class: 'msg-actions' }, iconBtn('copy', '复制', () => void copyText(it.text), 'sm'), this.a.quoteReply ? iconBtn('at', '引用这段回复继续追问（支持先框选局部文字）', () => {
+                return h('div', { class: 'msg ai' }, settleReply(h('div', { class: 'md' }), it.text ?? ''), h('div', { class: 'msg-actions' }, iconBtn('copy', '复制', () => void copyText(it.text), 'sm'), this.a.quoteReply ? iconBtn('at', '引用这段回复继续追问（支持先框选局部文字）', () => {
                     let sel = '';
                     try { sel = String(globalThis.getSelection?.()?.toString?.() ?? '').trim(); } catch { }
                     const q = formatReplyQuote(it.text, sel && String(it.text ?? '').includes(sel) ? sel : '');
@@ -1139,7 +1124,11 @@ export class Transcript {
         }
         const parts = [...counts].map(([n, c]) => (COUNT[n] ? `${COUNT[n][0]} ${c} ${COUNT[n][1]}` : `${toolName(n)} ${c} 次`));
         const sum = parts.length ? parts.join('，') : todos ? '更新了任务清单' : this.view === 'summary' && !its.some(i => i.kind === 'tool') ? '思考' : `${visible.length} 个步骤`;
-        clear(g.head, icon('right', 'chev'), h('span', { class: 'sum' }, sum + (errors ? `（${errors} 个失败）` : '')), running ? h('span', { class: 'spinner' }) : null);
+        const title = sum + (errors ? `（${errors} 个失败）` : '');
+        if (g.title === title && g.running === running) return;
+        g.title = title;
+        g.running = running;
+        clear(g.head, icon('right', 'chev'), h('span', { class: 'sum' }, title), running ? h('span', { class: 'spinner' }) : null);
     }
     label(it) {
         const input = (it.input ?? {});
@@ -1461,7 +1450,7 @@ export class Transcript {
         }
         if (!el)
             return false;
-        el.scrollIntoView({ block: opts.block ?? 'center', behavior: 'smooth' });
+        el.scrollIntoView({ block: opts.block ?? 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
         el.classList.remove('flash');
         void el.offsetWidth;
         el.classList.add('flash');
@@ -1538,7 +1527,7 @@ export class Transcript {
             const domErrs = [...this.el.querySelectorAll('.notice.error, .act-row.error, .act-row.denied, .act-row.blocked')];
             const el = domErrs[this.errorCursor % Math.max(1, domErrs.length)];
             if (el) {
-                el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                el.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
                 el.classList.remove('flash');
                 void el.offsetWidth;
                 el.classList.add('flash');
@@ -1554,7 +1543,7 @@ export class Transcript {
         const el = nodes.at(-1);
         if (!el)
             return false;
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
         el.classList.remove('flash');
         void el.offsetWidth;
         el.classList.add('flash');

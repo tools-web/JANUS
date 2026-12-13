@@ -20,6 +20,7 @@ export const SHORTCUT_GROUPS = [
     {
         title: '工作台与面板控制',
         items: [
+            { keys: ['F9'], label: '专注模式 · 临时收起或恢复两侧栏', action: 'focusMode' },
             { keys: ['Ctrl', 'J'], label: '展开 / 收起右侧工作台', action: 'panel' },
             { keys: ['Ctrl', 'B'], label: '展开 / 收起左侧会话栏', action: 'sidebar' },
             { keys: ['Ctrl', '`'], label: '打开 / 收起内嵌终端', action: 'terminal' },

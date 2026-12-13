@@ -1,0 +1,105 @@
+/* Keep the row title and the timestamp/menu in separate columns, including at 180px. */
+.sidebar { container: sessions / inline-size; }
+.sidebar .side-search { flex: none; }
+.sidebar .side-search:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.sidebar .side-search-inp { width: 0; font-size: 12px; }
+.sidebar .side-sec-bar { gap: 3px; padding-block: 6px; }
+.sidebar .side-filters { min-width: 0; gap: 1px; }
+.sidebar .sf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding-inline: 5px;
+  white-space: nowrap;
+}
+.sidebar .sf-count, .sidebar .sg-n {
+  flex: none;
+  font-size: 10.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.sidebar .sf-btn.on .sf-count { color: var(--accent-ink); }
+.sidebar .side-group-btn { flex: none; white-space: nowrap; padding-inline: 4px; }
+.sidebar .side-scroll {
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block: 30px 6px;
+}
+.sidebar .sgroup { margin-top: 10px; }
+.sidebar .sgroup:first-child { margin-top: 0; }
+.sidebar .sgroup-h { padding-inline: 9px 5px; gap: 5px; }
+.sidebar .sgroup-h .name { min-width: 0; flex: 0 1 auto; }
+.sidebar .sgroup-h .sg-n { margin-right: auto; }
+.sidebar .sgroup-h .icon-btn { width: 22px; height: 22px; }
+.sidebar .sgroup-h:focus-within .icon-btn { opacity: 1; }
+.sidebar .srow {
+  height: 33px;
+  padding-inline: 0 5px;
+  gap: 0;
+  border-radius: 8px;
+}
+.sidebar .srow.active {
+  background: color-mix(in srgb, var(--dom, var(--accent)) 10%, var(--surface));
+  box-shadow: inset 3px 0 0 var(--dom, var(--accent)), var(--shadow-sm);
+}
+.sidebar .srow-open {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 7px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 5px 0 10px;
+  text-align: left;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+}
+.sidebar .srow .ic { flex: none; }
+.sidebar .srow .title {
+  min-width: 0;
+  mask-image: none;
+  text-overflow: ellipsis;
+}
+.sidebar .srow .age { right: 8px; max-width: 34px; line-height: 14px; }
+.sidebar .srow .more { width: 32px; }
+.sidebar .srow .more:not(:hover) { background: transparent; }
+.sidebar .srow .more:focus-visible, .sidebar .srow-open:focus-visible,
+.sidebar .sf-btn:focus-visible, .sidebar .show-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sidebar .show-more {
+  width: 100%;
+  padding-block: 6px;
+  font-size: 11.5px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar .side-no-hit { overflow-wrap: anywhere; }
+
+@container sessions (width < 288px) {
+  .side-sec-bar .side-group-btn span { display: none; }
+  .sidebar .side-group-btn { padding-inline: 6px; }
+  .sidebar .sf-btn { padding-inline: 4px; }
+  .sidebar .side-filters:has(.sf-btn:nth-child(3):not([hidden])) .sf-btn:first-child .sf-count { display: none; }
+}
+@container sessions (width < 220px) {
+  .sidebar .sf-count, .sidebar .nav-new .kbd { display: none; }
+  .sidebar .sf-btn { padding-inline: 6px; }
+  .sidebar .side-top { padding-inline: 8px 5px; gap: 3px; }
+  .sidebar .side-top .ws-mode-btn { padding-inline: 5px; }
+  .sidebar .side-search-cnt { padding: 0; }
+  .sidebar .side-scroll { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .srow.running .dot { animation: none; }
+  .sidebar :is(.srow, .age, .more, .sf-btn, .side-search) { transition: none; }
+}

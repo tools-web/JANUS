@@ -1,3 +1,4 @@
+import { createWorkspaceSplitter } from './workspace-splitter.js';
 import { answerOutcome, displayFlagLiteral, isFlagContext, projectResultRows } from './result-rows.js';
 import { renderTurnAcceptance, turnAcceptance } from './turn-acceptance.js';
 import { boardHandoffControl } from './board-handoff.js';
@@ -847,54 +848,10 @@ export class Panel {
         this.close = close;
         this.hooks = hooks;
         this.titleEl = h('span', { class: 'panel-title' }, '工作台');
-        this.resizer = h('div', {
-            class: 'panel-resizer no-drag',
-            role: 'separator',
-            'aria-orientation': 'vertical',
-            'aria-label': '调整工作台侧边栏宽度',
-            title: '拖动调整侧边栏宽度（双击恢复默认）',
+        this.resizer = createWorkspaceSplitter({
+            side: 'panel', pane: () => this.el, calculate: calcPanelDragWidth, hooks: this.hooks,
         });
-        this.resizer.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0)
-                return;
-            e.preventDefault?.();
-            let dragging = true;
-            let lastW = null;
-            const panelRect = this.el?.getBoundingClientRect?.();
-            const railRect = this.railEl?.getBoundingClientRect?.();
-            const vw0 = globalThis.innerWidth || 1280;
-            const rightEdge = (panelRect && panelRect.right > 0)
-                ? panelRect.right
-                : (railRect && railRect.left > 0 ? railRect.left : vw0 - (this.railEl && !this.railEl.hidden ? 40 : 0));
-            const compute = (x) => calcPanelDragWidth({ clientX: x, rightEdge, viewportWidth: globalThis.innerWidth || 1280 });
-            try { this.resizer.setPointerCapture?.(e.pointerId); } catch { }
-            this.resizer.classList.add('dragging');
-            this.hooks?.onResizing?.(true);
-            const move = (ev) => {
-                if (!dragging || !Number.isFinite(ev.clientX))
-                    return;
-                lastW = compute(ev.clientX);
-                this.hooks?.onResize?.(lastW, false);
-            };
-            const finish = (ev) => {
-                if (!dragging)
-                    return;
-                dragging = false;
-                window.removeEventListener('pointermove', move);
-                window.removeEventListener('pointerup', finish);
-                window.removeEventListener('pointercancel', finish);
-                this.resizer.classList.remove('dragging');
-                this.hooks?.onResizing?.(false);
-                const w = ev.type === 'pointerup' && Number.isFinite(ev.clientX) ? compute(ev.clientX) : lastW;
-                if (w != null)
-                    this.hooks?.onResize?.(w, true);
-            };
-            window.addEventListener('pointermove', move);
-            window.addEventListener('pointerup', finish);
-            window.addEventListener('pointercancel', finish);
-        });
-        this.resizer.addEventListener('dblclick', () => this.hooks?.onResize?.(400, true));
-        this.el = h('aside', { class: 'panel closed' }, this.resizer, h('div', { class: 'panel-head drag' }, icon('panel', 'panel-head-ic'), this.titleEl, h('span', { class: 'grow' }), iconBtn('refresh', '刷新', () => {
+        this.el = h('aside', { class: 'panel closed', id: 'workspace-panel', inert: true }, this.resizer, h('div', { class: 'panel-head drag' }, icon('panel', 'panel-head-ic'), this.titleEl, h('span', { class: 'grow' }), iconBtn('refresh', '刷新', () => {
             this.dirs.clear();
             void this.ocrReview?.refresh(true);
             void this.render();
@@ -904,6 +861,7 @@ export class Panel {
         window.addEventListener('pagehide', this.onPageHide, { once: true });
     }
     destroy() {
+        this.resizer.cancelDrag();
         this.boardPage?.ticker?.stopLayout?.();
         this.boardPage=null;
         clearInterval(this.timer);
@@ -921,6 +879,8 @@ export class Panel {
             S.panelTab = tab;
         if (file)
             this.openFile = file;
+        this.userClosed?.delete(currentView()?.sid);
+        this.el.inert = false;
         this.el.classList.remove('closed');
         clearTimeout(this.updateTimer);
         this.updateTimer = 0;
@@ -933,6 +893,8 @@ export class Panel {
         const sid = currentView()?.sid;
         if (!silent && sid) (this.userClosed ??= new Set()).add(sid);
         this.boardPage?.ticker?.stopLayout?.();
+        this.resizer.cancelDrag();
+        this.el.inert = true;
         this.el.classList.add('closed');
         clearInterval(this.timer);
         this.drawTabs();

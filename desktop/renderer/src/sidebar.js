@@ -1,22 +1,10 @@
+import { createWorkspaceSplitter } from './workspace-splitter.js';
 import { S } from './state.js';
-import { dateGroup, h, icon, iconBtn, isRemote, locLabel, locName, logo, modelLabel } from './dom.js';
+import { h, icon, iconBtn, isRemote, locLabel, locName } from './dom.js';
 import { showMenu } from './ui.js';
 import { WORKSPACE_MODES, normalizeWorkspaceMode } from './workspace-mode.js';
-/** 0.40 会话行尾的紧凑时间：9m / 2h / 3d / 2mo */
-function shortAge(t) {
-    const s = (Date.now() - t) / 1000;
-    if (!Number.isFinite(s))
-        return '';
-    if (s < 60)
-        return 'now';
-    if (s < 3600)
-        return `${Math.floor(s / 60)}m`;
-    if (s < 86400)
-        return `${Math.floor(s / 3600)}h`;
-    if (s < 86400 * 30)
-        return `${Math.floor(s / 86400)}d`;
-    return `${Math.floor(s / (86400 * 30))}mo`;
-}
+import { SidebarList, sessionGroups } from './sidebar-list.js';
+
 export function unarchivedWorkspaceSessionIds(sessions, loc, { runningIds, includePinned = false } = {}) {
     const normLoc = (v) => {
         const s = String(v ?? '').trim().replace(/[\\/]+$/, '');
@@ -59,17 +47,18 @@ export function filterSidebarSessions(sessions, rawQuery) {
 export class Sidebar {
     el;
     resizer;
-    modeSeg = h('div', { class: 'ws-mode-seg no-drag', role: 'tablist', 'aria-label': '工作模式切换' });
-    list = h('div', { class: 'side-scroll' });
+    modeSeg = h('div', { class: 'ws-mode-seg no-drag', role: 'group', 'aria-label': '工作模式切换' });
+    list = h('div', { class: 'side-scroll', 'aria-label': '会话列表', role: 'navigation' });
     nav = h('div', { class: 'side-nav' });
     secBar = h('div', { class: 'side-sec-bar' });
     me = h('button', { class: 'me' });
     // 0.82：磁盘上已经是新版本、正在跑的还是旧的 → 提示重启（hk.restart 负责确认和恢复）
     upd = h('button', { class: 'side-update', hidden: true });
-    usageBtn = iconBtn('chart', '用量与花费', () => this.hk.settings('usage'), 'sm side-foot-btn');
-    themeBtn = iconBtn('moon', '切换浅色 / 深色主题', () => this.hk.toggleTheme(), 'sm side-foot-btn');
-    settingsBtn = iconBtn('settings', '设置（Ctrl+,）', () => this.hk.settings('general'), 'sm side-foot-btn');
-    expanded = new Set();
+    searchFrame = null;
+    composing = false;
+    lastFilter = '';
+    lastQuery = '';
+    filters = new Map();
     filter = 'all';
     query = '';
     searchWrap;
@@ -79,81 +68,47 @@ export class Sidebar {
     hk;
     constructor(hk) {
         this.hk = hk;
-        this.resizer = h('div', {
-            class: 'sidebar-resizer no-drag',
-            role: 'separator',
-            'aria-orientation': 'vertical',
-            'aria-label': '调整会话侧栏宽度',
-            title: '拖动调整会话侧栏宽度（双击恢复默认）',
+        this.resizer = createWorkspaceSplitter({
+            side: 'sidebar', pane: () => this.el, calculate: calcSidebarDragWidth, hooks: this.hk,
         });
-        this.resizer.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0)
-                return;
-            e.preventDefault?.();
-            let dragging = true;
-            let lastW = null;
-            const rect = this.el?.getBoundingClientRect?.();
-            const leftEdge = rect && Number.isFinite(rect.left) ? rect.left : 44;
-            try { this.resizer.setPointerCapture?.(e.pointerId); } catch { }
-            this.resizer.classList.add('dragging');
-            this.hk?.onResizing?.(true);
-            const compute = (x) => calcSidebarDragWidth({ clientX: x, leftEdge, viewportWidth: globalThis.innerWidth || 1280 });
-            const move = (ev) => {
-                if (!dragging || !Number.isFinite(ev.clientX))
-                    return;
-                lastW = compute(ev.clientX);
-                this.hk?.onResize?.(lastW, false);
-            };
-            const finish = (ev) => {
-                if (!dragging)
-                    return;
-                dragging = false;
-                window.removeEventListener('pointermove', move);
-                window.removeEventListener('pointerup', finish);
-                window.removeEventListener('pointercancel', finish);
-                this.resizer.classList.remove('dragging');
-                this.hk?.onResizing?.(false);
-                const w = ev.type === 'pointerup' && Number.isFinite(ev.clientX) ? compute(ev.clientX) : lastW;
-                if (w != null)
-                    this.hk?.onResize?.(w, true);
-            };
-            window.addEventListener('pointermove', move);
-            window.addEventListener('pointerup', finish);
-            window.addEventListener('pointercancel', finish);
-        });
-        this.resizer.addEventListener('dblclick', () => this.hk?.onResize?.(232, true));
         this.searchInput = h('input', {
             type: 'text',
             class: 'side-search-inp',
-            placeholder: '筛选会话、项目或模型…',
+            placeholder: '筛选会话或项目…',
             'aria-label': '快速筛选左侧会话',
             autocomplete: 'off',
             spellcheck: false,
         });
-        this.searchCount = h('span', { class: 'side-search-cnt', hidden: true });
+        this.searchCount = h('span', { class: 'side-search-cnt', hidden: true, role: 'status' });
         this.searchClear = h('button', {
             type: 'button',
             class: 'side-search-clr',
             hidden: true,
             title: '清空筛选（Esc）',
             'aria-label': '清空会话筛选',
-            onclick: () => {
-                this.query = '';
-                this.searchInput.value = '';
-                this.render();
-                this.searchInput.focus();
-            },
+            onclick: () => this.clearSearch(),
         }, icon('x'));
-        this.searchInput.addEventListener('input', () => {
-            this.query = this.searchInput.value;
-            this.render();
+        this.searchInput.addEventListener('compositionstart', () => { this.composing = true; });
+        this.searchInput.addEventListener('compositionend', () => {
+            this.composing = false;
+            this.scheduleSearch();
         });
-        this.searchInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && this.query) {
+        this.searchInput.addEventListener('input', e => {
+            if (!this.composing && !e.isComposing) this.scheduleSearch();
+        });
+        this.searchInput.addEventListener('keydown', e => {
+            if (this.composing || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.key === 'Escape' && this.searchInput.value) {
                 e.preventDefault();
-                this.query = '';
-                this.searchInput.value = '';
-                this.render();
+                e.stopPropagation();
+                this.clearSearch();
+            } else if (e.key === 'ArrowDown' || (e.key === 'Enter' && this.searchInput.value.trim())) {
+                e.preventDefault();
+                e.stopPropagation();
+                this.applySearch();
+                const first = this.list.querySelector('.srow-open');
+                if (e.key === 'ArrowDown') first?.focus();
+                else if (!e.repeat) first?.click();
             }
         });
         this.searchWrap = h('div', { class: 'side-search', hidden: true },
@@ -161,7 +116,16 @@ export class Sidebar {
             this.searchInput,
             this.searchCount,
             this.searchClear);
-        this.el = h('aside', { class: 'sidebar' },
+        this.initControls();
+        this.sessionList = new SidebarList(this.list, {
+            open: id => this.hk.open(id),
+            menu: (anchor, session) => this.sessionMenu(anchor, session),
+            newSession: loc => this.hk.newSession(loc),
+            projectMenu: (anchor, loc) => this.projectMenu(anchor, loc),
+            refresh: () => this.renderSessions(),
+            focusSearch: () => this.searchInput.focus(),
+        });
+        this.el = h('aside', { class: 'sidebar', id: 'workspace-sidebar' },
             this.resizer,
             // 0.99.12：logo、导航、头像 / 用量 / 主题 / 设置都搬到左边的图标栏（rail.js），侧栏只放会话
             h('div', { class: 'side-top drag' },
@@ -210,159 +174,118 @@ export class Sidebar {
     navItem(ic, label, on, onclick, badge) {
         return h('button', { class: `nav-item ${on ? 'on' : ''}`, onclick }, icon(ic), h('span', { class: 'nl' }, label), badge ? h('span', { class: 'nav-badge' }, badge) : null);
     }
+    initControls() {
+        for (const mode of WORKSPACE_MODES) {
+            this.modeSeg.append(h('button', {
+                type: 'button', class: 'ws-mode-btn m-' + mode.id, title: mode.title,
+                onclick: () => this.hk.setWorkspaceMode?.(mode.id),
+            }, mode.label));
+        }
+        this.nav.append(h('div', { class: 'side-act-row' },
+            h('button', { class: 'nav-new', onclick: () => this.hk.newSession(), title: '新建会话（Ctrl+N）' },
+                icon('compose'), h('span', null, '新建会话'), h('span', { class: 'kbd' }, 'Ctrl N')),
+            h('button', { class: 'nav-search-btn', onclick: () => this.hk.search(),
+                title: '搜索会话与命令（Ctrl+K）', 'aria-label': '搜索会话与命令' }, icon('search'))));
+        const filters = h('div', { class: 'side-filters', role: 'group', 'aria-label': '筛选会话' });
+        for (const [key, label] of [['all', '全部'], ['active', '活跃'], ['pinned', '置顶']]) {
+            const count = h('span', { class: 'sf-count' });
+            const btn = h('button', { type: 'button', class: 'sf-btn', onclick: () => {
+                if (this.filter !== key) {
+                    this.filter = key;
+                    this.renderSessions();
+                }
+            } }, label, count);
+            filters.append(btn);
+            this.filters.set(key, { btn, count, label });
+        }
+        this.groupBtn = h('button', { class: 'side-group-btn', type: 'button',
+            onclick: () => this.hk.setGroupBy(this.byProject ? 'date' : 'project') });
+        this.secBar.append(filters, h('span', { class: 'grow' }), this.groupBtn);
+        this.empty = h('div', { class: 'empty-side' }, '还没有会话。新建一个会话，或者先打开一个项目文件夹。');
+        this.noHitLabel = h('p');
+        this.noHit = h('div', { class: 'empty-side side-no-hit' }, this.noHitLabel,
+            h('button', { type: 'button', class: 'btn sm ghost', onclick: () => this.clearSearch() }, '清除筛选'));
+    }
+    scheduleSearch() {
+        if (this.searchFrame != null) return;
+        this.searchFrame = requestAnimationFrame(() => {
+            this.searchFrame = null;
+            if (!this.composing) this.applySearch();
+        });
+    }
+    applySearch() {
+        if (this.searchFrame != null) cancelAnimationFrame(this.searchFrame);
+        this.searchFrame = null;
+        if (this.query === this.searchInput.value) return;
+        this.query = this.searchInput.value;
+        this.renderSessions();
+    }
+    clearSearch() {
+        this.searchInput.value = '';
+        this.applySearch();
+        this.searchInput.focus();
+    }
     render() {
         this.hk.afterRender?.();
-        const verEl = this.el.querySelector('.brand-ver');
-        if (verEl)
-            verEl.textContent = S.boot?.version ? `v${S.boot.version}` : '';
-        const wmode = normalizeWorkspaceMode(S.prefs?.workspaceMode);
-        this.el.dataset.wmode = wmode;
-        this.modeSeg.replaceChildren(...WORKSPACE_MODES.map(m => h('button', {
-            type: 'button',
-            role: 'tab',
-            'aria-selected': String(m.id === wmode),
-            class: `ws-mode-btn m-${m.id}${m.id === wmode ? ' on' : ''}`,
-            title: m.title,
-            onclick: () => this.hk.setWorkspaceMode?.(m.id),
-        }, m.label)));
+        const mode = normalizeWorkspaceMode(S.prefs?.workspaceMode);
+        if (mode !== this.el.dataset.wmode) {
+            this.el.dataset.wmode = mode;
+            WORKSPACE_MODES.forEach(({ id }, index) => {
+                const btn = this.modeSeg.children[index];
+                btn.classList.toggle('on', id === mode);
+                btn.setAttribute('aria-pressed', String(id === mode));
+            });
+        }
+        this.renderSessions();
+    }
+    renderSessions() {
         const sessions = S.sessions.filter(s => !s.archivedAt);
-        const projSet = new Set(S.prefs.recentProjects ?? []);
-        for (const s of sessions)
-            projSet.add(s.cwd);
-        const projCount = projSet.size ? String(projSet.size) : '';
-        const onWorkflows = S.screen === 'automation' && S.autoTab !== 'tasks';
-        const onTasks = S.screen === 'automation' && S.autoTab === 'tasks';
-        this.nav.replaceChildren(
-            h('div', { class: 'side-act-row' },
-                h('button', { class: 'nav-new', onclick: () => this.hk.newSession(), title: '新建会话（Ctrl+N）' }, icon('compose'), h('span', null, '新建会话'), h('span', { class: 'kbd' }, 'Ctrl N')),
-                h('button', { class: 'nav-search-btn', onclick: () => this.hk.search(), title: '搜索会话与命令（Ctrl+K）', 'aria-label': '搜索会话与命令' }, icon('search'))));
-        const user = S.boot?.user || 'JANUS';
-        const prov = S.config?.provider || '';
-        const model = S.config?.profiles.find(p => p.name === prov)?.model;
-        const subText = model ? modelLabel(model) : prov || `v${S.boot?.version ?? ''}`;
-        this.me.replaceChildren(h('span', { class: 'avatar' }, user.slice(0, 2).toUpperCase()), h('span', { class: 'who' }, h('b', null, user), h('small', { title: subText }, subText)));
-        const dark = document.documentElement.dataset.dark === '1';
-        this.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'));
-        this.themeBtn.title = dark ? '切换到浅色主题' : '切换到深色主题';
-        this.themeBtn.setAttribute('aria-label', this.themeBtn.title);
-
-        const activeCount = sessions.filter(s => s.running || s.waiting).length;
-        const pinnedCount = sessions.filter(s => s.pinned).length;
-        if (this.filter === 'active' && !activeCount)
-            this.filter = 'all';
-        if (this.filter === 'pinned' && !pinnedCount)
-            this.filter = 'all';
-        const groupByProject = S.prefs.groupBy === 'project';
-        const filterChips = (activeCount || pinnedCount)
-            ? h('div', { class: 'side-filters', role: 'tablist', 'aria-label': '筛选会话' },
-                h('button', { class: `sf-btn${this.filter === 'all' ? ' on' : ''}`, onclick: () => { this.filter = 'all'; this.render(); } }, '全部'),
-                activeCount ? h('button', { class: `sf-btn${this.filter === 'active' ? ' on' : ''}`, onclick: () => { this.filter = 'active'; this.render(); } }, `活跃 ${activeCount}`) : null,
-                pinnedCount ? h('button', { class: `sf-btn${this.filter === 'pinned' ? ' on' : ''}`, onclick: () => { this.filter = 'pinned'; this.render(); } }, `置顶 ${pinnedCount}`) : null)
-            : h('span', { class: 'side-sec-lbl' }, '最近会话', sessions.length ? h('em', null, String(sessions.length)) : null);
-        this.secBar.replaceChildren(
-            filterChips,
-            h('span', { class: 'grow' }),
-            h('button', {
-                class: 'side-group-btn',
-                title: groupByProject ? '当前按项目分组，点击切换为按时间' : '当前按时间分组，点击切换为按项目',
-                onclick: () => this.hk.setGroupBy(groupByProject ? 'date' : 'project'),
-            }, icon(groupByProject ? 'folder' : 'calendar'), h('span', null, groupByProject ? '项目' : '时间')));
-
-        if (!sessions.length) {
-            this.searchWrap.hidden = true;
-            this.list.replaceChildren(h('div', { class: 'empty-side' }, '还没有会话。新建一个会话，或者先打开一个项目文件夹。'));
-            return;
-        }
-        const hasQuery = Boolean(this.query.trim());
-        this.searchWrap.hidden = sessions.length < 4 && !hasQuery;
-        this.searchClear.hidden = !hasQuery;
-        const tabFiltered = this.filter === 'active'
-            ? sessions.filter(s => s.running || s.waiting)
-            : this.filter === 'pinned'
-                ? sessions.filter(s => s.pinned)
-                : sessions;
-        const filtered = hasQuery ? filterSidebarSessions(tabFiltered, this.query) : tabFiltered;
-        this.searchCount.hidden = !hasQuery;
-        if (hasQuery)
-            this.searchCount.textContent = `${filtered.length}/${tabFiltered.length}`;
-        if (hasQuery && !filtered.length) {
-            this.list.replaceChildren(h('div', { class: 'empty-side side-no-hit' },
-                h('p', null, `没有匹配「${this.query.trim()}」的会话`),
-                h('button', { type: 'button', class: 'btn sm ghost', onclick: () => {
-                    this.query = '';
-                    this.searchInput.value = '';
-                    this.render();
-                    this.searchInput.focus();
-                } }, '清除筛选')));
-            return;
-        }
-        // 0.80 UI：「等你处理」置顶成一组（参考 Agent-Autoloop「需要你拍板的才来找你」）——处理完自动回到原来的分组
-        const waiting = filtered.filter(s => s.waiting);
-        const pinned = this.filter === 'pinned' ? [] : filtered.filter(s => s.pinned && !s.waiting);
-        const rest = this.filter === 'pinned' ? filtered.filter(s => !s.waiting) : filtered.filter(s => !s.pinned && !s.waiting);
-        if (groupByProject)
-            this.renderProjects(rest);
-        else
-            this.renderDates(rest);
-        if (pinned.length) {
-            this.list.prepend(h('div', { class: 'sgroup pinned' }, h('div', { class: 'sgroup-h' }, icon('pin'), h('span', { class: 'name' }, '已置顶')), pinned.map(s => this.row(s, true))));
-        }
-        if (waiting.length) {
-            this.list.prepend(h('div', { class: 'sgroup waiting-group' }, h('div', { class: 'sgroup-h' }, icon('alert'), h('span', { class: 'name' }, '等你处理'), h('span', { class: 'sg-n' }, String(waiting.length))), waiting.map(s => this.row(s, true))));
-        }
-    }
-    renderDates(sessions) {
-        const groups = new Map();
+        const counts = { all: sessions.length, active: 0, pinned: 0 };
         for (const s of sessions) {
-            const g = dateGroup(s.updated);
-            if (!groups.has(g))
-                groups.set(g, []);
-            groups.get(g).push(s);
+            if (s.running || s.waiting) counts.active++;
+            if (s.pinned) counts.pinned++;
         }
-        this.list.replaceChildren(...[...groups].map(([name, list]) => {
-            const limit = this.expanded.has(name) ? 500 : name === '今天' || name === '昨天' ? 50 : 12;
-            return h('div', { class: 'sgroup' }, h('div', { class: 'sgroup-h' }, h('span', { class: 'name' }, name)), list.slice(0, limit).map(s => this.row(s, true)), list.length > limit ? this.more(name, list.length) : null);
-        }));
-    }
-    /** 项目顺序：有会话的按最近活动排，其余按最近打开 */
-    renderProjects(sessions) {
-        const by = new Map();
-        for (const s of sessions) {
-            if (!by.has(s.cwd))
-                by.set(s.cwd, []);
-            by.get(s.cwd).push(s);
+        if (!counts[this.filter]) this.filter = 'all';
+        for (const [key, { btn, count, label }] of this.filters) {
+            const n = String(counts[key]);
+            if (count.textContent !== n) {
+                count.textContent = n;
+                btn.title = label + '会话 · ' + n;
+                btn.hidden = key !== 'all' && !counts[key];
+            }
+            if (this.filter !== this.lastFilter) {
+                btn.classList.toggle('on', this.filter === key);
+                btn.setAttribute('aria-pressed', String(this.filter === key));
+            }
         }
-        const order = [...by.keys()].sort((a, b) => (by.get(b)[0]?.updated ?? 0) - (by.get(a)[0]?.updated ?? 0));
-        for (const r of S.prefs.recentProjects)
-            if (!by.has(r))
-                order.push(r);
-        this.list.replaceChildren(...order.map(loc => {
-            const list = by.get(loc) ?? [];
-            const limit = this.expanded.has(loc) ? 500 : 6;
-            return h('div', { class: 'sgroup' }, h('div', { class: 'sgroup-h', title: locLabel(loc) }, icon(isRemote(loc) ? 'server' : 'folder'), h('span', { class: 'name' }, locName(loc)), iconBtn('plus', '在这个项目里新建会话', () => this.hk.newSession(loc), 'sm'), iconBtn('more', '更多', e => this.projectMenu(e.currentTarget, loc), 'sm')), list.slice(0, limit).map(s => this.row(s, false)), list.length > limit ? this.more(loc, list.length) : null);
-        }));
-    }
-    more(key, n) {
-        return h('button', { class: 'show-more', onclick: () => {
-                this.expanded.add(key);
-                this.render();
-            } }, `显示全部 ${n} 条`);
-    }
-    row(s, showRemote) {
-        const state = s.waiting ? 'waiting' : s.running ? 'running' : S.unread.has(s.id) ? 'unread' : '';
-        return h('div', {
-            class: `srow ${s.id === S.current && S.screen === 'session' ? 'active' : ''} ${state}`,
-            role: 'button', tabindex: 0, title: `${s.title}\n${locLabel(s.cwd)}`, 'data-sid': s.id,
-            onclick: () => this.hk.open(s.id),
-            onkeydown: (e) => e.key === 'Enter' && this.hk.open(s.id),
-            oncontextmenu: (e) => {
-                e.preventDefault();
-                this.sessionMenu({ x: e.clientX, y: e.clientY }, s);
-            },
-        }, showRemote && isRemote(s.cwd) ? icon('server', 'ic') : s.taskId ? icon('clock', 'ic') : s.workflow ? icon('flow', 'ic') : null, h('span', { class: 'title' }, s.title || '新会话'), h('span', { class: 'dot', title: s.waiting ? '等你处理' : s.running ? '运行中' : state === 'unread' ? '有新结果' : '' }), s.updated ? h('span', { class: 'age' }, shortAge(s.updated)) : null, iconBtn('more', '更多', e => {
-            e.stopPropagation();
-            this.sessionMenu(e.currentTarget, s);
-        }, 'sm more'));
+        const byProject = S.prefs.groupBy === 'project';
+        const query = this.query.trim();
+        const reset = this.byProject !== byProject || this.lastFilter !== this.filter || this.lastQuery !== query;
+        if (this.byProject !== byProject) {
+            this.byProject = byProject;
+            this.groupBtn.title = byProject ? '按项目分组，切换为按时间' : '按时间分组，切换为按项目';
+            this.groupBtn.setAttribute('aria-label', this.groupBtn.title);
+            this.groupBtn.replaceChildren(icon(byProject ? 'folder' : 'calendar'), h('span', null, byProject ? '项目' : '时间'));
+        }
+        this.lastQuery = query;
+        this.lastFilter = this.filter;
+        const scoped = this.filter === 'active' ? sessions.filter(s => s.running || s.waiting)
+            : this.filter === 'pinned' ? sessions.filter(s => s.pinned) : sessions;
+        const visible = query ? filterSidebarSessions(scoped, query) : scoped;
+        this.searchWrap.hidden = !sessions.length && !query;
+        this.searchClear.hidden = !this.query;
+        this.searchCount.hidden = !query;
+        const count = visible.length + '/' + scoped.length;
+        if (query && this.searchCount.textContent !== count) this.searchCount.textContent = count;
+        const empty = !sessions.length ? this.empty : !visible.length ? this.noHit : null;
+        if (empty === this.noHit) this.noHitLabel.textContent = '没有匹配「' + query + '」的会话';
+        const groups = empty ? [] : sessionGroups(visible, {
+            filter: this.filter, byProject,
+            recent: !query && this.filter === 'all' ? S.prefs.recentProjects ?? [] : [],
+        });
+        this.sessionList.render(groups, {
+            current: S.screen === 'session' ? S.current : null, unread: S.unread, reset, empty,
+        });
     }
     sessionMenu(at, s) {
         const remote = isRemote(s.cwd);

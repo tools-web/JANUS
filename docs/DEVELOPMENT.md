@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.14.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.15.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -37,6 +37,19 @@ npm start -- "--user-data-dir=$lab\chromium"
 - `src/forensics-env.js` 解析工具路径并管理缓存。`src/tool-installer.js` 处理安装任务、复查和进度事件。
 - `desktop/renderer/src/tool-setup-model.js` 管理选择和队列状态，`tool-setup-wizard.js` 展示工具列表，`tool-setup-progress.js` 订阅当前任务的事件。`tool-setup.css` 负责弹窗布局。
 - `desktop/renderer/src/session-toolbar.js` 复用会话已有操作，`session-toolbar.css` 按容器宽度决定哪些操作收进菜单。
+
+## 工作区布局与流式显示
+
+下列模块都位于 `desktop/renderer/src/`。分栏布局样式位于 `desktop/renderer/workspace.css`，会话列表样式位于 `desktop/renderer/sidebar-sessions.css`。
+
+| 模块 | 职责 |
+| --- | --- |
+| `workspace-layout.js` | 根据左右导航栏和主区可用宽度分配空间，区分首选宽度、拖动预览和临时限幅。 |
+| `workspace-splitter.js` | 统一处理分隔线的指针捕获、取消、键盘调整和辅助技术读数。 |
+| `session-reading.js` | 按会话 ID 保存最多 20 个阅读位置。缓存只包含 ID 和定位信息，用户滚动时解除临时定位。 |
+| `sidebar-list.js` | 按会话和分组标识复用列表节点。 |
+| `transcript-stream.js` | 追加未完成的正文或代码，收到完整答复后以 Markdown 解析结果为准。 |
+| `turn-navigator.js` | 根据当前可见消息定位轮次，更新活动刻度。 |
 
 ## 如何验证
 

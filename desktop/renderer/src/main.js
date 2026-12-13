@@ -1,3 +1,5 @@
+import { workspaceLayout } from './workspace-layout.js';
+import { sessionReading } from './session-reading.js';
 import { PromptSnapshotReads, addPendingCard } from './prompt-snapshot.js';
 import { sessionProgress, mergeLiveProgress } from './session-progress.js';
 import { createSessionToolbar } from './session-toolbar.js';
@@ -208,10 +210,14 @@ const topDock = h('div', { class: 'top-dock no-drag', hidden: true }, shareBtn, 
 // 顶部状态条（只在顶栏保留独有的项目/案件上下文，和输入框重复的字段隐藏）
 const EFFORT_LABEL = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
 const statusBar = h('div', { class: 'statusbar no-drag', hidden: true });
+const focusBtn = h('button', {
+    type: 'button', class: 'st-focus no-drag', hidden: true, 'aria-pressed': 'false',
+    title: '专注模式（F9）', 'aria-label': '专注模式', onclick: () => setFocusMode(!focusMode),
+}, icon('eye'), h('span', null, '退出专注'));
 const { el: topbar, anchor: toolbarAnchor } = createSessionToolbar({
     leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar,
     subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
-    topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
+    focusBtn, topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
 });
 const scroller = h('div', { class: 'scroller' });
 const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
@@ -227,8 +233,8 @@ const runObservationEl = h('div', {class:'offline-bar run-observation',hidden:tr
 const goalEl = h('div', { class: 'goal-bar', hidden: true });
 /** 0.86：会话只能看记录（服务器连不上 / 项目目录没了）或正在后台连接时，输入框上方的提示条 */
 const offlineEl = h('div', { class: 'offline-bar', hidden: true });
-// 往上翻看历史时出现“回到底部”；有新内容时带一个小圆点
-const toBottomBtn = h('button', { class: 'to-bottom no-drag', title: '回到底部', 'aria-label': '回到底部' }, icon('arrow-down'));
+const toBottomBtn = h('button', { type: 'button', class: 'to-bottom no-drag', title: '回到最新消息', tabIndex: -1 },
+    icon('arrow-down'), h('span', { class: 'latest-label' }, '回到最新'), h('span', { class: 'fresh-label' }, '有新消息'));
 const dockInner = h('div', { class: 'dock-inner' }, toBottomBtn);
 const dock = h('div', { class: 'dock' }, dockInner);
 const transcript = new Transcript({
@@ -532,7 +538,7 @@ const sidebar = new Sidebar({
         sidebar.render();
     }),
     setWorkspaceMode: m => void setWorkspaceMode(m),
-    onResize: (w, save) => applySidebarWidth(w, save),
+    onResize: (w, save, reason) => workspace?.resize('sidebar', w, save, reason),
     onResizing: active => layout.classList.toggle('resizing', Boolean(active)),
 });
 // 侧栏的构造函数不调 render，所以 rail 放在它后面声明是安全的（afterRender 第一次触发时 rail 已经有了）
@@ -687,17 +693,33 @@ function syncPanelBadge(text) {
     panelBtn.title = raw ? `工作台（Ctrl+J）· ${raw}` : '工作台（Ctrl+J）';
     panelBadge.hidden = Boolean(panel?.isOpen) || !raw;
 }
-function applyPanelWidth(width, save = false) {
-    const w = Math.max(300, Math.min(880, Math.round(Number(width) || 400)));
-    layout.style.setProperty('--panel-w', `${w}px`);
-    if (save)
-        void call('prefs.set', { panelWidth: w });
+let workspace = null, focusMode = false, restorePanel = false;
+function saveWorkspacePrefs(patch) {
+    S.prefs = { ...S.prefs, ...patch };
+    void call('prefs.set', patch).catch(errorToast);
 }
-function applySidebarWidth(width, save = false) {
-    const w = Math.max(180, Math.min(420, Math.round(Number(width) || 232)));
-    layout.style.setProperty('--sidebar-w', `${w}px`);
-    if (save)
-        void call('prefs.set', { sidebarWidth: w });
+function setFocusMode(enabled) {
+    if (enabled && S.screen !== 'session') return;
+    if (focusMode === enabled) return;
+    reading.hold();
+    sidebar.resizer.cancelDrag();
+    panel.resizer.cancelDrag();
+    if (enabled && (panel.el.contains(document.activeElement) || sidebar.el.contains(document.activeElement)))
+        focusBtn.focus({ preventScroll: true });
+    focusMode = enabled;
+    if (enabled) {
+        restorePanel = panel.isOpen;
+        if (restorePanel) panel.hide({ silent: true });
+    } else if (restorePanel && S.screen === 'session') {
+        panel.show();
+    }
+    layout.classList.toggle('panel-open', panel.isOpen);
+    syncPanelBtn();
+    layout.classList.toggle('reading-mode', enabled);
+    focusBtn.setAttribute('aria-pressed', String(enabled));
+    focusBtn.title = enabled ? '退出专注，恢复两侧栏（F9）' : '专注模式（F9）';
+    workspace?.apply();
+    rail.render();
 }
 const subagentChat = new SubagentChatDrawer({
     locateTask: id => transcript.reveal(id),
@@ -766,7 +788,7 @@ function syncSubagentsPill(v) {
         ? `${awaiting} 个子 Agent 正在等你直接对话细化需求，点击立即沟通`
         : `共 ${total} 个子 Agent${running ? `（${running} 个运行中）` : ''}${pendingSync ? `，${pendingSync} 个有未同步细化结果` : ''} — 点击直接对话`;
 }
-panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), chatAgent: taskItem => openSubagentChat(taskItem), openInsights: tab => openInsightsModal(tab), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: applyPanelWidth, onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), chatAgent: taskItem => openSubagentChat(taskItem), openInsights: tab => openInsightsModal(tab), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: (w, save, reason) => workspace?.resize('panel', w, save, reason), onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
 const challengeHubHooks = {
     dispatchToCurrent: async (prompt, atts = []) => {
         await send(prompt, atts);
@@ -817,6 +839,7 @@ const turnNav = new TurnNavigator({
     getScroller: () => scroller,
     getTurnElement: id => transcript.els.get(id) ?? null,
     onJump: id => {
+        prepareTurnJump();
         stopReturn();
         pinned = false;
         followedTop = null;
@@ -833,14 +856,18 @@ async function act(fn) {
         errorToast(e);
     }
 }
-const sidebarShown = () => !layout.classList.contains('no-sidebar');
-function setSidebar(show) {
+const sidebarShown = () => !focusMode && !layout.classList.contains('no-sidebar');
+function setSidebar(show, save = true) {
+    reading.hold();
+    if (focusMode) setFocusMode(false);
+    if (!show) sidebar.resizer.cancelDrag();
     layout.classList.toggle('no-sidebar', !show);
     sidebar.el.inert = !show;
     // 0.99.12：侧栏收起后左边图标栏还在（新建 / 会话都在上面），顶栏不再补这两个按钮
     leadBtns.hidden = true;
     rail.render();
-    void call('prefs.set', { sidebarHidden: !show });
+    workspace?.apply();
+    if (save) saveWorkspacePrefs({ sidebarHidden: !show });
 }
 // ───────── 页面切换 ─────────
 let tasksRefresh = null;
@@ -1187,6 +1214,10 @@ function reportLocation(sid) {
     });
 }
 function renderTopForPage(title) {
+    reading.detach();
+    stopReturn();
+    setFocusMode(false);
+    focusBtn.hidden = true;
     reportLocation(null);
     refreshPlanMenu(null, null);
     openSeq++;
@@ -1204,6 +1235,7 @@ function renderTopForPage(title) {
         panel.hide({ silent: true });
         layout.classList.remove('panel-open');
     }
+    workspace?.apply();
     syncPanelBtn();
     syncRunTimer(false);
 }
@@ -1313,8 +1345,16 @@ function jumpTranscriptError(dir = 1) {
     if (!res.total) return toast('当前会话没有报错或被拦截记录', 'info', 2200);
     toast(`报错定位：第 ${res.index} / ${res.total} 条（Alt+E 下一条 / Alt+Shift+E 上一条）`, 'info', 2400, 'errjump');
 }
+function prepareTurnJump() {
+    reading.release();
+    if (['code', 'errors'].includes(transcript.filterMode)) {
+        transcript.setFilter('all');
+        syncViewBtn();
+    }
+}
 function jumpTranscriptTurn(dir = 1) {
     if (S.screen !== 'session') return toast('请先打开一个会话');
+    prepareTurnJump();
     const res = transcript.jumpTurn(dir);
     if (!res.total) return toast('当前会话还没有用户提问轮次', 'info', 2000);
     toast(`轮次定位：第 ${res.index} / ${res.total} 轮（Alt+↑ / Alt+↓ 切换）`, 'info', 2000, 'turnjump');
@@ -1323,6 +1363,7 @@ function toggleAllTranscriptGroups(forceOpen) {
     if (S.screen !== 'session') return toast('请先打开一个会话');
     const anyOpen = transcript.groupList.some(g => g.open) || Boolean(transcript.el.querySelector('.think-card.open'));
     const want = forceOpen !== undefined ? Boolean(forceOpen) : !anyOpen;
+    reading.hold();
     const res = transcript.setAllGroupsOpen(want);
     toast(res.changed ? (want ? `已展开 ${res.changed} 处过程 / 思考组` : `已折叠 ${res.changed} 处过程 / 思考组`) : (want ? '全部过程组已处于展开状态' : '全部过程组已处于折叠状态'), 'info', 2000, 'grpfold');
 }
@@ -1332,6 +1373,7 @@ function showShortcuts() {
         newSession: () => { closeSettings(); void newSession(); },
         find: () => openFind(),
         view: () => void setView(),
+        focusMode: () => setFocusMode(!focusMode),
         jumpError: () => jumpTranscriptError(1),
         jumpTurn: () => jumpTranscriptTurn(-1),
         toggleGroups: () => toggleAllTranscriptGroups(),
@@ -1363,6 +1405,7 @@ function viewMenu() {
     const curFilter = transcript.filterMode || 'all';
     showMenu(toolbarAnchor(viewBtn), [
         { header: '对话视图' },
+        { label: '专注模式', icon: 'eye', checked: focusMode, desc: 'F9', onClick: () => setFocusMode(!focusMode) },
         ...VIEWS.map(x => ({ label: x.label, sub: x.sub, icon: x.icon, checked: x.id === cur, onClick: () => void setView(x.id) })),
         { sep: true },
         { header: '消息聚焦筛选' },
@@ -1371,6 +1414,7 @@ function viewMenu() {
             icon: f.id === 'errors' ? 'alert' : f.id === 'code' ? 'code' : f.id === 'answers' ? 'spark' : 'list',
             checked: f.id === curFilter,
             onClick: () => {
+                reading.release();
                 transcript.setFilter(f.id);
                 syncViewBtn();
                 toast(f.id === 'all' ? '已恢复显示全部消息' : `对话筛选：${f.label}`, 'info', 2000);
@@ -1388,14 +1432,13 @@ function viewMenu() {
 async function setView(view) {
     const cur = S.prefs.view ?? 'normal';
     const next = view ?? VIEWS[(VIEWS.findIndex(x => x.id === cur) + 1) % VIEWS.length].id;
-    const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    reading.hold();
     S.prefs = { ...S.prefs, view: next };
     applyAppearance(S.prefs);
     syncViewBtn();
     if (S.screen === 'session') {
         transcript.applyView();
-        if (atBottom)
-            toBottom();
+        if (pinned) scheduleFollowBottom();
     }
     if (!view)
         toast(`对话视图：${VIEWS.find(x => x.id === next)?.label}`, 'info', 1600, 'view');
@@ -1895,14 +1938,18 @@ function syncStatus(v) {
     transcript.setDraft(v.draft ?? null);
 }
 function renderSession(v) {
+    reading.detach();
+    stopReturn();
+    toBottomBtn.classList.remove('fresh');
     S.screen = 'session';
+    focusBtn.hidden = false;
     subagentChat.onSessionSwitch(v.sid);
     const dockWasHidden = dock.hidden;
     dock.hidden = false;
     swapDraft(v.sid);
     reportLocation(v.sid);
     dockInner.replaceChildren(toBottomBtn, asksEl, queueEl, goalEl, offlineEl, runObservationEl, composer.el, hintEl);
-    if (S.prefs.panelOpen && !panel.isOpen && !panel.userClosed?.has(v.sid) && window.innerWidth >= 1024) {
+    if (!focusMode && S.prefs.panelOpen && !panel.isOpen && !panel.userClosed?.has(v.sid) && window.innerWidth >= 1024) {
         panel.show();
         layout.classList.add('panel-open');
     }
@@ -1919,8 +1966,8 @@ function renderSession(v) {
             enter(dock);
     }
     renderDock(v);
-    toBottom();
-    requestAnimationFrame(toBottom);
+    workspace?.apply();
+    reading.mount(v.sid);
 }
 // ───────── 会话操作 ─────────
 /** 界面里最多保留的会话视图（每个都带着完整的对话流）；运行中、等确认、有排队消息的不算 */
@@ -3149,6 +3196,11 @@ function togglePanel(tab, force, file) {
         }
         return;
     }
+    reading.hold();
+    if (focusMode) {
+        setFocusMode(false);
+        force ??= true;
+    }
     const open = force ?? (!panel.isOpen || (tab !== undefined && tab !== S.panelTab));
     if (open)
         panel.show(tab, file);
@@ -3156,7 +3208,8 @@ function togglePanel(tab, force, file) {
         panel.hide();
     layout.classList.toggle('panel-open', panel.isOpen);
     syncPanelBtn();
-    void call('prefs.set', { panelOpen: panel.isOpen });
+    workspace?.apply();
+    saveWorkspacePrefs({ panelOpen: panel.isOpen });
 }
 function toggleTerminal(force) {
     const open = force ?? terminal.el.hidden;
@@ -3218,6 +3271,7 @@ function paletteCommands() {
         { label: '盲点审计与跨题情报复用…', icon: 'shield', hint: '/blindspot · 零 Token 体检', run: () => openSapperModal('blindspot') },
         { label: '推理验证与多视角调度台…', icon: 'target', hint: '/verify · 能力依赖与独立复核', run: () => openSapperModal('reasoning') },
         { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
+        ...(S.screen === 'session' ? [{ label: focusMode ? '退出专注模式' : '进入专注模式', icon: 'eye', keys: 'F9', run: () => setFocusMode(!focusMode) }] : []),
         { label: '显示/隐藏侧边栏', icon: 'sidebar', keys: 'Ctrl+B', run: () => setSidebar(!sidebarShown()) },
         { label: '深度探索…', icon: 'map', hint: '目标、步骤与证据', run: () => (S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration()) },
         { label: '工作台面板', icon: 'panel', keys: 'Ctrl+J', run: () => togglePanel() },
@@ -3504,6 +3558,16 @@ function openFind() {
 }
 // ───────── 事件 ─────────
 // 贴底滚动：用户没往上翻时，内容变高（流式输出、卡片展开、输入区变高）都自动滚到底
+const reading = sessionReading({
+    scroller, transcript, following: () => pinned,
+    setFollowing(value) { pinned = value; followedTop = null; },
+    goLatest() { toBottom(); scheduleFollowBottom(); },
+    sync(fresh) {
+        if (fresh) toBottomBtn.classList.add('fresh');
+        syncToBottom();
+        turnNav.scheduleSyncActive();
+    },
+});
 let pinned = true;
 // scrollTop can be fractional. A rounding pixel is not a request to follow
 // from several lines above the bottom.
@@ -3528,11 +3592,12 @@ function toBottom() {
 function syncToBottom() {
     const show = S.screen === 'session' && !pinned && !atBottom();
     toBottomBtn.classList.toggle('show', show);
+    toBottomBtn.tabIndex = show ? 0 : -1;
     if (!show)
         toBottomBtn.classList.remove('fresh');
 }
 toBottomBtn.addEventListener('click', () => {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return toBottom();
+    if (globalThis.document?.documentElement?.dataset?.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches) return toBottom();
     stopReturn();
     pinned = true;
     syncToBottom();
@@ -3882,6 +3947,12 @@ document.addEventListener('keydown', e => {
         return;
     }
     if (pendingRule && !mod && !e.altKey && /^[yna]$/i.test(e.key)) return;
+    if (e.key === 'F9' && !mod && !e.altKey && !e.shiftKey && S.screen === 'session' && !e.isComposing &&
+        !e.defaultPrevented && !document.querySelector('.overlay, .settings-ov, .dialog, .menu')) {
+        e.preventDefault();
+        if (!e.repeat) setFocusMode(!focusMode);
+        return;
+    }
     if (mod && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         closeSettings();
@@ -4025,14 +4096,14 @@ async function boot() {
     document.documentElement.dataset.wmode = currentWorkspaceMode();
     document.documentElement.dataset.wdomain = currentWorkDomain();
     applyAppearance(S.prefs);
-    if (Number.isFinite(S.prefs.panelWidth))
-        applyPanelWidth(S.prefs.panelWidth, false);
-    if (Number.isFinite(S.prefs.sidebarWidth))
-        applySidebarWidth(S.prefs.sidebarWidth, false);
-    layout.append(rail.el, sidebar.el, main, panel.el, panel.railEl);
+    const panelBackdrop = h('div', { class: 'panel-backdrop', 'aria-hidden': 'true',
+        onclick: () => togglePanel(undefined, false) });
+    layout.append(rail.el, sidebar.el, main, panelBackdrop, panel.el, panel.railEl);
     // 启动时恢复侧边栏 / 面板状态不播放动画
     layout.classList.add('no-anim');
     app.replaceChildren(layout);
+    workspace = workspaceLayout({ layout, rail, sidebar, panel, prefs: S.prefs,
+        persist: saveWorkspacePrefs, holdReading: reading.hold });
     setTimeout(() => layout.classList.remove('no-anim'), 300);
     onEvent(ev => {
         if (ev.type === 'draft-flush-before-close') return void flushForClose(ev.id).catch(errorToast);
@@ -4042,6 +4113,7 @@ async function boot() {
     });
     let lastView = S.prefs.view ?? 'normal';
     on('prefs', () => {
+        reading.hold();
         applyAppearance(S.prefs);
         document.documentElement.dataset.wmode = currentWorkspaceMode();
         document.documentElement.dataset.wdomain = currentWorkDomain();
@@ -4065,7 +4137,7 @@ async function boot() {
     on('sessions', () => void refreshSessions());
     S.config = await call('config.get').catch(() => null);
     await refreshSessions();
-    setSidebar(!S.prefs.sidebarHidden);
+    setSidebar(!S.prefs.sidebarHidden, false);
     renderHome();
     const recoverySeq = openSeq, recoveryEdit = draftEditRevision;
     await startDrafts();
@@ -4087,7 +4159,7 @@ async function boot() {
     void composer.refreshCommands();
     void loadAgents();
     // Do not spend the start screen on an empty task panel; retain the saved preference.
-    if (S.current && S.prefs.panelOpen)
+    if (S.current && S.prefs.panelOpen && !panel.isOpen && !focusMode && window.innerWidth >= 1024)
         togglePanel(undefined, true);
     if (S.boot.needsSetup) {
         openSettings('providers', '欢迎使用 JANUS！先添加一个模型服务（Claude 官方 API、中转站或 OpenAI 兼容服务都可以），保存后就能开始。');
