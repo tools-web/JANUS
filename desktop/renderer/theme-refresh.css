@@ -27,7 +27,6 @@
   --primary: #191a1d;
   --on-primary: #fbfbfa;
   --code-bg: #f5f4f1;
-  --home-wash: #fbfbfa;
   --splash-ink: #3f424a;
   --splash-max: 0.09;
   --shadow-sm: 0 1px 2px rgba(20, 20, 18, 0.04);
@@ -48,7 +47,7 @@
     --accent: #3cb88a; --accent-ink: #62d4a7; --accent-soft: rgba(60, 184, 138, 0.12); --on-accent: #061912;
     --primary: #eceef2; --on-primary: #111215;
     --amber-soft: rgba(227, 165, 74, 0.14); --red-soft: rgba(239, 122, 102, 0.14);
-    --code-bg: #101216; --home-wash: #131417; --splash-ink: #d5dae4; --splash-max: 0.11;
+    --code-bg: #101216; --splash-ink: #d5dae4; --splash-max: 0.11;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.35);
     --shadow-input: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 32px rgba(0, 0, 0, 0.36);
@@ -65,7 +64,7 @@
   --accent: #3cb88a; --accent-ink: #62d4a7; --accent-soft: rgba(60, 184, 138, 0.12); --on-accent: #061912;
   --primary: #eceef2; --on-primary: #111215;
   --amber-soft: rgba(227, 165, 74, 0.14); --red-soft: rgba(239, 122, 102, 0.14);
-  --code-bg: #101216; --home-wash: #131417; --splash-ink: #d5dae4; --splash-max: 0.11;
+  --code-bg: #101216; --splash-ink: #d5dae4; --splash-max: 0.11;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.35);
   --shadow-input: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 32px rgba(0, 0, 0, 0.36);
@@ -124,18 +123,7 @@
 .cpill { border-radius: 7px; font-size: 12.5px; }
 .cpill.model, .cpill.ring { font-family: var(--mono); font-size: 11.5px; }
 .composer .send { border-radius: 9px; }
-.dock .hint, .home-row .hint { color: var(--faint); font-size: 11px; }
-
-/* ---------- 首页 ---------- */
-.home::before { background-image: none; }
-.home h1 { font-size: clamp(22px, 2.6cqw, 27px); font-weight: 600; letter-spacing: -0.02em; margin-bottom: 20px; gap: 12px; }
-.home h1 .brand-mark { width: 30px; height: 30px; border-radius: 8px; }
-.home .suggest:not(.wf-quick) button, .home .wspick { height: 30px; border-radius: 8px; font-size: 12.5px; background: transparent; border-color: var(--line); }
-.home .suggest.wf-quick button { font-size: 12px; }
-.home-recent { margin-top: 26px; }
-.home-recent .h { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; }
-.home-recent .r { border-radius: 7px; padding: 6px 10px; font-size: 13px; }
-.home-recent .r .w { font-family: var(--mono); font-size: 10.5px; }
+.dock .hint { color: var(--faint); font-size: 11px; }
 
 /* ---------- 通用控件与浮层 ---------- */
 .btn { height: 30px; border-radius: 7px; font-size: 12.8px; }

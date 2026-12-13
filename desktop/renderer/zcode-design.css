@@ -15,12 +15,11 @@
   --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #8e8e96; --side-ink: #c4c4cc;
   --glass: rgba(19, 19, 21, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --primary: #ffffff; --on-primary: #000000;
-  --code-bg: #0e0e10; --home-wash: #0b0b0c; --splash-ink: #ededef;
+  --code-bg: #0e0e10; --splash-ink: #ededef;
   --shadow-sm: none;
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   --shadow-input: none;
   /* 装饰性领域光晕关掉；领域色（--dom）只留给小指示 */
-  --dom-glow: transparent; --dom-glow-2: transparent;
   /* ZCode 语义：等你确认（绿）、进行中（蓝）、状态色 */
   --wait-soft: rgba(70, 191, 114, 0.16); --wait-ink: #87d9a4;
   --progress-soft: rgba(70, 130, 240, 0.16); --progress-ink: #9cc0ff;
@@ -34,11 +33,10 @@
     --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #8e8e96; --side-ink: #c4c4cc;
     --glass: rgba(19, 19, 21, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.04);
     --primary: #ffffff; --on-primary: #000000;
-    --code-bg: #0e0e10; --home-wash: #0b0b0c; --splash-ink: #ededef;
+    --code-bg: #0e0e10; --splash-ink: #ededef;
     --shadow-sm: none;
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
     --shadow-input: none;
-    --dom-glow: transparent; --dom-glow-2: transparent;
     --wait-soft: rgba(70, 191, 114, 0.16); --wait-ink: #87d9a4;
     --progress-soft: rgba(70, 130, 240, 0.16); --progress-ink: #9cc0ff;
     --ok: #46bf72; --warn: #ff8a30; --bad: #ff5c5c;
@@ -50,27 +48,10 @@
   --progress-soft: rgba(37, 99, 235, 0.10); --progress-ink: #1d4ed8;
 }
 
-/* ---------- 2. 去装饰：首页光晕、顶部渐变细线、标题渐变字 ---------- */
-.main:has(> .scroller > .home)::before { background: none !important; }
-.main:has(> .scroller > .home)::after { display: none !important; }
-:root[data-dark="1"] .home-hero h1 { background: none !important; -webkit-text-fill-color: currentColor !important; color: var(--ink) !important; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-dark="0"]) .home-hero h1 { background: none !important; -webkit-text-fill-color: currentColor !important; color: var(--ink) !important; }
-}
-
 /* ---------- 3. 输入主壳（ZCode 允许的 16px 例外）：安静、靠边框表达焦点，不发光 ---------- */
-.home-deck {
-  border-radius: 16px !important;
-  border-color: var(--line-strong) !important;
-  background: var(--surface) !important;
-  box-shadow: none !important;
-}
-.home-deck:hover { border-color: rgba(255, 255, 255, 0.2) !important; }
-.home-deck:focus-within { border-color: rgba(255, 255, 255, 0.26) !important; box-shadow: none !important; }
-.home-deck .composer { border-radius: 0 0 16px 16px !important; }
 .dock .composer { border-radius: 16px !important; border-color: var(--line-strong) !important; box-shadow: none !important; background: var(--surface); }
 .dock .composer:focus-within { border-color: rgba(255, 255, 255, 0.26) !important; box-shadow: none !important; }
-[data-dark="0"] .home-deck:hover, [data-dark="0"] .home-deck:focus-within, [data-dark="0"] .dock .composer:focus-within { border-color: rgba(25, 26, 29, 0.28) !important; }
+[data-dark="0"] .dock .composer:focus-within { border-color: rgba(25, 26, 29, 0.28) !important; }
 
 /* 发送：主按钮白底黑字（ZCode primary），不再带彩色光晕 */
 .composer .send:not(:disabled):not(.stop) { background: var(--primary) !important; color: var(--on-primary) !important; box-shadow: none !important; }
@@ -78,22 +59,9 @@
 .composer .send:disabled { background: var(--hover) !important; color: var(--faint) !important; }
 
 /* ---------- 4. 选择态：用表面对比，不用品牌色块 / 彩色描边 ---------- */
-.wdom-seg { background: var(--sunken) !important; border-color: var(--line) !important; box-shadow: none !important; border-radius: 10px !important; }
-.wdom-seg button { border-radius: 8px !important; }
-.wdom-seg button.on { background: var(--active) !important; border-color: transparent !important; box-shadow: none !important; color: var(--ink) !important; }
 .ws-mode-btn.on { background: var(--active) !important; box-shadow: none !important; color: var(--ink) !important; }
-.home-mode-tag { color: var(--ink-2) !important; border: 1px solid var(--line) !important; background: transparent !important; box-shadow: none !important; }
 .nav-new { background: var(--surface) !important; border-color: var(--line) !important; box-shadow: none !important; border-radius: 10px !important; }
 .nav-new:hover { background: var(--raised) !important; border-color: var(--line-strong) !important; }
-
-/* ---------- 5. 卡片：首个圆角容器 12px，靠背景和细边分层 ---------- */
-.home-action-card {
-  border-radius: 12px !important;
-  background: var(--surface) !important;
-  border-color: var(--line) !important;
-  box-shadow: none !important;
-}
-.home-action-card:hover { background: var(--raised) !important; border-color: var(--line-strong) !important; transform: none !important; }
 
 /* ---------- 6. 菜单 / 弹层 / 对话框（ZCode：菜单 8px、选项 6px、对话框 16px，紧凑、阴影克制） ---------- */
 .menu { border-radius: 8px !important; border: 1px solid var(--line) !important; background: var(--raised) !important; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important; padding: 4px !important; }

@@ -1,7 +1,7 @@
 import { h, icon, locName, modelLabel, isRemote } from './dom.js';
 import { openDialog, toast } from './ui.js';
 import { call } from './api.js';
-import { mcpReadiness } from './mcp-view.js';
+import { createMcpCatalog } from './mcp-catalog.js';
 import { isLocalProfile } from './workflow-mode.js';
 import { RUN_PROFILES, EFFORT_LABELS, readFavorite, sessionPatch } from './run-policy.js';
 
@@ -53,7 +53,10 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     const changes = h('div', { class: 'rs-changes', role: 'status', 'aria-live': 'polite' });
     const note = h('p', { class: 'rs-note' });
     const notice = h('p', { class: 'rs-error', role: 'alert', hidden: true });
-    const mcp = h('span', null, '正在读取 MCP 状态…');
+    const catalog = isRemote(loc || '') ? null : createMcpCatalog({
+        read: () => call('mcp.status', loc || ''),
+        active, current: () => snapshot().key === before.key,
+    });
     const provider = options.provider || '未选服务';
     const local = isLocalProfile(profile);
     const model = options.model ? modelLabel(options.model) : '未配置模型';
@@ -74,10 +77,11 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         note,
         h('label', { class: 'rs-web' }, noWeb, '关闭网页搜索与抓取', h('small', null, '模型服务与 MCP 仍可联网')),
         changes,
-        h('div', { class: 'rs-integrations' }, mcp,
-            setLink('MCP', 'plug', () => settings('mcp')),
+        h('div', { class: 'rs-integrations' }, catalog?.toggle ?? h('span', null, '远程项目，请在 MCP 设置中核对'),
+            setLink('MCP 设置', 'settings', () => settings('mcp')),
             setLink('模型', 'spark', () => settings('providers')),
             setLink('工具管理', 'layers', tools)),
+        catalog?.panel,
         notice,
         h('footer', null, h('small', null, '不会自动发送消息或改写全局配置'), cancel, applyButton));
     const close = openDialog({ title: '运行方案', wide: true, containKeys: true, body, onClose: () => {
@@ -128,7 +132,10 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         saving = true;
         const patch = sessionPatch(options, choice);
         const chosen = choice.manual;
-        for (const el of body.querySelectorAll('button,input')) el.disabled = true;
+        // Preserve the catalog's own pending/disabled state across a failed save.
+        if (catalog) catalog.panel.inert = true;
+        const controls = [...body.querySelectorAll('button,input')].filter(el => !catalog?.panel.contains(el));
+        for (const el of controls) el.disabled = true;
         applyButton.textContent = '正在应用…';
         try {
             await apply(before, patch, chosen);
@@ -137,7 +144,8 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         } catch (e) {
             if (!active()) return;
             saving = false;
-            for (const el of body.querySelectorAll('button,input')) el.disabled = false;
+            if (catalog) catalog.panel.inert = false;
+            for (const el of controls) el.disabled = false;
             render();
             notice.hidden = false;
             notice.textContent = String(e?.message || '设置未能保存，请重试');
@@ -145,14 +153,5 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     }
     render();
     profiles[0].focus({ preventScroll: true });
-    // Snapshot only. The main process returns known registrations, never probes a server.
-    if (isRemote(loc || '')) mcp.textContent = '远程项目，请在 MCP 设置中核对';
-    else void call('mcp.status', loc || '').then(rows => {
-        if (!active() || snapshot().key !== before.key) return;
-        const { connected, registrations, incomplete } = mcpReadiness(rows);
-        const errors = rows.filter(m => m.status === 'error').length;
-        const untrusted = rows.filter(m => m.status === 'untrusted').length;
-        mcp.textContent = 'MCP · 已连接 ' + connected + ' 个服务' + (incomplete ? '' : ' · ' + registrations + ' 项工具')
-            + (errors ? ' · ' + errors + ' 项异常' : '') + (untrusted ? ' · ' + untrusted + ' 项待信任' : '');
-    }).catch(() => { if (active()) mcp.textContent = 'MCP 状态暂不可用'; });
+    void catalog?.load();
 }

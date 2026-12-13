@@ -1,0 +1,188 @@
+import { h, icon, ago, locLabel, locName, greeting, isRemote, logo } from './dom.js';
+import { loadPinnedWorkflows } from './workflow-catalog.js';
+import { sessionSummary } from './start-model.js';
+
+const COLLAPSED = 'janus.start.compact.v1';
+const FAVORITES = 'janus.start.favorites.v1';
+function preference(key, value) {
+    try {
+        if (value !== undefined) localStorage.setItem(key, value ? '1' : '0');
+        return localStorage.getItem(key) === '1';
+    } catch { return false; }
+}
+function action(cls, title, run, ...content) {
+    return h('button', { type: 'button', class: 'start-' + cls, title, 'aria-label': title, onclick: run }, ...content);
+}
+function choices(label, options, choose) {
+    const buttons = options.map(([id, title]) => action('choice', title, () => choose(id), title));
+    return {
+        el: h('div', { class: 'start-choices', role: 'group', 'aria-label': label }, buttons),
+        sync: value => buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(options[i][0] === value))),
+    };
+}
+
+/**
+ * The input editor belongs to the shell. Keep its DOM, attachment list, selection
+ * and IME state intact across list refreshes. Fetch pinned templates only after
+ * the user asks to see them, never as a precondition to typing the first prompt.
+ */
+export function createStartWorkspace({ loc, user, chat, domain, modes, cards, guard, editor, recovery, hooks }) {
+    let filter = loc ? 'project' : 'all';
+    let compact = preference(COLLAPSED);
+    let favorites = preference(FAVORITES);
+    let sessions = [], lastRows = '', token = 0;
+    let loading = false, pinnedList = null, pinKey = '';
+    const project = action('project', loc ? locLabel(loc) : '选择项目', () => hooks.project(project),
+        icon(loc && isRemote(loc) ? 'server' : 'folder'), h('span', null, loc ? locName(loc) : '选择项目'), icon('down'));
+    const domains = !chat && h('div', { class: 'start-domains', role: 'group', 'aria-label': '工作领域' },
+        modes.map(mode => {
+            const node = action('domain', mode.title, () => {
+                if (domain.id !== mode.id) hooks.domain(mode.id);
+            }, icon(mode.icon), mode.label);
+            node.setAttribute('aria-pressed', String(domain.id === mode.id));
+            return node;
+        }));
+    const list = h('div', { class: 'start-list' });
+    const starters = h('div', { class: 'start-list' });
+    const filters = choices('选择会话范围', [...(loc ? [['project', '本项目']] : []), ['all', '全部'], ['active', '进行中']], value => {
+        filter = value;
+        paintSessions();
+    });
+    const sources = choices('工作流来源', [['suggested', '推荐'], ['favorites', '收藏']], value => {
+        favorites = value === 'favorites';
+        preference(FAVORITES, favorites);
+        paintStarters();
+    });
+    const active = action('activity', '查看所有运行中或等待回应的会话', () => {
+        if (compact) toggleOverview();
+        filter = 'active';
+        paintSessions();
+        filters.el.querySelector('[aria-pressed=true]')?.focus();
+    });
+    const expand = action('expand', '显示或收起下方列表', toggleOverview);
+    const overview = h('div', { class: 'start-overview', id: 'start-overview' },
+        h('section', { class: 'start-group', 'aria-label': '最近会话' },
+            h('div', { class: 'start-group-head' }, h('h2', null, '最近会话'), filters.el),
+            list, action('more', '搜索会话与命令', hooks.search, icon('search'), '查找会话', h('kbd', null, 'Ctrl K'))),
+        h('section', { class: 'start-group', 'aria-label': '工作流' },
+            h('div', { class: 'start-group-head' }, h('h2', null, '工作流'), sources.el),
+            starters, action('more', '在工作流库管理收藏和模板', hooks.workflows, icon('flow'), '浏览工作流', icon('right'))));
+    expand.setAttribute('aria-controls', overview.id);
+    const el = h('div', { class: 'start-workspace' },
+        h('div', { class: 'start-inner' },
+            h('header', { class: 'start-head' },
+                h('h1', null, logo(), greeting() + (user ? '，' + user : '')), active),
+            h('section', { class: 'start-compose', 'aria-label': '新会话' },
+                h('div', { class: 'start-context' }, project, domains, guard),
+                editor,
+                h('div', { class: 'start-actions' },
+                    action('action', '选择运行方案（F8）', hooks.runSetup, icon('sliders'), '运行方案', h('kbd', null, 'F8')),
+                    action('action', '填写目标、材料和验收标准，追加到草稿', hooks.brief, icon('edit'), '任务简报'),
+                    action('action', '管理本机程序、MCP 和技能', hooks.tools, icon('layers'), '工具管理'),
+                    !chat && action('action', '打开赛题中心', hooks.challenge, icon('target'), '赛题中心'),
+                    expand)),
+            recovery, overview));
+
+    function toggleOverview() {
+        compact = !compact;
+        preference(COLLAPSED, compact);
+        syncOverview();
+    }
+    function syncOverview() {
+        overview.hidden = compact;
+        expand.setAttribute('aria-expanded', String(!compact));
+        const label = compact ? '展开列表' : '收起列表';
+        expand.title = label;
+        expand.setAttribute('aria-label', label);
+        expand.replaceChildren(h('span', null, label), icon('down'));
+        if (!compact) paintStarters();
+    }
+    function paintSessions() {
+        filters.sync(filter);
+        const summary = sessionSummary(sessions, loc, filter);
+        const label = [summary.waiting && summary.waiting + ' 待回应', summary.running && summary.running + ' 运行中']
+            .filter(Boolean).join(' · ');
+        active.hidden = !label;
+        if (active.textContent !== label) active.textContent = label;
+        active.classList.toggle('waiting', !!summary.waiting);
+        const rows = summary.rows.slice(0, 4);
+        const signature = JSON.stringify([filter, rows.map(x => [x.id, x.title, x.cwd, x.updated, x.running, x.waiting, x.workflow, x.pinned])]);
+        if (lastRows === signature) return;
+        lastRows = signature;
+        const focusId = list.contains(document.activeElement) && document.activeElement.dataset.session;
+        const content = rows.map(row => {
+            const title = row.title || '新会话';
+            const state = row.waiting ? '待回应' : row.running ? '运行中' : '';
+            const project = row.cwd ? locName(row.cwd) : '';
+            const detail = [filter !== 'project' && project, row.workflow, row.updated && ago(row.updated)].filter(Boolean).join(' · ');
+            const node = action('row', [title, state, row.cwd && locLabel(row.cwd)].filter(Boolean).join(' · '),
+                () => hooks.open(row.id), h('span', { class: 'start-symbol' }, icon(row.pinned ? 'pin' : row.workflow ? 'flow' : 'message')),
+                h('span', { class: 'start-copy' }, h('b', null, title), detail ? h('small', null, detail) : null),
+                state ? h('span', { class: 'start-state' + (row.waiting ? ' waiting' : '') }, state) : icon('right', 'start-tail'));
+            node.dataset.session = row.id;
+            return node;
+        });
+        list.replaceChildren(...(content.length ? content : [h('p', { class: 'start-empty' },
+            filter === 'active' ? '目前没有进行中的会话' : filter === 'project' ? '这个项目还没有会话' : '发送第一条消息后，会话会出现在这里')]));
+        if (focusId) (content.find(b => b.dataset.session === focusId) || filters.el.querySelector('[aria-pressed=true]'))?.focus({ preventScroll: true });
+    }
+    function cardRow(card) {
+        return action('row', [card.label, card.sub].filter(Boolean).join(' · '), () => hooks.start(card),
+            h('span', { class: 'start-symbol' }, icon(card.icon || 'flow')),
+            h('span', { class: 'start-copy' }, h('b', null, card.label), h('small', null, card.sub || '')),
+            icon(card.prompt ? 'plus' : 'right', 'start-tail'));
+    }
+    function paintStarters() {
+        sources.sync(favorites ? 'favorites' : 'suggested');
+        if (compact) return;
+        if (!favorites) {
+            starters.replaceChildren(...cards.map(cardRow));
+            return;
+        }
+        const pins = loadPinnedWorkflows();
+        pinKey = JSON.stringify(pins);
+        if (!pins.length) {
+            starters.replaceChildren(h('p', { class: 'start-empty' }, '在工作流库中点星标，常用模板就会显示在这里。'));
+            return;
+        }
+        if (pinnedList) {
+            const byId = new Map(pinnedList.map(w => [w.id, w]));
+            const rows = pins.map(id => byId.get(id)).filter(Boolean).slice(0, 4);
+            starters.replaceChildren(...(rows.length ? rows.map(w => cardRow({
+                workflowId: w.id, exact: true, label: w.name, icon: 'star',
+                sub: (w.steps?.length ?? 0) + ' 步' + (w.description ? ' · ' + w.description : ''),
+            })) : [h('p', { class: 'start-empty' }, '此项目没有可用的已收藏模板')]));
+            return;
+        }
+        starters.replaceChildren(h('p', { class: 'start-empty', role: 'status' }, '读取已收藏工作流…'));
+        if (loading) return;
+        const request = ++token;
+        loading = true;
+        const timeout = setTimeout(() => {
+            if (!el.isConnected || request !== token) return;
+            token++;
+            loading = false;
+            if (favorites) starters.replaceChildren(action('more', '重新读取收藏', paintStarters, icon('refresh'), '读取超时，重试'));
+        }, 12000);
+        Promise.resolve().then(() => hooks.templates(loc)).then(items => {
+            if (!el.isConnected || request !== token) return;
+            loading = false;
+            pinnedList = Array.isArray(items) ? items : [];
+            if (favorites) paintStarters();
+        }).catch(() => {
+            if (!el.isConnected || request !== token) return;
+            loading = false;
+            if (favorites) starters.replaceChildren(action('more', '重新读取收藏', paintStarters, icon('refresh'), '读取失败，重试'));
+        }).finally(() => clearTimeout(timeout));
+    }
+
+    syncOverview();
+    return { el, update(next) {
+        sessions = next;
+        paintSessions();
+        if (favorites && !compact && pinKey !== JSON.stringify(loadPinnedWorkflows())) {
+            pinnedList = null;
+            paintStarters();
+        }
+    } };
+}

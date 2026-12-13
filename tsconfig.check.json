@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "lib": ["ES2022", "DOM"],
+    "types": [],
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "files": [
+    "desktop/renderer/src/appearance.js",
+    "desktop/renderer/src/start-model.js",
+    "desktop/renderer/src/workflow-target.js",
+    "desktop/renderer/src/command-index.js",
+    "desktop/renderer/src/run-policy.js"
+  ]
+}

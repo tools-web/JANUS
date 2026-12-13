@@ -1,3 +1,4 @@
+import { createComposerLayout } from './composer-layout.js';
 import { call, pathForFile } from './api.js';
 import { attachmentLabel, attachmentOpenPath, pathAttachment } from './attachment-display.js';
 import { imageFromDataUrl } from './attachment-image.js';
@@ -294,7 +295,7 @@ export class Composer {
     hk;
     constructor(hk) {
         this.hk = hk;
-        this.el = h('div', { class: 'composer' }, this.wfHintEl, this.enhanceNote, this.attsEl, this.attachmentStatus, this.ta, h('div', { class: 'cbar' }, this.plusBtn, this.modeBtn, this.webBtn, this.compBtn, h('div', { class: 'grow' }), this.enhanceBtn, this.ringBtn, this.modelBtn, this.stopBtn, this.sendBtn));
+        this.el = createComposerLayout(this);
         this.enhanceBtn.addEventListener('click', () => void (this.enhancing ? this.cancelEnhance() : this.enhance()));
         this.ta.addEventListener('input', () => {
             this.hi = -1;
@@ -469,7 +470,8 @@ export class Composer {
             const sample = chat ? raw : text.length <= 3000 ? text : text.slice(0, 2000) + '\n' + text.slice(-1000);
             const cwd = this.hk.cwd(), location = JSON.stringify(cwd), session = S.current, screen = S.screen;
             const current = () => epoch === this.wfHintEpoch && this.ta.value === raw &&
-                (S.prefs?.workspaceMode || 'work') === wmode && S.screen === screen && S.current === session &&
+                (S.prefs?.workspaceMode || 'work') === wmode && (S.prefs?.workDomain || 'auto') === wdom &&
+                S.screen === screen && S.current === session &&
                 JSON.stringify(this.hk.cwd()) === location && S.prefs?.autoWorkflowHint !== false && !this.hk.state()?.workflow?.active;
             const hits = await call('workflows.recommend', cwd, sample, wmode, localNow, wdom);
             if (!current()) {
@@ -803,6 +805,9 @@ export class Composer {
                 h('button', { class: 'btn sm attachment-dismiss', type: 'button', disabled: file.retrying, title: '只移除这个未准备成功的项目，保留已成功的附件', onclick: () => this.dismissAttachmentFailure(state, batch, file) }, '移除失败项'))))));
     }
     async refreshCommands() {
+        const cwd = this.hk.cwd();
+        const ticket = this.commandRequest = {};
+        const current = () => ticket === this.commandRequest && cwd === this.hk.cwd();
         const extra = [
             { name: 'agents', description: '打开子 Agent 直接对话抽屉（实时插话与需求细化 · Alt+A）' },
             { name: 'deliverables', description: '查看本会话真实交付物清单与磁盘/验证核对（零开销）' },
@@ -814,13 +819,14 @@ export class Composer {
             { name: 'java-audit', description: 'Java / Spring / MyBatis 白盒证据审计工作台（15 类预筛 · 锚点核验 · Gap 门禁 · 盲审）' },
         ];
         try {
-            const list = await call('commands.list', this.hk.cwd());
+            const list = await call('commands.list', cwd);
+            if (!current()) return;
             const base = Array.isArray(list) ? list : [];
             const seen = new Set(base.map(c => c?.name));
             this.commands = [...base, ...extra.filter(c => !seen.has(c.name))];
         }
         catch {
-            this.commands = extra;
+            if (current()) this.commands = extra;
         }
     }
     /** 状态变化时更新工具栏 */
@@ -875,11 +881,12 @@ export class Composer {
             clear(this.modelBtn, h('span', null, modelLabel(model)), eff.id ? h('span', { class: 'eff' }, eff.label) : null, fast ? h('span', { class: 'eff tier-fast' }, 'Fast') : null, icon('down', 'down'));
             this.modelBtn.title = `模型：${model || '未设置'}${eff.id ? ` · 思考力度 ${eff.label}` : ''} · ${fast ? 'Fast' : 'Standard'}`;
             this.webBtn.className = `cpill web ${webOn ? 'on' : ''}`;
-            this.webBtn.replaceChildren(icon('globe'), h('span', { class: 'lbl' }, '联网'), webOn ? h('i', { class: 'cap-dot', 'aria-hidden': 'true' }) : null);
+            clear(this.webBtn, icon('globe'), h('span', { class: 'lbl' }, '联网'), webOn ? h('i', { class: 'cap-dot', 'aria-hidden': 'true' }) : null);
             this.webBtn.title = webOn ? '联网：开（搜索、抓取网页）。点击关闭' : '联网：关。点击开启';
             this.webBtn.setAttribute('aria-pressed', String(webOn));
             if (S.boot.platform === 'win32') {
                 this.compBtn.hidden = false;
+                this.compBtn.setAttribute('aria-pressed', String(compOn));
                 this.compBtn.className = `cpill comp ${compOn ? 'on' : ''}`;
                 // DOM 的 replaceChildren 会把 null 变成文字 "null"（之前关着时显示"电脑 null"），只传实际节点
                 this.compBtn.replaceChildren(...[icon('monitor'), h('span', { class: 'lbl' }, '电脑'), compOn ? h('i', { class: 'cap-dot', 'aria-hidden': 'true' }) : null].filter(Boolean));

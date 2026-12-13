@@ -7,6 +7,7 @@ export const SHORTCUT_GROUPS = [
         title: '对话与高效导航',
         items: [
             { keys: ['Ctrl', 'K'], label: '命令面板与全局搜索', action: 'search' },
+            { keys: ['Alt', '1 / 2 / 3 / 4'], label: '命令面板内切换全部、会话、操作和工作流' },
             { keys: ['Ctrl', 'N'], label: '新建会话', action: 'newSession' },
             { keys: ['Ctrl', 'F'], label: '当前对话内查找文本', action: 'find' },
             { keys: ['Ctrl', 'O'], label: '轮换视图（标准 / 详细 / 精简）', action: 'view' },

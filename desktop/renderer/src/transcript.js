@@ -203,7 +203,7 @@ export class Transcript {
             return true;
         if (view === 'summary')
             return false;
-        return g.ids.length < 4 || (g === this.groupList[this.groupList.length - 1] && !this.status.hidden);
+        return g.ids.length < 4 || (g === this.groupList[this.groupList.length - 1] && this.turnActive);
     }
     /** 切换视图：没手动展开 / 收起过的卡片和步骤按新视图重排（只重画步骤行，不重建整条对话） */
     applyView() {
@@ -283,7 +283,11 @@ export class Transcript {
         this.streams.clear();
         this.changeTs = [];
         this.stopClock();
+        this.turnActive = this.a.isRunning();
+        this.status.hidden = true;
+        this.statusRaw = null;
         this.started = 0;
+        this.stepN = 0;
         this.draft = null;
         this.draftEl = null;
         const gen = ++this.gen;
@@ -437,6 +441,7 @@ export class Transcript {
     }
     /** 这一轮开始的时间（状态行显示用时；结束后在回答下面标注“用时”） */
     started = 0;
+    turnActive = false;
     clock = 0;
     statusText = h('span', { class: 'txt' });
     statusEl = h('span', { class: 'el' });
@@ -552,37 +557,42 @@ export class Transcript {
             last.append(took);
         }
     }
-    setStatus(text, running, started) {
-        const was = !this.status.hidden;
-        this.status.hidden = !running;
+    // The spinner can disappear during a question, a permission prompt, or
+    // between workflow steps. Only an active → idle transition ends a turn.
+    setStatus(text, running, started, active = running || this.a.isRunning()) {
+        const ended = this.turnActive && !active;
+        this.turnActive = active;
+        const hidden = !running;
+        if (this.status.hidden !== hidden) this.status.hidden = hidden;
+        if (this.el.lastElementChild !== this.status)
+            this.el.appendChild(this.status);
+        if (active && started)
+            this.started = started;
         if (running) {
-            if (started)
-                this.started = started;
-            else
-                this.started ||= Date.now();
+            this.started ||= Date.now();
             this.statusRaw = text || null;
             if (!this.status.childElementCount)
                 this.status.append(h('span', { class: 'orb' }, h('i')), this.statusText, this.statusEl);
             this.refreshStatus();
             this.clock ||= setInterval(() => this.tick(), 1000);
+            return;
         }
-        if (this.el.lastElementChild !== this.status)
-            this.el.appendChild(this.status);
-        if (!running) {
-            this.stopClock();
+        if (this.clock) this.stopClock();
+        if (active) return;
+        // A late delta can arrive after the end event. Settle just that stream
+        // without folding history again or replacing the completion receipt.
+        if (ended || this.streams.size || this.pendingMd.size || this.pendingOut.size)
             this.finishStreams();
-            // 一轮结束：步骤很多的卡片收起（用户手动展开过的不动）
-            const g = this.groupList[this.groupList.length - 1];
-            if (g && !g.toggled && g.ids.length >= 6 && this.view === 'normal')
-                this.setGroupOpen(g, false, true);
-            for (const gg of this.groupList)
-                this.updateHead(gg);
-            // A permission pause hides the spinner too; it is not an end-of-turn receipt.
-            if (was && this.started && !this.a.isRunning()) this.showTurnReceipt(false);
-            this.started = 0;
-            this.stepN = 0;
-            this.statusRaw = null;
-        }
+        if (!ended) return;
+        const g = this.groupList.at(-1);
+        if (g?.open && !g.toggled && g.ids.length >= 6 && this.view === 'normal')
+            this.setGroupOpen(g, false, true);
+        for (const gg of this.groupList)
+            this.updateHead(gg);
+        if (this.started && !this.a.isRunning()) this.showTurnReceipt(false);
+        this.started = 0;
+        this.stepN = 0;
+        this.statusRaw = null;
     }
     /**
      * 0.99.8（参考 ZCode streaming-tool-input-preview）：模型还在写长参数（大文件 Write、长命令）时的草稿卡，

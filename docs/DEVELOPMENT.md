@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.16.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.17.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -30,6 +30,31 @@ npm start -- "--user-data-dir=$lab\chromium"
 `npm ci` 按锁文件安装应用依赖，`npm install --no-save electron@44.5.1` 单独安装桌面运行时。若重新执行 `npm ci`，请重新安装 Electron。首次下载运行时失败时，检查网络与 npm 输出，必要时运行 `npx install-electron --no`。不要关闭证书校验。
 
 外部分析工具、WSL、浏览器扩展和 Rust 加速器按需准备，不是打开直聊所必需的。源码仓库不含原 Windows 安装器工程的完整发布环境，不能据此推断可逐字节重建安装包。应用中的历史更新记录可能描述未随本仓库分发的组件。
+
+## 工作区与语言选型
+
+- **首页**：输入框一直由窗口持有，列表更新不替换编辑节点。下方按项目和状态筛选最近会话，进行中优先展示待回应项。工作流可切换收藏；收起两列只改变显示，不停止任务。分栏按组件宽度重排，窄栏通过「更多」访问辅助操作。
+- **Ctrl + K**：Alt + 1 到 4 分别切换全部、会话、操作、工作流。切换项目后丢弃过期的会话查询结果。**F8 → MCP** 只呈现注册状态快照，未连接的服务不一定能列出工具，刷新不会主动连接。
+- **运行状态**：等待用户输入和本轮结束分开处理。工作流确认弹窗记录会话、运行批次、阶段和步骤，确认时重新比较。界面显示的结果不作为授权依据。
+
+### 为什么保留 Electron、Node.js 和原生 JavaScript
+
+当前问题集中在启动依赖、跨组件状态和重复绘制。改写桌面宿主或整体换框架并不能自动解决这些问题，还需要重新对接窗口、IPC 和 Windows 安装更新流程。这一版保留原生 ES 模块，把状态计算与 DOM 操作拆开。Rust 仍是可选加速层；是否迁移更多计算，应由后续性能采样决定。
+
+| 入口 | 边界 |
+| --- | --- |
+| [start-workspace.js](../desktop/renderer/src/start-workspace.js) / [start-model.js](../desktop/renderer/src/start-model.js) | 视图与会话筛选、草稿拼接分开 |
+| [composer-layout.js](../desktop/renderer/src/composer-layout.js) | 复用输入控件，按实际宽度收纳次要操作 |
+| [command-center.js](../desktop/renderer/src/command-center.js) / [command-index.js](../desktop/renderer/src/command-index.js) | 键盘交互与搜索索引分开 |
+| [settings-gateway.js](../desktop/renderer/src/settings-gateway.js) / [appearance.js](../desktop/renderer/src/appearance.js) | 启动时应用外观，首次打开设置时再加载页面 |
+| [run-policy.js](../desktop/renderer/src/run-policy.js) / [workflow-target.js](../desktop/renderer/src/workflow-target.js) | 运行策略和确认对象校验不依赖 DOM |
+| [mcp-catalog.js](../desktop/renderer/src/mcp-catalog.js) | 只读取现有状态，投影为可展示的服务、工具与提示 |
+
+[tsconfig.check.json](../tsconfig.check.json) 对 appearance、start-model、command-index、run-policy、workflow-target 启用严格的 JavaScript 类型检查。已有 TypeScript 编译器的开发环境可在仓库根目录运行 `tsc -p tsconfig.check.json`。只做静态分析，不生成文件，运行应用不需要安装 TypeScript。这不是全仓类型检查。
+
+与 2.16.0 相比，从 `desktop/renderer/src/main.js` 沿静态 ES 模块导入去重统计，Git 中的源码由 2,113,249 字节降至 1,602,648 字节，减少约 24.2%。不计动态导入、CSS、主进程或运行时。该数值不代表启动耗时、帧率或内存占用的变化。
+
+设计参考：[VS Code 欢迎页的最近项目列表](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.ts)、[Zed 项目选择器](https://github.com/zed-industries/zed/blob/main/crates/recent_projects/src/recent_projects.rs)、[MDN 容器查询](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Containment/Container_queries)、[Electron 性能指南](https://www.electronjs.org/docs/latest/tutorial/performance) 和 [TypeScript 的 JavaScript 类型检查](https://www.typescriptlang.org/docs/handbook/intro-to-js-ts.html)。
 
 ## 工具管理和会话顶栏
 
