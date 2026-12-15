@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PATHS, activeProviderName, defaultContextWindow, defaultVision, modelFamily, resolveProfile, writeJSON } from '../../src/config.js';
+import { PATHS, activeProviderName, defaultContextWindow, defaultVision, modelFamily, resolveProfile, readJSON, writeJSON } from '../../src/config.js';
 import { auditAndHealMemory, dreamPrompt, listInstincts, listMemories, loadMemoryIndex, memoryDir, reinforceInstinct, removeInstinct, removeMemory } from '../../src/automem.js';
 import { buildProgressSnapshot, progressPrompt, readProgressFile, writeProgressFile } from '../../src/progress.js';
 /** 记忆文件名：只允许记忆目录里的 .md 文件 */
@@ -23,6 +23,10 @@ import { createProvider } from '../../src/providers/index.js';
 import { listInterruptedSessions, listSessions, loadSession } from '../../src/session.js';
 import { consumeRecovery, restartLocation } from './workbench-recovery.js';
 import { createDraftFiles } from './draft-files.js';
+import { loadSkills, readSkill } from '../../src/prompt.js';
+import { archiveImpact, describeSkills } from './skill-index.js';
+import { createSkillArchive } from './skill-archive.js';
+import { mergeSkillChanges, readSkillSettings } from './skill-changes.js';
 import { createQueueShelf } from './queue-shelf.js';
 import { createRunPresets } from './run-presets.js';
 import { mcpServerKey } from './mcp-selection.js';
@@ -35,7 +39,7 @@ import { Manager } from './manager.js';
 import { BUILTIN_SCENARIOS, listPlannerTemplates, savePlannerTemplate, removePlannerTemplate } from '../../src/fgs-templates.js';
 import { createWorktree, diffForMessage, gitCommitAll, gitFileDiff, gitStatus } from './git.js';
 import { loadPrefs, prefsRecovery, rememberProject, savePrefs } from './store.js';
-import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, removeSkill, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
+import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
 import { deleteWorkflow, loadRuns, loadWorkflows, saveWorkflow } from '../../src/workflow.js';
 import { workflowRunSummaries } from '../renderer/src/workflow-history.js';
 import { discoverProjectChecks } from '../../src/project-check-discovery.js';
@@ -84,7 +88,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.21.0';
+const VERSION = '2.22.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -817,6 +821,12 @@ async function start() {
         manager.reloadConfig();
         return cfgView();
     };
+    const skillArchive = createSkillArchive({ home: PATHS.home, sharedHome: path.join(os.homedir(), '.claude'), readSkill });
+    const skillSettings = () => readSkillSettings(() => readJSON(PATHS.config, {}));
+    const skillCatalog = loc => describeSkills(
+        visit => loadSkills(parseLoc(loc).host ? null : loc, [], visit),
+        skillSettings().disabledSkills ?? [], skillArchive.origin);
+    const movePreview = (file, loc) => archiveImpact(skillArchive.preview(file), file, skillCatalog(loc));
     const draftFiles = createDraftFiles(PATHS.home);
     const presets = createRunPresets({ home: PATHS.home, storage: safeStorage, userData: app.getPath('userData') });
     const held = createQueueShelf({
@@ -1690,9 +1700,27 @@ async function start() {
             manager.reloadSkills();
             return r;
         },
-        'skills.remove': file => {
-            removeSkill(file);
+        'skills.catalog': skillCatalog,
+        'skills.archivePreview': movePreview,
+        'skills.archived': () => skillArchive.list(),
+        'skills.archive': (file, revision, loc, scope) => {
+            if (movePreview(file, loc).scope !== scope)
+                throw new Error('同名技能的状态已变化。请重新核对后再移出。');
+            const id = skillArchive.put(file, revision);
             manager.reloadSkills();
+            return id;
+        },
+        'skills.unarchive': (id, revision) => {
+            skillArchive.restore(id, revision);
+            manager.reloadSkills();
+        },
+        'skills.builtins': (loc, changes) => {
+            // Re-read the config and resolve names against this project at
+            // commit time. Do not rewrite model profiles or refresh providers.
+            const raw = skillSettings();
+            raw.disabledSkills = mergeSkillChanges(listSkills(loc), raw.disabledSkills ?? [], changes);
+            writeJSON(PATHS.config, raw);
+            return reload();
         },
         'ssh.save': input => {
             saveSshServer(input);
@@ -2438,7 +2466,7 @@ async function start() {
         const localCheck = method === 'config.localCheck' || method === 'config.localCheck.cancel' || method === 'config.localToolProbe';
         const sentinelCall = typeof method === 'string' && method.startsWith('sentinel.');
         const updatePrefs = method === 'prefs.set' && ['updateSource', 'autoCheckUpdate'].some(k => Object.hasOwn(args[0] ?? {}, k));
-        if (method === 'session.markPreview' || method === 'session.visible' || method === 'session.remove' || method === 'app.bootstrap' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || String(method).startsWith('forms.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
+        if (String(method).startsWith('skills.') || method === 'session.markPreview' || method === 'session.visible' || method === 'session.remove' || method === 'app.bootstrap' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || String(method).startsWith('forms.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
             let localDocument = false;
             try { const u = new URL(_e.senderFrame?.url); localDocument = u.protocol === 'app:' && u.host === 'solo' && u.pathname === '/index.html'; } catch { }
             if (_e.sender !== win?.webContents || _e.senderFrame !== _e.sender.mainFrame || !localDocument)
