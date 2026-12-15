@@ -237,8 +237,8 @@ export function taskForm(t, done) {
         } }, l)));
     drawKind();
     drawWhen();
-    const mode = h('select', { class: 'select' }, MODES.filter(m => m.id !== 'ask').map(m => h('option', { value: m.id }, `${m.label} — ${m.desc}`)));
-    mode.value = t?.mode && t.mode !== 'ask' ? t.mode : 'edits';
+    const mode = h('select', { class: 'select' }, MODES.filter(m => m.id !== 'ask' && m.id !== 'direct').map(m => h('option', { value: m.id }, `${m.label} — ${m.desc}`)));
+    mode.value = t?.mode && t.mode !== 'ask' && t.mode !== 'direct' ? t.mode : 'edits';
     // 在哪个模型上跑：默认服务（运行那一刻的），或指定某个服务（含本机模型，引擎没开会先自动拉起）
     const runnable = runnableProfiles(S.config);
     const modelSel = h('select', { class: 'select', 'aria-label': '定时任务使用的模型' },

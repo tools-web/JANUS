@@ -230,7 +230,7 @@ const { el: topbar, anchor: toolbarAnchor } = createSessionToolbar({
     focusBtn, topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
 });
 const scroller = h('div', { class: 'scroller' });
-const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
+const asksEl = h('div', { class: 'ask-list' });
 const queueEl = h('div', { class: 'queue', hidden: true });
 const heldCount = h('span');
 const heldEl = h('button', { class: 'held-entry', type: 'button', hidden: true,
@@ -1843,6 +1843,7 @@ function permCard(v, p) {
     {
         const fb = h('input', { class: 'input', placeholder: '或者告诉 JANUS 该怎么做（回车发送）' });
         const sid = v.sid, pid = p.pid, rule = p.alwaysRule;
+        const display = permissionDisplay(p, v.state.remote?.name);
         let reviewOpen = false;
         const live = () => {
             const current = currentView();
@@ -1870,7 +1871,7 @@ function permCard(v, p) {
                     || document.querySelector('.ask.perm[data-scope-review="open"]')) return;
                 reviewOpen = true; review.hidden = false; card.dataset.scopeReview = 'open';
                 openRule.setAttribute('aria-expanded', 'true'); cancel.focus();
-            } }, '本次会话都允许');
+            } }, p.canDirect === true ? '按规则允许…' : '本次会话都允许');
         const cancel = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-cancel',
             onclick: () => closeReview(true) }, '取消');
         const confirm = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-confirm',
@@ -1878,22 +1879,84 @@ function permCard(v, p) {
                 if (!reviewOpen || card.dataset.permAnswered || !live()) { closeReview(); return; }
                 answer('always');
             } }, '确认本会话规则');
-        const review = h('div', { hidden: true, role: 'group', 'aria-label': '核对本会话授权范围', 'data-testid': 'perm-scope-review' },
-            h('p', null, '仅限本会话：匹配此规则的待处理和后续请求可能不再逐次询问。'),
-            h('pre', { 'data-testid': 'perm-scope-rule' }, typeof rule === 'string' ? rule : ''),
+        const review = h('div', { class: 'scope-review', hidden: true, role: 'group', 'aria-label': '核对本会话授权范围', 'data-testid': 'perm-scope-review' },
+            h('p', null, '仅本会话有效。匹配此规则的待处理和后续请求可能不再逐次询问。'),
+            h('pre', { 'data-testid': 'perm-scope-rule' }, display.alwaysRule),
             cancel, confirm);
         fb.addEventListener('keydown', e => {
             if (e.key === 'Enter' && !e.isComposing && fb.value.trim())
                 answer({ feedback: fb.value.trim() });
         });
-        const verb = p.tool === 'Edit' || p.tool === 'Write' ? '修改文件' : p.tool === 'Bash' || p.tool === 'PowerShell' ? '运行命令' : p.tool === 'WebFetch' ? '访问网页' : p.tool === 'Browser' ? '操作浏览器' : `使用 ${p.tool}`;
+        const verb = p.tool === 'Edit' || p.tool === 'Write' ? '修改文件' : p.tool === 'Bash' || p.tool === 'PowerShell' ? '运行命令' : p.tool === 'WebFetch' ? '访问网页' : p.tool === 'Browser' ? '操作浏览器' : `使用 ${display.tool}`;
         const allowOnce = h('button', { class: 'btn primary sm', 'data-once-answer': 'yes', onclick: () => answer('yes') }, '允许', h('span', { class: 'kbd' }, 'Y'));
         const denyOnce = h('button', { class: 'btn sm ghost', 'data-once-answer': 'no', onclick: () => answer('no') }, '拒绝', h('span', { class: 'kbd' }, 'N'));
+        const canDirect = req => req.canDirect === true && !req.danger;
+        const direct = canDirect(p) ? h('button', {
+            class: 'btn sm', type: 'button', 'data-testid': 'perm-direct',
+            title: '允许当前和排队中的普通本地命令，后续普通命令直接运行。仍保留危险和敏感操作确认。',
+            onclick: () => {
+                if (currentView()?.perms?.some(req => req.pid === pid && canDirect(req))) answer('direct');
+            },
+        }, '本会话命令直行') : null;
         const progress = replyProgress();
-        const card = h('div', { class: 'ask perm', tabindex: '0', role: 'group', 'aria-label': '权限确认：' + (p.label || p.tool) + '。聚焦卡片后按 Y 允许一次，N 拒绝。', 'aria-keyshortcuts': 'Y N', 'data-sid': v.sid, 'data-pid': p.pid }, h('div', { class: 'ask-title' }, icon('shield'), `允许 JANUS ${verb}？`, v?.state.remote ? h('span', { class: 'badge' }, `在 ${v.state.remote.name} 上`) : null), h('div', { class: 'ask-label' }, p.label || p.tool), p.note ? h('div', { class: 'ask-note' }, icon('shield-check'), p.note) : null, permPreview(p), p.danger ? h('div', { class: 'danger' }, icon('alert'), `注意：${p.danger}`) : null, h('details', null, h('summary', null, '显示完整输入'), h('pre', null, JSON.stringify(p.input, null, 2))), h('div', { class: 'actions' }, allowOnce, openRule, denyOnce, h('span', { class: 'rule' }, '聚焦卡片后可按 Y / N。', p.alwaysRule)), review, h('div', { class: 'fb' }, fb), progress);
-        bindReplyControls(card, `p:${sid}:${pid}`, progress, [allowOnce, denyOnce, openRule, cancel, confirm, fb]);
+        const card = h('div', { class: 'ask perm', tabindex: '0', role: 'group',
+            'aria-label': '权限确认：' + display.label + '。聚焦卡片后按 Y 允许一次，N 拒绝。',
+            'aria-keyshortcuts': 'Y N', 'data-sid': v.sid, 'data-pid': p.pid },
+            h('div', { class: 'ask-title' }, icon('shield'), `允许 JANUS ${verb}？`,
+                v.state.remote ? h('span', { class: 'badge' }, `在 ${display.remote} 上`) : null),
+            h('div', { class: 'ask-label' }, display.label),
+            display.note ? h('div', { class: 'ask-note' }, icon('shield-check'), display.note) : null,
+            permPreview(display),
+            display.danger ? h('div', { class: 'danger' }, icon('alert'), `注意：${display.danger}`) : null,
+            display.masked ? h('div', { class: 'ask-mask' }, '已遮盖疑似凭据。执行和规则匹配仍使用原值。') : null,
+            h('details', null, h('summary', null, '显示完整输入'), h('pre', null, JSON.stringify(display.input, null, 2))),
+            h('div', { class: 'actions' }, allowOnce, openRule, direct, denyOnce,
+                h('span', { class: 'rule' }, '聚焦卡片后可按 Y / N。', display.alwaysRule)),
+            review, h('div', { class: 'fb' }, fb), progress);
+        bindReplyControls(card, `p:${sid}:${pid}`, progress, [allowOnce, denyOnce, openRule, direct, cancel, confirm, fb]);
         return card;
     }
+}
+// Redact a display copy before splitting edit previews into lines or quoting JSON.
+// The renderer cannot import modules outside its app://solo/ root. Cover inline
+// shell assignments, including mid-command values and truncated quoted labels.
+function permissionDisplay(request, remoteName) {
+    let masked = false;
+    const hide = () => { masked = true; return '‹已隐藏›'; };
+    const name = String.raw`[\w.-]*(?:api[_-]?key|secret(?:[_-]?key)?|token|passw(?:or)?d|pwd|credentials?|private[_-]?key|access[_-]?key(?:[_-]?id)?|auth[_-]?key|authorization|cookie)`;
+    const field = new RegExp('^' + name + '$', 'i');
+    const prefix = String.raw`(?<![\w.-])(?:["']?${name}["']?[ \t]*[:=][ \t]*|-{1,2}${name}[ \t]+)`;
+    const value = String.raw`"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:\\.|[^\s"'\\;&|<>,)\]}])+`;
+    const assignments = new RegExp('(' + prefix + '(?:(?:Bearer|Basic)[ \\t]+)?)(' + value + ')', 'gi');
+    function text(s) {
+        if (typeof s !== 'string') return '';
+        return s.replace(/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)/g, hide)
+            .replace(/(\bhttps?:\/\/[^\s\\/?#@:<>"`]*:)[^\s\\/?#@<>"`]+@/gi, (_, head) => head + hide() + '@')
+            .replace(/(["'])([\w.-]+)([ \t]*=[ \t]*)([^"'&;|\r\n]*)\1/g, (all, q, k, op) =>
+                field.test(k) ? q + k + op + hide() + q : all)
+            .replace(/(["'])(Cookie:[ \t]*)[^"'\r\n]*\1/gi, (_, q, head) => q + head + hide() + q)
+            .replace(assignments, (_, head, raw) => {
+                const quote = /^["']/.test(raw) ? raw[0] : '';
+                return head + quote + hide() + quote;
+            })
+            .replace(/\b(Bearer[ \t]+)[A-Za-z0-9._~+/-]+=*/gi, (_, head) => head + hide())
+            .replace(/\b(?:sk-[\w-]{24,}|gh[pours]_[A-Za-z0-9]{30,}|github_pat_[\w]{40,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, hide);
+    }
+    function input(value) {
+        if (typeof value === 'string') return text(value);
+        if (Array.isArray(value)) return value.map((entry, i) => {
+            const prev = value[i - 1];
+            return typeof prev === 'string' && prev.startsWith('-') && field.test(prev) ? hide() : input(entry);
+        });
+        if (value && typeof value === 'object')
+            return Object.fromEntries(Object.entries(value).map(([k, v]) => [text(k), field.test(k) ? hide() : input(v)]));
+        return value;
+    }
+    return {
+        tool: text(request.tool), label: text(request.label || request.tool),
+        note: text(request.note), danger: text(request.danger), remote: text(remoteName),
+        alwaysRule: text(request.alwaysRule), input: input(request.input), masked,
+    };
 }
 // A pending ID keeps its own manual reply even if the dock is redrawn or the tab is
 // left and revisited. No answer is generated here and no choice is reused for another ID.
@@ -3513,7 +3576,7 @@ function paletteCommands() {
     if (v) {
         const sid = v.sid;
         const pinnedNow = Boolean(S.sessions.find(x => x.id === sid)?.pinned);
-        const modes = [['plan', '计划模式'], ['ask', '逐个确认'], ['edits', '自动接受编辑'], ['auto', '自动模式（AI 审核）'], ['yolo', '跳过权限']];
+        const modes = [['plan', '计划模式'], ['ask', '逐个确认'], ['direct', '命令直行'], ['edits', '自动接受编辑'], ['auto', '自动模式（AI 审核）'], ['yolo', '跳过权限']];
         list.push(...modes.filter(([m]) => m !== v.state.mode).map(([m, l]) => ({ label: `权限模式：${l}`, icon: 'shield', run: () => void act(() => call('chat.options', sid, { mode: m })) })), { label: v.state.web ? '关闭联网' : '开启联网', icon: 'globe', run: () => void act(() => call('chat.options', sid, { web: !v.state.web })) }, { label: '上下文与轨迹深度体检…', icon: 'pulse', hint: '/context', run: () => void openContextHud() }, { label: '跳到下一条报错', icon: 'alert', hint: 'Alt+E', run: () => jumpTranscriptError(1) }, { label: '快捷键与指令速查…', icon: 'book', hint: 'Ctrl+/', run: () => showShortcuts() }, { label: '清理旧工具输出', icon: 'compress', hint: '/prune', run: () => void pruneTools() }, { label: '压缩上下文', icon: 'zap', hint: '/compact', run: () => void compact() }, { label: '整理并巩固长期记忆（Dream）', icon: 'spark', hint: '/dream', run: () => void act(() => call('chat.send', sid, '/dream', [])) }, { label: '刷新持久化进度账本（Progress）', icon: 'book', hint: '/progress', run: () => void act(() => call('chat.send', sid, '/progress', [])) }, { label: '新会话交接（重置上下文）', icon: 'fork', hint: '/handoff', run: () => void continueNew(sid) }, { label: '查看当前改动 Diff', icon: 'file-edit', hint: '/diff', run: () => togglePanel('changes', true) }, { label: v.state.goal ? '修改目标…' : '设定目标…', icon: 'target', hint: '/goal：做到达成为止', run: () => goalDialog(v.state.goal, goalHooks) }, ...(v.state.goal ? [{ label: '取消目标', icon: 'x', run: () => void act(() => goalHooks.set(null)) }] : []), { label: pinnedNow ? '取消置顶当前会话' : '置顶当前会话', icon: 'pin', run: () => void pin(sid) }, { label: '分叉当前会话', icon: 'fork', run: () => void fork(sid) }, { label: '导出当前会话…', icon: 'download', run: () => void exportMd(sid) }, { label: '重命名当前会话', icon: 'edit', run: () => void rename(sid) });
         if (busy(v))
             list.unshift({ label: v.state.workflow?.active ? '停止工作流' : '停止生成', icon: 'stop', keys: 'Esc', run: () => stopCurrent() });

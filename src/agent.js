@@ -3824,6 +3824,20 @@ export class Agent {
         // 写 / 改项目目录之外的文件在任何权限模式下（包括跳过权限）都先问一次
         if (!danger && outside && this.o.confirmOutsideWrites?.() === true && ['Write', 'Edit', 'NotebookEdit', 'LocalWrite', 'LocalEdit'].includes(tool.name))
             danger = '写项目目录之外的文件（设置里开了「项目外写文件要确认」）';
+        if (local && shellCall && !danger && this.o.confirmOutsideWrites?.() === true) {
+            const offProject = shellWriteTargets(arg).some(target => {
+                const dest = real(h.path.resolve(this.cwd, target));
+                return !roots.some(root => h.inside(root, dest));
+            });
+            if (offProject) danger = '命令可能写入项目目录之外的文件';
+        }
+        // Only an interactive desktop session can opt into direct local shell commands.
+        // A forced prompt, a sensitive operation or a different kind of tool stays separate.
+        const localCommand = local && this.o.desktopCommands === true && this.o.interactive === true
+            && tool.shell === true && (tool.name === 'Bash' || tool.name === 'PowerShell')
+            && shellCall && !alias && !outside && !danger && hook !== 'ask';
+        const canDirect = () => localCommand && !signal?.aborted
+            && (this.mode === 'ask' || this.mode === 'edits' || this.mode === 'direct');
         // PreToolUse hook 可以放行（allow）或强制询问（ask），但不越过 deny 规则、计划模式和危险命令
         if (!danger && hook !== 'ask') {
             if (hook === 'allow')
@@ -3834,7 +3848,7 @@ export class Agent {
                 return { ok: true, by: 'rule' };
             if (allowedBy(this.sessionRules.filter(usable)))
                 return { ok: true, by: 'session' };
-            if (this.mode === 'yolo')
+            if (this.mode === 'yolo' || (this.root.mode === 'direct' && canDirect()))
                 return { ok: true, by: 'mode' };
             if (ro && !outside)
                 return { ok: true, by: 'readonly' };
@@ -3867,7 +3881,8 @@ export class Agent {
                 alwaysRule,
                 danger: danger ?? (outside ? '访问项目目录之外的路径' : undefined),
                 note: this.escalated ? this.escalated : undefined,
-                alreadyAllowed: () => !danger && allowedBy(this.sessionRules),
+                ...(canDirect() ? { canDirect } : {}),
+                alreadyAllowed: () => !danger && hook !== 'ask' && allowedBy(this.sessionRules),
                 signal,
             });
             ans = signal ? await new Promise((resolve, reject) => {

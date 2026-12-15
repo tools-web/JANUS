@@ -11,7 +11,7 @@ function loadFavorite() {
     catch { return null; }
 }
 const permission = key => ({
-    plan: '计划模式', ask: '询问权限', edits: '自动编辑', auto: '自动模式', yolo: '跳过权限',
+    plan: '计划模式', ask: '询问权限', edits: '自动编辑', direct: '命令直行', auto: '自动模式', yolo: '跳过权限',
 })[key] || '当前权限';
 
 export function openRunSetup({ snapshot, apply, settings, tools }) {
