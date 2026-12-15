@@ -5,7 +5,7 @@ import { inboxResults } from './inbox-model.js';
 const groups = [
     ['all', '全部'], ['waiting', '待处理'], ['running', '运行中'], ['recover', '可恢复'], ['finished', '近期结果'],
 ];
-const actions = { request: '去回应', refine: '去细化', checkpoint: '查看复核点', queue: '看队列',
+const actions = { request: '去回应', refine: '去细化', checkpoint: '查看复核点', queue: '看队列', held: '看暂存',
     failed: '查看失败', stopped: '回到会话', running: '看进度', finished: '查看结果' };
 
 function projectName(loc) {
@@ -108,7 +108,7 @@ export function openInbox({ project, read, refresh, visit, closed, initial = 'al
         try {
             // Re-read current metadata across IPC. No auto-reply, auto-grant,
             // background run or workflow continuation from this dialog.
-            await refresh(row.bucket === 'recover' || row.type === 'refine');
+            await refresh(row.bucket === 'recover' || row.type === 'refine' || row.type === 'held');
             if (disposed) return;
             const latest = read().find(r => r.id === row.id);
             if (!latest || latest.type !== row.type || latest.cwd !== row.cwd || latest.managed) {

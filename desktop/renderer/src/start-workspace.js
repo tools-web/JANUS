@@ -27,7 +27,7 @@ function choices(label, options, choose) {
  * and IME state intact across list refreshes. Fetch pinned templates only after
  * the user asks to see them, never as a precondition to typing the first prompt.
  */
-export function createStartWorkspace({ loc, user, chat, domain, modes, cards, guard, editor, recovery, hooks, mcpPaused }) {
+export function createStartWorkspace({ loc, user, chat, domain, modes, cards, guard, editor, recovery, hooks, mcpPaused, mcpExcluded }) {
     let filter = loc ? 'project' : 'all';
     let compact = preference(COLLAPSED);
     let favorites = preference(FAVORITES);
@@ -63,7 +63,12 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
         if (active.querySelector('span').textContent !== text) active.querySelector('span').textContent = text;
         active.setAttribute('aria-label', ['任务收件箱（F7）', label].filter(Boolean).join(' · '));
     }
-    const mcpState = h('span', { class: 'start-mcp', hidden: !mcpPaused }, 'MCP 已暂停');
+    const mcpState = h('span', { class: 'start-mcp' });
+    function setMcpPaused(on, excluded = 0) {
+        mcpState.hidden = !on && !excluded;
+        mcpState.textContent = on ? 'MCP 已暂停' : excluded ? `MCP 排除 ${excluded} 项` : '';
+    }
+    setMcpPaused(mcpPaused, mcpExcluded);
     const expand = action('expand', '显示或收起下方列表', toggleOverview);
     const overview = h('div', { class: 'start-overview', id: 'start-overview' },
         h('section', { class: 'start-group', 'aria-label': '最近会话' },
@@ -178,7 +183,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     }
 
     syncOverview();
-    return { el, activity, recovery, setMcpPaused(on) { mcpState.hidden = !on; }, update(next) {
+    return { el, activity, recovery, setMcpPaused, update(next) {
         sessions = next;
         paintSessions();
         if (favorites && !compact && pinKey !== JSON.stringify(loadPinnedWorkflows())) {

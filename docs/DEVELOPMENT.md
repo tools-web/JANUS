@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.18.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.19.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -84,7 +84,15 @@ npm start -- "--user-data-dir=$lab\chromium"
 - `src/session.js` 按修改时间和文件大小缓存摘要。新增字段只记录状态、计数和步骤序号。较旧的中断摘要按需补齐，读取不再挤占打开会话的预读缓存。
 - `workflow-target.js` 同时供启动窗口、主进程和运行器使用。启动时核对模板和选中的步骤。后续操作核对会话、运行版本、步骤及访问次数，防止切换会话或回环后误用旧按钮。
 - `src/workflow.js` 在进入节点前保存复核点并退出运行器。用户确认继续只放行当次访问，分支再次回到该节点仍会暂停。暂停时间从累计运行耗时扣除。复核点与权限询问各自独立。
-- `desktop/main/manager.js` 在创建桌面会话及恢复存档时读取 MCP 暂停设置。重连结果必须仍属于同一会话、同一运行环境和最近一次刷新。暂停选项随分叉和续接继承。
+- `desktop/main/manager.js` 在创建和恢复桌面会话时读取 MCP 暂停设置和排除名单。`mcp-selection.js` 对注册名计算摘要，在调用服务的 `asTools()` 前过滤。重连结果必须仍属于同一会话、同一运行环境和最近一次刷新。分叉和续接继承当前选择，常用方案不携带服务名单。
+- `workflowRunSummaries` 在主进程返回运行历史之前逐项筛选字段，排除路径、输入、输出和旧备注。历史文件保留原有优化功能需要的记录。新记录使用模板摘要和开始时间，`workflow-compare.js` 只配对两侧唯一且有效的节点标识。
+
+## 暂存与关闭窗口
+
+- `held-messages.js` 核对原会话、队列和版本。只移走主进程确认保存的原消息，写入期间后来加入的同文消息仍留在队列。取回只填入空编辑器，不调用发送接口。
+- `desktop/main/queue-shelf.js` 使用 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 的异步加密接口。系统加密不可用时保留原队列。Windows 的新配置需要等待首次写入的本地状态文件出现，参见 [Electron 首次写入问题](https://github.com/electron/electron/issues/55978)。这里只检查文件元数据。
+- 暂存文件名包含会话标识，首字节保存条数。摘要列表无需解密。读原文时再次核对会话标识和条数。写入时核对旧文件摘要，先同步临时文件再替换。加密只覆盖暂存正文，填入输入框后还会产生普通草稿副本。
+- `draft-close.js` 在尝试关闭时等候一次带标识的回执。提示只使用待发数量和状态，超时不会视为保存成功。编辑器、后台会话和重连中的队列在窗口卸载前再次检查。
 
 ## 运行方案和队列策略
 
@@ -100,7 +108,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 - `run-policy.js` 只输出相对当前会话的差异。常用方案只保存预设编号、队列偏好、关闭网页工具和暂停 MCP 的选项，使用时需显式载入并应用。载入常用方案不会恢复已暂停的 MCP 工具。
 - `run-setup.js` 展示运行前后的差异，通过现有状态接口读取 MCP 注册数量。读取时不发起模型请求。服务已连接不代表其中的每个工具都能成功调用。
-- `input-queue.js` 以会话队列对象区分界面状态。待发送消息、逐条确认选项和撤销记录保留在当前窗口内存中。最近一次移除后 20 秒内最多可撤销 5 条。退出前请处理未发送消息。
+- `input-queue.js` 以会话队列对象区分界面状态。未暂存的排队消息、逐条确认选项和撤销记录保留在当前窗口内存中。最近一次移除后 20 秒内最多可撤销 5 条。退出前请处理未发送消息。
 - `main.js` 在运行转为空闲时判断是否接续。停止、错误、等待响应、未成功完成的工作流、需在本地处理的指令都会暂停自动发送。空输入框显式发送时，逐条确认仅处理队首一条。普通对话运行期间可能将消息补充进本轮，工作流运行期间不接受队列插入。
 - `workflow-launch.js` 负责核对和定位输入、显示阶段及预览。工具管理的检索和选中状态由 `tool-setup-model.js` 分开维护，`tool-setup-review.js` 负责安装前确认。
 
@@ -115,10 +123,11 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 ## 如何验证
 
-运行 `npm test`。若只检查本版新增的任务排序、索引、工作流恢复及 MCP 隔离，可运行以下命令。
+运行 `npm test`。若只检查任务排序、暂存、关窗保护、工作流记录及 MCP 隔离，可运行以下命令。
 
 ```powershell
 node --test test/task-inbox.test.mjs test/workflow-checkpoints.test.mjs test/session-mcp.test.mjs test/desktop-review-ui.test.mjs
+node --test test/held-messages.test.mjs test/queue-shelf.test.mjs test/close-queue.test.mjs test/workflow-comparison.test.mjs
 ```
 
 完整测试还覆盖部分草稿保存、账本与导出、上下文和直聊行为。测试通过不表示每个外部工具、模型、工作流或系统均可用，也不构成安全认证。提交问题前请先移除日志、请求头、路径和截图中的私人信息。

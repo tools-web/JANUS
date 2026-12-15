@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { checkedExclusions, mcpClientsFor, mcpSelection } from './mcp-selection.js';
 import { addUsage, estimateCost, isUserTurn } from '../../src/agent.js';
 import { createRuntime } from '../../src/runtime.js';
 import { contextWindowStatus } from '../../src/context-window-status.js';
@@ -739,12 +740,12 @@ export class Manager {
     async refreshSessionMcp(l) {
         const request = l.mcpRequest = Symbol();
         const runtime = l.rt;
-        if (l.data.mcpPaused) return;
+        if (mcpSelection(l.data).mcpPaused) return;
         const current = () => l.mcpRequest === request && this.live.get(l.id) === l &&
             l.rt === runtime && !l.data.mcpPaused && !l.deleting && !l.closing;
         try {
             const clients = await this.mcpFor(l.cwd, Boolean(l.data.host));
-            if (current()) runtime.setMcpTools(clients.flatMap(c => c.asTools()));
+            if (current()) runtime.setMcpTools(mcpClientsFor(clients, l.data).flatMap(c => c.asTools()));
         } catch {
             if (current()) l.ui?.warn?.('本会话的 MCP 工具暂时无法刷新，请在 MCP 设置中核对连接。');
         }
@@ -1023,7 +1024,8 @@ export class Manager {
     }
     // ───────────────────────── 会话生命周期 ─────────────────────────
     async runtimeFor(live, pname, model, mode) {
-        const clients = live.data.mcpPaused ? [] : await this.mcpFor(live.cwd, live.host.kind !== 'local');
+        const clients = mcpSelection(live.data).mcpPaused ? [] :
+            mcpClientsFor(await this.mcpFor(live.cwd, live.host.kind !== 'local'), live.data);
         let name = pname || activeProviderName(this.cfg);
         const tierSource = live.rt?.agent ?? live.data;
         const serviceTier = validateServiceTier(tierSource.serviceTier);
@@ -1119,7 +1121,7 @@ export class Manager {
             id, cwd, host: hostName, created: Date.now(), updated: Date.now(), title: '', provider: '', model: '',
             messages: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, taskId: o.taskId, customTitle: o.title,
             serviceTier: validateServiceTier(o.serviceTier),
-            ...(o.mcpPaused === true ? { mcpPaused: true } : {}),
+            ...mcpSelection(o, true),
             // 0.99.5：定时任务单次运行的 token 上限（scheduler 按过去正常运行用量算）
             ...(Number(o.runBudgetTokens) > 0 ? { runBudgetTokens: Math.round(Number(o.runBudgetTokens)) } : {}),
         };
@@ -1282,7 +1284,7 @@ export class Manager {
             lastServiceTier: a.lastServiceTier ? { ...a.lastServiceTier } : undefined,
             showThinking: a.showThinking,
             web: a.web,
-            mcpPaused: l.data.mcpPaused === true,
+            mcpPaused: false, ...mcpSelection(l.data),
             usage: { ...a.usage },
             lastContext: a.lastContext,
             contextWindow: a.provider.r.contextWindow,
@@ -1399,7 +1401,7 @@ export class Manager {
             serviceTierInfo: serviceTierInfo(r ?? { model }),
             lastServiceTier: data.lastServiceTier ? { ...data.lastServiceTier } : undefined,
             web: data.web,
-            mcpPaused: data.mcpPaused === true,
+            mcpPaused: false, ...mcpSelection(data),
             usage,
             contextWindow: r?.contextWindow,
             caseDir: data.caseDir || undefined,
@@ -2906,7 +2908,7 @@ export class Manager {
             mode: a.mode, effort: a.effort, serviceTier: validateServiceTier(a.serviceTier), web: a.web, customTitle: `${title}（分叉）`, forkedFrom: id,
             serviceTierScope: a.serviceTierScope ? { ...a.serviceTierScope } : undefined,
             serviceTierNotice: a.serviceTierNotice,
-            ...(l.data.mcpPaused ? { mcpPaused: true } : {}),
+            ...mcpSelection(l.data),
         };
         saveSession(data);
         this.hooks.emit({ type: 'sessions' });
@@ -2952,7 +2954,7 @@ export class Manager {
         // 走正常的新建会话（空会话不落盘，不能先写文件再打开）：同项目、同主机、同模型和权限；
         // Fast 等付费档位不自动带过去
         const nid = await this.create(toLoc(l.data.host, l.cwd), { mode: a.mode, provider: l.pname, model: a.provider.r.model,
-            title: `${title}（续）`, ...(l.data.mcpPaused ? { mcpPaused: true } : {}) });
+            title: `${title}（续）`, ...mcpSelection(l.data) });
         const n = this.live.get(nid);
         n.agent.caseDir = a.caseDir || undefined;
         if (a.effort)
@@ -2984,9 +2986,16 @@ export class Manager {
     }
     async setOptions(id, o) {
         if (o.mcpPaused !== undefined && typeof o.mcpPaused !== 'boolean') throw new Error('MCP 暂停设置无效');
+        const excluded = o.mcpExcluded === undefined ? undefined : checkedExclusions(o.mcpExcluded);
         const l = await this.ensure(id);
         const a = l.agent;
-        const changeMcp = o.mcpPaused !== undefined && o.mcpPaused !== !!l.data.mcpPaused;
+        const beforeMcp = mcpSelection(l.data);
+        const nextMcp = {
+            mcpPaused: o.mcpPaused ?? !!beforeMcp.mcpPaused,
+            mcpExcluded: excluded ?? beforeMcp.mcpExcluded ?? [],
+        };
+        const changeMcp = nextMcp.mcpPaused !== !!beforeMcp.mcpPaused ||
+            nextMcp.mcpExcluded.join(',') !== (beforeMcp.mcpExcluded ?? []).join(',');
         if (this.isBusy(l) && (changeMcp || o.mode || o.provider || o.model || o.serviceTier !== undefined || o.web !== undefined || o.effort !== undefined))
             throw new Error('运行中不能切换，等这一轮结束');
         if (changeMcp && (a.backgroundAgents?.length || a.bgWatch?.size || l.permissions?.size || l.questions?.size))
@@ -3013,11 +3022,13 @@ export class Manager {
             // Write the session choice first. If storage fails, keep the same
             // visible state and never widen the available tools on a retry.
             if (a.messages.length || l.data.workflow || l.data.fgs)
-                this.saveSessionData(this.sessionData(l, { mcpPaused: o.mcpPaused }));
-            l.data.mcpPaused = o.mcpPaused;
+                this.saveSessionData(this.sessionData(l, nextMcp));
+            Object.assign(l.data, nextMcp);
             l.mcpRequest = undefined;
-            if (o.mcpPaused) l.rt.setMcpTools([]);
-            else void this.refreshSessionMcp(l);
+            // Withdraw the previous list immediately, including when a newly
+            // excluded server is still reconnecting or the refresh fails.
+            l.rt.setMcpTools([]);
+            if (!nextMcp.mcpPaused) void this.refreshSessionMcp(l);
         }
         if (nextProvider) {
             const before = { name: l.pname, model: a.provider.r.model };
@@ -3291,7 +3302,7 @@ export class Manager {
         const first = wf.inputs.map(i => inputs[i.name]?.trim()).find(Boolean);
         const title = `${o.taskId ? '⏱ ' : ''}${wf.name}${first ? `：${titleText(first).slice(0, 30)}` : ''}`;
         const sid = await this.create(loc, { mode, title, taskId: o.taskId, provider: o.provider || undefined, model: o.provider ? o.model || undefined : undefined,
-            runBudgetTokens: o.runBudgetTokens, ...(o.mcpPaused === true ? { mcpPaused: true } : {}) });
+            runBudgetTokens: o.runBudgetTokens, ...mcpSelection(o, true) });
         const l = this.live.get(sid);
         l.data.workflow = run;
         l.ui.add({ kind: 'workflow', id: uid('w'), run: this.wfView(l) });
@@ -3335,7 +3346,7 @@ export class Manager {
             throw new Error(`没有工作流 ${wfId}`);
         const a = l.agent;
         const sid = await this.runWorkflow(toLoc(l.data.host, l.cwd), wf, inputs, a.mode,
-            { provider: l.pname, model: a.provider?.r?.model, ...(l.data.mcpPaused ? { mcpPaused: true } : {}) });
+            { provider: l.pname, model: a.provider?.r?.model, ...mcpSelection(l.data) });
         l.wfStarted = (l.wfStarted ?? 0) + 1;
         return { sid, title: this.live.get(sid)?.data?.title ?? wf.name };
     }

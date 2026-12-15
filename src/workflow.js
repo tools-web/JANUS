@@ -16,6 +16,7 @@
 // 运行器只依赖一个 driver（发消息、跑命令、请求确认），桌面端和命令行各自实现。
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { PATHS, writeJSON } from './config.js';
 import { appendCommandReceipt, commandAttemptBase, commandReceiptJSON } from './workflow-journal.js';
 import { ENGINEERING_WORKFLOWS, SENTINEL_DELIVERY_WORKFLOWS } from './workflow-presets.js';
@@ -919,11 +920,15 @@ export function recordRun(run, context = {}) {
         return;
     const file = runFile(wf.id);
     const end = run.finished ?? Date.now();
+    const durationMs = Math.max(0, end - run.started - (run.pausedMs || 0));
     const entry = {
         ...(typeof context?.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(context.sessionId) ? { sessionId: context.sessionId } : {}),
         at: end,
         result: run.result,
-        minutes: Math.round(Math.max(0, end - run.started - (run.pausedMs || 0)) / 6000) / 10,
+        ...(Number.isSafeInteger(run.started) && run.started > 0 && run.started <= end ? { runStartedAt: run.started } : {}),
+        definitionHash: createHash('sha256').update(workflowDefinition(wf)).digest('hex'),
+        ...(Number.isSafeInteger(durationMs) ? { durationMs } : {}),
+        minutes: Math.round(durationMs / 6000) / 10,
         ...(run.result === 'paused' ? { pausedAt: run.index } : {}),
         ...(Number.isSafeInteger(run.resumedFrom) ? { resumedFrom: run.resumedFrom } : {}),
         path: (run.path ?? []).map(e => `${wf.steps[e.from]?.id}${e.label ? `[${e.label}]` : ''}→${e.to < 0 ? 'end' : wf.steps[e.to]?.id}`),

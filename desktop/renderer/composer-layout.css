@@ -190,6 +190,11 @@
     .compose-frame .cm-bar .cpill.mode { padding-inline: 7px; }
     .compose-frame .cm-bar .cm-runtime { gap: 0; }
 }
+@container composer (max-width: 210px) {
+    .compose-frame .cm-bar { flex-wrap: wrap; row-gap: 4px; }
+    .compose-frame .cm-bar .cm-runtime { flex: 1 0 max(60px, 100% - 60px); margin-inline-start: 0; }
+    .compose-frame .cm-bar .cpill.model { padding-inline: 4px; }
+}
 @media (max-height: 660px) {
     .composer.compose-frame > textarea { min-height: 30px; }
     .compose-frame .cm-bar { margin-top: 6px; }

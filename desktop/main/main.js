@@ -23,6 +23,8 @@ import { createProvider } from '../../src/providers/index.js';
 import { listInterruptedSessions, listSessions, loadSession } from '../../src/session.js';
 import { consumeRecovery, restartLocation } from './workbench-recovery.js';
 import { createDraftFiles } from './draft-files.js';
+import { createQueueShelf } from './queue-shelf.js';
+import { mcpServerKey } from './mcp-selection.js';
 import { createDraftCloseGate } from './draft-close.js';
 import { backgroundLog, listBackground, stopBackground } from '../../src/host.js';
 import { sweepTmp } from '../../src/janitor.js';
@@ -34,6 +36,7 @@ import { createWorktree, diffForMessage, gitCommitAll, gitFileDiff, gitStatus } 
 import { loadPrefs, prefsRecovery, rememberProject, savePrefs } from './store.js';
 import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, removeSkill, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
 import { deleteWorkflow, loadRuns, loadWorkflows, saveWorkflow } from '../../src/workflow.js';
+import { workflowRunSummaries } from '../renderer/src/workflow-history.js';
 import { discoverProjectChecks } from '../../src/project-check-discovery.js';
 import { inspectSkillsFromGithub, installSkillsFromGithub, listSkillBackups, restorePreviousSkill } from '../../src/skillinstall.js';
 import { browseRemote, forgetFingerprint, importSshConfig, isRemoteLoc, parseLoc, removeSshServer, saveSshServer, setHostHooks, sshConfigCandidates, testSshServer, toLoc, } from './hosts.js';
@@ -80,7 +83,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.18.0';
+const VERSION = '2.19.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -242,7 +245,7 @@ const isDark = () => nativeTheme.shouldUseDarkColors;
 let quitDrain;
 let quitReady = false;
 // Match the active workbench theme without changing the user's preference.
-const chrome = () => ({ color: isDark() ? '#0f1013' : '#f4f3f1', symbolColor: isDark() ? '#eceef2' : '#191a1d' });
+const chrome = () => ({ color: isDark() ? '#08080a' : '#f4f3f1', symbolColor: isDark() ? '#ededef' : '#191a1d' });
 function setPrefs(patch) {
     if (previewProfile && patch.launchAtLogin) throw new Error('并排试用版不支持注册开机启动。');
     const previousSource = prefs.updateSource;
@@ -556,10 +559,10 @@ function createWindow() {
     });
     win.webContents.on('will-prevent-unload', event => {
         const choice = dialog.showMessageBoxSync(win, {
-            type: 'warning', buttons: ['返回保存', '仍然离开'], defaultId: 0, cancelId: 0,
-            title: 'JANUS · 草稿未确认保存',
-            message: '还有未确认保存的草稿。离开可能丢失最新修改。',
-            detail: '请返回查看保存状态。写入失败时可以重试、复制或另存为文本。',
+            type: 'warning', buttons: ['返回处理', '仍然离开'], defaultId: 0, cancelId: 0,
+            title: 'JANUS · 有未处理的输入',
+            message: '离开可能丢失未保存的输入。',
+            detail: closeGate.warning(),
         });
         if (choice === 1) event.preventDefault(); // Electron: ignore the renderer veto.
         else { quitting = false; restarting = false; relaunchAfterClose = false; win.show(); }
@@ -676,10 +679,10 @@ function openExternalTerminal(loc) {
     throw new Error('未检测到可用的系统终端程序');
 }
 // ───────────────────────── 会话列表 ─────────────────────────
-function listAll() {
+function listAll(includeIds = []) {
     const live = manager.liveMeta();
     const out = new Map();
-    for (const s of listSessions(undefined, 500)) {
+    for (const s of listSessions(undefined, 500, undefined, includeIds)) {
         if (manager.isRemoving?.(s.id))
             continue;
         const meta = { ...s, cwd: toLoc(s.host, s.cwd) };
@@ -814,6 +817,10 @@ async function start() {
         return cfgView();
     };
     const draftFiles = createDraftFiles(PATHS.home);
+    const held = createQueueShelf({
+        home: PATHS.home, storage: safeStorage, userData: app.getPath('userData'),
+        sessionExists: id => !manager.isRemoving(id) && fs.existsSync(path.join(PATHS.sessions, id + '.json')),
+    });
     const wfListCache = new Map();
     const cachedWorkflows = (loc) => {
         const dir = loc && !isRemoteLoc(loc) ? loc : null;
@@ -851,11 +858,15 @@ async function start() {
         },
         'prefs.set': patch => setPrefs(patch),
         'drafts.read': () => draftFiles.read(),
+        'drafts.held.list': () => held.list(),
+        'drafts.held.read': (id, revision) => held.read(id, revision),
+        'drafts.held.save': (id, revision, texts) => held.save(id, revision, texts),
+        'drafts.held.discard': (id, revision, item) => held.discard(id, revision, item),
         'drafts.preserveConflict': (key, text) => draftFiles.preserveConflict(key, text),
         'drafts.listConflicts': () => draftFiles.listConflicts(),
         'drafts.readConflict': id => draftFiles.readConflict(id),
         'drafts.deleteConflict': id => draftFiles.deleteConflict(id),
-        'drafts.closeReady': id => draftCloseGate?.resume(id) ?? false,
+        'drafts.closeReady': (id, summary) => draftCloseGate?.resume(id, summary) ?? false,
         'drafts.write': async changes => {
             const saved = await draftFiles.write(changes);
             // Return only the requested receipts, not every other long draft.
@@ -934,7 +945,7 @@ async function start() {
             setPrefs(rememberProject(prefs, dir));
             return dir;
         },
-        'session.list': () => listAll(),
+        'session.list': includeIds => listAll(includeIds),
         'session.create': async (loc, opts) => {
             const id = await manager.create(loc, opts && typeof opts === 'object' ? opts : undefined);
             setPrefs(rememberProject(prefs, loc));
@@ -1122,7 +1133,7 @@ async function start() {
         'ocr.review.read': (id, input) => manager.ocrReview(id, 'read', input),
         'ocr.review.save': (id, input) => manager.ocrReview(id, 'save', input),
         'session.rename': (id, title) => manager.rename(id, title),
-        'session.remove': id => manager.remove(id),
+        'session.remove': (id, revision = '') => held.removeSession(id, revision, () => manager.remove(id)),
         'session.archive': (id, on) => manager.archive(id, on),
         'session.pin': (id, on) => manager.pin(id, on),
         'session.fork': (id, ts) => manager.fork(id, ts),
@@ -1708,7 +1719,10 @@ async function start() {
             manager.reloadConfig();
             return done;
         },
-        'mcp.status': loc => manager.mcpStatus(loc),
+        'mcp.status': async (loc, sessionKeys = false) => {
+            const rows = await manager.mcpStatus(loc);
+            return sessionKeys === true ? rows.map(row => ({ ...row, sessionKey: mcpServerKey(row.name) })) : rows;
+        },
         'mcp.reconnect': () => manager.reconnectMcp(),
         'mcp.trust': loc => manager.trustProject(loc),
         'agents.list': loc => listAgents(loc),
@@ -1734,7 +1748,7 @@ async function start() {
             return deleteWorkflow(id);
         },
         'workflows.generate': (desc, loc) => generateWorkflow(desc, listAgents(loc)),
-        'workflows.runs': id => loadRuns(id),
+        'workflows.runs': id => workflowRunSummaries(loadRuns(id)),
         'workflows.optimize': (id, loc) => {
             const wf = loadWorkflows(loc && !isRemoteLoc(loc) ? loc : null).find(w => w.id === id);
             if (!wf)
@@ -1750,7 +1764,7 @@ async function start() {
             const model = provider && typeof opts?.model === 'string' && opts.model.trim() ? opts.model.trim() : undefined;
             const sid = await manager.runWorkflow(loc, wf, inputs, mode, { provider, model,
                 reportTemplateId: opts?.reportTemplateId, pauseBefore: opts?.pauseBefore,
-                expectedDefinition: opts?.expectedDefinition, mcpPaused: opts?.mcpPaused === true });
+                expectedDefinition: opts?.expectedDefinition, mcpPaused: opts?.mcpPaused === true, mcpExcluded: opts?.mcpExcluded });
             setPrefs(rememberProject(prefs, loc));
             return sid;
         },
@@ -2416,7 +2430,7 @@ async function start() {
         const localCheck = method === 'config.localCheck' || method === 'config.localCheck.cancel' || method === 'config.localToolProbe';
         const sentinelCall = typeof method === 'string' && method.startsWith('sentinel.');
         const updatePrefs = method === 'prefs.set' && ['updateSource', 'autoCheckUpdate'].some(k => Object.hasOwn(args[0] ?? {}, k));
-        if (method === 'session.visible' || method === 'app.bootstrap' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
+        if (method === 'session.visible' || method === 'session.remove' || method === 'app.bootstrap' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
             let localDocument = false;
             try { const u = new URL(_e.senderFrame?.url); localDocument = u.protocol === 'app:' && u.host === 'solo' && u.pathname === '/index.html'; } catch { }
             if (_e.sender !== win?.webContents || _e.senderFrame !== _e.sender.mainFrame || !localDocument)

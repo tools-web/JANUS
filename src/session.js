@@ -331,7 +331,7 @@ function persistIndexSoon() {
     }, 2000);
     indexTimer.unref?.();
 }
-export function listSessions(cwd, limit = 20, host) {
+export function listSessions(cwd, limit = 20, host, includeIds = []) {
     let files = [];
     try {
         files = fs.readdirSync(PATHS.sessions).filter(f => f.endsWith('.json'));
@@ -350,8 +350,18 @@ export function listSessions(cwd, limit = 20, host) {
             changed = true;
         }
     }
+    // Keep cold-start I/O bounded. A held message can predate the normal
+    // window. Only add existing directory entries, never resolve caller paths.
+    const candidates = new Set(files.slice(0, 300));
+    if (Array.isArray(includeIds)) {
+        for (const id of includeIds.slice(0, 64)) {
+            if (typeof id !== 'string' || id.length > 96) continue;
+            const name = id + '.json';
+            if (present.has(name)) candidates.add(name);
+        }
+    }
     const out = [];
-    for (const f of files.slice(0, 300)) {
+    for (const f of candidates) {
         const file = path.join(PATHS.sessions, f);
         let c = metaCache.get(f);
         try {

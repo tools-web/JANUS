@@ -1945,27 +1945,38 @@ async function importPage(el) {
         h('p', { class: 'lead', style: 'margin-top:16px; font-size:12.5px' }, 'Skills、自定义 Agent 和命令不用导入：JANUS 本来就会读取 ~/.claude/skills、~/.claude/agents、~/.claude/commands。'),
     ]);
 }
+let archiveActions;
+export function setArchiveActions(actions) {
+    archiveActions = actions;
+}
 async function archivedPage(el) {
     const list = h('div', { class: 'group' });
+    let revision = 0;
     const draw = async () => {
-        const all = await call('session.list');
-        S.sessions = all;
+        const request = ++revision;
+        const all = await archiveActions.list();
+        if (request !== revision) return;
         const arch = all.filter(s => s.archivedAt).sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
-        list.replaceChildren(...arch.map(s => h('div', { class: 'item-row' }, icon(isRemote(s.cwd) ? 'server' : 'archive'), h('div', { class: 'body' }, h('b', null, s.title || '新会话'), h('small', null, `${locLabel(s.cwd)} · ${s.turns} 轮 · 归档于 ${ago(s.archivedAt)}`)), h('button', { class: 'btn sm', onclick: async () => {
-                await call('session.archive', s.id, false).catch(errorToast);
-                toast('已恢复到侧边栏');
-                void draw();
-            } }, '恢复'), iconBtn('trash', '删除', async () => {
-            if (!(await confirmDialog({ title: `删除「${s.title || '会话'}」？`, message: '对话记录会被删除，项目里的文件不受影响。', ok: '删除', danger: true })))
-                return;
-            await call('session.remove', s.id).catch(errorToast);
-            void draw();
-        }))));
+        list.replaceChildren(...arch.map(s => {
+            const held = archiveActions.summary(s.id);
+            const label = held?.error ? ' · 暂存文件异常' : held?.count ? ' · 暂存 ' + held.count + ' 条' : '';
+            const change = async action => {
+                try { await action(); await draw(); }
+                catch (e) { errorToast(e); }
+            };
+            return h('div', { class: 'item-row' }, icon(isRemote(s.cwd) ? 'server' : 'archive'),
+                h('div', { class: 'body' }, h('b', null, s.title || '新会话'),
+                    h('small', null, `${locLabel(s.cwd)} · ${s.turns} 轮 · 归档于 ${ago(s.archivedAt)}`, label)),
+                h('button', { class: 'btn sm', onclick: () => change(async () => {
+                    await call('session.archive', s.id, false);
+                    toast('已恢复到侧边栏');
+                }) }, '恢复'), iconBtn('trash', '删除', () => change(() => archiveActions.remove(s.id))));
+        }));
         if (!arch.length)
             list.append(h('div', { class: 'empty', style: 'padding: 16px 18px' }, '没有归档的会话。在侧边栏会话的「…」菜单里可以归档。'));
     };
     await draw();
-    append(el, [...title('已归档', '归档的会话不在侧边栏显示，但仍可以搜索、恢复。'), list]);
+    append(el, [...title('已归档', '归档会保留本机暂存消息。恢复会话后，可按 F7 取回。'), list]);
 }
 // ───────────────────────── 诊断 / 关于 ─────────────────────────
 async function diagPage(el) {
@@ -2261,7 +2272,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.18.0（2026-12-15）'),
+        ...section('本版更新 · 2.19.0（2026-12-15）'),
+        group(
+            row('暂存消息', '在队列里点「暂存」，把排队的纯文本加密保存在本机。重开后按 F7 搜「暂存」，填入原会话的空输入框，编辑后手动发送。'),
+            row('单独排除 MCP 服务', '按 F8 展开 MCP 目录，选择当前会话要跳过的服务并应用。共享的连接和其他会话保持原样。'),
+            row('对照运行记录', '在工作流的「运行记录」里任选两条，对照节点状态、次数和位置。可隐藏无变化节点，查看是否属于同一轮续跑。'),
+            row('退出和归档', '退出前提醒检查未保存的输入。归档跳过仍有待发消息的会话，永久删除前列出队列和暂存消息数量。')),
+        ...section('2.18.0（2026-12-15）'),
         group(
             row('任务收件箱 · F7', '按状态、项目和关键词找到待处理、运行中、可恢复的任务和近期结果。在原会话中确认权限或继续工作流。'),
             row('工作流复核点', '点步骤旁的旗标，在执行前暂停。运行中也可以选「本步结束后暂停」，下次打开时从原步骤继续。'),
