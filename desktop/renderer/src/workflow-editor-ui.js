@@ -1,9 +1,10 @@
 import { call } from './api.js';
 import { h, icon, iconBtn } from './dom.js';
 import { confirmDialog, openDialog, toast } from './ui.js';
+import { keepWorkflowDraft } from './workflow-drafts-ui.js';
 import { createEditHistory, editSummary, referenceWarnings, reorderWorkflow, workflowDraft } from './workflow-edit.js';
 
-export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc, newId, inputsEl, stepsEl, graph, redraw, refresh, dispose }) {
+export function mountWorkflowEditor({ src, wf, generated, optimized, fromDraft, saved, loc, newId, inputsEl, stepsEl, graph, redraw, refresh, dispose }) {
     const builtin = src?.scope === 'builtin';
     const personal = src?.scope === 'user';
     const project = src?.scope === 'project';
@@ -12,8 +13,10 @@ export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc,
     const baseline = optimized?.original ? workflowDraft(optimized.original, newId) : structuredClone(wf);
     const history = createEditHistory(wf, { incoming });
     const name = h('input', { class: 'input', 'aria-label': '工作流名称', value: wf.name, placeholder: '例如：文档交付核对' });
-    const desc = h('input', { class: 'input', 'aria-label': '工作流说明', value: wf.description, placeholder: '用一句话说明这个流程的用途' });
-    const tip = builtin ? '保存为个人版本后可从模板菜单恢复默认。'
+    const desc = h('textarea', { class: 'input wfe-description', 'aria-label': '工作流说明', rows: 1, placeholder: '简述这个流程的用途' });
+    desc.value = wf.description;
+    const tip = fromDraft ? '这份副本尚未写入个人库。保存会新建个人模板，原模板和草稿保持不变。'
+        : builtin ? '保存为个人版本后可从模板菜单恢复默认。'
         : project ? '这是项目模板。保存会在个人库新建副本，项目文件保持原样。'
         : incoming && !optimized ? '保存到个人库。重名时会自动分配新的 ID。' : '';
     const editor = h('div', { class: 'wf-editor', role: 'region', 'aria-label': '工作流内容' },
@@ -22,21 +25,23 @@ export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc,
             h('ul', null, (optimized.changes?.length ? optimized.changes : ['没有需要改的地方']).map(c => h('li', null, c)))) : null,
         h('div', { class: 'form-grid' }, h('label', null, '名称'), name, h('label', null, '说明'), desc),
         h('h4', null, '启动输入'), inputsEl, h('h4', null, '步骤'), stepsEl);
-    let saving = false, settled = false, asking = false, composing = false;
+    let saving = false, settled = false, asking = false, composing = false, snapshot = null;
     const undo = iconBtn('undo', '撤销', () => travel('undo'));
     const redo = iconBtn('undo', '重做', () => travel('redo'), 'wfe-redo');
     const review = h('button', { class: 'btn sm ghost wfe-review', onclick: reviewChanges }, icon('list'), '查看改动');
+    const draft = h('button', { class: 'btn sm ghost wfe-draft', title: '存为工作流草稿 (Ctrl+Shift+S)', onclick: keep },
+        icon('archive'), '存草稿');
     const picker = h('select', { class: 'select wfe-jump', 'aria-label': '跳到步骤' });
     const state = h('span', { class: 'wfe-state', role: 'status' });
     const hints = h('button', { class: 'btn sm ghost wfe-hints', hidden: true, title: '定位需要核对的引用' });
     const alert = h('div', { class: 'wfe-alert', role: 'alert', hidden: true });
     const graphBtn = h('button', { class: 'btn sm ghost wfe-graph', 'aria-pressed': 'false', onclick: () => showGraph(!panel.classList.contains('show-graph')) }, icon('flow'), '流程图');
     const save = h('button', { class: 'btn primary wfe-save', title: '保存 (Ctrl+S)', onclick: () => persist(false) },
-        builtin ? '保存为我的版本' : project ? '保存到个人库' : '保存');
+        fromDraft ? '新建个人模板' : builtin ? '保存为我的版本' : project ? '保存到个人库' : '保存');
     const copy = h('button', { class: 'btn ghost wfe-copy', onclick: () => persist(true), hidden: mode === 'create' }, '另存副本');
     const cancel = h('button', { class: 'btn ghost wfe-cancel', onclick: () => close() }, '取消');
     const panel = h('div', { class: 'wfe-panel' },
-        h('div', { class: 'wfe-tools' }, h('div', { class: 'wfe-buttons' }, undo, redo), review, h('span', { class: 'grow' }), picker, graphBtn),
+        h('div', { class: 'wfe-tools' }, h('div', { class: 'wfe-buttons' }, undo, redo), review, draft, h('span', { class: 'grow' }), picker, graphBtn),
         alert, h('div', { class: 'wf-grid2' }, editor, graph),
         h('div', { class: 'wfe-footer' }, state, hints, h('span', { class: 'grow' }), cancel, copy, save));
 
@@ -110,7 +115,7 @@ export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc,
             }
         }
         editor.toggleAttribute('data-uncommitted', history.dirty || saving);
-        const label = saving ? '保存中…' : history.dirty ? '未保存' : !src ? '新工作流' : project ? '项目模板' : builtin ? '内置模板' : '个人模板';
+        const label = saving ? '保存中…' : snapshot ? '已存草稿' : history.dirty ? '未保存' : !src ? '新工作流' : project ? '项目模板' : builtin ? '内置模板' : '个人模板';
         if (state.textContent !== label) state.textContent = label;
         state.classList.toggle('dirty', history.dirty);
         undo.disabled = !history.canUndo;
@@ -118,9 +123,10 @@ export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc,
         review.disabled = !history.dirty || (incoming && !history.canUndo && !optimized);
     }
     function record(field) {
-        wf.name = name.value;
-        wf.description = desc.value;
+        if (name.value !== wf.name.replace(/[\r\n]/g, '')) wf.name = name.value;
+        if (desc.value !== wf.description.replace(/\r\n?/g, '\n')) wf.description = desc.value;
         if (!history.record(wf, field)) return;
+        snapshot = null;
         alert.hidden = true;
         paint();
         refresh();
@@ -129,6 +135,7 @@ export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc,
         if (saving || composing) return;
         const scroll = editor.scrollTop;
         Object.assign(wf, history[direction]());
+        snapshot = null;
         name.value = wf.name;
         desc.value = wf.description;
         alert.hidden = true;
@@ -159,7 +166,9 @@ export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc,
         asking = true;
         const opener = document.activeElement;
         void confirmDialog({
-            title: '放弃未保存的修改？', message: '关闭后无法撤销本次编辑。', ok: '放弃修改',
+            title: snapshot ? '关闭编辑器？' : '放弃未保存的修改？',
+            message: snapshot ? '当前内容已存为草稿，尚未写入模板。可从工作流库打开草稿副本。' : '关闭后无法撤销本次编辑。',
+            ok: snapshot ? '关闭编辑器' : '放弃修改',
             cancel: '继续编辑', danger: true, defaultCancel: true,
         }).then(yes => {
             asking = false;
@@ -167,6 +176,29 @@ export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc,
             else (editor.contains(opener) || panel.contains(opener) ? opener : name).focus({ preventScroll: true });
         });
         return false;
+    }
+    async function keep() {
+        if (saving || asking || composing || settled) return;
+        const opener = document.activeElement;
+        if (opener?.matches('.wf-input-row > .mono')) opener.blur();
+        record();
+        asking = true;
+        panel.inert = true;
+        editor.toggleAttribute('data-uncommitted', true);
+        try {
+            const savedDraft = await keepWorkflowDraft(structuredClone(wf));
+            if (!savedDraft) return;
+            snapshot = savedDraft;
+            toast('草稿已保存在本机，可从「工作流 → 草稿」打开副本。');
+            if (savedDraft.leave) { settled = true; close(); }
+        } finally {
+            asking = false;
+            if (!settled) {
+                panel.inert = false;
+                paint();
+                (panel.contains(opener) && opener.getClientRects().length ? opener : draft).focus({ preventScroll: true });
+            }
+        }
     }
     async function persist(asCopy) {
         if (saving || asking || composing || settled) return;
@@ -226,15 +258,15 @@ export function mountWorkflowEditor({ src, wf, generated, optimized, saved, loc,
     panel.addEventListener('keydown', e => {
         if (e.defaultPrevented || e.isComposing || composing || e.keyCode === 229 || e.altKey || !(e.ctrlKey || e.metaKey)) return;
         const key = e.key.toLowerCase();
-        if (key === 's' && !e.shiftKey) {
+        if (key === 's') {
             e.preventDefault();
-            if (!e.repeat) void persist(false);
+            if (!e.repeat) void (e.shiftKey ? keep() : persist(false));
         } else if (['z', 'y'].includes(key) && !e.target.matches('input,textarea,[contenteditable]')) {
             e.preventDefault();
             travel(key === 'y' || e.shiftKey ? 'redo' : 'undo');
         }
     });
-    const title = generated ? '检查 AI 生成的工作流' : optimized ? '检查 AI 优化建议' :
+    const title = fromDraft ? '编辑草稿副本' : generated ? '检查 AI 生成的工作流' : optimized ? '检查 AI 优化建议' :
         personal || builtin || project ? '编辑「' + src.name + '」' : src?.id ? '导入工作流' : '新建工作流';
     const close = openDialog({ title, body: panel, wide: true, containKeys: true, beforeClose, onClose: () => {
         editor.removeAttribute('data-uncommitted');

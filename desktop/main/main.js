@@ -29,6 +29,7 @@ import { createSkillArchive } from './skill-archive.js';
 import { mergeSkillChanges, readSkillSettings } from './skill-changes.js';
 import { createQueueShelf } from './queue-shelf.js';
 import { createRunPresets } from './run-presets.js';
+import { createWorkflowDrafts } from './workflow-drafts.js';
 import { mcpServerKey } from './mcp-selection.js';
 import { createDraftCloseGate } from './draft-close.js';
 import { backgroundLog, listBackground, stopBackground } from '../../src/host.js';
@@ -89,7 +90,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.24.0';
+const VERSION = '2.25.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -829,7 +830,9 @@ async function start() {
         skillSettings().disabledSkills ?? [], skillArchive.origin);
     const movePreview = (file, loc) => archiveImpact(skillArchive.preview(file), file, skillCatalog(loc));
     const draftFiles = createDraftFiles(PATHS.home);
-    const presets = createRunPresets({ home: PATHS.home, storage: safeStorage, userData: app.getPath('userData') });
+    const localRecords = { home: PATHS.home, storage: safeStorage, userData: app.getPath('userData') };
+    const presets = createRunPresets(localRecords);
+    const workflowDrafts = createWorkflowDrafts(localRecords);
     const held = createQueueShelf({
         home: PATHS.home, storage: safeStorage, userData: app.getPath('userData'),
         sessionExists: id => !manager.isRemoving(id) && fs.existsSync(path.join(PATHS.sessions, id + '.json')),
@@ -875,6 +878,11 @@ async function start() {
         'drafts.held.read': (id, revision) => held.read(id, revision),
         'drafts.held.save': (id, revision, texts) => held.save(id, revision, texts),
         'drafts.held.discard': (id, revision, item) => held.discard(id, revision, item),
+        'drafts.workflow.list': () => workflowDrafts.list(),
+        'drafts.workflow.save': (doc, label, revision) => workflowDrafts.save(doc, label, revision),
+        'drafts.workflow.inspect': (key, base, revision) => workflowDrafts.inspect(key, base, revision),
+        'drafts.workflow.open': (key, revision) => workflowDrafts.open(key, revision),
+        'drafts.workflow.remove': (key, revision) => workflowDrafts.remove(key, revision),
         'forms.read': (key, definition) => presets.read(key, definition),
         'forms.save': (key, definition, revision, form) => presets.save(key, definition, revision, form),
         'forms.remove': (key, revision) => presets.remove(key, revision),

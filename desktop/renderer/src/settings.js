@@ -2010,9 +2010,9 @@ function draftExportControls() {
         } catch (e) {
             result.textContent = '导出未完成：'+String(e?.message ?? e);
         } finally { save.disabled = false; }
-    }}, '导出已保存草稿');
-    return group(row('回退前保留草稿',
-        '将已保存的主稿与冲突副本导出为明文 JSON。请选择资料目录外的新文件，建议使用本地 NTFS。只含文字，不含附件、未保存输入或模型配置。旧版不会自动导入，请勿用它覆盖草稿文件。',save),result);
+    }}, '导出聊天草稿');
+    return group(row('回退前保留聊天草稿',
+        '将已保存的主稿与冲突副本导出为明文 JSON。请选择资料目录外的新文件，建议使用本地 NTFS。仅含聊天文字。工作流草稿、暂存队列、附件、未保存输入和模型配置均不导出。旧版不会自动导入，请勿用它覆盖草稿文件。',save),result);
 }
 
 async function aboutPage(el) {
@@ -2260,7 +2260,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.24.0（2026-12-15）'),
+        ...section('本版更新 · 2.25.0（2026-12-15）'),
+        group(
+            row('存下半成品', '编辑工作流时按 Ctrl+Shift+S，名称或步骤正文可以稍后再填。每次保存都会新增一份本机加密草稿。'),
+            row('比较草稿', '在「工作流 → 草稿」里搜索名称和备注。选择比较基准，查看步骤的顺序和字段变化。'),
+            row('打开副本', '选好版本继续编辑，按 Ctrl+S 新建个人模板。原模板和草稿仍保留，流程不会自动运行。')),
+        ...section('2.24.0（2026-12-15）'),
         group(
             row('窄窗办公', '窗口可缩到 560 像素宽。窄窗按 Ctrl+B 展开会话列表，按 Esc 清除筛选或收起。拉宽后恢复桌面侧栏偏好。'),
             row('查找工作流', '可切换卡片和列表，用空格分开多个关键词，组合来源、分类、确认步骤、分支和输入项筛选。'),
