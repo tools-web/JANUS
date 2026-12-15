@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.23.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.24.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -83,6 +83,13 @@ npm start -- "--user-data-dir=$lab\chromium"
 - `run-presets.js` 将所有预设作为一份带格式版本的加密文件写入。保存和删除都比较读取时的版本，在写锁内再次核对。等待系统加密服务期间不占用锁。预设不会写入项目目录。旧 `solo.wfLastInputs` 只支持手动读取和确认后清理。
 - 复测时使用独立配置。先保存两个字段和一个复核点，重启，手动编辑其中一项后应用。确认只填空项。改动模板后重新打开，再检查同名工作流无法复用旧值。选择分支、保存或应用都不应创建会话。
 
+## 窄窗与工作流库
+
+- `window-bounds.js` 允许 560 × 600 的主窗口。屏幕工作区不足时仍以可用区域为准。`session-drawer.js` 根据媒体查询切换会话栏，使用同一份列表和搜索状态。临时显示不能写入桌面偏好。实时会话覆盖预览时，避免重复挂载输入框、抢走焦点。
+- `workspace-small.css` 为原生标题栏按钮留出空间。测试时用真实窗口尺寸检查 `navigator.windowControlsOverlay.getTitlebarAreaRect()` 和弹窗按钮位置。单看页面截图会漏掉 Windows 的系统按钮。
+- `workflow-catalog.js` 仅匹配模板名、说明和步骤标题。按空格分词，所有词都要命中。结构筛选不评估模型工具调用。收藏写入前比对用户看到的顺序，确认替换后再次读取。浏览器存储不提供跨窗口事务。
+- 回归测试可用两个文档会话，先延迟真实记录返回，打开会话筛选，再释放结果，检查焦点、草稿和选区。用 560 × 600 的窗口验证标题栏、弹窗和 Ctrl+B，正常退出后检查宽度恢复。图例见[工作流库](workflow-library.md)。
+
 ## 工作流编辑与保存
 
 - `workflow-edit.js` 以修改前的步骤 ID 同时解析所有编号引用，复用 `workflow-preflight.js` 的变量语法和字段列表。对每个被引用的步骤，从入口沿 `workflowEdges` 遍历，遇到该步骤即停止向后。如果仍可到达读取结果的步骤，则提示检查这条路径。普通引用有非空默认值时允许跳过。图上的路径不代表模型实际选择。
@@ -139,6 +146,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 ## 设计参考
 
+- 参考 [VS Code 的布局定制](https://code.visualstudio.com/docs/configure/custom-layout)和 [WAI-ARIA 的展开与收起模式](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/)，在窄窗保留导航栏并临时展开会话。标题栏定位见 [Electron 自定义标题栏](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar) 与 [CSS 环境变量](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/env)。
 - 参考 [n8n 的工作流版本说明](https://docs.n8n.io/workflows/history/)，将模板改动与运行记录分开。编辑时可检查当前改动并另存副本。
 - 参考 [VS Code 扩展管理](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace)的筛选和停用操作，以及 [Agent Skills 规范](https://agentskills.io/specification#progressive-disclosure)中按需展示技能信息的思路，设置页先展示名称、来源和摘要，展开后再查看路径与操作。
 - [agent-autoloop](https://github.com/KKKKhazix/agent-autoloop) 提供了遇到决策再找用户的思路。JANUS 把停点放在工作流步骤前，保存在原会话中。
@@ -155,6 +163,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 ```powershell
 node --test test/workflow-route.test.mjs test/run-presets.test.mjs test/workflow-form.test.mjs
 node --test test/task-inbox.test.mjs test/workflow-checkpoints.test.mjs test/session-mcp.test.mjs test/desktop-review-ui.test.mjs
+node --test test/workspace-compact.test.mjs test/session-drawer.test.mjs test/workflow-library.test.mjs
 node --test test/workflow-edit.test.mjs test/workflow-edits.test.mjs test/workflow-route.test.mjs
 node --test test/skill-catalog.test.mjs test/skill-index.test.mjs test/skill-changes.test.mjs test/skill-archive.test.mjs
 node --test test/inbox-projects.test.mjs test/turn-marks.test.mjs test/turn-preview.test.mjs

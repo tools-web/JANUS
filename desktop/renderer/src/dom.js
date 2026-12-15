@@ -63,6 +63,7 @@ const PATHS = {
     sidebar: 'M3 4h18v16H3zM9 4v16',
     file: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6',
     globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
+    cards: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
     bot: 'M12 8V4M8 4h8M5 8h14v11H5zM9 13h.01M15 13h.01M2 13h3M19 13h3',
     alert: 'M12 3 2 20h20zM12 10v4M12 17h.01',

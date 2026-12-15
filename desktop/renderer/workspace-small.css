@@ -1,0 +1,95 @@
+/* Compact windows keep the global rail and the active page in the layout.
+   The existing sidebar becomes a temporary disclosure instead of a column. */
+:is(.win,.linux) {
+    --caption-clearance: calc(max(var(--topbar), env(titlebar-area-height, 0px)) + 4px);
+    --dialog-space: calc(100dvh - var(--caption-clearance) - 12px);
+}
+/* Native caption buttons sit above all HTML. Keep the backdrop full-screen
+   while moving the actual dialog, including its close button, below them. */
+:is(.win,.linux) :is(.settings-ov,.overlay.tool-setup,.overlay:has(> .wfe),
+    .overlay:has(> .dialog > :is(.workflow-launch,.task-inbox,.run-setup,.wrp-preview,.wfp-sheet))) {
+    padding-top: var(--caption-clearance);
+}
+:is(.win,.linux) .overlay.tool-setup { padding-bottom: 12px; }
+:is(.win,.linux) .overlay.session-palette { padding-top: max(var(--caption-clearance), min(11dvh, 96px)); }
+:is(.win,.linux) .overlay > .dialog:is(.ts-dialog,.wfe,:has(> :is(.task-inbox,.wrp-preview,.wfp-sheet))),
+:is(.win,.linux) .overlay > .dialog > .task-inbox { max-height: var(--dialog-space); }
+:is(.win,.linux) .overlay > .dialog.wide:has(> :is(.workflow-launch,.run-setup)) {
+    max-height: min(90dvh, 920px, var(--dialog-space));
+}
+.sessions-backdrop { display: none; }
+.layout.no-sidebar > .sidebar { border-right-width: 0; }
+.narrow-shell.layout > .sidebar {
+    --sidebar-w: min(326px, calc(100vw - var(--rail-w) - 34px));
+    position: absolute; inset: 0 auto 0 var(--rail-w); z-index: 26;
+    width: var(--sidebar-w); max-width: calc(100% - var(--rail-w)); height: auto;
+    box-shadow: var(--shadow-lg); transition: none;
+}
+@media (max-width: 540px) {
+    :is(.win,.linux) .narrow-shell.layout > .sidebar { top: var(--caption-clearance); }
+}
+.narrow-shell.layout.no-sidebar > .sidebar,
+.narrow-shell.layout > .sidebar .sidebar-resizer { display: none; }
+.narrow-shell.layout.sessions-open:not(.reading-mode) > .sessions-backdrop {
+    display: block; position: absolute; inset: 0 0 0 var(--rail-w); z-index: 25;
+    background: var(--scrim);
+}
+.narrow-shell.layout .atabs-row { display: block; }
+.narrow-shell .page-view { padding-inline: 16px; }
+.narrow-shell .page-head { gap: 10px; padding-bottom: 12px; margin-bottom: 12px; }
+.narrow-shell .page-head .lead { font-size: 12px; }
+.narrow-shell .page-head-actions { max-width: 100%; min-width: 0; }
+.narrow-shell .page-search-box { flex: 1 1 145px; min-width: 0; width: auto; }
+.narrow-shell .page-search-box > .input { min-width: 0; }
+.narrow-shell .atabs-row { padding: 4px 16px 0; }
+.narrow-shell .atabs { max-width: 100%; }
+.narrow-shell .atabs .atab { padding-inline: 10px; flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+.narrow-shell .atabs .atab span { overflow: hidden; text-overflow: ellipsis; }
+.narrow-shell .atabs .atab-ind { display: none; }
+.narrow-shell .atabs .atab.on { background: var(--raised); box-shadow: var(--shadow-sm); border-radius: 8px; }
+.narrow-shell .pcard2 .pcard-actions { flex-wrap: wrap; }
+.draft-save-status { color: var(--muted); }
+.draft-save-status [role="status"] { overflow-wrap: anywhere; flex: 1 1 8em; }
+@container composer (max-width: 325px) {
+    .draft-save-status .btn.sm { padding-inline: 5px; min-width: 0; }
+    .draft-save-status > select { min-width: 0; }
+}
+@container composer (max-width: 196px) {
+    .draft-save-status [role="status"] { flex-basis: 100%; }
+}
+
+/* A docked side panel can make the transcript much narrower than the window. */
+.wf-track { container: workflow-progress / inline-size; }
+.wf-t button.t {
+    background: none; color: inherit; border: none; font: inherit; text-align: left; padding: 0;
+}
+.wf-t :is(button.t,.wf-step-jump):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.wf-t .achip { max-width: 35%; overflow: hidden; text-overflow: ellipsis; }
+@container workflow-progress (max-width: 470px) {
+    .wf-track .wf-t { flex-wrap: wrap; gap: 4px 7px; padding: 6px 0 8px 29px; }
+    .wf-track .wf-t .st { position: absolute; top: 6px; left: 0; }
+    .wf-track .wf-t .t {
+        min-width: 0; flex: 1 1 calc(100% - 24px); white-space: normal;
+        overflow-wrap: anywhere; line-height: 1.55;
+    }
+    .wf-track .wf-t .achip { max-width: 100%; height: auto; min-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+    .wf-track .wf-t .note { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+    .wf-track .wf-t .wf-step-jump,
+    .wf-track .wf-t:is(:hover,:focus-within) .wf-step-jump {
+        opacity: 1; margin-left: 0; padding: 0 5px; border-width: 1px;
+        min-width: 26px; max-width: none; height: 25px;
+    }
+    .wf-track .wf-t .wf-step-jump span { display: none; }
+}
+@media (max-width: 465px) {
+    .narrow-shell .atabs .atab .i { display: none; }
+    .narrow-shell .atabs .atab { padding-inline: 8px; font-size: 12px; }
+    .narrow-shell :is(.page-view,.atabs-row) { padding-inline: 12px; }
+    .narrow-shell .page-head-actions { gap: 6px; }
+    .narrow-shell .page-head-actions > .btn { padding-inline: 9px; font-size: 12px; }
+    .narrow-shell .pcard2 { padding-inline: 12px; }
+}
+@media (max-height: 490px) {
+    .layout > .rail { overflow-y: auto; overflow-x: hidden; scrollbar-width: none; padding-block: 5px; }
+    .layout > .rail > :is(.rail-logo,.rail-btn) { flex: none; min-height: 29px; }
+}

@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.23.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.24.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -21,9 +21,9 @@
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
 
-**v2.23.0**　在 **工作流 → 更多 → 编辑** 里移动步骤，引用编号会跟着调整。点「待核对」查找可能缺少结果的分支，点「查看改动」复核后按 Ctrl+S 保存。遇到文件冲突可以另存副本。[工作流编辑图解](docs/workflow-editor.md)
+**v2.24.0**　窗口现在可缩到 **560 像素宽**，放在编辑器旁边。按 **Ctrl+B** 临时查看会话。在工作流库切换列表，用多个关键词和「含确认步骤」「有分支」一起查找模板。[分屏与工作流库图解](docs/workflow-library.md)
 
-**v2.22.0**　打开 **设置 → Skills**，按来源筛选技能，检查同名副本，批量调整内置开关。个人和共享技能移出后可恢复到原位置。[图解技能整理与恢复](docs/skill-library.md)
+**v2.23.0**　在 **工作流 → 更多 → 编辑** 里移动步骤，引用编号会跟着调整。点「待核对」查找可能缺少结果的分支，点「查看改动」复核后按 Ctrl+S 保存。遇到文件冲突可以另存副本。[工作流编辑图解](docs/workflow-editor.md)
 
 我做 JANUS，是想把一次任务里的三个问题放在一起：**让模型做什么、允许它动什么、事后怎么核对它究竟做了什么。** 如果只需要问答，可以不开工具；需要动手时，再选工作目录、模型和权限。任务结束后，除了看回答，还可以回到行动记录核对结果。
 
@@ -56,6 +56,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **分屏与工作流库（v2.24.0）** | 窄窗会话列表、多词搜索、按步骤筛选、收藏保护和列表视图。[查看用法](docs/workflow-library.md) |
 | **工作流编辑（v2.23.0）** | 撤销与重做、按标题跳转、自动调整引用、分支检查和文件冲突保护。[查看用法](docs/workflow-editor.md) |
 | **技能整理与恢复（v2.22.0）** | 来源和状态筛选、同名技能加载顺序、批量开关和撤销、移出与恢复。[查看用法](docs/skill-library.md) |
 | **按项目筛选与回看（v2.21.0）** | F7 按项目查看待办与标记，支持预览、键盘定位和跨重启核对。[项目菜单和回看示例](docs/workflow-review.md#按项目查看任务) |

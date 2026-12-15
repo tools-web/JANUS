@@ -30,20 +30,28 @@ export function writingTemplateInfo(w) {
 }
 
 /** Filter visible catalog metadata only; never search prompts, commands or execution data. */
-export function filterWorkflowCatalog(list, { query = '', source = 'all' } = {}) {
+export function filterWorkflowCatalog(list, { query = '', source = 'all', filters = [], pinned = [] } = {}) {
     const catalog = Array.isArray(list) ? list : [];
-    const needle = searchableText(query).trim();
+    const words = searchableText(query).trim().split(/\s+/).filter(Boolean);
+    const selected = new Set(filters);
+    const stars = new Set(pinned);
     const selectedSource = SOURCES.includes(source) ? source : 'all';
     const counts = { all: 0, builtin: 0, user: 0, project: 0 };
     const items = [];
     for (const workflow of catalog) {
         if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow))
             continue;
-        const matches = !needle || [workflow.name, workflow.description,
-            ...(Array.isArray(workflow.steps) ? workflow.steps.map(step => step?.title) : []),
-        ].some(value => searchableText(value).includes(needle));
-        if (!matches)
-            continue;
+        const steps = Array.isArray(workflow.steps) ? workflow.steps : [];
+        if (selected.has('pinned') && !stars.has(workflow.id)) continue;
+        if (selected.has('approval') && !steps.some(step => step?.kind === 'approval')) continue;
+        if (selected.has('branch') && !steps.some(step => step?.kind === 'route')) continue;
+        if (selected.has('withoutCommand') && steps.some(step => step?.kind === 'command')) continue;
+        if (selected.has('withInput') && !workflow.inputs?.length) continue;
+        if (words.length) {
+            // Only fields already visible on a card, never executable or user-supplied bodies.
+            const text = [workflow.name, workflow.description, ...steps.map(step => step?.title)].map(searchableText);
+            if (!words.every(word => text.some(value => value.includes(word)))) continue;
+        }
         const origin = workflowSource(workflow);
         counts.all++;
         counts[origin]++;
@@ -55,39 +63,49 @@ export function filterWorkflowCatalog(list, { query = '', source = 'all' } = {})
 
 export const WF_PINS_KEY = 'solo.wfPins';
 
-export function loadPinnedWorkflows(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
-    try {
-        const raw = storage?.getItem?.(WF_PINS_KEY);
-        if (!raw)
-            return [];
-        const arr = JSON.parse(raw);
-        if (!Array.isArray(arr))
-            return [];
-        return [...new Set(arr.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()))];
-    }
-    catch {
-        return [];
-    }
+const pinsLimit = 50;
+function pinStorage() {
+    try { return globalThis.localStorage; }
+    catch { return null; }
+}
+function readPins(storage) {
+    if (!storage?.getItem) throw new Error('无法读取收藏');
+    const raw = storage.getItem(WF_PINS_KEY);
+    if (raw == null) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr) || arr.some(x => typeof x !== 'string')) throw new Error('收藏记录格式异常');
+    return [...new Set(arr.map(x => x.trim()).filter(Boolean))];
+}
+export function loadPinnedWorkflows(storage = pinStorage()) {
+    try { return readPins(storage); }
+    catch { return []; }
 }
 
-export function savePinnedWorkflows(ids, storage = typeof localStorage !== 'undefined' ? localStorage : null) {
-    const clean = [...new Set((Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()))].slice(0, 50);
-    try {
-        storage?.setItem?.(WF_PINS_KEY, JSON.stringify(clean));
-    }
-    catch { }
+export function savePinnedWorkflows(ids, storage = pinStorage()) {
+    if (!Array.isArray(ids)) return loadPinnedWorkflows(storage);
+    const clean = [...new Set(ids.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()))];
+    if (clean.length > pinsLimit) return loadPinnedWorkflows(storage);
+    try { storage.setItem(WF_PINS_KEY, JSON.stringify(clean)); }
+    catch { return loadPinnedWorkflows(storage); }
     return clean;
 }
 
-export function togglePinnedWorkflow(id, storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+export function togglePinnedWorkflow(id, storage = pinStorage(), { expected, replace } = {}) {
     const key = typeof id === 'string' ? id.trim() : '';
-    const cur = loadPinnedWorkflows(storage);
-    if (!key)
-        return { pinned: false, ids: cur };
+    let cur;
+    try { cur = readPins(storage); }
+    catch { return { error: '无法读取收藏，原有记录未改动。' }; }
     const exists = cur.includes(key);
-    const next = exists ? cur.filter(x => x !== key) : [key, ...cur];
-    const saved = savePinnedWorkflows(next, storage);
-    return { pinned: !exists, ids: saved };
+    if (!key) return { pinned: false, ids: cur };
+    if (expected && JSON.stringify(cur) !== JSON.stringify(expected))
+        return { error: '收藏已变化，请重新核对。', ids: cur };
+    if (!exists && cur.length > pinsLimit) return { error: '现有收藏超过 50 项，请先取消部分收藏。' };
+    if (!exists && cur.length >= pinsLimit && !(replace && expected))
+        return { limit: true, ids: cur };
+    const next = exists ? cur.filter(x => x !== key) : [key, ...cur.slice(0, pinsLimit - 1)];
+    try { storage.setItem(WF_PINS_KEY, JSON.stringify(next)); }
+    catch { return { error: '无法保存收藏，请检查应用存储空间。' }; }
+    return { pinned: !exists, ids: next };
 }
 
 export function sortWorkflowsWithPins(list, pinnedIds = []) {

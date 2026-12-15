@@ -1,6 +1,7 @@
 const DEFAULT_WIDTH = 1320;
 const DEFAULT_HEIGHT = 860;
-const MIN_WIDTH = 900;
+// Allow side-by-side windows on scaled displays. The sidebar floats below 741 CSS pixels.
+const MIN_WIDTH = 560;
 const MIN_HEIGHT = 600;
 
 function workArea(display) {
