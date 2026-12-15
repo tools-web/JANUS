@@ -350,11 +350,11 @@ export function listSessions(cwd, limit = 20, host, includeIds = []) {
             changed = true;
         }
     }
-    // Keep cold-start I/O bounded. A held message can predate the normal
+    // At most 64 held queues plus 64 marked sessions can predate the normal
     // window. Only add existing directory entries, never resolve caller paths.
     const candidates = new Set(files.slice(0, 300));
     if (Array.isArray(includeIds)) {
-        for (const id of includeIds.slice(0, 64)) {
+        for (const id of includeIds.slice(0, 128)) {
             if (typeof id !== 'string' || id.length > 96) continue;
             const name = id + '.json';
             if (present.has(name)) candidates.add(name);

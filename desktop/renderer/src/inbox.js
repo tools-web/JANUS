@@ -1,6 +1,7 @@
 import { ago, h, icon, locName, locParts, isRemote } from './dom.js';
-import { openDialog } from './ui.js';
-import { inboxResults } from './inbox-model.js';
+import { confirmDialog, errorToast, openDialog, showMenu, toast } from './ui.js';
+import { inboxResults, projectKey } from './inbox-model.js';
+import { inboxProjects } from './inbox-projects.js';
 
 const groups = [
     ['all', '全部'], ['waiting', '待处理'], ['running', '运行中'], ['recover', '可恢复'], ['finished', '近期结果'],
@@ -43,40 +44,75 @@ export function paintReminder(slot, entries, dismissed, show) {
 }
 
 /** Live, read-only task overview. All decisions stay inside the owning session. */
-export function openInbox({ project, read, refresh, visit, closed, initial = 'all' }) {
+export function openInbox({ project, read, refresh, visit, closed, marks, initial = 'all' }) {
     const opener = document.activeElement;
-    let filter = initial, local = false, loading = false, disposed = false, opening = false;
+    let filter = initial, selected = '', loading = false, disposed = false, opening = false;
+    let projects = [], labels = new Map(), menu, queryRevision = 0;
+    const projectTitle = loc => labels.get(projectKey(loc))?.name || projectName(loc);
     let rows = [], limit = 40, signature = '', composing = false;
     const error = h('p', { class: 'ib-error', hidden: true, role: 'alert' });
     const list = h('div', { class: 'ib-list', role: 'group', 'aria-label': '任务列表' });
     const input = h('input', { type: 'search', placeholder: '搜索会话、项目或工作流', spellcheck: false,
         maxLength: 180, 'aria-label': '搜索任务' });
-    const scope = button('ib-scope', '只看当前项目', () => { local = !local; reset(); },
-        icon('folder'), h('span', null, projectName(project)));
-    scope.hidden = !project;
+    const scopeLabel = h('span');
+    const scope = button('ib-scope', '只看当前项目', () => {
+        if (!project && !selected) return chooseProject();
+        selectProject(selected ? '' : project);
+    }, icon('folder'), scopeLabel);
+    const picker = button('ib-projects', '按项目筛选任务与回看标记', chooseProject, icon('down'));
+    picker.setAttribute('aria-haspopup', 'menu');
+    picker.setAttribute('aria-expanded', 'false');
+    const scopeBox = h('div', { class: 'ib-project-filter' }, scope, picker);
+    function selectProject(loc) {
+        if (disposed) return;
+        selected = loc;
+        reset();
+        input.focus({ preventScroll: true });
+    }
+    function chooseProject() {
+        if (menu?.el.isConnected) return menu.close(true);
+        const options = [{ label: '全部项目', icon: 'inbox', checked: !selected, onClick: () => selectProject('') }];
+        for (const p of projects) {
+            const parts = [p.current && '当前项目', p.waiting && p.waiting + ' 待处理',
+                p.running && p.running + ' 运行中', p.recover && p.recover + ' 可恢复',
+                p.marks && p.marks + ' 回看'].filter(Boolean);
+            options.push({ label: p.name, icon: p.remote ? 'server' : 'folder',
+                sub: parts.join(' · ') || (p.total ? '近期结果' : '暂无任务'),
+                desc: p.total + ' 项', checked: p.key === projectKey(selected), onClick: () => selectProject(p.cwd) });
+        }
+        menu = showMenu(picker, options, { width: Math.min(375, window.innerWidth - 24), alignRight: true,
+            menuLabel: '筛选收件箱项目' });
+        menu.el.classList.add('ib-project-menu');
+    }
     const reload = button('ib-icon', '刷新会话状态', () => void load(), icon('refresh'));
     const exit = button('ib-icon', '关闭收件箱（Esc）', () => close(), icon('x'));
     const heading = h('div', { class: 'ib-head' }, h('span', { class: 'ib-symbol' }, icon('inbox')),
-        h('h2', null, '任务收件箱'), scope, reload, exit);
-    const tabs = groups.map(([id, title]) => {
+        h('h2', null, '任务收件箱'), scopeBox, reload, exit);
+    const categories = marks ? [...groups, ['marks', '回看']] : groups;
+    const tabs = categories.map(([id, title]) => {
         const b = button('ib-tab', title, () => { filter = id; reset(); }, title, h('span'));
         b.dataset.filter = id;
         return b;
     });
     const summary = h('span', { role: 'status', 'aria-live': 'polite' });
+    const help = h('span');
     const body = h('div', { class: 'task-inbox' }, heading,
         h('label', { class: 'ib-search' }, icon('search'), input, h('kbd', null, '↑ ↓')),
         h('div', { class: 'ib-tabs', role: 'group', 'aria-label': '筛选状态' }, tabs),
         error, list,
-        h('footer', null, summary, h('span', null, '打开会话后再确认操作或继续工作流')));
+        h('footer', null, summary, help));
     const close = openDialog({ title: '任务收件箱', body, wide: true, containKeys: true, onClose: () => {
         disposed = true;
+        menu?.close();
+        collapsePreview();
         closed();
         if (!opening && opener?.isConnected) opener.focus({ preventScroll: true });
     } });
     body.closest('.dialog').setAttribute('aria-label', '任务收件箱');
 
     function reset() {
+        queryRevision++;
+        showError('');
         limit = 40;
         list.scrollTop = 0;
         render();
@@ -100,8 +136,9 @@ export function openInbox({ project, read, refresh, visit, closed, initial = 'al
         }
     }
     async function open(row) {
-        if (opening || disposed || row.managed) return;
+        if (opening || disposed || row.managed || row.reason) return;
         opening = true;
+        const wanted = queryRevision;
         showError('');
         list.inert = true;
         reload.disabled = true;
@@ -109,7 +146,18 @@ export function openInbox({ project, read, refresh, visit, closed, initial = 'al
             // Re-read current metadata across IPC. No auto-reply, auto-grant,
             // background run or workflow continuation from this dialog.
             await refresh(row.bucket === 'recover' || row.type === 'refine' || row.type === 'held');
-            if (disposed) return;
+            if (disposed || wanted !== queryRevision) return;
+            if (row.mark) {
+                const current = marks.list().find(m => m.key === row.key);
+                if (!current || current.reason || current.mark.saved !== row.mark.saved || current.cwd !== row.cwd) {
+                    showError('回看标记或会话已变化，请核对列表。');
+                    render();
+                    return;
+                }
+                close();
+                await marks.visit(row.mark).catch(errorToast);
+                return;
+            }
             const latest = read().find(r => r.id === row.id);
             if (!latest || latest.type !== row.type || latest.cwd !== row.cwd || latest.managed) {
                 showError('这项任务的状态已变化，请核对刷新后的列表。');
@@ -127,7 +175,7 @@ export function openInbox({ project, read, refresh, visit, closed, initial = 'al
         }
     }
     function createRow(row) {
-        const project = projectName(row.cwd);
+        const project = projectTitle(row.cwd);
         const action = row.managed ? '从侧栏打开' : actions[row.type];
         const details = [project, row.workflow && !row.title.startsWith(row.workflow) && row.workflow, row.detail]
             .filter(Boolean).join(' · ');
@@ -142,58 +190,161 @@ export function openInbox({ project, read, refresh, visit, closed, initial = 'al
         node.dataset.bucket = row.bucket;
         node.dataset.type = row.type;
         node.dataset.id = row.id;
+        node.dataset.key = row.id;
         node.disabled = row.managed;
         return node;
     }
+    let expanded;
+    function collapsePreview() {
+        if (!expanded) return;
+        expanded.control.setAttribute('aria-expanded', 'false');
+        expanded.panel.replaceChildren();
+        expanded.panel.hidden = true;
+        expanded = null;
+    }
+    async function previewMark(row, control, panel) {
+        if (disposed || opening || row.reason) return;
+        const wasOpen = control === expanded?.control;
+        collapsePreview();
+        if (wasOpen) return;
+        const ticket = expanded = { control, panel };
+        control.setAttribute('aria-expanded', 'true');
+        panel.hidden = false;
+        panel.textContent = '正在核对提问…';
+        try {
+            const result = await marks.preview(row.mark);
+            if (disposed || expanded !== ticket || !panel.isConnected) return;
+            if (!result) {
+                panel.textContent = '原提问已变化或无法核对。请打开会话检查。';
+                return;
+            }
+            const details = [(row.mark.turn === result.turn ? '第 ' : '当前第 ') + result.turn + ' 轮', result.attachments ? result.attachments + ' 个附件' : '',
+                result.truncated ? '仅显示开头' : ''].filter(Boolean).join(' · ');
+            panel.replaceChildren(h('small', null, details),
+                h('div', { class: 'ib-preview-text', dir: 'auto' }, result.text || '这轮没有文字内容。'));
+        } catch {
+            if (expanded === ticket && !disposed) panel.textContent = '无法预览提问，请重新打开会话。';
+        } finally {
+            if (!disposed && expanded === ticket) panel.scrollIntoView({ block: 'nearest' });
+        }
+    }
+    async function removeMark(row, source) {
+        if (disposed || opening) return;
+        if (!await confirmDialog({ title: '移除回看标记？', message: '「' + row.title + '」' + row.label + '的标记将被移除。对话内容不变。',
+            ok: '移除', defaultCancel: true })) {
+            if (!disposed && source.isConnected) source.focus();
+            return;
+        }
+        if (disposed) return;
+        try {
+            marks.remove(row.mark);
+            render();
+            input.focus({ preventScroll: true });
+            toast('已移除回看标记');
+        } catch (e) { showError(e.message); }
+    }
+    function markNode(row) {
+        const details = [projectTitle(row.cwd), row.reason || ago(row.mark.saved) + '标记'].filter(Boolean).join(' · ');
+        const name = row.title + ' · ' + row.label;
+        const jump = button('ib-row', name + ' · ' + details, () => void open(row),
+            h('span', { class: 'ib-symbol' }, icon('bookmark')),
+            h('span', { class: 'ib-copy' },
+                h('span', { class: 'ib-line' }, h('b', null, row.title), h('small', null, row.label)),
+                h('span', { class: 'ib-meta' }, details)),
+            h('span', { class: 'ib-end' }, row.reason ? null : '定位提问'));
+        jump.dataset.id = row.mark.sid;
+        jump.dataset.key = row.key;
+        jump.dataset.type = 'mark';
+        jump.disabled = !!row.reason;
+        const panel = h('div', { class: 'ib-preview', hidden: true, role: 'status', tabindex: '0' });
+        const preview = button('ib-icon ib-peek', '预览提问 · ' + name, () => void previewMark(row, preview, panel), icon('eye'));
+        preview.dataset.key = row.key;
+        preview.disabled = !!row.reason;
+        preview.setAttribute('aria-expanded', 'false');
+        const remove = button('ib-icon ib-unmark', '移除标记 · ' + name, () => void removeMark(row, remove), icon('x'));
+        remove.dataset.key = row.key;
+        return h('div', { class: 'ib-mark-row' }, jump, preview, remove, panel);
+    }
     function render(entries = read()) {
         if (disposed || composing) return;
+        const reviewing = filter === 'marks';
+        const allMarks = marks?.list() ?? [];
+        const marked = (selected || input.value) ? marks?.list(selected, input.value) ?? [] : allMarks;
+        ({ projects, index: labels } = inboxProjects(entries, allMarks, project, selected));
         const { counts, rows: next } = inboxResults(entries, {
-            filter, project: local ? project : '', query: input.value,
+            filter: reviewing ? 'all' : filter, project: selected, query: input.value,
         });
-        scope.setAttribute('aria-pressed', String(local));
-        scope.title = local ? '切换到全部项目' : '只看当前项目 · ' + projectName(project);
+        counts.marks = marked.length;
+        input.placeholder = reviewing ? '搜索会话、项目或轮次（如第6轮）' : '搜索会话、项目或工作流';
+        input.setAttribute('aria-label', reviewing ? '搜索回看标记' : '搜索任务');
+        help.textContent = reviewing ? '选中标记后按空格预览，按 Enter 定位' : '打开会话后再确认操作或继续工作流';
+        list.setAttribute('aria-label', reviewing ? '回看标记' : '任务列表');
+        scopeBox.hidden = !projects.length;
+        scopeLabel.textContent = selected || project ? projectTitle(selected || project) : '全部项目';
+        scope.setAttribute('aria-pressed', String(!!selected));
+        scope.title = selected ? '查看全部项目 · 当前筛选 ' + projectTitle(selected)
+            : project ? '只看当前项目 · ' + projectTitle(project) : '选择项目';
         scope.setAttribute('aria-label', scope.title);
         tabs.forEach((tab, i) => {
-            const [id, title] = groups[i];
+            const [id, title] = categories[i];
             tab.setAttribute('aria-pressed', String(id === filter));
             tab.setAttribute('aria-label', title + ' ' + counts[id]);
             tab.lastChild.textContent = counts[id];
         });
-        rows = next;
+        rows = reviewing ? marked : next;
         const visible = rows.slice(0, limit);
-        const key = JSON.stringify([filter, local, input.value, rows.length,
-            visible.map(r => [r.stamp, r.title, r.workflow, r.label, r.detail, r.managed])]);
+        const key = JSON.stringify([filter, selected, input.value, rows.length,
+            visible.map(r => reviewing ? [r.key, r.mark.saved, r.title, projectTitle(r.cwd), r.reason, r.label] :
+                [r.stamp, r.title, r.workflow, r.label, r.detail, r.managed, projectTitle(r.cwd)])]);
         if (signature === key) return;
         signature = key;
         const previous = document.activeElement;
         const focused = list.contains(previous);
-        const nodes = visible.map(createRow);
-        if (rows.length > limit) nodes.push(button('ib-more', '显示更多任务', () => {
+        collapsePreview();
+        const nodes = visible.map(reviewing ? markNode : createRow);
+        if (rows.length > limit) nodes.push(button('ib-more', reviewing ? '显示更多标记' : '显示更多任务', () => {
             const first = limit;
             limit += 40;
             render();
-            list.children[first]?.focus();
+            const item = list.children[first];
+            (reviewing ? item?.querySelector('button:not(:disabled)') : item)?.focus();
         }, `显示更多 · 还有 ${rows.length - limit} 项`));
         if (!nodes.length) {
-            const filtered = input.value.trim() || local || filter !== 'all';
+            const filtered = input.value.trim() || selected || (!reviewing && filter !== 'all');
             const empty = h('div', { class: 'ib-empty' }, icon(filtered ? 'search' : 'check'),
-                h('strong', null, filtered ? '没有匹配的任务' : '目前没有待处理的任务'),
-                h('span', null, filtered ? '试试其他状态或项目。' : '需要你确认的操作、进行中的会话和最近完成的工作流会显示在这里。'),
+                h('strong', null, reviewing ? (filtered ? '没有匹配的标记' : '还没有回看标记') :
+                    filtered ? '没有匹配的任务' : '目前没有待处理的任务'),
+                h('span', null, filtered ? '试试其他状态或项目。' : reviewing ?
+                    '点提问旁或回答末尾的书签，下次可以从这里直接回到那一轮。' :
+                    '需要你确认的操作、进行中的会话和最近完成的工作流会显示在这里。'),
                 filtered && button('ib-more', '清除全部筛选', () => {
-                    input.value = ''; filter = 'all'; local = false; reset(); input.focus();
+                    input.value = ''; filter = reviewing ? 'marks' : 'all'; selected = ''; reset(); input.focus();
                 }, '清除筛选'));
             nodes.push(empty);
         }
         list.replaceChildren(...nodes);
-        summary.textContent = `${local ? '本项目' : '全部项目'} · ${rows.length} 项`;
-        if (focused && !opening) (nodes.find(n => n.dataset.id && n.dataset.id === previous.dataset.id && !n.disabled) || input).focus({ preventScroll: true });
+        summary.textContent = (selected ? '所选项目' : '全部项目') + ' · ' + rows.length + (reviewing ? ' 个标记' : ' 项');
+        if (reviewing && marks.error()) showError(marks.error());
+        if (focused && !opening) {
+            const selector = previous.classList.contains('ib-unmark') ? '.ib-unmark' :
+                previous.classList.contains('ib-peek') ? '.ib-peek' : '.ib-row';
+            const match = [...list.querySelectorAll(selector)].find(n => n.dataset.key === previous.dataset.key && !n.disabled);
+            (match || input).focus({ preventScroll: true });
+        }
     }
     input.addEventListener('compositionstart', () => { composing = true; });
     input.addEventListener('compositionend', () => { composing = false; reset(); });
     input.addEventListener('input', () => { if (!composing) reset(); });
     body.addEventListener('keydown', e => {
         if (e.defaultPrevented || composing || e.isComposing || e.keyCode === 229 || opening ||
-            e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
+            e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) return;
+        if (e.key === ' ') {
+            if (e.target.matches?.('.ib-row[data-type=mark]:not(:disabled)')) {
+                e.preventDefault();
+                if (!e.repeat) e.target.closest('.ib-mark-row')?.querySelector('.ib-peek')?.click();
+            }
+            return;
+        }
         const results = [...list.querySelectorAll('.ib-row:not(:disabled)')];
         const index = results.indexOf(e.target);
         if (!results.length || (index === -1 && e.target !== input)) return;

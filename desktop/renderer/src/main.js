@@ -27,6 +27,7 @@ import { createStartWorkspace } from './start-workspace.js';
 import { appendStarter } from './start-model.js';
 import { inboxEntries, inboxResults, liveActivity } from './inbox-model.js';
 import { openInbox, paintReminder } from './inbox.js';
+import { createTurnMarks } from './turn-marks-ui.js';
 import { canPauseAfterStep, workflowTarget } from './workflow-target.js';
 import { createDraftSync } from './draft-sync.js';
 import { mountDraftNotice } from './draft-notice.js';
@@ -248,7 +249,14 @@ const toBottomBtn = h('button', { type: 'button', class: 'to-bottom no-drag', ti
     icon('arrow-down'), h('span', { class: 'latest-label' }, '回到最新'), h('span', { class: 'fresh-label' }, '有新消息'));
 const dockInner = h('div', { class: 'dock-inner' }, toBottomBtn);
 const dock = h('div', { class: 'dock' }, dockInner);
+const turnMarks = createTurnMarks({
+    view: currentView, sessions: () => S.sessions, refresh: refreshSessions,
+    update: () => { turnMarks.paintVisible(transcript.el, turnNav); refreshInbox(); },
+    open: id => viewingNow(id) ? undefined : openSession(id),
+    jump: id => turnNav.jump(id),
+});
 const transcript = new Transcript({
+    turnMark: item => turnMarks.button(item),
     cwd: () => currentView()?.state.cwd,
     editResend: (ts, text) => void editResend(ts, text),
     rewind: ts => void rewind(ts),
@@ -936,7 +944,7 @@ async function refreshRecovery() {
 }
 function showInbox(initial = 'all') {
     if (inbox) return inbox.focus();
-    inbox = openInbox({ project: currentLoc(), read: taskEntries, initial,
+    inbox = openInbox({ project: currentLoc(), read: taskEntries, initial, marks: turnMarks,
         closed: () => { inbox = null; },
         refresh: async (withRecovery = true) => {
             if (withRecovery) await Promise.all([refreshRecovery(), heldMessages.refresh()]);
@@ -2097,6 +2105,7 @@ function renderSession(v) {
     chatFlagTicker.update(v, true);
     transcript.reset(v.items, !busy(v) && !v.perms.length && !v.questions.length && !v.connecting);
     turnNav.update(v, true);
+    turnMarks.paintVisible(transcript.el, turnNav);
     syncStatus(v);
     transcript.setActions(!busy(v), Boolean(v.state.failed));
     scroller.replaceChildren(transcript.el);
@@ -2126,7 +2135,8 @@ function pruneViews() {
 let sessionListRevision = 0;
 async function refreshSessions() {
     const revision = ++sessionListRevision;
-    const sessions = await call('session.list', [...heldMessages.counts().keys()]);
+    const include = new Set([...heldMessages.counts().keys(), ...turnMarks.sessions()]);
+    const sessions = await call('session.list', [...include]);
     if (revision !== sessionListRevision) return;
     S.sessions = sessions;
     sidebar.render();
@@ -3309,6 +3319,9 @@ async function removeSession(id) {
     if (held?.error) return toast('暂存文件异常，已保留会话。请检查本机数据目录下的 held-queues。');
     const queued = queuedFor(id).slice();
     const affected = ['对话记录'];
+    const marked = turnMarks.count(id);
+    const markStamp = turnMarks.stamp(id);
+    if (marked) affected.push(marked + ' 个回看标记');
     if (held?.count) affected.push(`本机暂存的 ${held.count} 条消息`);
     if (queued.length) affected.push(`${queued.length} 条待发消息`);
     const message = affected.join('、') + '会被删除。项目里的文件不受影响。';
@@ -3316,6 +3329,8 @@ async function removeSession(id) {
         return;
     await act(async () => {
         const next = queuedFor(id);
+        if (turnMarks.stamp(id) !== markStamp)
+            return toast('回看标记已变化，请重新核对后再删除。');
         if (flushing.has(id) || queued.length !== next.length || queued.some((item, i) => item !== next[i]))
             return toast('队列已变化，请重新核对后再删除。');
         removingSessionIds.add(id);
@@ -3327,6 +3342,7 @@ async function removeSession(id) {
         try {
             await call('session.remove', id, held?.revision ?? '');
             heldMessages.forget(id);
+            turnMarks.forget(id);
             detachedQueues.delete(id);
             S.views.delete(id);
         }
@@ -3422,6 +3438,7 @@ function paletteCommands() {
     const dark = document.documentElement.dataset.dark === '1';
     const list = [
         { label: '新建会话', icon: 'plus', keys: 'Ctrl+N', run: () => void newSession() },
+        { label: '回看标记', icon: 'bookmark', hint: '已收藏的对话轮次 · 书签', run: () => showInbox('marks') },
         { label: '任务收件箱', icon: 'inbox', keys: 'F7', hint: '待处理、运行中、复核点、恢复与结果', run: () => showInbox() },
         { label: '打开项目文件夹…', icon: 'folder', keys: 'Ctrl+Shift+O', run: () => void pickProject(S.screen !== 'session') },
         ...(['home', 'session'].includes(S.screen) ? [{ label: '运行方案…', icon: 'sliders', keys: 'F8', hint: '计划、协作、权限、队列、MCP', run: showRunSetup }] : []),
@@ -3813,8 +3830,10 @@ function applyEvent(ev) {
                     transcript.patch(ev.item.id, ev.item);
                     if (typeof chatFlagTicker !== 'undefined')
                         chatFlagTicker.update(v, true);
-                    if (ev.item.kind === 'user' && typeof turnNav !== 'undefined')
+                    if (ev.item.kind === 'user' && typeof turnNav !== 'undefined') {
                         turnNav.update(v, true);
+                        if (turnMarks.count(v.sid)) turnMarks.paintVisible(transcript.el, turnNav);
+                    }
                     if (ev.item.kind === 'tool' && ev.item.name === 'Task')
                         syncSubagentsPill(v);
                 }
@@ -3826,8 +3845,10 @@ function applyEvent(ev) {
                     transcript.add(ev.item);
                     if (typeof chatFlagTicker !== 'undefined')
                         chatFlagTicker.update(v, true);
-                    if (ev.item.kind === 'user' && typeof turnNav !== 'undefined')
+                    if (ev.item.kind === 'user' && typeof turnNav !== 'undefined') {
                         turnNav.update(v, true);
+                        if (turnMarks.count(v.sid)) turnMarks.paintVisible(transcript.el, turnNav);
+                    }
                     if (ev.item.kind === 'tool' && ev.item.name === 'Task')
                         syncSubagentsPill(v);
                 }

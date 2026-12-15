@@ -14,6 +14,8 @@
     "desktop/renderer/src/appearance.js",
     "desktop/renderer/src/start-model.js",
     "desktop/renderer/src/inbox-model.js",
+    "desktop/renderer/src/inbox-projects.js",
+    "desktop/renderer/src/turn-marks.js",
     "desktop/renderer/src/workflow-target.js",
     "desktop/renderer/src/workflow-graph.js",
     "desktop/renderer/src/workflow-form.js",

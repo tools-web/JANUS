@@ -109,6 +109,7 @@ const PATHS = {
     monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
     send: 'M12 19V5M5 12l7-7 7 7',
     flow: 'M4 4h6v5H4zM14 15h6v5h-6zM7 9v3a2 2 0 0 0 2 2h5M17 15V9M14 6h6',
+    bookmark: 'M6 3h12a1 1 0 0 1 1 1v17l-7-4.8L5 21V4a1 1 0 0 1 1-1Z',
     pin: 'M9 3h6l-1 6 3 3v1H7v-1l3-3zM12 13v8',
     stepper: 'M5 5h.01M5 12h.01M5 19h.01M9 5h10M9 12h10M9 19h10',
     think: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1.1 1.3 1.1 2.2h5c0-.9.5-1.7 1.1-2.2A6 6 0 0 0 12 3z',

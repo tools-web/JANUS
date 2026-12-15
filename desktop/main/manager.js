@@ -15,6 +15,7 @@ import { BUILTIN_MCP, builtinMcpConfigs, connectMcp, isBuiltinMcp } from '../../
 import { expandMentions } from '../../src/mentions.js';
 import { loadSession, loadSessionForPeek, newSessionId, saveSession, saveSessionAsync, takeSession, titleOf, titleText } from '../../src/session.js';
 import { liveActivity } from '../renderer/src/inbox-model.js';
+import { turnPreview } from './turn-preview.js';
 import { learnSkill } from '../../src/skilllearn.js';
 import { loadWorkflows, newRun, prepareWorkflowResume, recordRun, runWorkflow } from '../../src/workflow.js';
 import { canPauseAfterStep, supportsCheckpoints, workflowTarget } from '../renderer/src/workflow-target.js';
@@ -1344,6 +1345,19 @@ export class Manager {
      */
     isRemoving(id) {
         return Boolean(this.removingIds?.has(id));
+    }
+    previewMark(mark) {
+        // Do not call peek/open here. A preview must never change the active session.
+        return turnPreview(mark, id => {
+            if (this.isRemoving(id)) return null;
+            const live = this.live.get(id);
+            if (live?.closing || live?.deleting) return null;
+            const data = live?.data ?? loadSession(id);
+            if (!data || data.id !== id || data.archivedAt || data.workflow?.workflow?.id === 'race') return null;
+            const items = live?.items ?? savedItems(data.display, data.archived ?? [], data.messages ?? [], [], data.cwd);
+            return { items, current: item => !this.isRemoving(id) && this.live.get(id) === live &&
+                !data.archivedAt && (!live || (!live.closing && !live.deleting && live.items.includes(item))) };
+        });
     }
     async peek(id) {
         if (this.removingIds?.has(id))

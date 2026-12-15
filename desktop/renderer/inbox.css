@@ -78,10 +78,21 @@
 .task-inbox .ib-symbol .i { width: 18px; height: 18px; }
 .task-inbox :is(.ib-icon, .ib-scope, .ib-tab, .ib-more) { color: var(--ink-2); font-weight: 500; font-size: 13px; }
 .task-inbox :is(.ib-icon, .ib-scope, .ib-tab, .ib-more):hover { color: var(--ink); background: var(--hover); }
-.task-inbox .ib-scope {
-    padding: 5px 9px; height: 31px; max-width: 34%; font-size: 12.5px; gap: 6px;
+.ib-project-filter:not([hidden]) {
+    display: inline-flex; align-items: stretch; flex: 0 1 auto; min-width: 0; max-width: 38%;
     border: 1px solid var(--line); border-radius: 8px;
 }
+.task-inbox .ib-scope {
+    padding: 5px 8px; min-width: 0; height: 31px; font-size: 12.5px; gap: 6px; border-radius: 7px 0 0 7px;
+}
+.task-inbox .ib-projects {
+    display: grid; place-items: center; width: 28px; flex: none; color: var(--ink-2);
+    border-inline-start: 1px solid var(--line-strong); border-radius: 0 7px 7px 0;
+}
+.task-inbox .ib-projects:is(:hover,[aria-expanded=true]) { background: var(--hover); color: var(--ink); }
+.ib-project-menu .mi .stack > span { white-space: normal; overflow-wrap: anywhere; }
+.ib-project-menu .mi .stack small { color: var(--muted); }
+.ib-project-menu .mi .d { flex: none; font-variant-numeric: tabular-nums; }
 .task-inbox .ib-scope[aria-pressed=true] { color: var(--accent-ink); background: var(--accent-soft); }
 .task-inbox .ib-search {
     color: var(--muted); border-radius: 10px; height: 40px; flex: none;
@@ -141,4 +152,41 @@
     .task-inbox { height: calc(100dvh - 28px); }
     .task-inbox .ib-head, .task-inbox .ib-tabs { padding-block: 6px; }
     .task-inbox footer { display: none; }
+}
+
+/* Bookmarks are a separate view, never part of the pending task count. */
+.task-inbox .ib-tab[data-filter=marks] { margin-inline-start: auto; }
+.task-inbox .ib-tab[data-filter=marks]::before {
+    content: ''; width: 10px; height: 13px; background: currentColor;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+}
+.ib-mark-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+    column-gap: 3px; padding-inline-end: 8px;
+}
+.ib-mark-row .ib-peek[aria-expanded=true] { color: var(--accent-ink); background: var(--accent-soft); }
+.ib-preview {
+    grid-column: 1 / -1; margin: 0 4px 13px 57px; padding: 10px 14px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
+    max-height: min(184px, 30dvh); overflow-y: auto; color: var(--ink-2); line-height: 1.65;
+}
+.ib-preview small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.ib-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; }
+.ib-preview:focus-visible { outline: 2px solid var(--accent); }
+.ib-mark-row + .ib-mark-row { border-top: 1px solid var(--line); }
+.ib-mark-row .ib-row { --tone: var(--accent-ink); }
+.ib-mark-row .ib-row:disabled { --tone: var(--muted); opacity: 1; color: var(--muted); }
+.ib-mark-row .ib-unmark:hover { color: var(--red); }
+.msg.user .turn-mark[aria-pressed=true], .msg.ai .reply-mark[aria-pressed=true] { color: var(--accent-ink); background: var(--accent-soft); }
+:is(.turn-mark, .reply-mark)[aria-pressed=true] .i { fill: currentColor; }
+.msg.user:has(.turn-mark[aria-pressed=true]) .bubble {
+    border-inline-end: 3px solid var(--accent);
+}
+.turn-tick.is-marked .turn-dash { width: 15px; height: 3px; background: var(--accent); opacity: 1; }
+.turn-tick.is-marked:not(.on) .turn-dash { background: var(--amber); }
+.msg.user .msg-actions { flex-wrap: wrap; justify-content: flex-end; }
+@container inbox (max-width: 650px) {
+    .ib-preview { margin-inline: 8px 0; }
+    .task-inbox .ib-tabs:has([data-filter=marks]) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+    .task-inbox .ib-tabs:has([data-filter=marks]) .ib-tab { margin: 0; justify-content: center; padding-inline: 3px; }
 }
