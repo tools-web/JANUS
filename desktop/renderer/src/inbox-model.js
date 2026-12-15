@@ -7,7 +7,7 @@
  * @typedef {{id:string, title?:string, cwd?:string, updated?:number, archivedAt?:number, running?:boolean,
  *    waiting?:boolean, workflow?:string, activity?:Activity}} Meta
  * @typedef {{id:string, updated?:number, reason?:string, awaitingSubagents?:number, pendingTools?:number}} Recovery
- * @typedef {{queued?:Map<string,number>, unread?:Set<string>, interrupted?:Recovery[], now?:number}} Extras
+ * @typedef {{queued?:Map<string,number>, held?:Map<string,number>, unread?:Set<string>, interrupted?:Recovery[], now?:number}} Extras
  * @typedef {{id:string, title:string, cwd:string, workflow:string, updated:number, type:string, bucket:Bucket,
  *    label:string, detail:string, icon:string, rank:number, unread:boolean, managed:boolean, stamp:string}} Entry
  * @typedef {{id?:string, result?:string, index?:number, steps?:unknown[], active?:boolean}} Run
@@ -81,6 +81,7 @@ export function inboxEntries(sessions, extras = {}) {
         const interrupted = history && count(history.updated) >= updated && now - count(history.updated) <= recent
             && (!a.live || a.stopped || history.reason === 'active_goal') ? history : null;
         const queued = count(extras.queued?.get(s.id));
+        const held = count(extras.held?.get(s.id));
         const unread = !!extras.unread?.has(s.id);
         const workflow = s.workflow || '';
         const step = a.step && a.total ? `第 ${a.step}/${a.total} 步` : '';
@@ -88,12 +89,13 @@ export function inboxEntries(sessions, extras = {}) {
         const busy = !!(s.running || a.background || a.outcome === 'active');
         const refine = count(a.refine) || (!busy ? count(interrupted?.awaitingSubagents) : 0);
         const pending = queued > 0 ? `${queued} 条排队` : '';
+        const saved = held > 0 ? `${held} 条暂存` : '';
         /** @param {Bucket} bucket @param {string} type @param {string} label @param {string} icon @param {number} rank @param {string} [detail] */
         function add(bucket, type, label, icon, rank, detail = '') {
-            const details = [detail, step, pending].filter(Boolean).join(' · ');
+            const details = [detail, step, pending, saved].filter(Boolean).join(' · ');
             entries.push({ id: s.id, title: s.title || '新会话', cwd: s.cwd || '', workflow,
                 updated, type, bucket, label, detail: details, icon, rank, unread, managed: a.managed,
-                stamp: JSON.stringify([s.id, s.cwd, type, updated, a.outcome, a.step, a.total, a.permissions, a.questions, refine, queued]) });
+                stamp: JSON.stringify([s.id, s.cwd, type, updated, a.outcome, a.step, a.total, a.permissions, a.questions, refine, queued, held]) });
         }
         if (s.waiting || waiting) {
             const text = [a.permissions && `${a.permissions} 项权限`, a.questions && `${a.questions} 个问题`].filter(Boolean).join(' · ');
@@ -108,6 +110,8 @@ export function inboxEntries(sessions, extras = {}) {
             add('waiting', 'checkpoint', '待复核', 'checkpoint', 2, '步骤前暂停');
         } else if (queued) {
             add('waiting', 'queue', '待发送', 'list', 3);
+        } else if (held) {
+            add('waiting', 'held', '待取回', 'archive', 3);
         } else if (a.failed || a.outcome === 'failed') {
             add('recover', 'failed', '运行失败', 'alert', 5);
         } else if (a.outcome === 'stopped' || a.stopped || interrupted) {

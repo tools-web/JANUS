@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * @typedef {{id: string, manual: boolean, noWeb: boolean, mcpPaused?:boolean}} Choice
- * @typedef {{mode?: 'plan'|'ask', effort?: 'low'|'medium'|'high', web?: false, mcpPaused?:boolean}} Patch
+ * @typedef {{id: string, manual: boolean, noWeb: boolean, mcpPaused?:boolean, mcpExcluded?:string[]}} Choice
+ * @typedef {{mode?: 'plan'|'ask', effort?: 'low'|'medium'|'high', web?: false, mcpPaused?:boolean, mcpExcluded?:string[]}} Patch
  * @typedef {{id:string, title:string, detail:string, icon:string, mode:'plan'|'ask', effort:'low'|'medium'|'high'}} Profile
  * @typedef {{waiting?:boolean, failed?:boolean, turnInterrupted?:boolean, workflow?:{result?:string, phase?:string}}} RunState
  * @typedef {{state:RunState, queue:unknown[], perms:unknown[], questions:unknown[], offline?:unknown, connecting?:boolean}} QueueView
@@ -27,7 +27,7 @@ export function readFavorite(value) {
 }
 
 /**
- * @param {{mode?:string, effort?:string|null, web?:boolean, mcpPaused?:boolean}} options
+ * @param {{mode?:string, effort?:string|null, web?:boolean, mcpPaused?:boolean, mcpExcluded?:string[]}} options
  * @param {Choice} choice
  * @returns {Patch}
  */
@@ -40,6 +40,11 @@ export function sessionPatch(options, choice) {
     if (choice.noWeb && options.web) patch.web = false;
     if (typeof choice.mcpPaused === 'boolean' && choice.mcpPaused !== !!options.mcpPaused)
         patch.mcpPaused = choice.mcpPaused;
+    if (choice.mcpExcluded) {
+        const keys = [...new Set(choice.mcpExcluded)].sort();
+        if (JSON.stringify(keys) !== JSON.stringify([...(options.mcpExcluded ?? [])].sort()))
+            patch.mcpExcluded = keys;
+    }
     return patch;
 }
 

@@ -12,7 +12,7 @@ import { Composer, MODES } from './composer.js';
 import { Sidebar } from './sidebar.js';
 import { Panel } from './panel.js';
 import { Terminal } from './terminal.js';
-import { closeSettings, openSettings, settingsOpen, setDraftExportPreparation } from './settings-gateway.js';
+import { closeSettings, openSettings, settingsOpen, setArchiveActions, setDraftExportPreparation } from './settings-gateway.js';
 import { applyAppearance } from './appearance.js';
 import { editInstructions, renderProjects, renderTasks } from './pages.js';
 import { loadAgents, renderWorkflows, runDialog } from './workflows.js';
@@ -42,6 +42,8 @@ import { TurnNavigator } from './turn-navigator.js';
 import { openRunSetup } from './run-setup.js';
 import { queueTransition } from './run-policy.js';
 import { createInputQueue } from './input-queue.js';
+import { createHeldMessages, pendingInputs } from './held-messages.js';
+import { openHeldDialog } from './held-dialog.js';
 import { effectiveHomeOptions, mergeHomeOptions, pendingSessionOptions } from './home-options.js';
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
@@ -228,6 +230,9 @@ const { el: topbar, anchor: toolbarAnchor } = createSessionToolbar({
 const scroller = h('div', { class: 'scroller' });
 const asksEl = h('div', { style: 'display:flex; flex-direction:column; gap:8px' });
 const queueEl = h('div', { class: 'queue', hidden: true });
+const heldCount = h('span');
+const heldEl = h('button', { class: 'held-entry', type: 'button', hidden: true,
+    onclick: () => showHeld(currentView()) }, icon('archive'), heldCount, icon('right'));
 const hintEl = h('div', { class: 'hint' });
 const runObservationCopy = h('span', {class:'run-observation-copy',style:'flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.45'});
 const runObservationStop = h('button', {type:'button',class:'btn sm ghost run-observation-stop',onclick:() => {
@@ -441,6 +446,36 @@ const pausedQueues = new Set();
 // pause an automatic queue without changing the user's delivery preference.
 const manualQueues = new Set();
 const flushing = new Set();
+const hasInputDraft = () => Boolean(composer.ta.value || composer.atts.length || composer.pendingAttachments() ||
+    composer.failedAttachments() || composer.mismatchedAttachments());
+const heldMessages = createHeldMessages({
+    call, current: currentView, confirm: confirmDialog, notify: toast, flushing, paused: pausedQueues,
+    changed() {
+        const v = currentView();
+        if (v) {
+            queueView.render(v);
+            paintHeld(v);
+            composer.updateSend();
+        }
+        refreshInbox();
+    },
+});
+function paintHeld(v) {
+    const record = v && heldMessages.summary(v.sid);
+    heldEl.hidden = !record;
+    const label = record?.error ? '暂存文件异常' : record ? `本机暂存 · ${record.count} 条` : '';
+    if (heldCount.textContent !== label) heldCount.textContent = label;
+}
+function showHeld(v) {
+    if (!v || v !== currentView()) return;
+    const summary = heldMessages.summary(v.sid);
+    if (summary?.error) return toast('暂存文件异常，已保留原文件，请检查本机数据目录下的 held-queues。');
+    if (!summary?.count) return;
+    openHeldDialog({ shelf: heldMessages, sid: v.sid, current: currentView,
+        hasDraft: () => draftKey !== v.sid || hasInputDraft(),
+        fill: text => composer.setText(text, []), focusInput: () => composer.focus(),
+    });
+}
 const queueView = createInputQueue(queueEl, {
     current: currentView, busy,
     paused: v => pausedQueues.has(v.sid),
@@ -452,8 +487,8 @@ const queueView = createInputQueue(queueEl, {
         renderDock(v);
     },
     refresh: renderDock, edit: editQueued,
-    hasDraft: () => Boolean(composer.ta.value || composer.atts.length || composer.pendingAttachments() ||
-        composer.failedAttachments() || composer.mismatchedAttachments()),
+    hasDraft: hasInputDraft, saving: heldMessages.saving,
+    hold: v => void heldMessages.save(v).catch(errorToast),
     focusDraft: () => composer.ta.focus(),
 });
 function setDelivery(key, manual) {
@@ -472,12 +507,33 @@ function runSnapshot() {
         : v?.perms.length || v?.questions.length ? '请先回应正在等待的请求。' : '';
     const mcpLock = options.bgAgents || options.bgCommands ? '后台任务结束后可以调整 MCP。' : '';
     const key = JSON.stringify([S.screen, S.current, openSeq, sid, loc, options.mode, options.web, options.provider,
-        options.model, options.effort, options.serviceTier, options.mcpPaused, manual, locked, mcpLock]);
+        options.model, options.effort, options.serviceTier, options.mcpPaused, options.mcpExcluded, manual, locked, mcpLock]);
     return { sid, loc, options, profile, manual, key, locked, mcpLock };
 }
 function showRunSetup() {
     if (!['home', 'session'].includes(S.screen) || (S.screen === 'session' && !currentView()))
         return toast('请在首页或会话中打开运行方案');
+    const v = currentView();
+    if (v?.connecting && v.connection) {
+        const seq = openSeq, owner = document.activeElement;
+        let cancelled = false;
+        const cancel = h('button', { type: 'button', class: 'btn', onclick: () => close() }, '取消');
+        const close = openDialog({ title: '运行方案', containKeys: true,
+            body: h('div', { class: 'rs-connecting' },
+                h('p', { role: 'status' }, '正在连接原会话，连接后会显示当前设置。'), cancel),
+            onClose: () => {
+                cancelled = true;
+                if (owner?.isConnected) owner.focus({ preventScroll: true });
+            },
+        });
+        cancel.focus();
+        void v.connection.then(() => {
+            if (cancelled) return;
+            close();
+            if (seq === openSeq && currentView()?.sid === v.sid && !currentView()?.connecting) showRunSetup();
+        }).catch(error => { if (!cancelled) { close(); errorToast(error); } });
+        return;
+    }
     openRunSetup({
         snapshot: runSnapshot, settings: openSettings,
         tools: showToolSetup,
@@ -490,7 +546,7 @@ function showRunSetup() {
             } else {
                 S.homeOptions = mergeHomeOptions(S.homeOptions, patch, S.config);
                 setDelivery('home', manual);
-                startPage?.setMcpPaused(!!S.homeOptions.mcpPaused);
+                startPage?.setMcpPaused(!!S.homeOptions.mcpPaused, S.homeOptions.mcpExcluded?.length);
                 composer.sync();
                 composer.scheduleWfHint();
             }
@@ -543,12 +599,16 @@ async function startDrafts() {
     });
     await restore();
 }
+function pendingOnExit() {
+    return pendingInputs({ views: S.views, detached: detachedQueues, drafts, editor: composer,
+        saving: heldMessages.pending(), flushing: flushing.size > 0, dirty: draftSync?.status(draftKey).dirty });
+}
 async function flushForClose(id) {
     try { await persistDrafts(); }
     finally {
         // A failed or late save is still protected by beforeunload. The main
         // process ignores receipts for a previous close or a destroyed window.
-        await call('drafts.closeReady', id).catch(() => {});
+        await call('drafts.closeReady', id, pendingOnExit()).catch(() => {});
     }
 }
 function inputQueue(key = draftKey) {
@@ -855,7 +915,7 @@ function taskEntries() {
     const queued = new Map();
     for (const [sid, view] of S.views) if (view.queue?.length) queued.set(sid, view.queue.length);
     for (const [sid, items] of detachedQueues) if (items.length) queued.set(sid, items.length);
-    return inboxEntries(S.sessions, { interrupted: recovered, unread: S.unread, queued });
+    return inboxEntries(S.sessions, { interrupted: recovered, unread: S.unread, queued, held: heldMessages.counts() });
 }
 function refreshInbox() {
     const entries = taskEntries();
@@ -878,7 +938,10 @@ function showInbox(initial = 'all') {
     if (inbox) return inbox.focus();
     inbox = openInbox({ project: currentLoc(), read: taskEntries, initial,
         closed: () => { inbox = null; },
-        refresh: (withRecovery = true) => Promise.all([refreshSessions(), withRecovery && refreshRecovery()]),
+        refresh: async (withRecovery = true) => {
+            if (withRecovery) await Promise.all([refreshRecovery(), heldMessages.refresh()]);
+            await refreshSessions();
+        },
         visit: async row => {
             try {
                 await openSession(row.id);
@@ -892,6 +955,7 @@ function showInbox(initial = 'all') {
                     v.state.workflow.result !== 'done')) {
                     revealSessionWorkflow(v);
                 } else if (row.type === 'queue') composer.focus();
+                else if (row.type === 'held') showHeld(v);
             } catch (error) { errorToast(error); }
         },
     });
@@ -1189,6 +1253,7 @@ function renderHome() {
         chat: isChat, domain: wdomMeta, modes: WORK_DOMAIN_MODES,
         cards: isChat ? CHAT_HOME_CARDS : wdomMeta.cards,
         guard: workGuardPill, editor: composer.el, recovery: homeRecoverySlot, mcpPaused: !!S.homeOptions?.mcpPaused,
+        mcpExcluded: S.homeOptions?.mcpExcluded?.length,
         hooks: {
             project: anchor => workspaceMenu(anchor, {
                 current: loc,
@@ -1913,6 +1978,7 @@ function revealSessionWorkflow(v) {
 const visibleQueueSizes = new WeakMap();
 function renderQueueAndHints(v) {
     queueView.render(v);
+    paintHeld(v);
     if (v && (visibleQueueSizes.get(v) ?? 0) !== v.queue.length) {
         visibleQueueSizes.set(v, v.queue.length);
         refreshInbox();
@@ -1949,6 +2015,9 @@ function renderQueueAndHints(v) {
     if (v?.state.mcpPaused)
         hintEl.append(h('button', { type: 'button', class: 'hint-review mcp-indicator',
             title: '当前会话不使用 MCP 工具。按 F8 调整运行方案。', onclick: showRunSetup }, 'MCP 已暂停'));
+    else if (v?.state.mcpExcluded?.length)
+        hintEl.append(h('button', { type: 'button', class: 'hint-review mcp-indicator',
+            title: '按 F8 查看本会话排除的服务。', onclick: showRunSetup }, `MCP 排除 ${v.state.mcpExcluded.length} 项`));
     composer.sync();
 }
 /** 0.86：只读查看 / 后台连接中的提示条 */
@@ -1996,7 +2065,9 @@ async function reconnect(id) {
         if (v === currentView())
             renderDock(v);
     }
-    return connectSession(id, Boolean(v));
+    const connection = connectSession(id, Boolean(v));
+    if (v) v.connection = connection;
+    return connection;
 }
 /** 状态行：运行中且没有在等你确认时显示 */
 function syncStatus(v) {
@@ -2017,7 +2088,7 @@ function renderSession(v) {
     dock.hidden = false;
     swapDraft(v.sid);
     reportLocation(v.sid);
-    dockInner.replaceChildren(toBottomBtn, asksEl, queueEl, goalEl, offlineEl, runObservationEl, composer.el, hintEl);
+    dockInner.replaceChildren(toBottomBtn, asksEl, queueEl, heldEl, goalEl, offlineEl, runObservationEl, composer.el, hintEl);
     if (!focusMode && S.prefs.panelOpen && !panel.isOpen && !panel.userClosed?.has(v.sid) && window.innerWidth >= 1024) {
         panel.show();
         layout.classList.add('panel-open');
@@ -2055,7 +2126,7 @@ function pruneViews() {
 let sessionListRevision = 0;
 async function refreshSessions() {
     const revision = ++sessionListRevision;
-    const sessions = await call('session.list');
+    const sessions = await call('session.list', [...heldMessages.counts().keys()]);
     if (revision !== sessionListRevision) return;
     S.sessions = sessions;
     sidebar.render();
@@ -2243,7 +2314,7 @@ async function openSession(id, recoveryEdit = null) {
     const latest = () => seq === openSeq && !removingSessionIds.has(id)
         && (recoveryEdit === null || draftEditRevision === recoveryEdit && S.screen === 'home');
     const prev = currentView();
-    if (prev && prev.sid !== id && !prev.items.length && !busy(prev) && !prev.queue.length && !flushing.has(prev.sid)) {
+    if (prev && prev.sid !== id && !prev.items.length && !busy(prev) && !prev.queue.length && !flushing.has(prev.sid) && !heldMessages.summary(prev.sid)) {
         // 没说过话的空会话，切走就丢掉
         const dropId = prev.sid;
         S.views.delete(dropId);
@@ -2268,7 +2339,8 @@ async function openSession(id, recoveryEdit = null) {
             const v = showView(id, quick);
             v.connecting = true;
             renderDock(v);
-            await connectSession(id, true);
+            v.connection = connectSession(id, true);
+            await v.connection;
             return;
         }
     }
@@ -2280,7 +2352,7 @@ async function newSession(loc) {
     if (dir)
         S.homeCwd = dir;
     const prev = currentView();
-    if (prev && !prev.items.length && !busy(prev) && !prev.queue.length && !flushing.has(prev.sid)) {
+    if (prev && !prev.items.length && !busy(prev) && !prev.queue.length && !flushing.has(prev.sid) && !heldMessages.summary(prev.sid)) {
         S.views.delete(prev.sid);
         void call('session.remove', prev.sid);
     }
@@ -2428,6 +2500,7 @@ function editQueued(v, i) {
 /** 输入框为空时按 ↑：把队列最后一条取出来放回输入框编辑（参考 Codex 的 history-up 编辑队列） */
 function editLastQueued() {
     const v = currentView();
+    if (v && flushing.has(v.sid)) return null;
     const queue = inputQueue();
     if (!queue.length)
         return null;
@@ -3175,27 +3248,44 @@ async function exportMd(id) {
         body,
     });
 }
+function queuedFor(id) {
+    return S.views.get(id)?.queue ?? detachedQueues.get(id) ?? [];
+}
+function canArchive(id) {
+    return !queuedFor(id).length && !flushing.has(id);
+}
+async function archiveOne(id) {
+    if (!canArchive(id)) return false;
+    await call('session.archive', id, true);
+    // A message may have arrived while the IPC request was in flight.
+    if (!canArchive(id)) {
+        await call('session.archive', id, false);
+        return false;
+    }
+    S.views.delete(id);
+    if (S.current === id) {
+        S.current = null;
+        renderHome();
+    }
+    return true;
+}
 async function archive(id) {
     await act(async () => {
-        await call('session.archive', id, true);
-        S.views.delete(id);
-        if (S.current === id) {
-            S.current = null;
-            renderHome();
-        }
+        if (!await archiveOne(id)) return toast('还有待发消息，请先暂存或处理队列再归档。');
         toast('已归档（设置 → 已归档 里可以恢复）');
         await refreshSessions();
     });
 }
 /** 2.6.79（对齐 dsh-v0.2.3-alpha.4）：一键归档指定工作区下全部未置顶、未运行的会话 */
 async function archiveWorkspace(loc, ids) {
-    const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
-    if (!list.length)
-        return;
+    const candidates = Array.isArray(ids) ? ids.filter(Boolean) : [];
+    if (!candidates.length) return;
+    const list = candidates.filter(canArchive);
+    if (!list.length) return toast('这些会话还有待发消息，请先暂存或处理队列再归档。');
     const label = locLabel(loc);
     if (!(await confirmDialog({
         title: `归档「${label}」的 ${list.length} 个会话？`,
-        message: '已置顶和正在运行的会话不会被归档；归档后可在「设置 → 已归档」随时恢复，项目文件不受影响。',
+        message: '跳过已置顶、正在运行或有待发消息的会话。已暂存的文本会保留，可在「设置 → 已归档」恢复会话。',
         ok: `归档 ${list.length} 个`,
     })))
         return;
@@ -3203,25 +3293,31 @@ async function archiveWorkspace(loc, ids) {
         let done = 0;
         for (const id of list) {
             try {
-                await call('session.archive', id, true);
-                S.views.delete(id);
-                if (S.current === id) {
-                    S.current = null;
-                    renderHome();
-                }
-                done++;
+                if (await archiveOne(id)) done++;
             }
             catch { }
         }
-        toast(`已归档「${label}」的 ${done} 个会话（设置 → 已归档 可恢复）`);
+        toast(`已归档「${label}」的 ${done} 个会话` + (done < candidates.length ? `，跳过 ${candidates.length - done} 个` : '') + '（设置 → 已归档 可恢复）');
         await refreshSessions();
     });
 }
 async function removeSession(id) {
     const s = S.sessions.find(x => x.id === id);
-    if (!(await confirmDialog({ title: `删除「${s?.title ?? '会话'}」？`, message: '对话记录会被删除，项目里的文件不受影响。', ok: '删除', danger: true })))
+    if (heldMessages.saving(id)) return toast('正在暂存消息，请稍后再删除会话。');
+    if (flushing.has(id)) return toast('正在提交队列，请稍后再删除会话。');
+    const held = heldMessages.summary(id);
+    if (held?.error) return toast('暂存文件异常，已保留会话。请检查本机数据目录下的 held-queues。');
+    const queued = queuedFor(id).slice();
+    const affected = ['对话记录'];
+    if (held?.count) affected.push(`本机暂存的 ${held.count} 条消息`);
+    if (queued.length) affected.push(`${queued.length} 条待发消息`);
+    const message = affected.join('、') + '会被删除。项目里的文件不受影响。';
+    if (!(await confirmDialog({ title: `删除「${s?.title ?? '会话'}」？`, message, ok: '删除', danger: true, defaultCancel: true })))
         return;
     await act(async () => {
+        const next = queuedFor(id);
+        if (flushing.has(id) || queued.length !== next.length || queued.some((item, i) => item !== next[i]))
+            return toast('队列已变化，请重新核对后再删除。');
         removingSessionIds.add(id);
         if (S.current === id) {
             openSeq++;
@@ -3229,7 +3325,9 @@ async function removeSession(id) {
             renderHome();
         }
         try {
-            await call('session.remove', id);
+            await call('session.remove', id, held?.revision ?? '');
+            heldMessages.forget(id);
+            detachedQueues.delete(id);
             S.views.delete(id);
         }
         finally {
@@ -3809,7 +3907,7 @@ function applyEvent(ev) {
                 S.unread.add(v.sid);
             if (was && !now && v.queue.length) {
                 const action = queueTransition(v, wasWorkflow, manualQueues.has(v.sid),
-                    pausedQueues.has(v.sid) || needsLocalDispatch(v.queue[0]));
+                    pausedQueues.has(v.sid) || flushing.has(v.sid) || needsLocalDispatch(v.queue[0]));
                 if (action === 'pause') {
                     pausedQueues.add(v.sid);
                     if (isCur) renderDock(v);
@@ -4146,6 +4244,11 @@ async function boot() {
     });
     on('sessions', () => void refreshSessions());
     S.config = await call('config.get').catch(() => null);
+    setArchiveActions({
+        async list() { await heldMessages.refresh(); await refreshSessions(); return S.sessions; },
+        summary: heldMessages.summary, remove: removeSession,
+    });
+    await heldMessages.refresh().catch(errorToast);
     await refreshSessions();
     setSidebar(!S.prefs.sidebarHidden, false);
     renderHome();
@@ -4206,7 +4309,7 @@ async function boot() {
 }
 window.addEventListener('beforeunload', event => {
     persistDrafts();
-    if (draftSync?.status(draftKey).dirty) {
+    if (pendingOnExit()) {
         event.preventDefault();
         event.returnValue = false;
         return;

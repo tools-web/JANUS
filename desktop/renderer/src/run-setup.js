@@ -1,4 +1,4 @@
-import { h, icon, locName, modelLabel, isRemote } from './dom.js';
+import { h, icon, locName, modelLabel } from './dom.js';
 import { openDialog, toast } from './ui.js';
 import { call } from './api.js';
 import { createMcpCatalog } from './mcp-catalog.js';
@@ -19,7 +19,8 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     const { options, profile, sid, loc, manual } = before;
     const owner = document.activeElement;
     let favorite = loadFavorite();
-    let choice = { id: '', manual, noWeb: false, mcpPaused: !!options.mcpPaused };
+    let choice = { id: '', manual, noWeb: false, mcpPaused: !!options.mcpPaused,
+        mcpExcluded: [...(options.mcpExcluded ?? [])] };
     let saving = false;
     const active = () => body.isConnected && !closed;
     let closed = false;
@@ -31,7 +32,10 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     const favoriteButton = button('rs-link', '载入已收藏的方案', () => {
         // A saved profile may narrow tools. Only an explicit uncheck may
         // restore MCP for a session, including when loading a legacy favorite.
-        if (favorite) { choice = { ...favorite, mcpPaused: choice.mcpPaused || !!favorite.mcpPaused }; render(); }
+        if (favorite) {
+            choice = { ...favorite, mcpPaused: choice.mcpPaused || !!favorite.mcpPaused, mcpExcluded: choice.mcpExcluded };
+            render();
+        }
     }, icon('history'), '载入常用');
     const pin = button('rs-link', '收藏或取消收藏当前方案', () => {
         if (!choice.id) return;
@@ -57,9 +61,19 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     const changes = h('div', { class: 'rs-changes', role: 'status', 'aria-live': 'polite' });
     const note = h('p', { class: 'rs-note' });
     const notice = h('p', { class: 'rs-error', role: 'alert', hidden: true });
-    const catalog = isRemote(loc || '') ? null : createMcpCatalog({
-        read: () => call('mcp.status', loc || ''),
+    const catalog = createMcpCatalog({
+        read: () => call('mcp.status', loc || '', true),
         active, current: () => snapshot().key === before.key,
+        selection: {
+            keys: () => new Set(choice.mcpExcluded),
+            paused: () => choice.mcpPaused,
+            locked: () => !!(saving || before.locked || before.mcpLock || choice.mcpPaused),
+            change: keys => {
+                if (keys.length > 256) return toast('最多排除 256 个服务');
+                choice.mcpExcluded = keys;
+                render();
+            },
+        },
     });
     const provider = options.provider || '未选服务';
     const local = isLocalProfile(profile);
@@ -83,11 +97,11 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
             h('label', { class: 'rs-web' }, noWeb, '关闭网页搜索与抓取', h('small', null, '模型和其他工具仍可联网')),
             h('label', { class: 'rs-web' }, pauseMcp, '暂停 MCP 工具', h('small', null, '只影响此会话，共享服务仍可运行'))),
         changes,
-        h('div', { class: 'rs-integrations' }, catalog?.toggle ?? h('span', null, '远程项目，请在 MCP 设置中核对'),
+        h('div', { class: 'rs-integrations' }, catalog.toggle,
             setLink('MCP 设置', 'settings', () => settings('mcp')),
             setLink('模型', 'spark', () => settings('providers')),
             setLink('工具管理', 'layers', tools)),
-        catalog?.panel,
+        catalog.panel,
         notice,
         h('footer', null, h('small', null, '不会自动发送消息或改写全局配置'), cancel, applyButton));
     const close = openDialog({ title: '运行方案', wide: true, containKeys: true, body, onClose: () => {
@@ -112,6 +126,8 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         pin.replaceChildren(icon('pin'), matchesFavorite() ? '取消常用' : '设为常用');
         noWeb.checked = choice.noWeb;
         pauseMcp.checked = choice.mcpPaused;
+        catalog.syncSelection();
+        const toolsLabel = o => o.mcpPaused ? '暂停' : o.mcpExcluded?.length ? '排除 ' + o.mcpExcluded.length + ' 项' : '按配置';
         note.textContent = choice.manual
             ? '队列保留在本窗口，空输入框按发送键只提交第一条。'
             : '本轮正常结束后，按队列顺序逐条发送。停止或出错时暂停。';
@@ -122,9 +138,9 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
             summary('权限', permission(options.mode), permission(after.mode)),
             summary('思考请求', effort(options), effort(after)),
             summary('网页', options.web ? '开' : '关', after.web ? '开' : '关'),
-            summary('MCP', options.mcpPaused ? '暂停' : '按配置', after.mcpPaused ? '暂停' : '按配置'));
+            summary('MCP', toolsLabel(options), toolsLabel(after)));
         changes.title = '思考力度的实际支持情况取决于模型和服务商';
-        const blocked = before.locked || (patch.mcpPaused !== undefined && before.mcpLock);
+        const blocked = before.locked || ((patch.mcpPaused !== undefined || patch.mcpExcluded) && before.mcpLock);
         notice.hidden = !blocked;
         notice.textContent = blocked || '';
         applyButton.disabled = Boolean(blocked || saving || (!Object.keys(patch).length && choice.manual === manual));
@@ -142,8 +158,8 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         const patch = sessionPatch(options, choice);
         const chosen = choice.manual;
         // Preserve the catalog's own pending/disabled state across a failed save.
-        if (catalog) catalog.panel.inert = true;
-        const controls = [...body.querySelectorAll('button,input')].filter(el => !catalog?.panel.contains(el));
+        catalog.panel.inert = true;
+        const controls = [...body.querySelectorAll('button,input')].filter(el => !catalog.panel.contains(el));
         for (const el of controls) el.disabled = true;
         applyButton.textContent = '正在应用…';
         try {
@@ -153,7 +169,7 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         } catch (e) {
             if (!active()) return;
             saving = false;
-            if (catalog) catalog.panel.inert = false;
+            catalog.panel.inert = false;
             for (const el of controls) el.disabled = false;
             render();
             notice.hidden = false;
@@ -162,5 +178,5 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     }
     render();
     profiles[0].focus({ preventScroll: true });
-    void catalog?.load();
+    void catalog.load();
 }

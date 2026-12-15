@@ -7,7 +7,7 @@ const UNDO_LIMIT = 5;
 // The queue array survives a view refresh. Bind UI state to that object, not
 // to a session name or to an index that a turn-end event may have consumed.
 export function createInputQueue(root, {
-    current, busy, paused, manual, toggleManual, sendKey, refresh, edit, hasDraft, focusDraft,
+    current, busy, paused, manual, toggleManual, sendKey, refresh, edit, hasDraft, focusDraft, hold, saving,
 }) {
     const states = new WeakMap();
     const rows = new Map();
@@ -26,6 +26,10 @@ export function createInputQueue(root, {
         title: '每次主动发送一条。切换时不会立即发送。',
     }, '逐条确认');
     const policy = h('div', { class: 'iq-policy', role: 'group', 'aria-label': '队列发送方式' }, autoBtn, manualBtn);
+    const holdBtn = h('button', { type: 'button', class: 'iq-hold',
+        title: '将排队的纯文本暂存在本机，重启后按 F7 取回',
+        onclick: () => { const v = liveView(); if (v) hold?.(v); },
+    }, icon('archive'), '暂存');
     const undo = h('button', {
         class: 'iq-undo', type: 'button', onclick: restore,
         title: '撤销最近一次移除（队列内 Ctrl+Z）', 'aria-keyshortcuts': 'Control+z',
@@ -33,12 +37,12 @@ export function createInputQueue(root, {
     const list = h('ol', { class: 'iq-list', 'aria-label': '待发送的消息' });
     const feedback = h('span', { class: 'iq-feedback', role: 'status', 'aria-atomic': 'true' });
     root.classList.add('input-queue');
-    root.replaceChildren(h('div', { class: 'iq-header' }, toggle, status, policy, undo), list, feedback);
+    root.replaceChildren(h('div', { class: 'iq-header' }, toggle, status, policy, undo, holdBtn), list, feedback);
     root.addEventListener('keydown', onKey);
 
     function liveView() {
         const v = current();
-        return v && v.queue === queue ? v : null;
+        return v && v.queue === queue && !saving?.(v.sid) ? v : null;
     }
     function collapse() {
         const v = liveView();
@@ -164,6 +168,9 @@ export function createInputQueue(root, {
             feedback.textContent = '';
         }
         const n = queue?.length ?? 0;
+        const locked = Boolean(v && saving?.(v.sid));
+        if (root.inert !== locked) root.inert = locked;
+        holdBtn.hidden = !n || !hold;
         let state = states.get(queue);
         if (!n && !state?.removed.length) {
             lastHeader = '';
@@ -193,6 +200,10 @@ export function createInputQueue(root, {
             hint = waiting ? `输入框为空时，按 ${key} 继续发送` : `输入框为空时，按 ${key} 立即发送`;
         }
         if (v.perms?.length || v.questions?.length) mode = '等待回应';
+        if (locked) {
+            mode = '正在暂存，请稍候…';
+            hint = '首次使用本机加密可能需要几秒。请等暂存成功后再退出。';
+        }
         // Status ticks also refresh the dock. Leave the list, scroll and focus
         // untouched when the immutable entries and their order haven't changed.
         const header = `${n}:${mode}:${hint}:${one}:${waiting}:${state.folded}:${state.removed.length}`;

@@ -46,6 +46,10 @@ export function mergeHomeOptions(current, patch, config) {
         next.web = Boolean(p.web);
     if (p.mcpPaused === true) next.mcpPaused = true;
     else if (p.mcpPaused === false) delete next.mcpPaused;
+    if (Array.isArray(p.mcpExcluded)) {
+        if (p.mcpExcluded.length) next.mcpExcluded = [...p.mcpExcluded];
+        else delete next.mcpExcluded;
+    }
     if (Object.hasOwn(p, 'showThinking'))
         next.showThinking = Boolean(p.showThinking);
     if (Object.hasOwn(p, 'serviceTier'))
@@ -78,6 +82,7 @@ export function effectiveHomeOptions(homeOptions, config, prefs) {
         mode,
         web,
         ...(opts.mcpPaused === true ? { mcpPaused: true } : {}),
+        ...(opts.mcpExcluded?.length ? { mcpExcluded: [...opts.mcpExcluded] } : {}),
         serviceTier,
         serviceTierInfo: profile?.serviceTierInfo ?? null,
         showThinking,
@@ -94,5 +99,6 @@ export function pendingSessionOptions(homeOptions) {
             out[k] = homeOptions[k];
     }
     if (homeOptions.mcpPaused === true) out.mcpPaused = true;
+    if (homeOptions.mcpExcluded?.length) out.mcpExcluded = [...homeOptions.mcpExcluded];
     return Object.keys(out).length ? out : null;
 }

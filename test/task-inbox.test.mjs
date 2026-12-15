@@ -166,3 +166,19 @@ test('a command-only paused workflow survives index projection without commands 
     assert.doesNotMatch(JSON.stringify(row), /excluded/);
     assert.equal(inboxEntries([row])[0].type, 'checkpoint');
 });
+
+test('older sessions with held messages stay reachable without scanning every conversation body', () => {
+    const archived = '20230101-000000-old';
+    const sample = { cwd: 'C:/Fixture', messages: [{ role: 'user', content: [{ type:'text', text:'check' }] }] };
+    saveSession({ ...sample, id: archived });
+    for (let n = 0; n < 310; n++) saveSession({ ...sample, id: '20271231-100001-' + n });
+    const recent = listSessions(undefined,500);
+    assert.equal(recent.length,300);
+    assert.ok(!recent.some(s=>s.id===archived));
+    const include = [archived,archived,undefined,{},'../not-a-session','missing'];
+    const expanded = listSessions(undefined,500,undefined,include);
+    assert.equal(expanded.length,301);
+    assert.equal(expanded.filter(s=>s.id===archived).length,1);
+    assert.equal(inboxEntries(expanded,{held:new Map([[archived,1]])})[0].id,archived);
+    assert.equal(listSessions('C:/Other',500,undefined,include).length,0);
+});

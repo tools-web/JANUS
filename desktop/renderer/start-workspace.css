@@ -1,6 +1,17 @@
 /* The workspace container measures the space between sidebars. Keep the editor
    outside of the optional overview so collapsing lists never rebuilds input. */
+.scroller:has(> .start-workspace) {
+    background-color: var(--bg);
+    color-scheme: inherit;
+    scrollbar-color: var(--faint) var(--bg);
+    scrollbar-width: auto;
+}
+@media (forced-colors: active) {
+    .scroller:has(> .start-workspace) { scrollbar-color: auto; }
+}
 .start-workspace {
+    /* Keep the input's own scrolling independent of the workspace track. */
+    scrollbar-color: auto;
     min-height: 100%;
     display: flex;
     padding: clamp(18px, 5vh, 60px) clamp(16px, 5cqi, 68px) clamp(30px, 8vh, 100px);
@@ -133,6 +144,14 @@
     .start-workspace .start-action .i { display: none; }
     .start-head .brand-mark { height: 25px; width: 25px; }
     .start-workspace .start-head { flex-wrap: wrap; }
+}
+@container start (max-width: 265px) {
+    .start-workspace :is(.start-group-head, .start-choices) { flex-wrap: wrap; }
+    .start-workspace .start-choice { padding-inline: 5px; }
+    .start-workspace .start-row { gap: 6px; }
+    .start-row .start-symbol { display: none; }
+    .start-workspace .start-project { max-width: 100%; }
+    .start-workspace .start-more kbd { display: none; }
 }
 @media (max-height: 720px) {
     .start-workspace { padding-block: 14px 25px; }

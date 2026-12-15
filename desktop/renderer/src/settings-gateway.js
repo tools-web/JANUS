@@ -2,7 +2,12 @@ import { errorToast } from './ui.js';
 
 // Opening the workspace should not evaluate the settings pages or their
 // dependencies. Keep only the latest navigation intent during the first import.
-let pages, load, pending, prepare;
+let pages, load, pending, prepare, archiveActions;
+
+export function setArchiveActions(actions) {
+    archiveActions = actions;
+    pages?.setArchiveActions(actions);
+}
 
 export function setDraftExportPreparation(callback) {
     prepare = callback;
@@ -21,6 +26,7 @@ export function openSettings(page = 'general', banner) {
     if (load) return;
     load = import('./settings.js').then(module => {
         pages = module;
+        if (archiveActions) pages.setArchiveActions(archiveActions);
         if (prepare) pages.setDraftExportPreparation(prepare);
         const next = pending;
         pending = null;

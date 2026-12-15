@@ -1,0 +1,51 @@
+/* Scoped to the historical comparison panel. */
+.workflow-history-list[hidden], .workflow-compare[hidden] { display: none; }
+.workflow-compare-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); }
+.dialog:has(.workflow-compare:not([hidden])) { width: min(760px, calc(100vw - 40px)); }
+.workflow-history:has(.workflow-compare:not([hidden])) .workflow-history-note { display: none; }
+.workflow-history:has(.workflow-compare:not([hidden])) .workflow-history-controls { margin-top: 8px; }
+.workflow-history:has(.workflow-compare:not([hidden])) .workflow-history-status { margin: 6px 0 10px; }
+.workflow-compare { display: grid; min-width: 0; gap: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.workflow-compare-selectors, .wc-projects { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: end; }
+.workflow-compare-selectors label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; }
+.workflow-compare-selectors .select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.workflow-compare-selectors .select, .workflow-compare-swap { min-height: 34px; }
+.workflow-compare-context, .workflow-compare-foot { display: grid; gap: 5px; color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.wc-projects { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.wc-tags, .workflow-compare-bar, .workflow-compare-bar label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.wc-tag { padding: 2px 8px; border-radius: 6px; background: var(--sunken); border: 1px solid var(--line); font-weight: 500; }
+.wc-tag.different { color: var(--amber); background: var(--amber-soft); }
+.wc-tag.wc-linked { color: var(--blue); background: var(--blue-soft); }
+.workflow-compare-bar { justify-content: space-between; line-height: 1.55; }
+.workflow-compare-count { font-weight: 600; }
+.workflow-compare-bar label { min-height: 28px; cursor: pointer; color: var(--muted); font-size: 12px; }
+.workflow-compare-bar input { accent-color: var(--accent); margin: 0; }
+.workflow-compare-output { overflow: auto; overscroll-behavior: contain; max-height: clamp(154px, 30vh, 360px); min-width: 0; border: 1px solid var(--line); border-radius: 10px; }
+.workflow-compare table { width: 100%; table-layout: fixed; border-spacing: 0; font-size: 12px; line-height: 1.5; text-align: left; }
+.workflow-compare th, .workflow-compare td { text-align: start; padding: 9px 10px; vertical-align: middle; overflow-wrap: anywhere; }
+.workflow-compare th { font-weight: 600; }
+.workflow-compare thead th { position: sticky; top: 0; background: var(--sunken); z-index: 1; }
+.workflow-compare tr > :first-child { width: 27%; }
+.workflow-compare tr > :last-child { width: 23%; }
+.workflow-compare tbody :is(th,td) { border-top: 1px solid var(--line); }
+.workflow-compare tr[data-kind="changed"] th { box-shadow: inset 3px 0 var(--blue); }
+.workflow-compare tr[data-kind="changed"] td:last-child { color: var(--blue); font-weight: 600; }
+.workflow-compare tr:is([data-kind="ambiguous"],[data-kind="incomplete"]) td:last-child { color: var(--amber); }
+.workflow-compare .wc-duration, .workflow-compare-visits { display: block; color: var(--muted); font-weight: 400; }
+.workflow-compare td.wc-empty { padding: 18px; color: var(--muted); text-align: center; }
+@media (min-width: 700px) {
+    .workflow-compare-visits { display: inline-block; margin-inline-start: 10px; white-space: nowrap; }
+    .workflow-compare tbody :is(th,td) { padding-block: 11px; }
+}
+@media (max-width: 620px), (max-height: 820px) {
+    .workflow-compare-output { max-height: none; overflow: visible; }
+    .workflow-compare thead th:first-child { border-top-left-radius: 9px; }
+    .workflow-compare thead th:last-child { border-top-right-radius: 9px; }
+}
+@media (max-width: 620px) {
+    .workflow-compare-selectors { grid-template-columns: minmax(0,1fr) auto; gap: 7px; }
+    .workflow-compare-selectors label { grid-template-columns: auto minmax(0,1fr); align-items: center; }
+    .workflow-compare-swap { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+    .wc-projects { grid-template-columns: minmax(0,1fr); gap: 3px; }
+    .workflow-compare th, .workflow-compare td { padding: 7px 5px; }
+}

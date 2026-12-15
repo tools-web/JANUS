@@ -12,7 +12,7 @@
   --bg: #0b0b0c; --side: #08080a; --surface: #131315; --raised: #18181b; --sunken: #0e0e10; --bubble: #18181b;
   --hover: rgba(255, 255, 255, 0.05); --active: rgba(255, 255, 255, 0.10);
   --line: rgba(255, 255, 255, 0.10); --line-strong: rgba(255, 255, 255, 0.15); --line-soft: rgba(255, 255, 255, 0.06);
-  --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #8e8e96; --side-ink: #c4c4cc;
+  --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #9898a2; --side-ink: #c4c4cc;
   --glass: rgba(19, 19, 21, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --primary: #ffffff; --on-primary: #000000;
   --code-bg: #0e0e10; --splash-ink: #ededef;
@@ -30,7 +30,7 @@
     --bg: #0b0b0c; --side: #08080a; --surface: #131315; --raised: #18181b; --sunken: #0e0e10; --bubble: #18181b;
     --hover: rgba(255, 255, 255, 0.05); --active: rgba(255, 255, 255, 0.10);
     --line: rgba(255, 255, 255, 0.10); --line-strong: rgba(255, 255, 255, 0.15); --line-soft: rgba(255, 255, 255, 0.06);
-    --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #8e8e96; --side-ink: #c4c4cc;
+    --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #9898a2; --side-ink: #c4c4cc;
     --glass: rgba(19, 19, 21, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.04);
     --primary: #ffffff; --on-primary: #000000;
     --code-bg: #0e0e10; --splash-ink: #ededef;

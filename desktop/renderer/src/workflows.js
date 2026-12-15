@@ -547,6 +547,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
     let submitting = false, closed = false, dispatched = false;
     let loc = presetLoc ?? currentLoc() ?? S.prefs.recentProjects[0] ?? '';
     const originalLoc = loc;
+    const excluded = [...((currentView()?.state ?? S.homeOptions)?.mcpExcluded ?? [])];
     const mcpPaused = h('input', { type: 'checkbox', class: 'wfl-pause-mcp',
         checked: !!(currentView()?.state ?? S.homeOptions)?.mcpPaused,
         onchange: () => invalidatePreview() });
@@ -949,7 +950,8 @@ export function runDialog(w, hk, presetLoc, options = {}) {
             inputLabel('权限'), h('div', null, modeSeg,
                 h('div', { class: 'field-hint' }, '填写范围不会自动放行命令、网络、上传或部署。')),
             modelSel ? [inputLabel('模型'), h('div', null, modelSel, modelHint)] : null,
-            inputLabel('插件'), h('label', { class: 'wfl-mcp-option' }, mcpPaused, '仅在这次新会话中暂停 MCP 工具')),
+            inputLabel('插件'), h('label', { class: 'wfl-mcp-option' }, mcpPaused,
+                excluded.length ? `暂停全部 MCP 工具（已沿用 ${excluded.length} 项服务排除设置）` : '仅在这次新会话中暂停 MCP 工具')),
         fill ? h('p', { class: 'field-hint wfl-note' },
             '“填入输入框”只更新当前草稿，保留附件和原有设置。由你确认后发送。') : null,
         w.scope === 'project' && w.steps.some(x => x.kind === 'command')
@@ -1039,6 +1041,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
             launch.phase('启动已提交，关闭窗口不会停止运行');
             cancel.textContent = '关闭';
             const runOpts = { ...checkpoints.options(), ...(mcpPaused.checked ? { mcpPaused: true } : {}),
+                ...(excluded.length ? { mcpExcluded: excluded } : {}),
                 ...(provider ? { provider } : {}), ...(needTemplate && reportTemplateId ? { reportTemplateId } : {}) };
             const sid = await call('workflows.run', loc, w.id, inputs, mode, ...(Object.keys(runOpts).length ? [runOpts] : []));
             if (!domain) saveLastInputs(w.id, loc, inputs);

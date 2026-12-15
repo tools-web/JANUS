@@ -43,6 +43,19 @@
     .home-recovery .hrec-open small, .start-activity kbd { display: none; }
     .start-workspace .start-activity { font-size: 12px; padding-inline: 6px; }
 }
+@container start (max-width: 220px) {
+    .home-recovery .hrec-open {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 3px 6px;
+        padding-inline: 4px;
+    }
+    .home-recovery .hrec-open .i:last-child { display: none; }
+    .home-recovery .hrec-open b { overflow-wrap: anywhere; }
+    .home-recovery .hrec-open span { grid-column: 1 / -1; }
+    .home-recovery .hrec-dismiss { flex: none; }
+    .start-workspace .start-activity span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
 .overlay:has(> .dialog > .task-inbox) { align-items: center; padding: 12px; }
 .dialog.wide:has(> .task-inbox) {
     width: min(780px, 100%); max-height: calc(100dvh - 24px); padding: 0; overflow: hidden;
@@ -79,6 +92,7 @@
     flex: 1; min-width: 0; width: 0; border: 0; font: inherit; font-size: 14px;
     outline: none; color: var(--ink); background: transparent; box-shadow: none; padding: 0;
 }
+.task-inbox .ib-search input::placeholder { color: var(--muted); opacity: 1; }
 .task-inbox .ib-tabs {
     padding: 12px var(--gutter); gap: 5px; border-bottom: 1px solid var(--line);
     flex: none; overflow-x: auto; scrollbar-width: thin;
