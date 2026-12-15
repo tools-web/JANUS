@@ -929,7 +929,12 @@ export function loadRuns(id) {
 }
 // ───────────────────────── 存储 ─────────────────────────
 const USER_DIR = () => path.join(PATHS.home, 'workflows');
-function readDir(dir, scope) {
+// Only the interactive library receives this edit token. Runs and template
+// exports must never depend on the location or spelling of the file on disk.
+export function workflowRevision(file, text) {
+    return createHash('sha256').update(path.basename(file)).update('\0').update(text).digest('hex');
+}
+function readDir(dir, scope, editor = false) {
     let files = [];
     try {
         files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
@@ -941,20 +946,21 @@ function readDir(dir, scope) {
     for (const f of files) {
         const p = path.join(dir, f);
         try {
-            const wf = normalize(JSON.parse(fs.readFileSync(p, 'utf8')), f.slice(0, -5));
-            out.push({ ...wf, scope, path: p });
+            const text = fs.readFileSync(p, 'utf8');
+            const wf = normalize(JSON.parse(text), f.slice(0, -5));
+            out.push({ ...wf, scope, path: p, ...(editor ? { revision: workflowRevision(p, text) } : {}) });
         }
         catch { }
     }
     return out;
 }
 /** 内置模板 + 我的工作流 + 项目里的工作流（同 id 时后者覆盖前者） */
-export function loadWorkflows(projectDir) {
+export function loadWorkflows(projectDir, editor = false) {
     const byId = new Map();
     for (const w of BUILTIN_WORKFLOWS)
         byId.set(w.id, { ...w, scope: 'builtin' });
     const builtin = new Set(BUILTIN_WORKFLOWS.map(w => w.id));
-    for (const w of readDir(USER_DIR(), 'user'))
+    for (const w of readDir(USER_DIR(), 'user', editor))
         byId.set(w.id, { ...w, overrides: builtin.has(w.id) || undefined });
     // 项目里的工作流来自仓库文件（可能是别人写的）：不能顶替内置模板或你自己的工作流，换一个 id 并单独标记
     if (projectDir) {

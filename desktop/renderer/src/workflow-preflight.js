@@ -17,12 +17,14 @@ export function workflowInputValue(inputs, rawName) {
     }
     return undefined;
 }
-const fieldsOf = step => {
-    if (step.kind === 'command') return [['command', step.command]];
-    if (step.kind === 'approval') return [['message', step.message]];
-    if (step.kind === 'parallel') return [['prompt', step.prompt], ...(step.branches ?? []).map((b, i) => [`branches[${i}].prompt`, b.prompt])];
-    return [['prompt', step.prompt]];
+// Reordering and preflight must agree on precisely which fields are interpolated.
+export const workflowFields = step => {
+    if (step.kind === 'command') return [[step, 'command']];
+    if (step.kind === 'approval') return [[step, 'message']];
+    if (step.kind === 'parallel') return [[step, 'prompt'], ...(step.branches ?? []).map((b, i) => [b, 'prompt', 'branches[' + i + '].prompt'])];
+    return [[step, 'prompt']];
 };
+export { variables as workflowVariables, runtimeName as workflowRuntimeName };
 
 /** Only static startup validation. A passing report does not establish command safety or successful execution. */
 export function workflowPreflight(workflow, inputs) {
@@ -52,7 +54,8 @@ export function workflowPreflight(workflow, inputs) {
     }
     for (const [stepIndex, step] of workflow.steps.entries()) {
         const context = { stepIndex, stepId: step.id, stepTitle: step.title };
-        for (const [field, source] of fieldsOf(step)) {
+        for (const [owner, key, field = key] of workflowFields(step)) {
+            const source = owner[key];
             if (typeof source !== 'string') continue;
             let dynamic = false;
             const seen = new Set();

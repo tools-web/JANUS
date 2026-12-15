@@ -8,6 +8,8 @@ import { prepareDomainTask, templateDomain } from './workbench-domains.js';
 import { writingTemplateInfo, filterWorkflowCatalog, loadPinnedWorkflows, sortWorkflowsWithPins, togglePinnedWorkflow } from './workflow-catalog.js';
 import { openWorkflowHistory } from './workflow-history-ui.js';
 import { workflowPreflight } from './workflow-preflight.js';
+import { inputReferenceChanges, workflowDraft } from './workflow-edit.js';
+import { mountWorkflowEditor } from './workflow-editor-ui.js';
 import { openFormPreset } from './workflow-form-ui.js';
 import { createCheckpointPicker, createWorkflowLaunch } from './workflow-launch.js';
 import { canPauseAfterStep } from './workflow-target.js';
@@ -65,7 +67,7 @@ const KIND_LABEL = { agent: 'AI 步骤', parallel: '并行子 Agent', review: '�
 const KIND_ICON = { agent: 'spark', parallel: 'layers', review: 'shield', command: 'terminal', approval: 'pin', route: 'branch' };
 /** 「去往」下拉：下一步 / 某一步 / 结束（0.26 流程图） */
 function targetSelect(steps, self, value, onChange) {
-    const sel = h('select', { class: 'select tgt' }, h('option', { value: 'next' }, '下一步（默认）'), ...steps.map((x, j) => (x === self ? null : h('option', { value: x.id }, `${j + 1}. ${x.title || KIND_LABEL[x.kind]}`))), h('option', { value: 'end' }, '结束'));
+    const sel = h('select', { class: 'select tgt', 'aria-label': '跳转目标' }, h('option', { value: 'next' }, '下一步（默认）'), ...steps.map((x, j) => (x === self ? null : h('option', { value: x.id }, `${j + 1}. ${x.title || KIND_LABEL[x.kind]}`))), h('option', { value: 'end' }, '结束'));
     sel.value = value && [...sel.options].some(o => o.value === value) ? value : 'next';
     sel.addEventListener('change', () => onChange(sel.value));
     return sel;
@@ -76,7 +78,7 @@ async function optimizeFlow(w, saved) {
     try {
         const res = await call('workflows.optimize', w.id, currentLoc());
         toast('优化方案好了，检查后保存', 'info', 2500, 'wf-opt');
-        await editWorkflow({ ...res.workflow, scope: w.scope, overrides: w.overrides }, saved, false, res);
+        await editWorkflow({ ...res.workflow, id: w.id, scope: w.scope, revision: w.revision, overrides: w.overrides }, saved, false, { ...res, original: w });
     }
     catch (e) {
         toast(String(e?.message ?? e), 'error', 6000, 'wf-opt');
@@ -250,14 +252,14 @@ export async function renderWorkflows(el, hk, opts = {}) {
                 { label: 'AI 优化流程…', icon: 'wand', onClick: () => void optimizeFlow(w, draw) },
                 { label: '复制为新工作流', icon: 'copy', onClick: () => editWorkflow({ ...structuredClone(w), id: '', name: `${w.name}（副本）`, scope: undefined, overrides: undefined }, draw) },
                 { label: '导出 JSON', icon: 'download', onClick: () => {
-                    const { scope: _s, path: _p, overrides: _o, ...clean } = w;
+                    const { scope: _s, path: _p, overrides: _o, revision: _r, ...clean } = w;
                     void copyText(JSON.stringify(clean, null, 2)).catch(errorToast);
                 } },
                 ...(w.scope === 'user' ? [{ sep: true }, {
                         label: w.overrides ? '恢复为默认模板' : '删除', icon: w.overrides ? 'undo' : 'trash', danger: !w.overrides, onClick: async () => {
                             if (!(await confirmDialog({ title: w.overrides ? `恢复「${w.name}」为默认模板？` : `删除工作流「${w.name}」？`, ...(writing && w.overrides ? { message: '恢复会删除这个个人版本。若要保留，请取消并先复制为新工作流。' } : {}), ok: w.overrides ? '恢复' : '删除', danger: !w.overrides })))
                                 return;
-                            await call('workflows.remove', w.id).catch(errorToast);
+                            await call('workflows.remove', w.id, w.revision).catch(errorToast);
                             void draw();
                         },
                     }] : []),
@@ -302,7 +304,7 @@ export async function renderWorkflows(el, hk, opts = {}) {
         clear(gen, h('span', { class: 'spinner' }), '生成中…');
         try {
             const wf = await call('workflows.generate', desc, currentLoc());
-            editWorkflow(wf, draw, true);
+            await editWorkflow({ ...wf, scope: undefined, revision: undefined }, draw, true);
         }
         catch (e) {
             errorToast(e);
@@ -1061,27 +1063,20 @@ function agentSelect(value, onChange, allowMain = true) {
 export async function editWorkflow(src, saved, generated = false, optimized = null) {
     if (!S.agents.length)
         await loadAgents();
-    const isBuiltin = src?.scope === 'builtin';
-    const wf = src ? structuredClone(src) : { id: '', name: '', description: '', inputs: [], steps: [{ id: newId(), kind: 'agent', title: '', prompt: '' }] };
-    const name = h('input', { class: 'input', value: wf.name, placeholder: '例如：接口改动检查' });
-    const desc = h('input', { class: 'input', value: wf.description, placeholder: '一句话说明这个流程做什么' });
+    const wf = workflowDraft(src, newId);
+    let editor, disposed = false;
     const inputsEl = h('div', { class: 'wf-inputs' });
     const stepsEl = h('div', { class: 'wf-edit-steps' });
     // 右侧实时流程图：改了就重画（结构变了才重新布局），点节点跳到对应步骤
     const problemsEl = h('div', { class: 'wf-problems' });
-    const flow = new FlowView({ mode: 'edit', onNode: (i) => {
-            const el = stepsEl.children[i];
-            if (!el)
-                return;
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            el.classList.remove('flash');
-            void el.offsetWidth;
-            el.classList.add('flash');
-        } });
+    const flow = new FlowView({ mode: 'edit', onNode: i => editor?.jump(i) });
     const refresh = debounce(() => {
+        if (disposed) return;
         flow.set({ id: 'edit', steps: wf.steps.map(x => ({ ...x, sub: x.kind === 'agent' && x.agent ? agentInfo(x.agent).label : undefined })) });
+        editor?.checkReferences();
         problemsEl.replaceChildren(...flowProblems(wf.steps).map(p => h('div', { class: 'wf-problem' }, icon('alert'), p)));
     }, 120);
+    const textFields = new WeakMap();
     const varBars = [];
     const refreshVars = () => {
         for (const fn of varBars)
@@ -1098,7 +1093,7 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
                 target.setSelectionRange(s + tok.length, s + tok.length);
             }
             catch { }
-            target.dispatchEvent(new Event('input', { bubbles: true }));
+            target.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
         };
         const paint = () => {
             const tokens = [];
@@ -1118,10 +1113,23 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
                 ...tokens.map(tok => h('button', {
                     class: 'wf-var-chip',
                     type: 'button',
-                    title: `插入 ${tok}`,
+                    title: (() => {
+                        const n = Number(/^\{\{步骤(\d+)/.exec(tok)?.[1]);
+                        return '插入 ' + tok + (n && wf.steps[n - 1]?.title ? ' · ' + wf.steps[n - 1].title : '');
+                    })(),
                     onmousedown: e => e.preventDefault(),
                     onclick: () => insertToken(tok),
                 }, tok)),
+                ...(stepIndex > 6 ? [h('button', {
+                    class: 'wf-var-chip', type: 'button', title: '按标题选择前面步骤的结果',
+                    onclick: e => showMenu(e.currentTarget, wf.steps.slice(0, stepIndex).flatMap((step, position) => {
+                        const n = position + 1;
+                        const prefix = n + '. ' + (step.title || KIND_LABEL[step.kind]);
+                        const items = [{ label: prefix, icon: KIND_ICON[step.kind], onClick: () => insertToken('{{步骤' + n + '}}') }];
+                        if (step.kind === 'command') items.push({ label: prefix + ' · 回执', icon: 'list', onClick: () => insertToken('{{步骤' + n + '回执}}') });
+                        return items;
+                    }), { width: 270 }),
+                }, '更多步骤…')] : []),
             ] : []));
         };
         varBars.push(paint);
@@ -1130,24 +1138,46 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
     };
     const drawInputs = () => {
         inputsEl.replaceChildren(...wf.inputs.map((inp, i) => {
-            const n = h('input', { class: 'input mono', value: inp.name, placeholder: '名字（在提示词里写 {{名字}}）' });
-            const l = h('input', { class: 'input', value: inp.label, placeholder: '显示给你的问题' });
-            const p = h('input', { class: 'input', value: inp.placeholder ?? '', placeholder: '示例 / 提示（可选）' });
+            const n = h('input', { class: 'input mono', 'aria-label': '输入 ' + (i + 1) + ' 的变量名', value: inp.name, placeholder: '名字（在提示词里写 {{名字}}）' });
+            const l = h('input', { class: 'input', 'aria-label': '输入 ' + (i + 1) + ' 的问题', value: inp.label, placeholder: '显示给你的问题' });
+            const p = h('input', { class: 'input', 'aria-label': '输入 ' + (i + 1) + ' 的提示', value: inp.placeholder ?? '', placeholder: '示例 / 提示（可选）' });
+            let committed = inp.name;
             n.addEventListener('input', () => {
                 inp.name = n.value.trim();
                 refreshVars();
+            });
+            n.addEventListener('change', () => {
+                const plan = inputReferenceChanges(wf, i, committed, inp.name);
+                if (plan.blocked) {
+                    n.value = inp.name = committed;
+                    refreshVars();
+                    toast(plan.blocked + '。已保留原名', 'error');
+                    return;
+                }
+                n.value = committed = inp.name;
+                for (const { owner, key, value } of plan.fields) {
+                    owner[key] = value;
+                    const field = textFields.get(owner);
+                    if (field) field.value = value;
+                }
+                if (plan.updated) toast('已同步 ' + plan.updated + ' 处输入引用', 'info', 2700, 'wf-links');
             });
             l.addEventListener('input', () => (inp.label = l.value));
             p.addEventListener('input', () => (inp.placeholder = p.value || undefined));
             const multi = h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: Boolean(inp.multiline), onchange: (e) => (inp.multiline = e.target.checked) }), '多行');
             const req = h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: Boolean(inp.required), onchange: (e) => (inp.required = e.target.checked) }), '必填');
             return h('div', { class: 'wf-input-row' }, n, l, p, multi, req, iconBtn('x', '删除', () => {
+                const plan = inputReferenceChanges(wf, i, committed, null);
+                if (plan.blocked) return editor.notice(plan);
                 wf.inputs.splice(i, 1);
                 drawInputs();
                 refreshVars();
             }, 'sm'));
         }), h('button', { class: 'btn sm ghost', onclick: () => {
-                wf.inputs.push({ name: wf.inputs.length ? `输入${wf.inputs.length + 1}` : '需求', label: '', multiline: true, required: true });
+                let count = wf.inputs.length + 1;
+                let name = wf.inputs.length ? '输入' + count : '需求';
+                while (wf.inputs.some(item => item.name === name)) name = '输入' + (++count);
+                wf.inputs.push({ name, label: '', multiline: true, required: true });
                 drawInputs();
                 refreshVars();
             } }, icon('plus'), '添加输入项'));
@@ -1157,6 +1187,7 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
         stepsEl.replaceChildren(...wf.steps.map((s, i) => stepEditor(s, i)), h('div', { class: 'wf-add' }, ...Object.keys(KIND_LABEL).map(k => h('button', { class: 'btn sm', onclick: () => {
                 wf.steps.push(blankStep(k));
                 drawSteps();
+                editor.jump(wf.steps.length - 1);
             } }, icon(KIND_ICON[k]), `+ ${KIND_LABEL[k]}`))));
         refresh();
     };
@@ -1174,30 +1205,25 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
         return { id: newId(), kind: 'agent', title: '', prompt: '' };
     };
     const stepEditor = (s, i) => {
-        const kind = h('select', { class: 'select', style: 'width: 150px' }, Object.keys(KIND_LABEL).map(k => h('option', { value: k }, KIND_LABEL[k])));
+        const kind = h('select', { class: 'select', 'aria-label': '第 ' + (i + 1) + ' 步类型', style: 'width: 150px' }, Object.keys(KIND_LABEL).map(k => h('option', { value: k }, KIND_LABEL[k])));
         kind.value = s.kind;
         kind.addEventListener('change', () => {
             const fresh = blankStep(kind.value);
             fresh.title = s.title || fresh.title;
             fresh.id = s.id;
-            if (s.next)
-                fresh.next = s.next;
+            if (s.next && fresh.kind !== 'route') fresh.next = s.next;
+            if (['agent', 'route', 'review', 'parallel'].includes(fresh.kind) && s.prompt) fresh.prompt = s.prompt;
             wf.steps[i] = fresh;
             drawSteps();
+            editor.jump(i);
         });
-        const title = h('input', { class: 'input', value: s.title, placeholder: '这一步叫什么' });
+        const title = h('input', { class: 'input', value: s.title, 'aria-label': '第 ' + (i + 1) + ' 步名称', placeholder: '这一步叫什么' });
         title.addEventListener('input', () => (s.title = title.value));
-        const move = (d) => {
-            const j = i + d;
-            if (j < 0 || j >= wf.steps.length)
-                return;
-            [wf.steps[i], wf.steps[j]] = [wf.steps[j], wf.steps[i]];
-            drawSteps();
-        };
         const body = h('div', { class: 'body' });
         if (s.kind === 'agent') {
             const p = h('textarea', { class: 'textarea', style: 'font-family: var(--font); min-height: 80px', placeholder: '这一步要做什么。可以用 {{输入名}} 引用开始时填写的内容，用 {{上一步}} 或 {{步骤2}} 引用前面某一步的结果。' });
-            p.value = s.prompt;
+            p.value = s.prompt ?? '';
+            textFields.set(s, p);
             p.addEventListener('input', () => (s.prompt = p.value));
             body.append(h('div', { class: 'row' }, h('span', { class: 'lbl' }, '谁来做'), agentSelect(s.agent, v => (s.agent = v))), p, varBar(p, i));
         }
@@ -1207,7 +1233,8 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
                 const t = h('input', { class: 'input', value: b.title, placeholder: `子任务 ${j + 1} 的名字` });
                 t.addEventListener('input', () => (b.title = t.value));
                 const p = h('textarea', { class: 'textarea', style: 'font-family: var(--font); min-height: 60px', placeholder: '这个子 Agent 要做什么' });
-                p.value = b.prompt;
+                p.value = b.prompt ?? '';
+                textFields.set(b, p);
                 p.addEventListener('input', () => (b.prompt = p.value));
                 return h('div', { class: 'branch' }, h('div', { class: 'row' }, t, agentSelect(b.agent, v => (b.agent = v), false), iconBtn('x', '删除', () => {
                     if (s.branches.length <= 2)
@@ -1221,11 +1248,13 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
                 } }, icon('plus'), '添加子任务'));
             drawB();
             const merge = h('input', { class: 'input', value: s.prompt ?? '', placeholder: '全部完成后怎么汇总（可选，默认：合并成一份总结）' });
+            textFields.set(s, merge);
             merge.addEventListener('input', () => (s.prompt = merge.value || undefined));
             body.append(list, merge);
         }
         else if (s.kind === 'command') {
             const c = h('input', { class: 'input mono', value: s.command, placeholder: 'npm test' });
+            textFields.set(s, c);
             c.addEventListener('input', () => (s.command = c.value));
             const fail = h('div', { class: 'seg' });
             const drawF = () => fail.replaceChildren(...[['fix', '让 AI 修好再跑'], ['stop', '停止工作流'], ['continue', '继续下一步']].map(([v, l]) => h('button', { class: s.onFail === v ? 'on' : '', onclick: () => {
@@ -1233,15 +1262,16 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
                     drawF();
                 } }, l)));
             drawF();
-            const max = h('input', { class: 'input', type: 'number', min: '1', max: '20', value: String(s.maxFix ?? 3), style: 'width: 70px' });
+            const max = h('input', { class: 'input', 'aria-label': '最多修复次数', type: 'number', min: '1', max: '20', value: String(s.maxFix ?? 3), style: 'width: 70px' });
             max.addEventListener('input', () => (s.maxFix = Number(max.value) || 3));
             body.append(c, varBar(c, i), h('div', { class: 'row' }, h('span', { class: 'lbl' }, '失败时'), fail, h('span', { class: 'lbl' }, '最多修'), max, h('span', { class: 'lbl' }, '次')));
         }
         else if (s.kind === 'review') {
             const p = h('textarea', { class: 'textarea', style: 'font-family: var(--font); min-height: 70px', placeholder: '要审查什么、重点看哪些方面。例如：刚才为 {{需求}} 做的改动，检查正确性和边界情况。' });
-            p.value = s.prompt;
+            p.value = s.prompt ?? '';
+            textFields.set(s, p);
             p.addEventListener('input', () => (s.prompt = p.value));
-            const rounds = h('input', { class: 'input', type: 'number', min: '1', max: '20', value: String(s.maxRounds ?? 3), style: 'width: 70px' });
+            const rounds = h('input', { class: 'input', 'aria-label': '最多审查轮数', type: 'number', min: '1', max: '20', value: String(s.maxRounds ?? 3), style: 'width: 70px' });
             rounds.addEventListener('input', () => (s.maxRounds = Math.max(1, Math.min(20, Number(rounds.value) || 3))));
             const fail = h('div', { class: 'seg' });
             const drawF = () => fail.replaceChildren(...[['stop', '停止工作流'], ['continue', '继续下一步']].map(([v, l]) => h('button', { class: s.onFail === v ? 'on' : '', onclick: () => {
@@ -1254,6 +1284,7 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
         else if (s.kind === 'route') {
             const p = h('textarea', { class: 'textarea', style: 'font-family: var(--font); min-height: 60px', placeholder: '判断依据：让 Agent 看什么、根据什么来选路线。例如：根据上一步的测试结果判断。可以用 {{输入名}}。' });
             p.value = s.prompt ?? '';
+            textFields.set(s, p);
             p.addEventListener('input', () => (s.prompt = p.value));
             const list = h('div', { class: 'routes' });
             const drawR = () => list.replaceChildren(...s.routes.map((r, j) => {
@@ -1282,64 +1313,34 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
         }
         else {
             const m = h('input', { class: 'input', value: s.message ?? '', placeholder: '提示你要确认什么（可选）' });
+            textFields.set(s, m);
             m.addEventListener('input', () => (s.message = m.value || undefined));
             body.append(m, varBar(m, i), h('div', { class: 'field-hint' }, '运行到这里会暂停：可以继续、停止，或者写修改意见让它调整后再问你。'));
         }
-        return h('div', { class: `wf-edit-step k-${s.kind}` }, h('div', { class: 'head' }, h('span', { class: 'n' }, String(i + 1)), kind, title, iconBtn('copy', '复制这一步', () => {
-            const copy = structuredClone(s);
-            copy.id = newId();
-            wf.steps.splice(i + 1, 0, copy);
-            drawSteps();
-        }, 'sm'), iconBtn('up', '上移', () => move(-1), 'sm'), iconBtn('down', '下移', () => move(1), 'sm'), iconBtn('trash', '删除这一步', () => {
-            if (wf.steps.length <= 1)
-                return toast('至少要有一个步骤');
-            wf.steps.splice(i, 1);
-            drawSteps();
-        }, 'sm')), body, s.kind !== 'route' ? h('div', { class: 'row next-row' }, h('span', { class: 'lbl' }, '完成后'), targetSelect(wf.steps, s, s.next, v => {
-            s.next = v === 'next' ? undefined : v;
-            refresh();
-        })) : null);
+        const up = iconBtn('up', '上移', () => editor.arrange(i, 'up'), 'sm');
+        const down = iconBtn('down', '下移', () => editor.arrange(i, 'down'), 'sm');
+        up.disabled = i === 0;
+        down.disabled = i === wf.steps.length - 1;
+        const moveTools = h('div', { class: 'wfe-move' },
+            iconBtn('copy', '复制这一步', () => editor.arrange(i, 'copy'), 'sm'), up, down,
+            iconBtn('trash', '删除这一步', () => editor.arrange(i, 'delete'), 'sm'));
+        return h('div', { class: 'wf-edit-step k-' + s.kind, role: 'group', 'aria-label': '第 ' + (i + 1) + ' 步' },
+            h('div', { class: 'head' }, h('span', { class: 'n' }, String(i + 1)), kind, title, moveTools), body,
+            s.kind !== 'route' ? h('div', { class: 'row next-row' }, h('span', { class: 'lbl' }, '完成后'), targetSelect(wf.steps, s, s.next, v => {
+                s.next = v === 'next' ? undefined : v;
+                refresh();
+            })) : null);
     };
-    drawInputs();
-    drawSteps();
-    const save = h('button', { class: 'btn primary' }, isBuiltin ? '保存为我的版本' : '保存');
-    const close = openDialog({
-        title: generated ? 'AI 生成的工作流（检查后保存）' : optimized ? `AI 优化「${src.name}」（检查后保存）` : src && src.id ? `编辑「${src.name}」` : '新建工作流',
-        message: isBuiltin ? '这是内置模板。保存后会变成你的版本（同名替换模板），随时可以“恢复为默认模板”。' : undefined,
-        wide: true,
-        body: h('div', { class: 'wf-editor' }, h('div', { class: 'form-grid' }, h('label', null, '名称'), name, h('label', null, '说明'), desc), h('h4', null, '开始时要填写的内容'), inputsEl, h('h4', null, '步骤'), stepsEl, h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => close() }, '取消'), save)),
+    const redraw = () => { drawInputs(); drawSteps(); };
+    redraw();
+    const graph = h('aside', { class: 'wf-preview', 'aria-label': '流程图' },
+        h('div', { class: 'wf-preview-h' }, icon('flow'), '流程图', h('span', { class: 'grow' }),
+            h('span', { class: 'hint' }, '点节点跳转 · Ctrl+滚轮缩放')), flow.el, problemsEl);
+    editor = mountWorkflowEditor({
+        src, wf, generated, optimized, saved, loc: currentLoc(), newId,
+        inputsEl, stepsEl, graph, redraw, refresh, dispose: () => { disposed = true; flow.dispose(); },
     });
-    save.addEventListener('click', async () => {
-        wf.name = name.value.trim();
-        wf.description = desc.value.trim();
-        if (!wf.id) {
-            const base = wf.name.toLowerCase().replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '');
-            wf.id = base && /^[a-z]/.test(base) ? base : `wf-${Date.now().toString(36)}`;
-        }
-        try {
-            await call('workflows.save', { ...wf, scope: undefined, path: undefined, overrides: undefined });
-            toast('已保存');
-            close();
-            saved();
-        }
-        catch (e) {
-            errorToast(e);
-        }
-    });
-    // 两栏：左边编辑，右边流程图预览
-    const ed = stepsEl.closest('.wf-editor');
-    if (ed) {
-        ed.closest('.dialog')?.classList.add('xwide');
-        const grid = h('div', { class: 'wf-grid2' });
-        ed.replaceWith(grid);
-        grid.append(ed, h('aside', { class: 'wf-preview' }, h('div', { class: 'wf-preview-h' }, icon('flow'), '流程图', h('span', { class: 'grow' }), h('span', { class: 'hint' }, '点节点跳到对应步骤 · Ctrl+滚轮缩放')), flow.el, problemsEl));
-        if (optimized)
-            ed.prepend(h('div', { class: 'wf-opt' }, h('b', null, icon('wand'), optimized.runs ? `根据最近 ${optimized.runs} 次运行记录，AI 建议这样改：` : '还没有运行记录，AI 按流程设计的常见问题建议这样改：'), h('ul', null, (optimized.changes.length ? optimized.changes : ['没有需要改的地方']).map(c => h('li', null, c)))));
-        ed.addEventListener('input', () => refresh());
-        ed.addEventListener('change', () => refresh());
-    }
     refresh();
-    name.focus();
 }
 // ───────────────────────── 会话里的进度卡片 ─────────────────────────
 const STATUS_TEXT = { starting: '启动中', pending: '', running: '进行中', resumed: '断点恢复', resuming: '断点恢复', done: '完成', failed: '失败', skipped: '跳过', waiting: '等你确认', stopped: '已停止', cancelled: '已取消', canceled: '已取消' };

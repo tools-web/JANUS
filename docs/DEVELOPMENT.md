@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.22.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.23.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -83,6 +83,13 @@ npm start -- "--user-data-dir=$lab\chromium"
 - `run-presets.js` 将所有预设作为一份带格式版本的加密文件写入。保存和删除都比较读取时的版本，在写锁内再次核对。等待系统加密服务期间不占用锁。预设不会写入项目目录。旧 `solo.wfLastInputs` 只支持手动读取和确认后清理。
 - 复测时使用独立配置。先保存两个字段和一个复核点，重启，手动编辑其中一项后应用。确认只填空项。改动模板后重新打开，再检查同名工作流无法复用旧值。选择分支、保存或应用都不应创建会话。
 
+## 工作流编辑与保存
+
+- `workflow-edit.js` 以修改前的步骤 ID 同时解析所有编号引用，复用 `workflow-preflight.js` 的变量语法和字段列表。对每个被引用的步骤，从入口沿 `workflowEdges` 遍历，遇到该步骤即停止向后。如果仍可到达读取结果的步骤，则提示检查这条路径。普通引用有非空默认值时允许跳过。图上的路径不代表模型实际选择。
+- `workflow-editor-ui.js` 把本次编辑历史限制在窗口内，连续输入按字段合并，最多保留 40 次撤销。退出提示只接收未保存标记。模板正文不写入浏览器缓存。
+- `workflow-edits.js` 在主进程重新解析模板来源。个人模板使用文件名和文件内容的 SHA-256 校验本次编辑，Windows 文件占用重试时再次检查。新建使用独占写入，项目文件不作为目标。原件检查和文件系统替换是两个操作，不能替代跨进程事务锁。
+- 以隔离的配置和模拟项目测试。覆盖重排、分支绕过、带默认值的变量、重名导入、重试期间外部修改、退出提示与输入法。图例见[工作流编辑](workflow-editor.md)。
+
 ## 技能与命令
 
 - `skill-library.js` 保留输入节点，分页渲染。筛选只读取元数据。批量选择独立于筛选和分页，提交前以全量列表生成实际变更并展示筛选外数量。
@@ -132,6 +139,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 ## 设计参考
 
+- 参考 [n8n 的工作流版本说明](https://docs.n8n.io/workflows/history/)，将模板改动与运行记录分开。编辑时可检查当前改动并另存副本。
 - 参考 [VS Code 扩展管理](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace)的筛选和停用操作，以及 [Agent Skills 规范](https://agentskills.io/specification#progressive-disclosure)中按需展示技能信息的思路，设置页先展示名称、来源和摘要，展开后再查看路径与操作。
 - [agent-autoloop](https://github.com/KKKKhazix/agent-autoloop) 提供了遇到决策再找用户的思路。JANUS 把停点放在工作流步骤前，保存在原会话中。
 - [Saturn](https://github.com/Saturn-Universe/Saturn) 的模式切换和工具组织启发了按模式显示扩展入口。也参考了 VS Code 的[会话整理](https://code.visualstudio.com/docs/agents/run/sessions/organize-sessions)与[工具选择](https://code.visualstudio.com/docs/agents/run/tools)。本次没有引入这些项目的代码或额外运行依赖。
@@ -147,6 +155,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 ```powershell
 node --test test/workflow-route.test.mjs test/run-presets.test.mjs test/workflow-form.test.mjs
 node --test test/task-inbox.test.mjs test/workflow-checkpoints.test.mjs test/session-mcp.test.mjs test/desktop-review-ui.test.mjs
+node --test test/workflow-edit.test.mjs test/workflow-edits.test.mjs test/workflow-route.test.mjs
 node --test test/skill-catalog.test.mjs test/skill-index.test.mjs test/skill-changes.test.mjs test/skill-archive.test.mjs
 node --test test/inbox-projects.test.mjs test/turn-marks.test.mjs test/turn-preview.test.mjs
 node --test test/held-messages.test.mjs test/queue-shelf.test.mjs test/close-queue.test.mjs test/workflow-comparison.test.mjs

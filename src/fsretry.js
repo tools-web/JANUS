@@ -15,8 +15,10 @@ export function sleepSync(ms) { Atomics.wait(CELL, 0, 0, ms); }
  * fs.renameSync 的替身：首次成功零开销，行为与原来完全一样；只对瞬时错误重试（默认最多 20 次 × 25ms ≈ 0.5s），
  * 其余错误立刻照常抛出。注意 fs.renameSync 在调用时才从 node:fs 对象上取——测试替换它仍能拦截到。
  */
-export function renameSyncRetry(from, to, { attempts = 20, delayMs = 25 } = {}) {
+export function renameSyncRetry(from, to, { attempts = 20, delayMs = 25, beforeAttempt } = {}) {
     for (let i = 0; ; i++) {
+        // Re-check optimistic edit tokens even after a transient sharing violation.
+        beforeAttempt?.();
         try { fs.renameSync(from, to); return; }
         catch (error) {
             if (!TRANSIENT_FS_ERRORS.has(error?.code) || i >= attempts) throw error;
