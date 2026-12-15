@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * @typedef {{id: string, manual: boolean, noWeb: boolean}} Choice
- * @typedef {{mode?: 'plan'|'ask', effort?: 'low'|'medium'|'high', web?: false}} Patch
+ * @typedef {{id: string, manual: boolean, noWeb: boolean, mcpPaused?:boolean}} Choice
+ * @typedef {{mode?: 'plan'|'ask', effort?: 'low'|'medium'|'high', web?: false, mcpPaused?:boolean}} Patch
  * @typedef {{id:string, title:string, detail:string, icon:string, mode:'plan'|'ask', effort:'low'|'medium'|'high'}} Profile
  * @typedef {{waiting?:boolean, failed?:boolean, turnInterrupted?:boolean, workflow?:{result?:string, phase?:string}}} RunState
  * @typedef {{state:RunState, queue:unknown[], perms:unknown[], questions:unknown[], offline?:unknown, connecting?:boolean}} QueueView
@@ -22,11 +22,12 @@ export function readFavorite(value) {
         !RUN_PROFILES.some(p => p.id === value.id) ||
         !('manual' in value) || typeof value.manual !== 'boolean' ||
         !('noWeb' in value) || typeof value.noWeb !== 'boolean') return null;
-    return { id: value.id, manual: value.manual, noWeb: value.noWeb };
+    return { id: value.id, manual: value.manual, noWeb: value.noWeb,
+        ...('mcpPaused' in value && value.mcpPaused === true ? { mcpPaused: true } : {}) };
 }
 
 /**
- * @param {{mode?:string, effort?:string|null, web?:boolean}} options
+ * @param {{mode?:string, effort?:string|null, web?:boolean, mcpPaused?:boolean}} options
  * @param {Choice} choice
  * @returns {Patch}
  */
@@ -37,6 +38,8 @@ export function sessionPatch(options, choice) {
     if (profile && options.mode !== profile.mode) patch.mode = profile.mode;
     if (profile && options.effort !== profile.effort) patch.effort = profile.effort;
     if (choice.noWeb && options.web) patch.web = false;
+    if (typeof choice.mcpPaused === 'boolean' && choice.mcpPaused !== !!options.mcpPaused)
+        patch.mcpPaused = choice.mcpPaused;
     return patch;
 }
 
@@ -55,7 +58,7 @@ export function queueTransition(view, wasWorkflow, manual, paused) {
     const wf = state.workflow;
     const completed = wf?.result === 'done' || wf?.phase === 'succeeded';
     if (paused || offline || connecting || state.failed || state.turnInterrupted ||
-        (wasWorkflow && !completed) || questions.length || perms.length || state.waiting)
+        wf?.result === 'paused' || (wasWorkflow && !completed) || questions.length || perms.length || state.waiting)
         return 'pause';
     return manual ? 'hold' : 'send';
 }

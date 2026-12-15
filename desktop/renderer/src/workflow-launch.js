@@ -1,9 +1,59 @@
-import { h, icon, isRemote, locLabel } from './dom.js';
+import { h, icon, isRemote, locLabel, locName } from './dom.js';
 import { isLocalProfile, workflowWeight } from './workflow-mode.js';
+import { supportsCheckpoints, workflowDefinition } from './workflow-target.js';
+
+/** Only the explicit launch selection is sent. Never change a shared template. */
+export function createCheckpointPicker(workflow, previous) {
+    const choices = new Set();
+    const buttons = [], controls = [];
+    const definition = workflowDefinition(workflow);
+    if (!supportsCheckpoints(workflow)) return { controls, options: () => ({}) };
+    const steps = workflow.steps;
+    if (previous?.id === workflow.id && previous.steps?.length === steps.length &&
+        steps.every((s, i) => previous.steps[i].id === s.id && previous.steps[i].kind === s.kind)) {
+        for (const i of previous.pauseBefore ?? []) if (Number.isInteger(i) && steps[i]) choices.add(i);
+    }
+    const label = h('strong', { role: 'status' });
+    function sync() {
+        label.textContent = choices.size ? `已选 ${choices.size} 个复核点` : '步骤前暂停';
+        buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(choices.has(i))));
+    }
+    function preset(title, predicate) {
+        const b = h('button', { type: 'button', class: 'wfl-preset', onclick: () => {
+            choices.clear();
+            steps.forEach((s, i) => { if (predicate(s, i)) choices.add(i); });
+            sync();
+        } }, title);
+        controls.push(b);
+        return b;
+    }
+    const header = h('div', { class: 'wfl-checkpoints' },
+        h('div', { class: 'wfl-presets' }, label,
+            steps.length > 1 && preset('逐步复核', (_, i) => i > 0),
+            steps.some(s => s.kind === 'command') && preset('命令前', s => s.kind === 'command'),
+            preset('清空', () => false)),
+        h('p', null, '点旗标选择停点。逐步复核从第二步开始。暂停后可从任务收件箱继续。'));
+    steps.forEach((step, i) => {
+        const title = `第 ${i + 1} 步「${step.title}」执行前暂停`;
+        const b = h('button', { type: 'button', class: 'wfl-mark', 'aria-label': title, title,
+            onclick: () => {
+                if (choices.has(i)) choices.delete(i); else choices.add(i);
+                sync();
+            } }, icon('checkpoint'));
+        buttons.push(b);
+        controls.push(b);
+    });
+    sync();
+    return { header, buttons, controls, options: () => ({
+        ...(choices.size ? { pauseBefore: [...choices].sort((a, b) => a - b) } : {}),
+        ...(choices.size || workflow.scope === 'project' || workflow.scope === 'user'
+            ? { expectedDefinition: definition } : {}),
+    }) };
+}
 
 // The launch panel observes the original controls. It cannot dispatch a run,
 // read a project, persist a draft or recreate the fields while someone types.
-export function createWorkflowLaunch({ workflow, fields, project, template, form, steps, preview, actions, read }) {
+export function createWorkflowLaunch({ workflow, fields, project, template, form, steps, checkpoints, preview, actions, read }) {
     const weight = workflowWeight(workflow);
     const commands = workflow.steps.filter(s => s.kind === 'command').length;
     const approvals = workflow.steps.filter(s => s.kind === 'approval').length;
@@ -24,15 +74,23 @@ export function createWorkflowLaunch({ workflow, fields, project, template, form
     }
     const locate = h('button', { type: 'button', class: 'wfl-locate', onclick: edit }, '定位缺项', icon('down'));
     const back = h('button', { type: 'button', class: 'wfl-back', onclick: edit }, icon('edit'), '返回编辑');
-    const status = h('div', { class: 'wfl-progress' },
-        h('span', { class: 'wfl-step-count' }, `${weight.steps} 步`), completion, locate);
+    const jump = h('button', { type: 'button', class: 'wfl-step-count',
+        title: checkpoints ? '跳到步骤与复核点' : '跳到步骤列表',
+        onclick: () => {
+            const dest = checkpoints || steps;
+            const control = dest.querySelector('button:not(:disabled)') || dest;
+            if (control === dest) control.tabIndex = -1;
+            control.focus({ preventScroll: true });
+            dest.scrollIntoView({ block: 'start', behavior: 'instant' });
+        } }, `${weight.steps} 步`, icon('down'));
+    const status = h('div', { class: 'wfl-progress' }, jump, completion, locate);
     const overview = h('div', { class: 'wfl-overview' },
         h('div', { class: 'wfl-context' }, icon('folder'), folder),
         h('div', { class: 'wfl-context' }, icon('bot'), execution), status);
     const stage = h('span', { class: 'wfl-stage', role: 'status' });
     const rail = h('aside', { class: 'wfl-rail', 'aria-label': '步骤与检查结果' },
         h('div', { class: 'wfl-review' }, back, preview),
-        h('div', { class: 'wfl-counts' }, icon('flow'), counts.join(' · ')), steps);
+        h('div', { class: 'wfl-counts' }, icon('flow'), counts.join(' · ')), checkpoints, steps);
     const body = h('div', { class: 'workflow-launch' }, overview,
         h('div', { class: 'wfl-content' }, form, rail),
         h('div', { class: 'actions' }, stage, actions));
@@ -48,7 +106,7 @@ export function createWorkflowLaunch({ workflow, fields, project, template, form
     function refresh() {
         const { loc, permission, profile, templateReady } = read();
         const model = profile ? `${isLocalProfile(profile) ? '本机' : '在线'} · ${profile.model}` : '默认服务';
-        updateLabel(folder, loc ? `${isRemote(loc) ? '远程' : '本机'} · ${locLabel(loc)}` : '待选择项目', loc || '待选择项目');
+        updateLabel(folder, loc ? `${isRemote(loc) ? '远程' : '本机'} · ${locName(loc) || locLabel(loc)}` : '待选择项目', loc || '待选择项目');
         updateLabel(execution, `${permission} · ${model}`, [permission, profile?.name, model].filter(Boolean).join(' · '));
 
         const missing = required.filter(f => !f.el.value.trim());
@@ -68,7 +126,7 @@ export function createWorkflowLaunch({ workflow, fields, project, template, form
         }
     }
     function phase(message = '') {
-        locate.disabled = back.disabled = Boolean(message);
+        jump.disabled = locate.disabled = back.disabled = Boolean(message);
         stage.textContent = message;
     }
     function reveal() {

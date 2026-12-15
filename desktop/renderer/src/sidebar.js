@@ -4,6 +4,7 @@ import { h, icon, iconBtn, isRemote, locLabel, locName } from './dom.js';
 import { showMenu } from './ui.js';
 import { WORKSPACE_MODES, normalizeWorkspaceMode } from './workspace-mode.js';
 import { SidebarList, sessionGroups } from './sidebar-list.js';
+import { isActiveSession } from './inbox-model.js';
 
 export function unarchivedWorkspaceSessionIds(sessions, loc, { runningIds, includePinned = false } = {}) {
     const normLoc = (v) => {
@@ -242,7 +243,7 @@ export class Sidebar {
         const sessions = S.sessions.filter(s => !s.archivedAt);
         const counts = { all: sessions.length, active: 0, pinned: 0 };
         for (const s of sessions) {
-            if (s.running || s.waiting) counts.active++;
+            if (isActiveSession(s)) counts.active++;
             if (s.pinned) counts.pinned++;
         }
         if (!counts[this.filter]) this.filter = 'all';
@@ -269,7 +270,7 @@ export class Sidebar {
         }
         this.lastQuery = query;
         this.lastFilter = this.filter;
-        const scoped = this.filter === 'active' ? sessions.filter(s => s.running || s.waiting)
+        const scoped = this.filter === 'active' ? sessions.filter(isActiveSession)
             : this.filter === 'pinned' ? sessions.filter(s => s.pinned) : sessions;
         const visible = query ? filterSidebarSessions(scoped, query) : scoped;
         this.searchWrap.hidden = !sessions.length && !query;

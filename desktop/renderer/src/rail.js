@@ -10,6 +10,7 @@ export class Rail {
     btns = new Map();
     avatar = h('span', { class: 'rail-avatar' });
     updDot = h('i', { class: 'rail-dot', hidden: true });
+    inboxCount = h('span', { class: 'rail-inbox-count', hidden: true });
     constructor(hk) {
         this.hk = hk;
         const b = (id, ic, title, onclick, extra) => {
@@ -22,6 +23,7 @@ export class Rail {
             b('new', 'compose', '新建会话（Ctrl+N）', () => hk.newSession()),
             h('span', { class: 'rail-sep', 'aria-hidden': 'true' }),
             b('sessions', 'list', '会话列表（Ctrl+B 显示 / 隐藏）', () => hk.toggleSidebar()),
+            hk.inbox && b('inbox', 'inbox', '任务收件箱（F7）', () => hk.inbox(), this.inboxCount),
             b('projects', 'folder', '项目', () => hk.go('projects')),
             b('workflows', 'flow', '工作流', () => hk.go('workflows')),
             b('tasks', 'clock', '定时任务', () => hk.go('tasks')),
@@ -31,39 +33,52 @@ export class Rail {
             b('theme', 'moon', '切换浅色 / 深色主题', () => hk.toggleTheme()),
             b('settings', 'settings', '设置（Ctrl+,）', () => hk.settings('general'), this.updDot),
             b('me', this.avatar, '账号与更多', e => hk.meMenu(e.currentTarget)));
+        this.btns.get('ext').setAttribute('aria-haspopup', 'menu');
     }
-    /** 扩展：低频的配置入口收在一个菜单里（以前常驻在会话侧栏顶上） */
-    extMenu(anchor) {
+    /** Keep the frequent controls in one place. Changing workspaces only
+     * changes the shortcut, never the configured tools or permissions. */
+    extMenu(anchor, all = false) {
         const hk = this.hk;
-        showMenu(anchor, [
-            { header: '全链哨兵' },
-            { label: '执行与审计 · 流量', icon: 'pulse', desc: 'HTTP 报文检索与导出', onClick: () => hk.settings('sentinel-traffic') },
-            { label: 'MITM 与下游代理', icon: 'link', desc: '本机抓包与链式代理', onClick: () => hk.settings('sentinel-mitm') },
-            { label: '报告中心与模板', icon: 'file', desc: '强制 HTML 模板预览', onClick: () => hk.settings('sentinel-reports') },
-            { label: '漏洞中枢', icon: 'shield-alert', desc: 'PoC 必填 · 评比 · 通知', onClick: () => hk.settings('sentinel-vulns') },
-            { label: '持续目标与工作链路', icon: 'branch', desc: 'engineeringRunId ↔ workLinkId', onClick: () => hk.settings('sentinel-worklink') },
-            { sep: true },
+        const { area, canConfigure, paused } = hk.toolContext?.() ?? {};
+        const open = (id, label, icon) => ({ label, icon, onClick: () => hk.settings(id) });
+        const areas = [
+            ['coding', '编程开发', 'code'], ['daily', '日常效率', 'spark'],
+            ['security', '攻防安全', 'target'], ['forensics', '电子取证', 'shield'], ['ir', '应急响应', 'pulse'],
+        ];
+        const current = areas.find(([id]) => id === area);
+        const items = all ? [
+            { label: '返回扩展', icon: 'left', onClick: () => this.extMenu(anchor) },
+            { sep: true }, { header: '工具箱' },
+            ...areas.map(([id, label, icon]) => ({ ...open(id, label, icon), checked: area === id })),
+            { sep: true }, { header: '更多设置' },
+            open('browser', '浏览器', 'globe'), open('computer', '电脑操作', 'monitor'),
+            open('sentinel-traffic', '全链哨兵设置', 'layers'),
+        ] : [
             { header: '扩展' },
-            { label: 'MCP 插件', icon: 'plug', onClick: () => hk.settings('mcp') },
-            { label: 'Skills 技能库', icon: 'book', onClick: () => hk.settings('skills') },
-            { label: '子 Agent', icon: 'bot', onClick: () => hk.settings('agents') },
-            { sep: true },
-            { header: '工具箱' },
-            { label: '工具与环境…', icon: 'zap', desc: '添加已有 · 安装', onClick: () => hk.toolSetup() },
-            { label: '编程开发', icon: 'code', onClick: () => hk.settings('coding') },
-            { label: '攻防安全', icon: 'target', onClick: () => hk.settings('security') },
-            { label: '电子取证', icon: 'shield', onClick: () => hk.settings('forensics') },
-            { label: '应急响应', icon: 'pulse', onClick: () => hk.settings('ir') },
-            { label: '日常效率', icon: 'spark', onClick: () => hk.settings('daily') },
-            { sep: true },
-            { label: '浏览器', icon: 'globe', onClick: () => hk.settings('browser') },
-            { label: '电脑操作', icon: 'monitor', onClick: () => hk.settings('computer') },
-            { label: '权限与规则', icon: 'shield-check', onClick: () => hk.settings('permissions') },
-        ], { width: 236, beside: true });
+            open('mcp', 'MCP 插件', 'plug'), open('skills', 'Skills 技能库', 'book'), open('agents', '子 Agent', 'bot'),
+            ...(canConfigure ? [{ label: paused ? '运行方案 · MCP 已暂停' : '运行方案', icon: 'sliders',
+                desc: 'F8', onClick: hk.runSetup }] : []),
+            { sep: true }, { header: '工作区' },
+            { label: '工具与环境', icon: 'zap', onClick: hk.toolSetup },
+            ...(current ? [{ ...open(...current), desc: '当前模式' }] : []),
+            { label: '所有工具箱与设置', icon: 'layers', desc: '›', onClick: () => this.extMenu(anchor, true) },
+            { sep: true }, open('permissions', '权限与规则', 'shield-check'),
+        ];
+        showMenu(anchor, items, { width: 254, beside: true, menuLabel: all ? '所有工具箱与设置' : '扩展' });
     }
     /** 有新版本：设置图标上亮一个点（侧栏底部仍有完整提示） */
     setUpdate(on) {
         this.updDot.hidden = !on;
+    }
+    setInbox(count) {
+        const b = this.btns.get('inbox');
+        if (!b) return;
+        const label = '任务收件箱（F7）' + (count ? ` · ${count} 项待处理` : '');
+        if (b.title === label) return;
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        this.inboxCount.hidden = !count;
+        this.inboxCount.textContent = count > 99 ? '99+' : String(count);
     }
     render() {
         const onAuto = S.screen === 'automation';

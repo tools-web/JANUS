@@ -1,6 +1,6 @@
 /* Keep the row title and the timestamp/menu in separate columns, including at 180px. */
 .sidebar { container: sessions / inline-size; }
-.sidebar .side-search { flex: none; }
+.sidebar .side-search { flex: none; box-sizing: border-box; width: auto; min-width: 0; align-self: stretch; margin-inline: 10px; }
 .sidebar .side-search:focus-within {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
 }

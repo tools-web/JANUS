@@ -77,6 +77,7 @@
 .start-workspace .start-guard { margin-left: auto; max-width: 210px; }
 .start-workspace .start-actions { flex-wrap: wrap; margin: 9px -5px 0; gap: 3px; }
 .start-workspace .start-actions .i, .start-workspace .start-more .i { color: var(--muted); }
+.start-workspace .start-mcp { font-size: 11px; color: var(--amber); }
 .start-workspace :is(.start-action, .start-more) kbd {
     border: 1px solid var(--line); color: var(--muted); background: transparent;
     padding: 0 4px; font: 11px/16px var(--font); border-radius: 4px; box-shadow: none;
@@ -109,6 +110,7 @@
 .start-tail { opacity: 0; color: var(--muted); }
 .start-row:is(:focus-visible, :hover) .start-tail { opacity: 1; }
 .start-state { color: var(--accent-ink); font-size: 12px; }
+.start-state.failed { color: var(--red); }
 .start-workspace :is(.start-state,.start-activity).waiting { color: var(--amber); }
 .start-workspace .start-activity.waiting { background: color-mix(in srgb, var(--amber) 10%, var(--surface)); }
 .start-workspace .start-more { margin: 7px 0 0 -6px; color: var(--muted); padding: 4px 6px; }

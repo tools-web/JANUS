@@ -1,5 +1,6 @@
 // Read-only display projection. Never expose stored notes, commands, inputs or session titles.
-const RESULTS = new Set(['done', 'failed', 'stopped', 'cancelled']);
+import { projectKey } from './inbox-model.js';
+const RESULTS = new Set(['done', 'failed', 'stopped', 'cancelled', 'paused']);
 const STATUSES = new Set(['starting', 'pending', 'running', 'resumed', 'waiting', 'done', 'failed', 'stopped', 'cancelled', 'skipped']);
 const normalizeResult = value => {
     if (typeof value !== 'string') return 'unknown';
@@ -20,15 +21,9 @@ const normalizeStatus = value => {
 };
 const safeSessionId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : null;
 const text = value => typeof value === 'string' ? value.slice(0, 160) : '';
-const locKey = value => {
-    if (typeof value !== 'string' || !value) return null;
-    if (value.startsWith('ssh://')) return value; // Remote path and host identity stay exact.
-    const local = value.replace(/\\/g, '/').replace(/\/+$/, '');
-    return /^[a-z]:(?:\/|$)/i.test(local) || local.startsWith('//') ? local.toLowerCase() : local;
-};
 export function sameHistoryProject(left, right) {
-    const a = locKey(left), b = locKey(right);
-    return a !== null && b !== null && a === b;
+    return typeof left === 'string' && typeof right === 'string' && !!left && !!right &&
+        projectKey(left) === projectKey(right);
 }
 /** Default current-project view excludes records whose project cannot be proven from metadata. */
 export function workflowHistory(runs, sessions, { project = '', scope = 'current', result = 'all', workflowId = '' } = {}) {
@@ -44,7 +39,8 @@ export function workflowHistory(runs, sessions, { project = '', scope = 'current
         const resumedFrom = Number.isSafeInteger(r.resumedFrom) && r.resumedFrom >= 0 && r.resumedFrom < steps.length ? r.resumedFrom : null;
         const resumed = Boolean(r.resumed || resumedFrom !== null || (Number.isSafeInteger(r.resumeCount) && r.resumeCount > 0));
         const res = normalizeResult(r.result);
-        const stopStepIdx = ['failed', 'stopped', 'cancelled'].includes(res)
+        const stopStepIdx = res === 'paused' && Number.isSafeInteger(r.pausedAt) && steps[r.pausedAt]?.status === 'waiting'
+            ? r.pausedAt : ['failed', 'stopped', 'cancelled'].includes(res)
             ? steps.findIndex(s => s.status === res || (res !== 'failed' && (s.status === 'stopped' || s.status === 'cancelled')))
             : -1;
         return {

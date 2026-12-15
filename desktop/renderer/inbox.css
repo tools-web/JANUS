@@ -1,0 +1,130 @@
+/* The inbox shares the native dialog and theme. Inbox actions only navigate. */
+.task-inbox button, .home-recovery .hrec-open {
+    appearance: none; padding: 0; border: 0; background: transparent; box-shadow: none;
+}
+.rail [data-rail="inbox"] { position: relative; }
+.rail-inbox-count {
+    position: absolute; top: -1px; right: -3px; min-width: 15px; height: 15px;
+    padding-inline: 3px; border-radius: 9px; color: var(--surface); background: var(--accent-ink);
+    font: 650 10px/15px var(--font); font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.start-workspace .start-activity::before { display: none; }
+.start-workspace .start-activity {
+    min-height: 32px; padding-inline: 10px; gap: 7px; border-color: var(--line);
+    background: var(--surface); color: var(--ink-2);
+}
+.start-workspace .start-activity kbd, .ib-search kbd {
+    flex: none; background: transparent; font: 11px/16px var(--font); color: var(--muted);
+    border: 1px solid var(--line-strong); box-shadow: none; padding-inline: 4px; border-radius: 4px;
+}
+.start-workspace .home-recovery {
+    --tone: var(--muted); display: flex; flex-direction: row; align-items: center; gap: 4px;
+    padding: 5px 7px; margin-top: 18px; border-radius: 11px;
+    background: color-mix(in srgb, var(--tone) 5%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--tone) 18%, var(--line));
+}
+.start-workspace .home-recovery[data-bucket=waiting] { --tone: var(--amber); }
+.start-workspace .home-recovery[hidden] { display: none; }
+.home-recovery .hrec-open {
+    flex: 1; min-width: 0; display: flex; align-items: center; text-align: left;
+    gap: 10px; padding: 6px 8px; font-size: 13px; color: var(--ink); border-radius: 7px;
+}
+.home-recovery .hrec-open:hover { background: var(--hover); }
+.home-recovery .hrec-open :is(small, span), .task-inbox :is(.ib-meta, .ib-line b, .ib-scope span) {
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.home-recovery .hrec-open b { color: var(--tone); flex: none; font-weight: 600; }
+.home-recovery .hrec-open span { flex: 1; }
+.home-recovery .hrec-open small { color: var(--muted); max-width: 32%; font-size: 12px; }
+.home-recovery .i { flex: none; width: 15px; height: 15px; color: var(--tone); }
+.home-recovery .hrec-dismiss { width: 29px; height: 29px; display: grid; place-items: center; }
+.home-recovery .hrec-dismiss .i { color: var(--muted); }
+@container start (max-width: 470px) {
+    .home-recovery .hrec-open small, .start-activity kbd { display: none; }
+    .start-workspace .start-activity { font-size: 12px; padding-inline: 6px; }
+}
+.overlay:has(> .dialog > .task-inbox) { align-items: center; padding: 12px; }
+.dialog.wide:has(> .task-inbox) {
+    width: min(780px, 100%); max-height: calc(100dvh - 24px); padding: 0; overflow: hidden;
+    background: var(--raised); border: 1px solid var(--line-strong); border-radius: 18px;
+}
+.dialog:has(> .task-inbox) > h3 { display: none; }
+.task-inbox {
+    display: flex; flex-direction: column; color: var(--ink); height: min(634px, 86dvh);
+    min-height: 0; font-size: 13px; container: inbox / inline-size; --gutter: 23px;
+}
+.task-inbox :is(.ib-head, .ib-tabs, .ib-search, .ib-line, .ib-tab, .ib-scope, .ib-row, footer) {
+    display: flex; align-items: center; min-width: 0; gap: 9px;
+}
+.task-inbox :is(.i, .ib-icon, .ib-symbol, .ib-end) { flex: none; }
+.task-inbox .i { width: 16px; height: 16px; }
+.task-inbox .ib-head { padding: 19px var(--gutter) 17px; }
+.ib-head h2 { margin: 0 auto 0 1px; font-size: 18px; font-weight: 630; letter-spacing: -.025em; white-space: nowrap; }
+.ib-symbol, .task-inbox .ib-icon { display: grid; place-items: center; border-radius: 9px; width: 32px; height: 32px; }
+.ib-symbol { color: var(--tone, var(--accent-ink)); background: color-mix(in srgb, currentColor 10%, transparent); }
+.task-inbox .ib-symbol .i { width: 18px; height: 18px; }
+.task-inbox :is(.ib-icon, .ib-scope, .ib-tab, .ib-more) { color: var(--ink-2); font-weight: 500; font-size: 13px; }
+.task-inbox :is(.ib-icon, .ib-scope, .ib-tab, .ib-more):hover { color: var(--ink); background: var(--hover); }
+.task-inbox .ib-scope {
+    padding: 5px 9px; height: 31px; max-width: 34%; font-size: 12.5px; gap: 6px;
+    border: 1px solid var(--line); border-radius: 8px;
+}
+.task-inbox .ib-scope[aria-pressed=true] { color: var(--accent-ink); background: var(--accent-soft); }
+.task-inbox .ib-search {
+    color: var(--muted); border-radius: 10px; height: 40px; flex: none;
+    margin: 0 var(--gutter); padding: 0 12px; background: var(--sunken); border: 1px solid var(--line);
+}
+.ib-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.task-inbox .ib-search input {
+    flex: 1; min-width: 0; width: 0; border: 0; font: inherit; font-size: 14px;
+    outline: none; color: var(--ink); background: transparent; box-shadow: none; padding: 0;
+}
+.task-inbox .ib-tabs {
+    padding: 12px var(--gutter); gap: 5px; border-bottom: 1px solid var(--line);
+    flex: none; overflow-x: auto; scrollbar-width: thin;
+}
+.task-inbox .ib-tab { flex: none; padding: 6px 10px; border-radius: 8px; gap: 6px; }
+.ib-tab span { font-size: 11px; font-variant-numeric: tabular-nums; }
+.task-inbox .ib-tab[aria-pressed=true] { color: var(--accent-ink); background: var(--accent-soft); font-weight: 620; }
+.ib-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 11px; scroll-padding-block: 6px; }
+.task-inbox .ib-row {
+    --tone: var(--muted); gap: 13px; width: 100%; padding: 14px 12px; border-radius: 11px;
+    font-size: 13px; font-weight: 400; color: var(--ink); text-align: left; position: relative;
+}
+.ib-row + .ib-row::before {
+    content: ''; height: 1px; position: absolute; top: 0; left: 58px; right: 12px; background: var(--line);
+}
+.task-inbox .ib-row:not(:disabled):is(:hover, :focus-visible) { background: var(--hover); }
+.ib-row[data-bucket=waiting] { --tone: var(--amber); }
+.ib-row[data-bucket=running] { --tone: var(--progress-ink, var(--accent-ink)); }
+.ib-row[data-bucket=finished] { --tone: var(--accent-ink); }
+.ib-row[data-type=failed] { --tone: var(--red); }
+.ib-copy { flex: 1; display: grid; min-width: 0; gap: 5px; line-height: 1.45; }
+.ib-line b { font-size: 14px; font-weight: 570; }
+.ib-line small { flex: none; color: var(--tone); font-size: 12px; font-weight: 550; }
+.ib-meta, .ib-end time, .ib-arrow, .task-inbox footer { color: var(--muted); font-size: 12px; }
+.ib-end { display: grid; gap: 5px; justify-items: end; color: var(--ink-2); font-size: 12.5px; }
+.ib-end time { font-variant-numeric: tabular-nums; }
+.ib-row:is(:hover,:focus-visible) :is(.ib-arrow, .ib-end span) { color: var(--accent-ink); }
+.task-inbox footer { justify-content: space-between; padding: 13px var(--gutter); border-top: 1px solid var(--line); }
+.ib-error { color: var(--red); line-height: 1.6; padding: 0 var(--gutter); }
+.ib-empty { min-height: 100%; padding: 28px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); text-align: center; }
+.ib-empty strong { color: var(--ink); font-size: 16px; font-weight: 600; }
+.ib-empty span { max-width: 26em; line-height: 1.65; }
+.ib-empty .i { width: 26px; height: 26px; color: var(--accent-ink); }
+.task-inbox .ib-more { display: block; padding: 8px 14px; margin: 8px auto; color: var(--accent-ink); border-radius: 8px; }
+.task-inbox button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@container inbox (max-width: 570px) {
+    .task-inbox :is(.ib-head, .ib-search, .ib-tabs, footer) { --gutter: 14px; }
+    .task-inbox .ib-head { gap: 5px; padding-block: 14px; }
+    .ib-head h2 { font-size: 16px; }
+    .ib-head .ib-symbol, .ib-search kbd, .ib-end, .task-inbox footer span + span { display: none; }
+    .task-inbox .ib-tab { font-size: 12px; padding-inline: 7px; gap: 4px; }
+    .ib-list { padding-inline: 5px; }
+    .task-inbox .ib-row { gap: 9px; padding: 12px 9px; }
+}
+@media (max-height: 440px) {
+    .task-inbox { height: calc(100dvh - 28px); }
+    .task-inbox .ib-head, .task-inbox .ib-tabs { padding-block: 6px; }
+    .task-inbox footer { display: none; }
+}

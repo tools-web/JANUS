@@ -5,6 +5,7 @@ import { bindInferredDomain, inferredDomainLock, validInferredDomain } from './t
 import { PATHS } from './config.js';
 import { renameAsyncRetry, renameSyncRetry } from './fsretry.js';
 import { redactSecrets } from './redact.js';
+import { runActivity } from '../desktop/renderer/src/inbox-model.js';
 export function newSessionId() {
     const d = new Date();
     const p = (n) => String(n).padStart(2, '0');
@@ -15,7 +16,7 @@ export function titleOf(messages) {
         if (m.role !== 'user' || m.kind)
             continue;
         if (m.meta?.step)
-            return `${m.meta.step.workflow}：${m.meta.step.display.replace(/\s+/g, ' ')}`.slice(0, 60);
+            return titleText(`${m.meta.step.workflow}：${m.meta.step.display}`);
         if (m.meta?.display)
             return titleText(m.meta.display);
         // 跳过系统附带的说明（以 [ 开头）和工具结果
@@ -83,7 +84,7 @@ function prepareSessionOut(s) {
         const archTitle = s.archived?.length ? titleOf(s.archived) : '(空会话)';
         title = archTitle !== '(空会话)' ? archTitle : titleOf(s.messages);
         if (workflowOnly && title === '(空会话)')
-            title = s.workflow.workflow.name;
+            title = titleText(String(s.workflow.workflow.name || '工作流'));
         if (explorationOnly && title === '(空会话)')
             title = String(s.fgs.seed?.goal ?? '探索').slice(0, 60);
     }
@@ -108,7 +109,7 @@ export function saveSession(s) {
     // 刚写的文件不用再读回来解析：直接更新列表缓存
     try {
         const st = fs.statSync(file);
-        metaCache.set(`${s.id}.json`, { mtimeMs: st.mtimeMs, size: st.size, meta: metaOf(out, st.mtimeMs) });
+        metaCache.set(`${s.id}.json`, indexEntry(out, st));
         if (indexLoaded)
             persistIndexSoon();
     }
@@ -141,7 +142,7 @@ export function saveSessionAsync(s) {
         await renameAsyncRetry(tmp, file);
         try {
             const st = await fs.promises.stat(file);
-            metaCache.set(`${s.id}.json`, { mtimeMs: st.mtimeMs, size: st.size, meta: metaOf(out, st.mtimeMs) });
+            metaCache.set(`${s.id}.json`, indexEntry(out, st));
             if (indexLoaded)
                 persistIndexSoon();
         }
@@ -272,10 +273,17 @@ function savedTitle(s) {
     return titleText(s.title);
 }
 function metaOf(s, mtimeMs) {
+    const run = s.workflow;
     return {
         id: s.id, title: savedTitle(s), updated: toMs(s.updated, Math.round(mtimeMs ?? Date.now())), cwd: s.cwd, host: s.host, turns: s.messages.filter(m => m.role === 'user').length, archivedAt: s.archivedAt, taskId: s.taskId,
-        pinned: s.pinned, workflow: s.workflow?.workflow?.name,
+        pinned: s.pinned, workflow: run?.workflow?.name ? titleText(String(run.workflow.name)) : undefined,
+        ...(run?.workflow ? { activity: runActivity({ id: run.workflow.id, steps: run.workflow.steps,
+            result: run.result, index: run.index }) } : {}),
     };
+}
+function indexEntry(session, { mtimeMs, size }) {
+    const info = detectSessionInterruption(session);
+    return { mtimeMs, size, meta: metaOf(session, mtimeMs), recovery: info.interrupted ? info : null };
 }
 /**
  * 会话列表的缓存：文件名 → 修改时间、大小、摘要。文件没变就不再读取和解析（会话文件可能有好几 MB）。
@@ -348,8 +356,8 @@ export function listSessions(cwd, limit = 20, host) {
         let c = metaCache.get(f);
         try {
             const st = fs.statSync(file);
-            if (!c || c.mtimeMs !== st.mtimeMs || c.size !== st.size) {
-                c = { mtimeMs: st.mtimeMs, size: st.size, meta: metaOf(JSON.parse(fs.readFileSync(file, 'utf8')), st.mtimeMs) };
+            if (!c || c.mtimeMs !== st.mtimeMs || c.size !== st.size || (c.meta.workflow && !c.meta.activity)) {
+                c = indexEntry(JSON.parse(fs.readFileSync(file, 'utf8')), st);
                 metaCache.set(f, c);
                 changed = true;
             }
@@ -422,6 +430,36 @@ export function detectSessionInterruption(session) {
         return { interrupted: true, reason: 'awaiting_subagent_refine', pendingTools: 0, resumableSubagents, awaitingSubagents };
     return { interrupted: false, reason: '', pendingTools: 0, resumableSubagents, awaitingSubagents };
 }
+/** Read the same small, typed summary as the index writer. On older indexes,
+ * migrate only eligible recent entries and leave the peek handoff untouched. */
+export function listInterruptedSessions({ now = Date.now(), limit = 10, maxAgeMs = 48 * 3600_000,
+    eligible = () => true } = {}) {
+    const rows = [];
+    if (limit <= 0) return rows;
+    for (const meta of listSessions(undefined, 32)) {
+        if (!meta.id || meta.archivedAt || (maxAgeMs > 0 && now - meta.updated > maxAgeMs) || !eligible(meta)) continue;
+        const entry = metaCache.get(`${meta.id}.json`);
+        if (!entry || entry.meta.id !== meta.id) continue;
+        if (entry.recovery === undefined) {
+            const doc = loadSession(meta.id);
+            if (!doc || doc.id !== meta.id) continue;
+            const info = detectSessionInterruption(doc);
+            entry.recovery = info.interrupted ? info : null;
+            persistIndexSoon();
+        }
+        if (!entry.recovery?.interrupted) continue;
+        rows.push(recoveryRow(meta, meta.updated, entry.recovery));
+        if (rows.length >= limit) break;
+    }
+    return rows;
+}
+function recoveryRow(s, updated, info) {
+    return {
+        id: s.id, title: savedTitle(s), cwd: s.cwd, ...(s.host ? { host: s.host } : {}), updated,
+        reason: info.reason, pendingTools: info.pendingTools,
+        resumableSubagents: info.resumableSubagents, awaitingSubagents: info.awaitingSubagents,
+    };
+}
 /** 从一组会话对象中筛选近期被中断、值得提示用户确认续跑的会话（按更新时间倒序） */
 export function findInterruptedSessions(sessions, { now = Date.now(), maxAgeMs = 48 * 3600_000, limit = 10 } = {}) {
     const out = [];
@@ -434,17 +472,7 @@ export function findInterruptedSessions(sessions, { now = Date.now(), maxAgeMs =
         const info = detectSessionInterruption(s);
         if (!info.interrupted)
             continue;
-        out.push({
-            id: s.id,
-            title: savedTitle(s),
-            cwd: s.cwd,
-            ...(s.host ? { host: s.host } : {}),
-            updated,
-            reason: info.reason,
-            pendingTools: info.pendingTools,
-            resumableSubagents: info.resumableSubagents,
-            awaitingSubagents: info.awaitingSubagents,
-        });
+        out.push(recoveryRow(s, updated, info));
     }
     return out.sort((a, b) => b.updated - a.updated).slice(0, limit);
 }

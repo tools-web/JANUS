@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.17.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.18.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -19,7 +19,9 @@
 
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
-![JANUS 深色主工作台，左侧为会话区，中间可选择编程、攻防、取证和应急任务](docs/images/workbench.png)
+![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.18.0**　按 **F7** 查看需要回应的会话。在工作流里点旗标，就能在指定步骤执行前暂停，重开应用后仍可继续。按 **F8** 可以只为一个会话暂停 MCP 工具。[查看操作示例和限制](docs/workflow-review.md)
 
 我做 JANUS，是想把一次任务里的三个问题放在一起：**让模型做什么、允许它动什么、事后怎么核对它究竟做了什么。** 如果只需要问答，可以不开工具；需要动手时，再选工作目录、模型和权限。任务结束后，除了看回答，还可以回到行动记录核对结果。
 
@@ -52,6 +54,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **任务收件箱与复核点（v2.18.0）** | F7 汇总多个项目的任务。工作流支持执行前复核、临时暂停与重启后继续。F8 可在会话内暂停 MCP，扩展菜单跟随当前模式。[查看操作示例](docs/workflow-review.md) |
 | **项目工作区（v2.17.0）** | 首页切换项目会话和收藏工作流。Ctrl + K 快速查找会话、操作和工作流。F8 展开 MCP，按状态和工具名筛选。窄分栏保留输入和发送入口。[界面与架构说明](docs/DEVELOPMENT.md#工作区与语言选型) |
 | **运行方案与消息队列（v2.16.0）** | 按 F8 选择快速查阅、深度规划或协作执行。可设置逐条确认、调整待发送顺序、撤销移除。工作流启动前定位缺项，工具管理可按状态筛选并核对重装项。[查看使用说明](docs/DEVELOPMENT.md#运行方案和队列策略) |
 | **专注模式与长对话阅读（v2.15.0）** | 按 F9 临时收起或恢复两侧栏。切回会话时优先定位上次阅读的段落，点击「有新消息」回到最新回复。宽度不足时，右侧工作台改为浮层。 |

@@ -1,4 +1,5 @@
 import { dateGroup, h, icon, iconBtn, isRemote, locLabel, locName } from './dom.js';
+import { needsAttention, isActiveSession } from './inbox-model.js';
 
 const PAGE = 50;
 
@@ -6,7 +7,7 @@ const PAGE = 50;
 export function sessionGroups(sessions, { byProject, filter, recent = [] }) {
     const waiting = [], pinned = [], regular = new Map();
     for (const session of sessions) {
-        if (session.waiting) waiting.push(session);
+        if (needsAttention(session)) waiting.push(session);
         else if (session.pinned && filter !== 'pinned') pinned.push(session);
         else {
             const key = byProject ? session.cwd || '' : dateGroup(session.updated);
@@ -77,8 +78,9 @@ function createRow(id, hooks) {
 }
 
 function paintRow(row, s, showRemote, active, unread, now) {
-    const status = s.waiting ? 'waiting' : s.running ? 'running' : unread ? 'unread' : '';
-    const state = status === 'waiting' ? '等你处理' : status === 'running' ? '运行中' : status === 'unread' ? '有新结果' : '';
+    const status = needsAttention(s) ? 'waiting' : isActiveSession(s) ? 'running' : unread ? 'unread' : '';
+    const state = status === 'waiting' ? (s.activity?.outcome === 'paused' && !s.waiting ? '工作流等待复核' : '等你处理')
+        : status === 'running' ? '运行中' : status === 'unread' ? '有新结果' : '';
     const glyph = showRemote && isRemote(s.cwd || '') ? 'server' : s.taskId ? 'clock' : s.workflow ? 'flow' : '';
     if (row.glyph !== glyph) {
         row.icon?.remove();
@@ -94,7 +96,8 @@ function paintRow(row, s, showRemote, active, unread, now) {
         if (active) row.open.setAttribute('aria-current', 'page');
         else row.open.removeAttribute('aria-current');
     }
-    if (row.name !== name || row.cwd !== s.cwd || row.status !== status) {
+    if (row.name !== name || row.cwd !== s.cwd || row.status !== status || row.state !== state) {
+        row.state = state;
         row.name = name;
         row.cwd = s.cwd;
         row.status = status;

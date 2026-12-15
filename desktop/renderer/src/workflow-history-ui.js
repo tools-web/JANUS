@@ -4,7 +4,7 @@ import { currentLoc } from './state.js';
 import { h, icon } from './dom.js';
 import { openDialog } from './ui.js';
 import { workflowHistory } from './workflow-history.js';
-const RESULT = { done: '已完成', failed: '失败', stopped: '已停止', cancelled: '已取消', unknown: '未知结果' };
+const RESULT = { done: '已完成', paused: '等待复核', failed: '失败', stopped: '已停止', cancelled: '已取消', unknown: '未知结果' };
 const STATUS = { starting: '启动中', pending: '未开始', running: '运行中', resumed: '断点恢复', waiting: '等待确认', done: '完成', failed: '失败', stopped: '已停止', cancelled: '已取消', skipped: '已跳过', unknown: '未知' };
 const UNAVAILABLE = { legacy: '旧记录无关联会话', missing: '未在最近会话列表中找到（可能已删除或不在近期列表）', race: '比赛会话请从原会话列表打开；此处不触发环境恢复' };
 /** This dialog only reads summaries. Existing-session loading is a separate explicit click. */

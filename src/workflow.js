@@ -22,6 +22,7 @@ import { ENGINEERING_WORKFLOWS, SENTINEL_DELIVERY_WORKFLOWS } from './workflow-p
 import { assertWorkflowPreflightForRun, workflowInputValue } from './workflow-preflight.js';
 import { openWorkLink, pauseWorkLink, finishWorkLink, resolveWorkLinkRef, resumeWorkLink } from './sentinel-worklink.js';
 import { securityScopeGuard } from './work-modes.js';
+import { checkpointPlan, workflowDefinition } from '../desktop/renderer/src/workflow-target.js';
 // ───────────────────────── 模板变量 ─────────────────────────
 // Reserved, readonly receipt namespace: user input cannot provide these values.
 // A private snapshot is attached only by stepVars; ordinary fill callers get
@@ -372,6 +373,9 @@ export function runWorkLinkRef(run) {
 }
 
 export function newRun(workflow, inputs, opts = {}) {
+    if (opts.expectedDefinition !== undefined && opts.expectedDefinition !== workflowDefinition(workflow))
+        throw new Error('工作流定义已变化，请关闭窗口，重新核对步骤和命令');
+    const pauseBefore = checkpointPlan(workflow, opts.pauseBefore);
     const preflight = assertWorkflowPreflightForRun(workflow, inputs, opts);
     const reportTemplateId = preflight.reportTemplate?.id ?? '';
     const workLink = runWorkLinkConfig(opts.workLink, workflow, reportTemplateId);
@@ -382,6 +386,7 @@ export function newRun(workflow, inputs, opts = {}) {
         notes: workflow.steps.map(() => ''),
         outputs: workflow.steps.map(() => ''),
         path: [], visits: [], choices: {}, tried: {},
+        ...(pauseBefore.length ? { pauseBefore } : {}),
         ...(reportTemplateId ? { reportTemplateId } : {}),
         ...(workLink ? { workLink } : {}),
     };
@@ -391,6 +396,10 @@ export function prepareWorkflowResume(run, opts = {}) {
     if (!Array.isArray(steps) || !steps.length)
         throw new Error('工作流步骤无效');
     const total = steps.length;
+    if (run.result === 'paused' && (opts?.action === 'skip' || Number.isInteger(opts?.fromIndex)))
+        throw new Error('工作流已停在复核点，请从当前步骤继续');
+    if (Number.isInteger(opts?.fromIndex) && (opts.fromIndex < 0 || opts.fromIndex >= total))
+        throw new Error('目标步骤序号无效');
     const idxOf = (to, i) => (to === 'end' ? total : !to || to === 'next' ? i + 1 : steps.findIndex(x => x.id === to));
     if (typeof opts?.guidance === 'string' && opts.guidance.trim())
         run.pendingGuidance = opts.guidance.trim().slice(0, 4000);
@@ -429,8 +438,6 @@ export function prepareWorkflowResume(run, opts = {}) {
     }
     if (Number.isInteger(opts?.fromIndex)) {
         const idx = opts.fromIndex;
-        if (idx < 0 || idx >= total)
-            throw new Error('目标步骤序号无效');
         run.index = idx;
         run.statuses[idx] = 'pending';
         run.notes[idx] = '';
@@ -466,8 +473,18 @@ export async function runWorkflow(run, d) {
     const wf = run.workflow;
     const total = wf.steps.length;
     const label = d.agentLabel ?? ((n) => n);
-    if (run.result === 'done')
-        return 'done';
+    if (run.result === 'done' || run.result === 'cancelled')
+        return run.result;
+    // A checkpoint ends the runner. Only an explicit continuation releases
+    // that one visit. A later graph edge back to the same node pauses again.
+    const paused = run.result === 'paused';
+    if (paused && d.continueCheckpoint !== true) return 'paused';
+    const pauseBefore = new Set(checkpointPlan(wf, run.pauseBefore));
+    if (paused) {
+        if (run.statuses[run.index] !== 'waiting' || !wf.steps[run.index])
+            throw new Error('保存的复核点无效，请检查工作流记录');
+        run.pausedMs = (run.pausedMs || 0) + Math.max(0, Date.now() - (run.finished || Date.now()));
+    }
     run.result = undefined;
     run.finished = undefined;
     // 断点恢复：带上次的 workLinkId 续接同一条链路，而不是新建一条（否则回执会分裂到两个链路）。
@@ -481,6 +498,7 @@ export async function runWorkflow(run, d) {
         }
     }
     const finish = async (r) => {
+        delete run.pauseNext;
         run.result = r;
         run.finished = Date.now();
         try {
@@ -544,6 +562,7 @@ export async function runWorkflow(run, d) {
     };
     const startIndex = run.index;
     let recoverCompletedStep = run.statuses[startIndex] === 'done';
+    let releaseVisit = paused;
     for (let i = startIndex; i < total; i = advance(i)) {
         run.index = i;
         // Only the first persisted step is skipped; graph loops still revisit completed steps.
@@ -556,6 +575,14 @@ export async function runWorkflow(run, d) {
             return finish('stopped');
         }
         const step = wf.steps[i];
+        if (!releaseVisit && (pauseBefore.has(i) || run.pauseNext)) {
+            // Persist the next node, never a copy of its inputs or commands.
+            // Reaching this point is not a visit, an approval, or a receipt.
+            run.statuses[i] = 'waiting';
+            run.notes[i] = '步骤尚未执行。核对后从这里继续，原有权限确认仍然生效。';
+            return finish('paused');
+        }
+        releaseVisit = false;
         const priorStatus = run.statuses[i];
         run.visits[i] = (run.visits[i] ?? 0) + 1;
         const meta = (display) => ({ index: i, total, title: step.title, kind: step.kind, agent: step.kind === 'agent' ? step.agent : step.kind === 'review' ? (step.agent ?? 'reviewer') : undefined, workflow: wf.name, display });
@@ -896,7 +923,9 @@ export function recordRun(run, context = {}) {
         ...(typeof context?.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(context.sessionId) ? { sessionId: context.sessionId } : {}),
         at: end,
         result: run.result,
-        minutes: Math.round((end - run.started) / 6000) / 10,
+        minutes: Math.round(Math.max(0, end - run.started - (run.pausedMs || 0)) / 6000) / 10,
+        ...(run.result === 'paused' ? { pausedAt: run.index } : {}),
+        ...(Number.isSafeInteger(run.resumedFrom) ? { resumedFrom: run.resumedFrom } : {}),
         path: (run.path ?? []).map(e => `${wf.steps[e.from]?.id}${e.label ? `[${e.label}]` : ''}→${e.to < 0 ? 'end' : wf.steps[e.to]?.id}`),
         steps: wf.steps.map((st, i) => ({ id: st.id, status: run.statuses[i] ?? 'pending', visits: run.visits?.[i] ?? 0, note: (run.notes[i] || '').slice(0, 200) || undefined })),
     };

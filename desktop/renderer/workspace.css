@@ -4,7 +4,8 @@
   width: var(--panel-w, 400px);
   max-width: none;
 }
-.layout > .sidebar > :not(.sidebar-resizer) { min-width: var(--sidebar-w); }
+/* The search field already has two 10px outer margins. */
+.layout > .sidebar > :not(.sidebar-resizer, .side-search) { min-width: var(--sidebar-w); }
 .layout :is(.sidebar-resizer, .panel-resizer):focus-visible { outline: none; }
 .layout :is(.sidebar-resizer, .panel-resizer):focus-visible::after {
   background: var(--accent);

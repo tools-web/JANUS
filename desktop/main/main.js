@@ -20,7 +20,7 @@ function memFile(file) {
     return f;
 }
 import { createProvider } from '../../src/providers/index.js';
-import { findInterruptedSessions, listSessions, loadSession, loadSessionForPeek } from '../../src/session.js';
+import { listInterruptedSessions, listSessions, loadSession } from '../../src/session.js';
 import { consumeRecovery, restartLocation } from './workbench-recovery.js';
 import { createDraftFiles } from './draft-files.js';
 import { createDraftCloseGate } from './draft-close.js';
@@ -80,7 +80,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.17.0';
+const VERSION = '2.18.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -1485,23 +1485,10 @@ async function start() {
             const safeLimit = Math.max(1, Math.min(12, Math.floor(Number(limit) || 6)));
             const liveMeta = manager.liveMeta();
             const filterLoc = String(cwd || '').trim();
-            const recent = listSessions(undefined, 32);
-            const docs = [];
-            for (const m of recent) {
-                if (!m?.id || m.archivedAt || manager.isRemoving?.(m.id))
-                    continue;
-                const lm = liveMeta.get(m.id);
-                if (lm?.running)
-                    continue;
-                const loc = toLoc(m.host, m.cwd);
-                if (filterLoc && loc !== filterLoc)
-                    continue;
-                const doc = loadSessionForPeek(m.id);
-                if (doc)
-                    docs.push(doc);
-            }
-            return findInterruptedSessions(docs, { maxAgeMs: safeHours * 3600_000, limit: safeLimit })
-                .map(row => ({ ...row, loc: toLoc(row.host, row.cwd) }));
+            return listInterruptedSessions({ maxAgeMs: safeHours * 3600_000, limit: safeLimit,
+                eligible: m => !manager.isRemoving?.(m.id) && !liveMeta.get(m.id)?.running &&
+                    (!filterLoc || toLoc(m.host, m.cwd) === filterLoc),
+            }).map(row => ({ ...row, loc: toLoc(row.host, row.cwd) }));
         },
         'shield.audit': (loc = '') => {
             const parsed = loc ? parseLoc(String(loc)) : { host: '', cwd: '' };
@@ -1761,11 +1748,15 @@ async function start() {
             // 运行对话框里选的服务/模型（不选 = 默认服务）
             const provider = typeof opts?.provider === 'string' && opts.provider.trim() ? opts.provider.trim() : undefined;
             const model = provider && typeof opts?.model === 'string' && opts.model.trim() ? opts.model.trim() : undefined;
-            const sid = await manager.runWorkflow(loc, wf, inputs, mode, { provider, model });
+            const sid = await manager.runWorkflow(loc, wf, inputs, mode, { provider, model,
+                reportTemplateId: opts?.reportTemplateId, pauseBefore: opts?.pauseBefore,
+                expectedDefinition: opts?.expectedDefinition, mcpPaused: opts?.mcpPaused === true });
             setPrefs(rememberProject(prefs, loc));
             return sid;
         },
         'workflows.stop': sid => manager.stopWorkflow(sid),
+        'workflows.pauseAfterStep': (sid, expected, enabled) => manager.pauseAfterStep(sid, expected, enabled),
+        'workflows.endCheckpoint': (sid, expected) => manager.endCheckpoint(sid, expected),
         'workflows.resume': (sid, opts) => manager.resumeWorkflow(sid, opts),
         'skills.list': loc => listSkills(loc),
         'skills.create': (name, desc) => {
