@@ -9,6 +9,7 @@ import { append, ago, clear, debounce, dismiss, enter, fmtTokens, h, icon, iconB
 import { confirmDialog, errorToast, openDialog, promptDialog, showMenu, toast } from './ui.js';
 import { MODES } from './composer.js';
 import { agentBrief } from './workflows.js';
+import { openFormStorage } from './workflow-form-ui.js';
 import { MCP_FILTERS, filterMcpEntries, mcpEntryKey, mcpReadiness, mcpSafeError, mcpViewEntries } from './mcp-view.js';
 import { createLocalCheckPanel } from './local-provider-settings.js';
 import { HOOK_PRESETS, mergeHookPreset, summarizeHooks } from './hook-presets.js';
@@ -32,7 +33,7 @@ const GROUPS = [
             { id: 'forensics', label: '电子取证', icon: 'shield', keywords: 'Work 取证 检材 只读 Write-Blocker 检索 火眼 弘连 MYOS 星睿 LovelyCarve StarMem Hayabusa Chainsaw EZTools MFTECmd PECmd EvtxECmd Velociraptor SleuthKit Plaso 镜像 挂载 手机 iOS Android DFIR' },
             { id: 'ir', label: '应急响应', icon: 'pulse', keywords: 'Work 应急 响应 SOC 蓝队 NIST 800-61 ATT&CK osquery Sysinternals Autoruns Sigma Zircolite Loki Suricata Zeek KAPE YARA 遏制 分诊 排查 溯源 HITL' },
             { id: 'audit', label: '行动复核', icon: 'history', keywords: '时间线 审计 流量 HTTP 账本 核验 哈希 拦截 出错 会话 工具 CSV 导出 交接' },
-            { id: 'permissions', label: '权限', icon: 'shield', keywords: '允许 拒绝 规则 自动模式 auto 审核 信任范围 密钥 打码 撤销' },
+            { id: 'permissions', label: '权限', icon: 'shield', keywords: '允许 拒绝 规则 自动模式 auto 审核 信任范围 密钥 打码 撤销 隐私 工作流 项目预设 旧输入 表单' },
             { id: 'hooks', label: '钩子', icon: 'hook', keywords: 'hooks PreToolUse PostToolUse Stop' },
             { id: 'git', label: 'Git 与工作树', icon: 'branch', keywords: 'worktree 分支 提交' },
             { id: 'environment', label: '终端与编辑器', icon: 'terminal', keywords: 'shell bash powershell VS Code Cursor 编辑器' },
@@ -1087,6 +1088,8 @@ async function permissionsPage(el) {
         h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn primary', onclick: () => void save({ allow: allow.value.split('\n'), deny: deny.value.split('\n') }) }, '保存规则')),
         ...autoModeSection(cfg),
         ...section('隐私'),
+        group(row('工作流表单数据', '查看本机项目预设和旧版输入的数量，按类别清理记录。',
+            h('button', { class: 'btn sm wfp-manage', type: 'button', onclick: e => openFormStorage(e.currentTarget) }, '管理表单数据'))),
         group(row('发给模型前给密钥打码', '工具输出里的私钥、API Key / Token（sk-…、ghp_…、智谱 Key 等）以及 password=… 这类配置值，发给模型服务前换成「‹redacted›」；你在界面上看到的仍是原样', toggle(cfg.redactSecrets, v => void save({ redactSecrets: v }, true)))),
         ...section('撤销'),
         group(row('还原命令改过的文件', '运行会改文件的命令前，用一个独立的 git 快照（不碰项目自己的 .git）记下项目文件；撤销 / 回滚时连命令的改动一起还原。需要安装 git；node_modules、dist 这类依赖和构建目录不记录', toggle(cfg.snapshots, v => void save({ snapshots: v }, true)))),
@@ -2272,7 +2275,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.19.0（2026-12-15）'),
+        ...section('本版更新 · 2.20.0（2026-12-15）'),
+        group(
+            row('预演路线', '在工作流运行窗口点「预演路线」，逐次选择分支，查看回环、未经过的复核点和人工确认顺序。预演不调用模型或执行命令。'),
+            row('项目预设', '在项目名旁选择要保存的输入和复核点，确认后加密保存在本机。下次手动应用时保留已有内容。'),
+            row('旧版输入', '工作流不再自动保存上次输入到浏览器。可在原项目取回旧记录，也可在「设置 → 权限 → 隐私」按类别清理表单数据。')),
+        ...section('2.19.0（2026-12-15）'),
         group(
             row('暂存消息', '在队列里点「暂存」，把排队的纯文本加密保存在本机。重开后按 F7 搜「暂存」，填入原会话的空输入框，编辑后手动发送。'),
             row('单独排除 MCP 服务', '按 F8 展开 MCP 目录，选择当前会话要跳过的服务并应用。共享的连接和其他会话保持原样。'),

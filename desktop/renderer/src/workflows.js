@@ -8,6 +8,7 @@ import { prepareDomainTask, templateDomain } from './workbench-domains.js';
 import { writingTemplateInfo, filterWorkflowCatalog, loadPinnedWorkflows, sortWorkflowsWithPins, togglePinnedWorkflow } from './workflow-catalog.js';
 import { openWorkflowHistory } from './workflow-history-ui.js';
 import { workflowPreflight } from './workflow-preflight.js';
+import { openFormPreset } from './workflow-form-ui.js';
 import { createCheckpointPicker, createWorkflowLaunch } from './workflow-launch.js';
 import { canPauseAfterStep } from './workflow-target.js';
 import { defaultRunProfile, isLocalProfile, libraryModeNote, runModeHint, runnableProfiles } from './workflow-mode.js';
@@ -341,40 +342,7 @@ export async function renderWorkflows(el, hk, opts = {}) {
     return draw;
 }
 // ───────────────────────── 运行 ─────────────────────────
-const WF_LAST_KEY = 'solo.wfLastInputs';
-function loadLastInputs(wfId, loc) {
-    try {
-        if (typeof localStorage === 'undefined' || !wfId)
-            return null;
-        const map = JSON.parse(localStorage.getItem(WF_LAST_KEY) || '{}');
-        const v = map?.[`${wfId}\0${loc || ''}`];
-        return v && typeof v === 'object' ? v : null;
-    }
-    catch {
-        return null;
-    }
-}
-function saveLastInputs(wfId, loc, values) {
-    try {
-        if (typeof localStorage === 'undefined' || !wfId || !values)
-            return;
-        const hasVal = Object.values(values).some(v => typeof v === 'string' && v.trim());
-        if (!hasVal)
-            return;
-        const map = JSON.parse(localStorage.getItem(WF_LAST_KEY) || '{}');
-        const key = `${wfId}\0${loc || ''}`;
-        delete map[key];
-        map[key] = values;
-        const keys = Object.keys(map);
-        if (keys.length > 40)
-            for (const k of keys.slice(0, keys.length - 40))
-                delete map[k];
-        localStorage.setItem(WF_LAST_KEY, JSON.stringify(map));
-    }
-    catch { }
-}
-// Unsubmitted daily text is separate from the explicit "last run" history.
-// One renderer only, no persistent storage, no model/permission/attachment data.
+// Unsubmitted daily text belongs to this renderer only. Saved form presets are explicit and separate.
 function makeDailyDraftStore(limit = 8, ttl = 30 * 60 * 1000) {
     const entries = new Map();
     function remove(key, expected) {
@@ -563,10 +531,9 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         locBtn.replaceChildren(icon(isRemote(loc) ? 'server' : 'folder'), h('span', { dir: 'auto' }, compact), icon('down'));
         locBtn.setAttribute('aria-label', label);
         locBtn.title = loc || '选择项目';
-        if (fillLastBtn)
-            fillLastBtn.hidden = Boolean(options.initialInputs) || !fields.length || !loadLastInputs(w.id, loc);
+        if (presetButton) presetButton.hidden = !loc;
     };
-    let fillLastBtn = null;
+    let presetButton = null;
     let projectMenu;
     const openProject = (start = 'first') => workspaceMenu(locBtn, {
         current: loc,
@@ -607,36 +574,40 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         e.stopPropagation();
         projectMenu = openProject(e.key === 'ArrowUp' ? 'last' : 'first');
     });
-    fillLastBtn = fields.length ? h('button', {
-        class: 'btn sm ghost workflow-fill-last',
-        type: 'button',
-        title: '填入上一次在这个项目运行此工作流时的输入',
-        onclick: () => {
-            if (submitting || closed)
-                return;
-            const prev = loadLastInputs(w.id, loc);
-            if (!prev)
-                return;
-            draft?.beforeFill();
-            if (needTemplate && !tplSelect.disabled && typeof prev.reportTemplateId === 'string' &&
-                validateReportTemplateSelection(prev.reportTemplateId, reportTemplates).ok) {
-                tplSelect.value = prev.reportTemplateId;
-                void onSelectReportTemplate(tplSelect.value);
-            }
-            for (const f of fields)
-                if (typeof prev[f.inp.name] === 'string')
-                    f.el.value = prev[f.inp.name];
-            if (commandField) {
+    const checkpoints = createCheckpointPicker(w, options.previousRun);
+    const fromPreset = new Map();
+    function applyPreset({ fields: additions, pauseBefore }) {
+        if (additions.length) draft?.beforeFill();
+        for (const [index, value] of additions) {
+            const { el } = fields[index];
+            el.value = value;
+            if (!draft) fromPreset.set(el, value);
+            if (el === commandField) {
                 commandEditSeq++;
-                if (commandField.value !== appliedCheck?.command) appliedCheck = null;
-                invalidateDiscovery('已填入上次输入，旧发现结果已清除。');
+                appliedCheck = null;
+                invalidateDiscovery('已从表单填入，旧发现结果已清除。请核对内容。');
             }
-            invalidatePreview();
-            draft?.afterFill();
-            toast('已填入上次输入');
-        },
-    }, icon('history'), '填入上次输入') : null;
-    if (draft) fillLastBtn.addEventListener('keydown', draft.onUndoKey);
+        }
+        checkpoints.merge?.(pauseBefore);
+        invalidatePreview();
+        if (additions.length) draft?.afterFill();
+    }
+    if (!domain && (checkpoints.header || fields.length)) {
+        const canSave = !!checkpoints.header;
+        presetButton = h('button', {
+            class: 'btn sm ghost wfp-open', type: 'button', 'aria-haspopup': 'dialog',
+            title: canSave ? '选择要保存或取回的输入和复核点' : '查看本项目旧版输入',
+            onclick: () => {
+                if (closed || submitting || !loc) return;
+                const project = loc;
+                openFormPreset({ workflow: w, project, trigger: presetButton, canSave,
+                    fields: fields.map(f => f.inp), valid: () => !closed && !submitting && loc === project,
+                    read: () => ({ values: fields.map(f => f.el.value), pauseBefore: checkpoints.selected?.() ?? [] }),
+                    apply: applyPreset });
+            },
+        }, icon(canSave ? 'pin' : 'history'), canSave ? '项目预设' : '旧版输入');
+        if (draft) presetButton.addEventListener('keydown', draft.onUndoKey);
+    }
     drawLoc();
     // Discovery is a read-only convenience for this exact built-in input, not a new runner.
     const commandField = w.id === 'verified-change' && w.scope === 'builtin'
@@ -657,6 +628,17 @@ export function runDialog(w, hk, presetLoc, options = {}) {
     function selectProject(nextLoc) {
         if (submitting || closed || nextLoc === loc) return;
         draft?.switchProject(nextLoc);
+        let removed = checkpoints.switchProject?.() ?? 0;
+        // Project presets must not follow a folder switch. Keep deliberate edits.
+        for (const [el, value] of fromPreset) {
+            if (el.value !== value) continue;
+            el.value = '';
+            const { parentNode, nextSibling } = el;
+            if (parentNode) { el.remove(); parentNode.insertBefore(el, nextSibling); }
+            removed++;
+        }
+        fromPreset.clear();
+        if (removed) toast('项目已切换，已移除原项目预设自动填入的内容。');
         // Never carry an unchanged auto-filled command into another project.
         if (appliedCheck && commandField?.value === appliedCheck.command) commandField.value = '';
         appliedCheck = null;
@@ -923,8 +905,6 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         try {
             const prepared = collect();
             options.prepare(prepared, loc);
-            if (!domain)
-                saveLastInputs(w.id, loc, prepared.inputs);
             close();
         }
         catch (e) { errorToast(e); }
@@ -937,7 +917,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         !domain && options.domain ? h('p', { class: 'notice' }, '此工作流已被自定义版本覆盖，使用它自己的输入项。') : null,
         hasAttachments() ? h('p', { class: 'notice' }, '新会话无法携带当前附件。请填入输入框后一起发送。') : null,
         h('div', { class: 'form-grid' },
-            inputLabel('项目', true), h('div', { class: 'wf-loc-row' }, locBtn, fillLastBtn),
+            inputLabel('项目', true), h('div', { class: 'wf-loc-row' }, locBtn, presetButton),
             tplWrap ? [inputLabel('报告模板', true), tplWrap] : null,
             fields.map(({ inp, inputId, el }) => {
                 const label = inp.label || inp.name;
@@ -957,13 +937,13 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         w.scope === 'project' && w.steps.some(x => x.kind === 'command')
             ? h('div', { class: 'notice warn wfl-note' }, icon('shield'),
                 h('span', null, `这个工作流来自项目文件（${w.path ?? '.solo/workflows'}），里面的命令运行前会先问你。`)) : null);
-    const checkpoints = createCheckpointPicker(w, options.previousRun);
     const steps = h('div', { class: 'wf-preview workflow-run-steps', role: 'list' },
         w.steps.map((s, i) => h('div', { class: 'r', role: 'listitem' },
             h('span', { class: 'n' }, String(i + 1)), icon(KIND_ICON[s.kind]),
             h('span', { class: 't', title: s.title }, s.title), stepWho(s), checkpoints.buttons?.[i])));
     const launch = createWorkflowLaunch({
-        workflow: w, project: locBtn, template: tplSelect, form, fields, steps, checkpoints: checkpoints.header, preview, actions: [cancel, fill, check, go],
+        workflow: w, project: locBtn, template: tplSelect, form, fields, steps, checkpoints: checkpoints.header,
+        routePreview: checkpoints.routePreview, preview, actions: [cancel, fill, check, go],
         read: () => ({ loc, permission: permissions[mode], profile: runnable.find(p => p.name === provider),
             templateReady: reportTemplateValid }),
     });
@@ -986,7 +966,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         },
     });
     launch.body.closest?.('.dialog')?.setAttribute('aria-label', `运行「${w.name}」`);
-    const controls = [go, check, locBtn, fillLastBtn, tplSelect, modelSel, fill, mcpPaused,
+    const controls = [go, check, locBtn, presetButton, tplSelect, modelSel, fill, mcpPaused,
         ...fields.map(f => f.el), ...modeSeg.children, ...checkpoints.controls].filter(Boolean);
     function lockInputs(locked) {
         draft?.disable(locked);
@@ -1044,7 +1024,6 @@ export function runDialog(w, hk, presetLoc, options = {}) {
                 ...(excluded.length ? { mcpExcluded: excluded } : {}),
                 ...(provider ? { provider } : {}), ...(needTemplate && reportTemplateId ? { reportTemplateId } : {}) };
             const sid = await call('workflows.run', loc, w.id, inputs, mode, ...(Object.keys(runOpts).length ? [runOpts] : []));
-            if (!domain) saveLastInputs(w.id, loc, inputs);
             draft?.submitted();
             if (!closed) { submitting = false; close(); await hk.opened(sid); }
         }

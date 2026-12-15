@@ -1,10 +1,11 @@
 import { h, icon, isRemote, locLabel, locName } from './dom.js';
 import { isLocalProfile, workflowWeight } from './workflow-mode.js';
 import { supportsCheckpoints, workflowDefinition } from './workflow-target.js';
+import { createRoutePreview } from './workflow-route-ui.js';
 
 /** Only the explicit launch selection is sent. Never change a shared template. */
 export function createCheckpointPicker(workflow, previous) {
-    const choices = new Set();
+    const choices = new Set(), imported = new Set();
     const buttons = [], controls = [];
     const definition = workflowDefinition(workflow);
     if (!supportsCheckpoints(workflow)) return { controls, options: () => ({}) };
@@ -21,6 +22,7 @@ export function createCheckpointPicker(workflow, previous) {
     function preset(title, predicate) {
         const b = h('button', { type: 'button', class: 'wfl-preset', onclick: () => {
             choices.clear();
+            imported.clear();
             steps.forEach((s, i) => { if (predicate(s, i)) choices.add(i); });
             sync();
         } }, title);
@@ -37,15 +39,35 @@ export function createCheckpointPicker(workflow, previous) {
         const title = `第 ${i + 1} 步「${step.title}」执行前暂停`;
         const b = h('button', { type: 'button', class: 'wfl-mark', 'aria-label': title, title,
             onclick: () => {
+                imported.delete(i);
                 if (choices.has(i)) choices.delete(i); else choices.add(i);
                 sync();
             } }, icon('checkpoint'));
         buttons.push(b);
         controls.push(b);
     });
+    const selected = () => [...choices].sort((a, b) => a - b);
+    const routePreview = steps.length > 1 || steps.some(s => s.next || s.kind === 'route')
+        ? createRoutePreview(workflow, buttons, selected) : null;
+    if (routePreview) controls.push(routePreview);
     sync();
-    return { header, buttons, controls, options: () => ({
-        ...(choices.size ? { pauseBefore: [...choices].sort((a, b) => a - b) } : {}),
+    function merge(indexes) {
+        for (const i of indexes) {
+            if (!Number.isSafeInteger(i) || !steps[i] || choices.has(i)) continue;
+            choices.add(i);
+            imported.add(i);
+        }
+        sync();
+    }
+    function switchProject() {
+        for (const index of imported) choices.delete(index);
+        const removed = imported.size;
+        imported.clear();
+        sync();
+        return removed;
+    }
+    return { header, buttons, controls, routePreview, merge, switchProject, selected, options: () => ({
+        ...(choices.size ? { pauseBefore: selected() } : {}),
         ...(choices.size || workflow.scope === 'project' || workflow.scope === 'user'
             ? { expectedDefinition: definition } : {}),
     }) };
@@ -53,12 +75,14 @@ export function createCheckpointPicker(workflow, previous) {
 
 // The launch panel observes the original controls. It cannot dispatch a run,
 // read a project, persist a draft or recreate the fields while someone types.
-export function createWorkflowLaunch({ workflow, fields, project, template, form, steps, checkpoints, preview, actions, read }) {
+export function createWorkflowLaunch({ workflow, fields, project, template, form, steps, checkpoints, routePreview, preview, actions, read }) {
     const weight = workflowWeight(workflow);
     const commands = workflow.steps.filter(s => s.kind === 'command').length;
     const approvals = workflow.steps.filter(s => s.kind === 'approval').length;
+    const decisions = workflow.steps.filter(s => s.kind === 'route').length;
     const counts = [`${weight.steps} 步`, commands && `${commands} 个命令节点`,
-        approvals && `${approvals} 处确认`, weight.branches && `${weight.branches} 个分支`].filter(Boolean);
+        approvals && `${approvals} 处确认`, decisions && `${decisions} 个选路节点`,
+        weight.branches && `${weight.branches} 个并行分支`].filter(Boolean);
 
     const folder = h('span', { class: 'wfl-value' });
     const execution = h('span', { class: 'wfl-value' });
@@ -90,7 +114,7 @@ export function createWorkflowLaunch({ workflow, fields, project, template, form
     const stage = h('span', { class: 'wfl-stage', role: 'status' });
     const rail = h('aside', { class: 'wfl-rail', 'aria-label': '步骤与检查结果' },
         h('div', { class: 'wfl-review' }, back, preview),
-        h('div', { class: 'wfl-counts' }, icon('flow'), counts.join(' · ')), checkpoints, steps);
+        h('div', { class: 'wfl-counts' }, icon('flow'), h('span', null, counts.join(' · ')), routePreview), checkpoints, steps);
     const body = h('div', { class: 'workflow-launch' }, overview,
         h('div', { class: 'wfl-content' }, form, rail),
         h('div', { class: 'actions' }, stage, actions));

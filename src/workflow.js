@@ -24,6 +24,7 @@ import { assertWorkflowPreflightForRun, workflowInputValue } from './workflow-pr
 import { openWorkLink, pauseWorkLink, finishWorkLink, resolveWorkLinkRef, resumeWorkLink } from './sentinel-worklink.js';
 import { securityScopeGuard } from './work-modes.js';
 import { checkpointPlan, workflowDefinition } from '../desktop/renderer/src/workflow-target.js';
+import { destinationResolver, workflowEdges } from '../desktop/renderer/src/workflow-graph.js';
 // ───────────────────────── 模板变量 ─────────────────────────
 // Reserved, readonly receipt namespace: user input cannot provide these values.
 // A private snapshot is attached only by stepVars; ordinary fill callers get
@@ -401,7 +402,7 @@ export function prepareWorkflowResume(run, opts = {}) {
         throw new Error('工作流已停在复核点，请从当前步骤继续');
     if (Number.isInteger(opts?.fromIndex) && (opts.fromIndex < 0 || opts.fromIndex >= total))
         throw new Error('目标步骤序号无效');
-    const idxOf = (to, i) => (to === 'end' ? total : !to || to === 'next' ? i + 1 : steps.findIndex(x => x.id === to));
+    const idxOf = destinationResolver(steps);
     if (typeof opts?.guidance === 'string' && opts.guidance.trim())
         run.pendingGuidance = opts.guidance.trim().slice(0, 4000);
     if (opts?.action === 'skip') {
@@ -411,9 +412,7 @@ export function prepareWorkflowResume(run, opts = {}) {
         const step = steps[idx];
         run.statuses[idx] = 'skipped';
         run.notes[idx] = (typeof opts.note === 'string' && opts.note.trim()) || '用户跳过';
-        let next = step.kind === 'route' ? idx + 1 : idxOf(step.next, idx);
-        if (next < 0)
-            next = idx + 1;
+        const next = step.kind === 'route' ? idx + 1 : idxOf(step.next, idx);
         run.path ??= [];
         run.path.push({ from: idx, to: next < total ? next : -1, label: '跳过' });
         run.index = next;
@@ -535,7 +534,7 @@ export async function runWorkflow(run, d) {
         return `${text}\n\n【用户补充说明】\n${g}`;
     };
     /** "end" → 结束；"next" / 不写 → 下一步；否则按 id 找（找不到当作下一步） */
-    const idxOf = (to, i) => (to === 'end' ? total : !to || to === 'next' ? i + 1 : wf.steps.findIndex(x => x.id === to));
+    const idxOf = destinationResolver(wf.steps);
     const advance = (i) => {
         const cur = wf.steps[i];
         let j = run.jumpTo ?? idxOf(cur.next, i);
@@ -854,26 +853,7 @@ ${outputOf(r).slice(-6000)}
 // ───────────────────────── 流程图：连线、静态检查、运行记录 ─────────────────────────
 /** 每一步出去的连线：{ from, to（-1 = 结束）, label（分支的路线名） }；指向不存在的步骤按“下一步”算 */
 export function edgesOf(wf) {
-    const n = wf.steps.length;
-    const at = (to, i) => {
-        if (to === 'end')
-            return -1;
-        if (to && to !== 'next') {
-            const j = wf.steps.findIndex(x => x.id === to);
-            if (j >= 0)
-                return j;
-        }
-        return i + 1 < n ? i + 1 : -1;
-    };
-    const out = [];
-    wf.steps.forEach((st, i) => {
-        if (st.kind === 'route')
-            for (const r of st.routes)
-                out.push({ from: i, to: at(r.to, i), label: r.label });
-        else
-            out.push({ from: i, to: at(st.next, i) });
-    });
-    return out;
+    return workflowEdges(wf);
 }
 /** 静态检查（参考 MermaidFlow：先保证图的结构正确再运行）：走不到的步骤、走不到结束的死循环、没有意义的分支 */
 export function checkGraph(wf) {

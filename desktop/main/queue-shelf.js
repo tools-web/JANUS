@@ -3,7 +3,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+import { createLocalBox } from './local-box.js';
+export { awaitProfileState } from './local-box.js';
 import { renameAsyncRetry } from '../../src/fsretry.js';
 import { withDraftLock } from './draft-lock.js';
 
@@ -20,26 +21,9 @@ const checkSize = text => {
     if (Buffer.byteLength(text) > MAX_BYTES) throw limit();
 };
 
-// On Windows a fresh Chromium profile can encrypt before its first Local State
-// write. A crash in this interval loses the ability to read a just-saved file
-// (electron/electron#55978). Observe file metadata only, never inspect keys.
-export async function awaitProfileState(userData, timeout = 15_000) {
-    const file = path.join(userData, 'Local State');
-    const until = performance.now() + timeout;
-    for (;;) {
-        try {
-            const stat = await fs.lstat(file);
-            if (stat.isFile() && stat.size > 0) return;
-        } catch (e) {
-            if (e.code !== 'ENOENT') throw unavailable();
-        }
-        if (performance.now() >= until) throw new Error('系统尚未完成首次加密设置，消息仍在队列中，请稍后重试。');
-        await delay(120);
-    }
-}
-
 export function createQueueShelf({ home, storage, sessionExists, platform = process.platform, userData }) {
     const dir = path.join(home, 'held-queues');
+    const box = createLocalBox({ storage, platform, userData }, unavailable);
     const pending = new Map();
     const file = sid => path.join(dir, 'q-' + sid + '.bin');
 
@@ -77,17 +61,9 @@ export function createQueueShelf({ home, storage, sessionExists, platform = proc
         if (value.revision !== revision) throw stale();
         return value;
     }
-    async function ready() {
-        try {
-            if (platform === 'linux' && !['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6']
-                .includes(storage.getSelectedStorageBackend?.())) throw unavailable();
-            if (await storage.isAsyncEncryptionAvailable()) return;
-        } catch { /* No plaintext fallback. */ }
-        throw unavailable();
-    }
     async function decode(record) {
         if (!record.bytes) return [];
-        await ready();
+        await box.ready();
         let data;
         try {
             const { result } = await storage.decryptStringAsync(record.bytes.subarray(1));
@@ -103,11 +79,7 @@ export function createQueueShelf({ home, storage, sessionExists, platform = proc
     async function seal(sid, items) {
         const plain = JSON.stringify({ version: 1, sid, items });
         checkSize(plain);
-        await ready();
-        let cipher;
-        try { cipher = await storage.encryptStringAsync(plain); } catch { throw unavailable(); }
-        if (!Buffer.isBuffer(cipher) || !cipher.length || cipher.length >= MAX_RECORD) throw unavailable();
-        if (platform === 'win32' && userData) await awaitProfileState(userData);
+        const cipher = await box.encrypt(plain, MAX_RECORD);
         // Only the item count is outside the protected envelope. Check it on read.
         return Buffer.concat([Buffer.from([items.length]), cipher]);
     }

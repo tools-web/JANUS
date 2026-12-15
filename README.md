@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.19.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.20.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.20.0**　运行前点「预演路线」，先看分支怎么走、在哪一步需要你确认。用「项目预设」保存常用输入和复核点，下次只补空项。工作流不再自动把上次输入写到浏览器中。[查看操作和旧输入取回方式](docs/workflow-review.md#保存一份项目预设)
 
 **v2.19.0**　排队的文字可以先暂存在本机，重启后按 **F7** 取回，编辑好再发。按 **F8** 给当前会话排除单个 MCP 服务。想知道工作流恢复后完成了哪些步骤，打开「运行记录 → 对照记录」。[查看操作截图和使用限制](docs/workflow-review.md)
 
@@ -54,6 +56,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **路线预演与项目预设（v2.20.0）** | 逐个选择分支，查看回环和复核次序。手动选择表单项加密保存在本机，应用前核对项目和模板。[看图解](docs/workflow-review.md#预演一条路线) |
 | **暂存消息与运行对照（v2.19.0）** | 排队文本可加密暂存，附件保留在窗口中。F8 能按会话筛选 MCP 服务。历史记录支持按节点对照两次结果。[查看操作示例](docs/workflow-review.md) |
 | **任务收件箱与复核点（v2.18.0）** | F7 汇总多个项目的任务。工作流支持执行前复核、临时暂停与重启后继续。F8 可在会话内暂停 MCP，扩展菜单跟随当前模式。 |
 | **项目工作区（v2.17.0）** | 首页切换项目会话和收藏工作流。Ctrl + K 快速查找会话、操作和工作流。F8 展开 MCP，按状态和工具名筛选。窄分栏保留输入和发送入口。[界面与架构说明](docs/DEVELOPMENT.md#工作区与语言选型) |
