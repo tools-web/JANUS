@@ -70,3 +70,27 @@ test('picker changes only the pending run, retains compatible stops, and omits c
     assert.deepEqual(wf, copy);
     assert.deepEqual(picker({ ...wf, fcsScenario: 'external' }).controls, []);
 });
+
+test('the route preview is a non-submit control and project changes discard only imported stops', async t => {
+    const { picker } = await render(t);
+    const steps = ['agent', 'approval', 'agent'].map((kind, i) => ({ id: 's' + i, title: 'step ' + i, kind }));
+    const wf = { id: 'writing', steps, scope: 'user' };
+    const selection = picker(wf);
+    assert.equal(selection.routePreview.getAttribute('type'), 'button');
+    assert.equal(selection.routePreview.getAttribute('aria-haspopup'), 'dialog');
+    assert.ok(selection.controls.includes(selection.routePreview));
+    selection.buttons[0].click();
+    selection.merge([0, 1, 2, 8, -1, 1]);
+    assert.deepEqual(selection.selected(), [0, 1, 2]);
+    // A manual change now owns this flag, even after toggling twice.
+    selection.buttons[2].click();
+    selection.buttons[2].click();
+    assert.equal(selection.switchProject(), 1);
+    assert.deepEqual(selection.options().pauseBefore, [0, 2]);
+    selection.merge([1]);
+    selection.controls[0].click();
+    assert.equal(selection.switchProject(), 0);
+    assert.deepEqual(selection.selected(), [1, 2]);
+    assert.equal(picker({ ...wf, steps: [steps[0]] }).routePreview, null);
+    assert.equal(picker({ ...wf, id: 'race' }).routePreview, undefined);
+});

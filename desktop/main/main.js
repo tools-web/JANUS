@@ -24,6 +24,7 @@ import { listInterruptedSessions, listSessions, loadSession } from '../../src/se
 import { consumeRecovery, restartLocation } from './workbench-recovery.js';
 import { createDraftFiles } from './draft-files.js';
 import { createQueueShelf } from './queue-shelf.js';
+import { createRunPresets } from './run-presets.js';
 import { mcpServerKey } from './mcp-selection.js';
 import { createDraftCloseGate } from './draft-close.js';
 import { backgroundLog, listBackground, stopBackground } from '../../src/host.js';
@@ -83,7 +84,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.19.0';
+const VERSION = '2.20.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -817,6 +818,7 @@ async function start() {
         return cfgView();
     };
     const draftFiles = createDraftFiles(PATHS.home);
+    const presets = createRunPresets({ home: PATHS.home, storage: safeStorage, userData: app.getPath('userData') });
     const held = createQueueShelf({
         home: PATHS.home, storage: safeStorage, userData: app.getPath('userData'),
         sessionExists: id => !manager.isRemoving(id) && fs.existsSync(path.join(PATHS.sessions, id + '.json')),
@@ -862,6 +864,11 @@ async function start() {
         'drafts.held.read': (id, revision) => held.read(id, revision),
         'drafts.held.save': (id, revision, texts) => held.save(id, revision, texts),
         'drafts.held.discard': (id, revision, item) => held.discard(id, revision, item),
+        'forms.read': (key, definition) => presets.read(key, definition),
+        'forms.save': (key, definition, revision, form) => presets.save(key, definition, revision, form),
+        'forms.remove': (key, revision) => presets.remove(key, revision),
+        'forms.summary': () => presets.summary(),
+        'forms.clear': revision => presets.clear(revision),
         'drafts.preserveConflict': (key, text) => draftFiles.preserveConflict(key, text),
         'drafts.listConflicts': () => draftFiles.listConflicts(),
         'drafts.readConflict': id => draftFiles.readConflict(id),
@@ -2430,7 +2437,7 @@ async function start() {
         const localCheck = method === 'config.localCheck' || method === 'config.localCheck.cancel' || method === 'config.localToolProbe';
         const sentinelCall = typeof method === 'string' && method.startsWith('sentinel.');
         const updatePrefs = method === 'prefs.set' && ['updateSource', 'autoCheckUpdate'].some(k => Object.hasOwn(args[0] ?? {}, k));
-        if (method === 'session.visible' || method === 'session.remove' || method === 'app.bootstrap' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
+        if (method === 'session.visible' || method === 'session.remove' || method === 'app.bootstrap' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || String(method).startsWith('forms.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
             let localDocument = false;
             try { const u = new URL(_e.senderFrame?.url); localDocument = u.protocol === 'app:' && u.host === 'solo' && u.pathname === '/index.html'; } catch { }
             if (_e.sender !== win?.webContents || _e.senderFrame !== _e.sender.mainFrame || !localDocument)

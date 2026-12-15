@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.19.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.20.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -76,6 +76,13 @@ npm start -- "--user-data-dir=$lab\chromium"
 | `transcript-stream.js` | 追加未完成的正文或代码，收到完整答复后以 Markdown 解析结果为准。 |
 | `turn-navigator.js` | 根据当前可见消息定位轮次，更新活动刻度。 |
 
+## 路线预演和项目预设
+
+- `workflow-graph.js` 把目标标识解析为步骤序号，预演、静态连线和运行器使用同一实现。每次到达分支单独选择。只有预演限制 256 次节点访问。选择记录仅存在于当前运行窗口中。
+- `workflow-form.js` 用项目原始标识、作用域和工作流 ID 计算本机查找键。按模板定义和字段顺序另外计算版本摘要。两者通过 Web Crypto 在窗口内生成。应用时重新核对空项和已有旗标。
+- `run-presets.js` 将所有预设作为一份带格式版本的加密文件写入。保存和删除都比较读取时的版本，在写锁内再次核对。等待系统加密服务期间不占用锁。预设不会写入项目目录。旧 `solo.wfLastInputs` 只支持手动读取和确认后清理。
+- 复测时使用独立配置。先保存两个字段和一个复核点，重启，手动编辑其中一项后应用。确认只填空项。改动模板后重新打开，再检查同名工作流无法复用旧值。选择分支、保存或应用都不应创建会话。
+
 ## 任务收件箱与工作流复核点
 
 [使用示例](workflow-review.md)覆盖 F7、F8、复核点选择和退出后继续。开发时请注意以下边界。
@@ -123,9 +130,10 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 ## 如何验证
 
-运行 `npm test`。若只检查任务排序、暂存、关窗保护、工作流记录及 MCP 隔离，可运行以下命令。
+运行 `npm test`。若只检查任务排序、暂存、关窗保护、工作流与 MCP 隔离，可运行以下命令。
 
 ```powershell
+node --test test/workflow-route.test.mjs test/run-presets.test.mjs test/workflow-form.test.mjs
 node --test test/task-inbox.test.mjs test/workflow-checkpoints.test.mjs test/session-mcp.test.mjs test/desktop-review-ui.test.mjs
 node --test test/held-messages.test.mjs test/queue-shelf.test.mjs test/close-queue.test.mjs test/workflow-comparison.test.mjs
 ```
