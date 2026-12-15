@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.20.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.21.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -87,6 +87,9 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 [使用示例](workflow-review.md)覆盖 F7、F8、复核点选择和退出后继续。开发时请注意以下边界。
 
+- `inbox-projects.js` 用全路径生成筛选键，在显示名称冲突时逐层补足父目录。菜单统计以未筛选的任务和标记为准，选项不会更改当前工作目录。
+- `turn-marks.js` 分开处理浏览器索引、定位、批量校验和回答归属。标记仅保存定位元数据和摘要。只校验真实用户提问，排除步骤和子任务。重复时间戳或摘要不符时不得按轮次猜测。
+- `turn-preview.js` 在主进程核对后才返回一段经现有规则遮盖的文本和附件数量。预览不调用会话打开接口。会话切换、重新筛选和关闭弹窗后要忽略迟到的响应。复测时可用独立目录，标记若干轮后重启，插入一条更早的消息，再检查旧轮次和当前轮次。
 - `inbox-model.js` 把会话摘要整理为待处理、运行中、可恢复和近期结果。待授权或待回答优先。每个会话只列一次，排队数附在同一行。Windows 本地盘符与 UNC 路径忽略大小写，远程路径保留服务器名与路径大小写。
 - `src/session.js` 按修改时间和文件大小缓存摘要。新增字段只记录状态、计数和步骤序号。较旧的中断摘要按需补齐，读取不再挤占打开会话的预读缓存。
 - `workflow-target.js` 同时供启动窗口、主进程和运行器使用。启动时核对模板和选中的步骤。后续操作核对会话、运行版本、步骤及访问次数，防止切换会话或回环后误用旧按钮。
@@ -135,6 +138,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 ```powershell
 node --test test/workflow-route.test.mjs test/run-presets.test.mjs test/workflow-form.test.mjs
 node --test test/task-inbox.test.mjs test/workflow-checkpoints.test.mjs test/session-mcp.test.mjs test/desktop-review-ui.test.mjs
+node --test test/inbox-projects.test.mjs test/turn-marks.test.mjs test/turn-preview.test.mjs
 node --test test/held-messages.test.mjs test/queue-shelf.test.mjs test/close-queue.test.mjs test/workflow-comparison.test.mjs
 ```
 

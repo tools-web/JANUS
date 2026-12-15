@@ -938,7 +938,7 @@ export class Transcript {
                 it.images ??= [];
                 it.files ??= [];
                 const actions = it.ts
-                    ? h('div', { class: 'msg-actions' }, iconBtn('copy', '复制', () => void copyText(it.text), 'sm'), iconBtn('edit', '编辑并重新发送', () => !this.a.isRunning() && this.editUser(el, it.ts, it.text), 'sm'), iconBtn('undo', '回滚到这条消息之前', () => !this.a.isRunning() && this.a.rewind(it.ts), 'sm'), iconBtn('fork', '从这里分叉一个新会话', () => this.a.fork(it.ts), 'sm'), iconBtn('compress', '压缩到这里：把这条消息之前的对话写成摘要', () => !this.a.isRunning() && this.a.compactTo(it.ts), 'sm'))
+                    ? h('div', { class: 'msg-actions' }, this.a.turnMark?.(it), iconBtn('copy', '复制', () => void copyText(it.text), 'sm'), iconBtn('edit', '编辑并重新发送', () => !this.a.isRunning() && this.editUser(el, it.ts, it.text), 'sm'), iconBtn('undo', '回滚到这条消息之前', () => !this.a.isRunning() && this.a.rewind(it.ts), 'sm'), iconBtn('fork', '从这里分叉一个新会话', () => this.a.fork(it.ts), 'sm'), iconBtn('compress', '压缩到这里：把这条消息之前的对话写成摘要', () => !this.a.isRunning() && this.a.compactTo(it.ts), 'sm'))
                     : null;
                 // 很长的消息（粘贴的日志、代码）先收起
                 const long = it.text.length > CLAMP_CHARS || it.text.split('\n').length > CLAMP_LINES;
@@ -955,7 +955,7 @@ export class Transcript {
                 return el;
             }
             case 'assistant':
-                return h('div', { class: 'msg ai' }, settleReply(h('div', { class: 'md' }), it.text ?? ''), h('div', { class: 'msg-actions' }, iconBtn('copy', '复制', () => void copyText(it.text), 'sm'), this.a.quoteReply ? iconBtn('at', '引用这段回复继续追问（支持先框选局部文字）', () => {
+                return h('div', { class: 'msg ai' }, settleReply(h('div', { class: 'md' }), it.text ?? ''), h('div', { class: 'msg-actions' }, iconBtn('copy', '复制', () => void copyText(it.text), 'sm'), this.a.turnMark?.(it), this.a.quoteReply ? iconBtn('at', '引用这段回复继续追问（支持先框选局部文字）', () => {
                     let sel = '';
                     try { sel = String(globalThis.getSelection?.()?.toString?.() ?? '').trim(); } catch { }
                     const q = formatReplyQuote(it.text, sel && String(it.text ?? '').includes(sel) ? sel : '');

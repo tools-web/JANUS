@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.20.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.21.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -21,9 +21,9 @@
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
 
-**v2.20.0**　运行前点「预演路线」，先看分支怎么走、在哪一步需要你确认。用「项目预设」保存常用输入和复核点，下次只补空项。工作流不再自动把上次输入写到浏览器中。[查看操作和旧输入取回方式](docs/workflow-review.md#保存一份项目预设)
+**v2.21.0**　在提问旁或回答末尾点书签。按 **F7 → 回看**，选中后按空格预览，按 Enter 跳回原提问。项目名旁的下拉箭头可以筛选不同目录的任务和标记。[看图学会回看](docs/workflow-review.md#回到标记的提问)
 
-**v2.19.0**　排队的文字可以先暂存在本机，重启后按 **F7** 取回，编辑好再发。按 **F8** 给当前会话排除单个 MCP 服务。想知道工作流恢复后完成了哪些步骤，打开「运行记录 → 对照记录」。[查看操作截图和使用限制](docs/workflow-review.md)
+**v2.20.0**　运行前点「预演路线」，先看分支怎么走、在哪一步需要你确认。用「项目预设」保存常用输入和复核点，下次只补空项。工作流不再自动把上次输入写到浏览器中。[查看操作和旧输入取回方式](docs/workflow-review.md#保存一份项目预设)
 
 我做 JANUS，是想把一次任务里的三个问题放在一起：**让模型做什么、允许它动什么、事后怎么核对它究竟做了什么。** 如果只需要问答，可以不开工具；需要动手时，再选工作目录、模型和权限。任务结束后，除了看回答，还可以回到行动记录核对结果。
 
@@ -56,6 +56,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **按项目筛选与回看（v2.21.0）** | F7 按项目查看待办与标记，支持预览、键盘定位和跨重启核对。[项目菜单和回看示例](docs/workflow-review.md#按项目查看任务) |
 | **路线预演与项目预设（v2.20.0）** | 逐个选择分支，查看回环和复核次序。手动选择表单项加密保存在本机，应用前核对项目和模板。[看图解](docs/workflow-review.md#预演一条路线) |
 | **暂存消息与运行对照（v2.19.0）** | 排队文本可加密暂存，附件保留在窗口中。F8 能按会话筛选 MCP 服务。历史记录支持按节点对照两次结果。[查看操作示例](docs/workflow-review.md) |
 | **任务收件箱与复核点（v2.18.0）** | F7 汇总多个项目的任务。工作流支持执行前复核、临时暂停与重启后继续。F8 可在会话内暂停 MCP，扩展菜单跟随当前模式。 |
