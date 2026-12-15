@@ -29,8 +29,9 @@ export function renameSyncRetry(from, to, { attempts = 20, delayMs = 25, beforeA
 /**
  * 0.99.28：异步原子 rename 重试（使用 setTimeout，绝不用 Atomics.wait 阻塞 Electron 主进程事件循环）。
  */
-export async function renameAsyncRetry(from, to, { attempts = 20, delayMs = 25 } = {}) {
+export async function renameAsyncRetry(from, to, { attempts = 20, delayMs = 25, beforeAttempt } = {}) {
     for (let i = 0; ; i++) {
+        if (beforeAttempt) await beforeAttempt();
         try {
             await fs.promises.rename(from, to);
             return;

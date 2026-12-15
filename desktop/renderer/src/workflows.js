@@ -7,6 +7,7 @@ import { FlowView, flowProblems } from './flow.js';
 import { prepareDomainTask, templateDomain } from './workbench-domains.js';
 import { writingTemplateInfo, filterWorkflowCatalog, loadPinnedWorkflows, sortWorkflowsWithPins, togglePinnedWorkflow } from './workflow-catalog.js';
 import { createLibraryControls } from './workflow-library-ui.js';
+import { openWorkflowDrafts } from './workflow-drafts-ui.js';
 import { openWorkflowHistory } from './workflow-history-ui.js';
 import { workflowPreflight } from './workflow-preflight.js';
 import { inputReferenceChanges, workflowDraft } from './workflow-edit.js';
@@ -366,7 +367,11 @@ export async function renderWorkflows(el, hk, opts = {}) {
     root.replaceChildren(
         h('div', { class: 'page-head' },
             h('div', { class: 'page-head-copy' }, h('h1', null, '工作流'), h('p', { class: 'lead' }, '多步骤开发与排查模板，支持并行子 Agent、确认节点与命令验收。')),
-            h('div', { class: 'page-head-actions' }, h('button', { class: 'btn', onclick: () => void importWorkflow() }, icon('import'), '导入'), gen, h('button', { class: 'btn primary', onclick: () => editWorkflow(null, draw) }, icon('plus'), '新建工作流'))),
+            h('div', { class: 'page-head-actions' },
+                h('button', { class: 'btn wlib-drafts', onclick: e => openWorkflowDrafts(e.currentTarget,
+                    doc => editWorkflow(doc, draw, false, null, true)) }, icon('archive'), '草稿'),
+                h('button', { class: 'btn', onclick: () => void importWorkflow() }, icon('import'), '导入'), gen,
+                h('button', { class: 'btn primary', onclick: () => editWorkflow(null, draw) }, icon('plus'), '新建工作流'))),
         tools.controls, details,
         empty, pinnedHead, pinnedGrid, mineHead, mine, builtinHead, builtin);
     el.replaceChildren(root);
@@ -1090,7 +1095,7 @@ function agentSelect(value, onChange, allowMain = true) {
     sel.addEventListener('change', () => onChange(sel.value || undefined));
     return sel;
 }
-export async function editWorkflow(src, saved, generated = false, optimized = null) {
+export async function editWorkflow(src, saved, generated = false, optimized = null, fromDraft = false) {
     if (!S.agents.length)
         await loadAgents();
     const wf = workflowDraft(src, newId);
@@ -1367,7 +1372,7 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
         h('div', { class: 'wf-preview-h' }, icon('flow'), '流程图', h('span', { class: 'grow' }),
             h('span', { class: 'hint' }, '点节点跳转 · Ctrl+滚轮缩放')), flow.el, problemsEl);
     editor = mountWorkflowEditor({
-        src, wf, generated, optimized, saved, loc: currentLoc(), newId,
+        src, wf, generated, optimized, fromDraft, saved, loc: currentLoc(), newId,
         inputsEl, stepsEl, graph, redraw, refresh, dispose: () => { disposed = true; flow.dispose(); },
     });
     refresh();

@@ -1048,7 +1048,7 @@ export function normalize(raw, fallbackId = '') {
     const inputs = (Array.isArray(raw.inputs) ? raw.inputs : [])
         .map((x) => ({ name: String(x?.name ?? '').trim(), label: String(x?.label ?? x?.name ?? '').trim(), placeholder: x?.placeholder ? String(x.placeholder) : undefined, multiline: Boolean(x?.multiline), required: Boolean(x?.required) }))
         .filter((x) => x.name);
-    const cat = ['coding', 'security', 'forensics', 'daily'].includes(raw.category) ? raw.category : undefined;
+    const cat = ['coding', 'security', 'forensics', 'ir', 'daily'].includes(raw.category) ? raw.category : undefined;
     // 报告模板要求跟着工作流走：normalize 后仍要知道这是工程型 / 报告类，启动入口才能强制先选模板。
     const templateMeta = raw.reportTemplate && typeof raw.reportTemplate === 'object'
         ? {

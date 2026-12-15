@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.24.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.25.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -82,6 +82,13 @@ npm start -- "--user-data-dir=$lab\chromium"
 - `workflow-form.js` 用项目原始标识、作用域和工作流 ID 计算本机查找键。按模板定义和字段顺序另外计算版本摘要。两者通过 Web Crypto 在窗口内生成。应用时重新核对空项和已有旗标。
 - `run-presets.js` 将所有预设作为一份带格式版本的加密文件写入。保存和删除都比较读取时的版本，在写锁内再次核对。等待系统加密服务期间不占用锁。预设不会写入项目目录。旧 `solo.wfLastInputs` 只支持手动读取和确认后清理。
 - 复测时使用独立配置。先保存两个字段和一个复核点，重启，手动编辑其中一项后应用。确认只填空项。改动模板后重新打开，再检查同名工作流无法复用旧值。选择分支、保存或应用都不应创建会话。
+
+## 工作流草稿与版本比较
+
+- `desktop/main/workflow-drafts.js` 只接受模板编辑字段，允许缺少名称和步骤正文。列表返回摘要，对比按步骤 ID 返回字段标签。打开副本时生成新 ID，已有模板的来源、路径和修订号不随副本传递。模板落盘前仍由 `normalize` 校验。
+- `encrypted-records.js` 为草稿和启动表单复用读写逻辑，各自使用独立的格式标记、容量限制和目录。写入前完成加密，在锁内核对密文摘要。Windows 重试改名之前再次核对，失败后清理临时文件。锁约束遵守同一协议的写入方。
+- 在仓库根目录执行 `node --test test/workflow-drafts.test.mjs` 检查字段兼容、比较返回值、并发、容量和加密故障。单元测试使用模拟密钥服务。另用隔离配置在 Windows 上实测保存、重启、比较、缩放窗口、另存及删除，核对会话数和原模板内容。
+- 交互参考 [n8n 的工作流历史](https://docs.n8n.io/workflows/history/) 和 [VS Code 的本地历史](https://code.visualstudio.com/updates/v1_66#_local-history)。加密接口见 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)。[图解与容量说明](workflow-drafts.md)。
 
 ## 窄窗与工作流库
 
