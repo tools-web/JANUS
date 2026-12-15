@@ -31,7 +31,7 @@ export function workspaceLayout({ layout, rail, sidebar, panel, prefs, persist, 
     function measure() {
         return fitWorkspace({
             width: layout.clientWidth, rails: rail.el.offsetWidth + panel.railEl.offsetWidth,
-            sidebarOpen: !layout.classList.contains('no-sidebar') && !layout.classList.contains('reading-mode'),
+            sidebarOpen: !layout.classList.contains('no-sidebar') && !layout.classList.contains('reading-mode') && !layout.classList.contains('narrow-shell'),
             panelOpen: panel.isOpen,
             ...preferred, ...preview,
         });

@@ -6,6 +6,7 @@ import { workspaceMenu } from './remote.js';
 import { FlowView, flowProblems } from './flow.js';
 import { prepareDomainTask, templateDomain } from './workbench-domains.js';
 import { writingTemplateInfo, filterWorkflowCatalog, loadPinnedWorkflows, sortWorkflowsWithPins, togglePinnedWorkflow } from './workflow-catalog.js';
+import { createLibraryControls } from './workflow-library-ui.js';
 import { openWorkflowHistory } from './workflow-history-ui.js';
 import { workflowPreflight } from './workflow-preflight.js';
 import { inputReferenceChanges, workflowDraft } from './workflow-edit.js';
@@ -118,11 +119,13 @@ export async function renderWorkflows(el, hk, opts = {}) {
             paint();
         },
     }, '显示旧版审计/交付流');
+    const root = h('div', { class: 'page-view workflow-library' });
     const reset = h('button', { class: 'btn sm ghost workflow-catalog-clear', type: 'button', disabled: true, onclick: () => {
         search.value = '';
         source.value = 'all';
         modeFilter = 'all';
         showLegacySecurity = false;
+        tools.clear();
         syncModePills();
         paint();
         search.focus();
@@ -151,6 +154,7 @@ export async function renderWorkflows(el, hk, opts = {}) {
     const syncModePills = () => {
         modePills.forEach((btn, i) => {
             const id = FILTER_PILLS[i][0];
+            btn.setAttribute('aria-pressed', String(id === modeFilter));
             btn.className = `wf-mode-pill m-${id}${id === modeFilter ? ' on' : ''}`;
         });
     };
@@ -163,7 +167,9 @@ export async function renderWorkflows(el, hk, opts = {}) {
     };
     const flagFirstRank = (w) => (w?.id === 'flag-rush' ? 0 : w?.id === 'race' ? 1 : 2);
     const paint = () => {
-        const result = filterWorkflowCatalog(list, { query: search.value, source: source.value });
+        const result = filterWorkflowCatalog(list, {
+            query: search.value, source: source.value, pinned: pins, filters: tools.selected,
+        });
         const rawModeItems = result.items.filter(matchesModeFilter);
         const modeItems = filterSecurityFlagWorkflows(rawModeItems, { showLegacy: showLegacySecurity, query: search.value });
         const hiddenLegacy = rawModeItems.length - modeItems.length;
@@ -188,19 +194,28 @@ export async function renderWorkflows(el, hk, opts = {}) {
         legacyToggle.hidden = !canToggleLegacy;
         legacyToggle.setAttribute('aria-pressed', String(showLegacySecurity));
         legacyToggle.textContent = showLegacySecurity ? '收起旧版审计/交付流' : `显示其余 ${hiddenLegacy} 个旧版/审计流`;
-        if (sentinelBar)
-            sentinelBar.hidden = modeFilter === 'security' && !showLegacySecurity && !activeGoal;
-        count.textContent = failed
-            ? '工作流加载失败'
-            : hiddenLegacy > 0
-                ? `显示 ${modeItems.length} 个工作流（已精简折叠 ${hiddenLegacy} 个旧版攻防/审计流）`
-                : `显示 ${modeItems.length} / ${result.total} 个工作流`;
-        reset.disabled = !search.value && source.value === 'all' && modeFilter === 'all' && !showLegacySecurity;
+        sentinelBar.hidden = modeFilter === 'security' && !showLegacySecurity && !activeGoal;
+        details.hidden = sentinelBar.hidden && !modeNote;
+        summary.textContent = activeGoal ? '持续目标进行中' : !modeNote ? '工作链路与报告中心'
+            : sentinelBar.hidden ? '本机模型运行说明' : '本机模型运行说明与更多入口';
+        count.textContent = failed ? '工作流加载失败' : '显示 ' + modeItems.length + ' / ' + result.total + ' 个工作流';
+        count.setAttribute('title', hiddenLegacy ? '已折叠 ' + hiddenLegacy + ' 个旧版流程，可在筛选中展开' : count.textContent);
+        reset.disabled = !search.value && source.value === 'all' && modeFilter === 'all' && !showLegacySecurity && !tools.selected.size;
+        reset.hidden = reset.disabled;
+        tools.sync({
+            category: modeFilter === 'all' ? '' : FILTER_PILLS.find(([id]) => id === modeFilter)?.[1],
+            legacyShown: showLegacySecurity,
+        });
+        if (!failed && !modeItems.length && tools.selected.has('pinned') && !pins.length) {
+            empty.hidden = false;
+            empty.textContent = '还没有收藏的工作流。取消「仅收藏」，点击模板旁的星标即可收藏。';
+            return;
+        }
         empty.hidden = Boolean(modeItems.length);
         empty.textContent = failed ? '暂时无法加载工作流，请稍后重新打开此页。' : result.total ? '没有匹配的工作流。试试其他关键词或清空筛选。' : '还没有工作流，可以新建一个或用 AI 生成。';
     };
-    search.addEventListener('input', paint);
     source.addEventListener('change', paint);
+    const tools = createLibraryControls({ root, search, source, modes: modePills, legacy: legacyToggle, reset, count, update: paint });
     const draw = async () => {
         const epoch = ++loadEpoch;
         await loadAgents();
@@ -231,12 +246,25 @@ export async function renderWorkflows(el, hk, opts = {}) {
             title: isPinned ? '取消收藏常用工作流' : '收藏到常用工作流（/wf 中置顶）',
             'aria-label': isPinned ? `取消收藏工作流：${w.name}` : `收藏工作流：${w.name}`,
             'aria-pressed': String(isPinned),
-            onclick: () => {
-                const res = togglePinnedWorkflow(w.id);
+            onclick: async () => {
+                let res = togglePinnedWorkflow(w.id, undefined, { expected: pins });
+                if (res.limit) {
+                    const last = list.find(item => item.id === res.ids.at(-1));
+                    const target = last ? '「' + last.name + '」' : '最早收藏的模板';
+                    if (!await confirmDialog({
+                        title: '收藏已满，替换最早一项？',
+                        message: '最多收藏 50 项。继续会取消对' + target + '的收藏，模板本身会保留。',
+                        ok: '替换收藏', defaultCancel: true,
+                    })) return pinBtn.focus();
+                    res = togglePinnedWorkflow(w.id, undefined, { expected: res.ids, replace: true });
+                }
+                if (!res.ids) { toast(res.error, 'error'); return pinBtn.focus(); }
                 pins = res.ids;
                 paint();
                 // Repainting moves the card and replaces the focused button.
-                el.querySelector(`.wf-card[data-wf="${CSS.escape(w.id)}"] .wf-pin-btn`)?.focus();
+                const focus = el.querySelector(`.wf-card[data-wf="${CSS.escape(w.id)}"] .wf-pin-btn`);
+                (focus ?? search).focus();
+                if (res.error) { toast(res.error, 'error'); return; }
                 toast(res.pinned ? `已收藏「${w.name}」（/wf 将置顶显示）` : `已取消收藏「${w.name}」`);
             },
         }, icon('star'));
@@ -247,7 +275,8 @@ export async function renderWorkflows(el, hk, opts = {}) {
         const wfCat = workflowCategory(w);
         const catBadge = categoryBadgeInfo(wfCat);
         return h('div', cardAttrs,
-            h('div', { class: 'top' }, h('span', { class: 'wf-ic' }, icon(w.icon || 'flow')), h('b', null, w.name), h('span', { class: `badge ${catBadge.cls}` }, catBadge.label), w.steps.some(x => x.kind === 'route' || x.next) ? h('span', { class: 'badge flowb' }, icon('branch'), '流程图') : null, hasLocal && w.id === 'local-steady' && w.scope === 'builtin' ? h('span', { class: 'badge accent', title: '为本机模型设计：每步上下文小、一步一验' }, '本机推荐') : null, writing ? null : w.scope === 'project' ? h('span', { class: 'badge' }, '项目') : w.overrides ? h('span', { class: 'badge' }, '已修改') : null, h('span', { class: 'grow' }), pinBtn, iconBtn('more', '更多', e => showMenu(e.currentTarget, [
+            h('div', { class: 'top' }, h('span', { class: 'wf-ic' }, icon(w.icon || 'flow')),
+                h('b', { title: w.name }, w.name), h('span', { class: 'grow' }), pinBtn, iconBtn('more', '更多', e => showMenu(e.currentTarget, [
                 { label: w.scope === 'builtin' ? '编辑（保存为我的版本）' : '编辑', icon: 'edit', onClick: () => editWorkflow(w, draw) },
                 { label: 'AI 优化流程…', icon: 'wand', onClick: () => void optimizeFlow(w, draw) },
                 { label: '复制为新工作流', icon: 'copy', onClick: () => editWorkflow({ ...structuredClone(w), id: '', name: `${w.name}（副本）`, scope: undefined, overrides: undefined }, draw) },
@@ -264,14 +293,20 @@ export async function renderWorkflows(el, hk, opts = {}) {
                         },
                     }] : []),
             ], { width: 220 }), 'sm')),
+            h('div', { class: 'wlib-tags' }, h('span', { class: `badge ${catBadge.cls}` }, catBadge.label), w.steps.some(x => x.kind === 'route' || x.next) ? h('span', { class: 'badge flowb' }, icon('branch'), '流程图') : null, hasLocal && w.id === 'local-steady' && w.scope === 'builtin' ? h('span', { class: 'badge accent', title: '为本机模型设计：每步上下文小、一步一验' }, '本机推荐') : null, writing ? null : w.scope === 'project' ? h('span', { class: 'badge' }, '项目') : w.overrides ? h('span', { class: 'badge' }, '已修改') : null,
+                h('span', { class: 'wlib-steps' }, w.steps.length + ' 步'),
+                w.steps.some(s => s.kind === 'approval') ? h('span', { class: 'wlib-type' }, '需确认') : null,
+                w.steps.some(s => s.kind === 'command') ? h('span', { class: 'wlib-type' }, '含命令') : null),
             writing ? h('div', { class: 'field-hint wf-template-source', title: writing.note || writing.label }, writing.label) : null,
-            h('div', { class: 'desc' }, w.description || '　'),
+            h('div', { class: 'desc', title: w.description }, w.description || '　'),
             h('div', { class: 'wf-steps' },
-                ...shownSteps.map((s, i) => h('span', { class: `wf-step k-${s.kind}`, title: s.kind === 'agent' ? s.prompt : s.kind === 'command' ? s.command : s.title }, h('span', { class: 'n' }, String(i + 1)), s.title, s.kind === 'agent' && s.agent ? h('em', null, agentInfo(s.agent).label) : s.kind === 'parallel' ? h('em', null, `×${s.branches.length}`) : s.kind === 'approval' ? h('em', null, '确认') : s.kind === 'command' ? h('em', null, '命令') : s.kind === 'review' ? h('em', null, `审查×${s.maxRounds ?? 3}`) : null)),
+                ...shownSteps.map((s, i) => h('span', { class: `wf-step k-${s.kind}`, title: s.title }, h('span', { class: 'n' }, String(i + 1)), s.title, s.kind === 'agent' && s.agent ? h('em', null, agentInfo(s.agent).label) : s.kind === 'parallel' ? h('em', null, `×${s.branches.length}`) : s.kind === 'approval' ? h('em', null, '确认') : s.kind === 'command' ? h('em', null, '命令') : s.kind === 'review' ? h('em', null, `审查×${s.maxRounds ?? 3}`) : null)),
                 extraSteps.length ? h('span', { class: 'wf-step wf-step-more', title: extraSteps.map((s, j) => `${MAX_STEPS + j + 1}. ${s.title}`).join('\n') }, `+${extraSteps.length} 步`) : null),
             writing && writing.inputs ? h('div', { class: 'wf-inputs-hint', title: writing.inputs }, writing.inputs)
                 : w.inputs.length ? h('div', { class: 'wf-inputs-hint', title: `需要填写：${w.inputs.map(i => i.label || i.name).join('、')}` }, `需填写：${w.inputs.map(i => i.label || i.name).join(' · ')}`) : null,
-            h('div', { class: 'foot' }, h('button', { class: 'btn sm wf-run-btn', onclick: () => runDialog(w, hk) }, icon('play'), '运行'), h('button', { class: 'btn sm ghost workflow-history-button', type: 'button', onclick: () => openWorkflowHistory(w, hk) }, icon('history'), '运行记录')));
+            h('div', { class: 'foot' }, h('button', { class: 'btn sm wf-run-btn', onclick: () => runDialog(w, hk) }, icon('play'), '运行'), h('button', { class: 'btn sm ghost workflow-history-button', type: 'button', onclick: () => openWorkflowHistory(w, hk) }, icon('history'), '运行记录'),
+                h('span', { class: 'grow' }),
+                iconBtn('edit', '编辑工作流', () => editWorkflow(w, draw), 'sm wlib-edit')));
     };
     const gen = h('button', { class: 'btn', onclick: () => void generate() }, icon('wand'), '用 AI 生成');
     const importWorkflow = async () => {
@@ -325,21 +360,16 @@ export async function renderWorkflows(el, hk, opts = {}) {
         h('div', { class: 'sn-actions-row' },
             h('button', { type: 'button', class: 'btn sm', onclick: () => hk?.openSentinel?.('worklinks') }, icon('branch'), '工作链路'),
             h('button', { type: 'button', class: 'btn sm ghost', onclick: () => hk?.openSentinel?.('reports') }, icon('file'), '报告中心')));
-    el.replaceChildren(h('div', { class: 'page-view workflow-library' },
+    const summary = h('summary');
+    const details = h('details', { class: 'wlib-context', open: Boolean(activeGoal) }, summary,
+        modeNote ? h('p', { class: 'workflow-mode-note' }, icon('server'), h('span', null, modeNote)) : null, sentinelBar);
+    root.replaceChildren(
         h('div', { class: 'page-head' },
             h('div', { class: 'page-head-copy' }, h('h1', null, '工作流'), h('p', { class: 'lead' }, '多步骤开发与排查模板，支持并行子 Agent、确认节点与命令验收。')),
             h('div', { class: 'page-head-actions' }, h('button', { class: 'btn', onclick: () => void importWorkflow() }, icon('import'), '导入'), gen, h('button', { class: 'btn primary', onclick: () => editWorkflow(null, draw) }, icon('plus'), '新建工作流'))),
-        modeNote ? h('p', { class: 'workflow-mode-note' }, icon('server'), h('span', null, modeNote)) : null,
-        sentinelBar,
-        h('div', { class: 'workflow-catalog' },
-            h('div', { class: 'workflow-catalog-controls' },
-                h('label', { class: 'workflow-catalog-field workflow-catalog-query' }, h('span', { class: 'sr-only' }, '搜索工作流'), h('span', { class: 'catalog-search-box' }, icon('search'), search)),
-                h('label', { class: 'workflow-catalog-field' }, h('span', { class: 'sr-only' }, '来源'), source),
-                h('div', { class: 'wf-mode-pills', role: 'group', 'aria-label': '按 Work / Chat 筛选' }, ...modePills),
-                legacyToggle,
-                reset,
-                count)),
-        empty, pinnedHead, pinnedGrid, mineHead, mine, builtinHead, builtin));
+        tools.controls, details,
+        empty, pinnedHead, pinnedGrid, mineHead, mine, builtinHead, builtin);
+    el.replaceChildren(root);
     await draw();
     return draw;
 }
@@ -1619,13 +1649,15 @@ export function workflowCard(run, a) {
             return h('div', { class: `wf-t s-${st} ${i === run.index && run.active ? 'cur' : ''}`, 'data-step-status': st },
                 h('span', { class: 'st' }, stepStatusIcon(st, i)),
                 run.pauseBefore?.includes(i) ? icon('checkpoint', 'wf-checkpoint-mark') : null,
-                h('span', { class: `t${a.jumpStep ? ' clickable' : ''}`, title: a.jumpStep ? '点击跳到对话中这一步' : undefined, onclick: a.jumpStep ? () => a.jumpStep(i) : undefined }, s.title),
+                a.jumpStep ? h('button', { class: 't clickable', type: 'button', title: s.title + ' · 跳到对话中的这一步',
+                    'aria-label': '跳到第 ' + (i + 1) + ' 步 ' + s.title, onclick: () => a.jumpStep(i) }, s.title)
+                    : h('span', { class: 't', title: s.title }, s.title),
                 s.kind === 'agent' && s.agent ? agentChip(s.agent) : s.kind === 'parallel' ? h('span', { class: 'achip ag-gray' }, h('i'), (s.branches ?? []).join(' · ') || '并行') : s.kind === 'command' ? h('span', { class: 'achip ag-gray' }, h('i'), '命令') : s.kind === 'approval' ? h('span', { class: 'achip ag-gray' }, h('i'), '确认') : s.kind === 'review' ? agentChip(s.agent ?? 'reviewer') : null,
                 visits ? h('span', { class: 'wf-visits', title: `已执行 ${visits} 次` }, `×${visits}`) : null,
                 h('span', { class: 'grow' }),
                 s.durationMs ? h('span', { class: 'wf-dur' }, fmtDur(s.durationMs)) : null,
                 noteText ? h('span', { class: 'note', title: noteText }, noteText.slice(0, 60)) : statusLabel ? h('span', { class: 'note' }, statusLabel) : null,
-                !run.active && !checkpoint && run.result !== 'cancelled' && a.runFrom ? h('button', { class: 'btn sm ghost wf-step-jump', type: 'button', title: '从这一步重新运行', onclick: e => { e?.stopPropagation?.(); if (!a.running()) a.runFrom(i); } }, icon('play'), '从这步跑') : null);
+                !run.active && !checkpoint && run.result !== 'cancelled' && a.runFrom ? h('button', { class: 'btn sm ghost wf-step-jump', type: 'button', title: '从这一步重新运行', 'aria-label': '从第 ' + (i + 1) + ' 步重新运行', onclick: e => { e?.stopPropagation?.(); if (!a.running()) a.runFrom(i); } }, icon('play'), h('span', null, '从这步跑')) : null);
         })),
         workflowExecution(run),
         h('div', { class: 'actions' },

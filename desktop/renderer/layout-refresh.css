@@ -1184,6 +1184,11 @@ body.resizing-v { user-select: none; cursor: row-resize; }
     flex-direction: column;
     align-items: stretch;
   }
+  /* The 320px basis is a horizontal preference. A column should size
+     itself from its title and summary, not reserve 320px of height. */
+  .page-head-copy {
+    flex: 0 1 auto;
+  }
   .page-head-actions {
     flex-wrap: wrap;
   }

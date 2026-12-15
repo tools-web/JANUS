@@ -5,8 +5,7 @@ import { copyText, errorToast, toast } from './ui.js';
 // A failed draft may belong to another session. Let the user rescue that
 // exact text instead of mistakenly exporting the currently visible editor.
 export function mountDraftNotice(composer, sync, current, retry) {
-    const message = h('span', { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true',
-        style: 'overflow-wrap:anywhere;flex:1 1 160px' });
+    const message = h('span', { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
     const pick = h('select', { 'aria-label': '要另存的草稿', style: 'max-width:150px' });
     const button = (label, action) => h('button', { type: 'button', class: 'btn sm ghost',
         onclick: () => Promise.resolve().then(action).catch(errorToast) }, label);
@@ -20,10 +19,10 @@ export function mountDraftNotice(composer, sync, current, retry) {
     const again = button('重试', retry);
     const copy = button('复制', () => copyText(rescue()));
     const save = button('另存', async () => {
-        if (await call('drafts.export', rescue())) toast('已另存纯文本；这不会覆盖原有草稿。');
+        if (await call('drafts.export', rescue())) toast('已另存为纯文本。原草稿已保留。');
     });
     const box = h('div', { class: 'draft-save-status',
-        title: '仅保存正文，不含附件。最多 40 份；不按 30 天自动删除。升级前的旧草稿文件仍保留，降级前请另存新稿。',
+        title: '仅保存正文，附件需单独保管。最多 40 份，满 30 天也会保留。降级前请另存新稿。',
         style: 'display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:2px 6px;font-size:12px;line-height:1.5' },
         message, pick, again, copy, save);
     composer.el.insertBefore(box, composer.ta);

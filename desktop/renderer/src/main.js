@@ -10,6 +10,7 @@ import { ago, clear, debounce, dismiss, enter, fmtElapsed, fmtTokens, h, icon, i
 import { Transcript, TRANSCRIPT_FILTERS, draftVerb, renderDiff, toolName, toolVerb } from './transcript.js';
 import { Composer, MODES } from './composer.js';
 import { Sidebar } from './sidebar.js';
+import { bindSessionDrawer } from './session-drawer.js';
 import { Panel } from './panel.js';
 import { Terminal } from './terminal.js';
 import { closeSettings, openSettings, settingsOpen, setArchiveActions, setDraftExportPreparation } from './settings-gateway.js';
@@ -872,7 +873,7 @@ function syncPanelBadge(text) {
     panelBtn.title = raw ? `工作台（Ctrl+J）· ${raw}` : '工作台（Ctrl+J）';
     panelBadge.hidden = Boolean(panel?.isOpen) || !raw;
 }
-let workspace = null, focusMode = false, restorePanel = false;
+let workspace = null, sessionDrawer = null, focusMode = false, restorePanel = false;
 function saveWorkspacePrefs(patch) {
     S.prefs = { ...S.prefs, ...patch };
     void call('prefs.set', patch).catch(errorToast);
@@ -880,6 +881,7 @@ function saveWorkspacePrefs(patch) {
 function setFocusMode(enabled) {
     if (enabled && S.screen !== 'session') return;
     if (focusMode === enabled) return;
+    if (enabled) sessionDrawer?.dismiss();
     reading.hold();
     sidebar.resizer.cancelDrag();
     panel.resizer.cancelDrag();
@@ -1080,7 +1082,8 @@ async function act(fn) {
 const sidebarShown = () => !focusMode && !layout.classList.contains('no-sidebar');
 function setSidebar(show, save = true) {
     reading.hold();
-    if (focusMode) setFocusMode(false);
+    if (!save && sessionDrawer?.compact) show = false;
+    if (focusMode && save) setFocusMode(false);
     if (!show) sidebar.resizer.cancelDrag();
     layout.classList.toggle('no-sidebar', !show);
     sidebar.el.inert = !show;
@@ -1088,7 +1091,8 @@ function setSidebar(show, save = true) {
     leadBtns.hidden = true;
     rail.render();
     workspace?.apply();
-    if (save) saveWorkspacePrefs({ sidebarHidden: !show });
+    sessionDrawer?.sync(show);
+    if (save && !sessionDrawer?.compact) saveWorkspacePrefs({ sidebarHidden: !show });
 }
 // ───────── 页面切换 ─────────
 let tasksRefresh = null;
@@ -1111,6 +1115,7 @@ function cleanupSentinelView() {
     }
 }
 function go(screen, filter) {
+    sessionDrawer?.dismiss();
     cleanupSentinelView();
     if (screen === 'workflows' || screen === 'tasks' || screen === 'sentinel') {
         autoTab = screen;
@@ -2097,7 +2102,10 @@ function renderSession(v) {
     dock.hidden = false;
     swapDraft(v.sid);
     reportLocation(v.sid);
-    dockInner.replaceChildren(toBottomBtn, asksEl, queueEl, heldEl, goalEl, offlineEl, runObservationEl, composer.el, hintEl);
+    // Leave a mounted editor in the document while the live snapshot catches
+    // up with the preview. Detaching it can interrupt selection and composition.
+    if (composer.el.parentNode !== dockInner)
+        dockInner.replaceChildren(toBottomBtn, asksEl, queueEl, heldEl, goalEl, offlineEl, runObservationEl, composer.el, hintEl);
     if (!focusMode && S.prefs.panelOpen && !panel.isOpen && !panel.userClosed?.has(v.sid) && window.innerWidth >= 1024) {
         panel.show();
         layout.classList.add('panel-open');
@@ -2217,6 +2225,10 @@ function storeView(id, o) {
     return v;
 }
 function showView(id, o) {
+    // A session can be shown twice (saved preview, then live state). Only the
+    // initial navigation should move focus, and never out of a newer overlay.
+    const focusEditor = !viewingNow(id) && !sessionDrawer?.open && document.activeElement !== sidebar.searchInput &&
+        !document.querySelector('.overlay:not(.leaving), .settings-ov, .menu');
     const v = storeView(id, o);
     pruneViews();
     S.current = id;
@@ -2229,7 +2241,7 @@ function showView(id, o) {
     panel.update();
     if (panel.isOpen)
         void panel.render();
-    composer.focus();
+    if (focusEditor) composer.focus();
     return v;
 }
 const viewingNow = (id) => S.current === id && S.screen === 'session';
@@ -2317,6 +2329,7 @@ async function connectSession(id, shown, stillWanted = () => true) {
  * 现在晚到的只进缓存，下次点 A 秒开。切到首页 / 其他页面（renderTopForPage）也会让还在路上的打开作废。
  */
 async function openSession(id, recoveryEdit = null) {
+    sessionDrawer?.dismiss();
     if (removingSessionIds.has(id))
         return;
     const seq = ++openSeq;
@@ -2358,6 +2371,7 @@ async function openSession(id, recoveryEdit = null) {
     await connectSession(id, false, latest);
 }
 async function newSession(loc) {
+    sessionDrawer?.dismiss();
     openSeq++; // Cancel older peek requests even when reusing the same home page.
     const dir = loc ?? currentLoc();
     if (dir)
@@ -4053,6 +4067,7 @@ function updateSidebarRow(st) {
 const typingTracker = createTypingTracker();
 document.addEventListener('keydown', e => {
     if (document.querySelector('.overlay:not(.leaving) :is(.workflow-launch,.run-setup,.ts-dialog)')) return;
+    if (sessionDrawer?.handleKey(e)) return;
     const typingBefore = typingTracker.note(e);
     const mod = e.ctrlKey || e.metaKey;
     const inField = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
@@ -4232,6 +4247,10 @@ async function boot() {
     // 启动时恢复侧边栏 / 面板状态不播放动画
     layout.classList.add('no-anim');
     app.replaceChildren(layout);
+    sessionDrawer = bindSessionDrawer({
+        layout, rail, sidebar, main, panel, preferOpen: () => !S.prefs.sidebarHidden,
+        setVisible: show => setSidebar(show, false),
+    });
     workspace = workspaceLayout({ layout, rail, sidebar, panel, prefs: S.prefs,
         persist: saveWorkspacePrefs, holdReading: reading.hold });
     setTimeout(() => layout.classList.remove('no-anim'), 300);
