@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.22.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.23.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -21,9 +21,9 @@
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
 
-**v2.22.0**　打开 **设置 → Skills**，按来源筛选技能，检查同名副本，批量调整内置开关。个人和共享技能移出后可恢复到原位置。[图解技能整理与恢复](docs/skill-library.md)
+**v2.23.0**　在 **工作流 → 更多 → 编辑** 里移动步骤，引用编号会跟着调整。点「待核对」查找可能缺少结果的分支，点「查看改动」复核后按 Ctrl+S 保存。遇到文件冲突可以另存副本。[工作流编辑图解](docs/workflow-editor.md)
 
-**v2.21.0**　在提问旁或回答末尾点书签。按 **F7 → 回看**，选中后按空格预览，按 Enter 跳回原提问。项目名旁的下拉箭头可以筛选不同目录的任务和标记。[看图学会回看](docs/workflow-review.md#回到标记的提问)
+**v2.22.0**　打开 **设置 → Skills**，按来源筛选技能，检查同名副本，批量调整内置开关。个人和共享技能移出后可恢复到原位置。[图解技能整理与恢复](docs/skill-library.md)
 
 我做 JANUS，是想把一次任务里的三个问题放在一起：**让模型做什么、允许它动什么、事后怎么核对它究竟做了什么。** 如果只需要问答，可以不开工具；需要动手时，再选工作目录、模型和权限。任务结束后，除了看回答，还可以回到行动记录核对结果。
 
@@ -56,6 +56,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **工作流编辑（v2.23.0）** | 撤销与重做、按标题跳转、自动调整引用、分支检查和文件冲突保护。[查看用法](docs/workflow-editor.md) |
 | **技能整理与恢复（v2.22.0）** | 来源和状态筛选、同名技能加载顺序、批量开关和撤销、移出与恢复。[查看用法](docs/skill-library.md) |
 | **按项目筛选与回看（v2.21.0）** | F7 按项目查看待办与标记，支持预览、键盘定位和跨重启核对。[项目菜单和回看示例](docs/workflow-review.md#按项目查看任务) |
 | **路线预演与项目预设（v2.20.0）** | 逐个选择分支，查看回环和复核次序。手动选择表单项加密保存在本机，应用前核对项目和模板。[看图解](docs/workflow-review.md#预演一条路线) |

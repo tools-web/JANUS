@@ -341,7 +341,7 @@ export async function copyText(text) {
 export function openDialog(o) {
     let closed = false;
     const close = () => {
-        if (closed) return;
+        if (closed || o.beforeClose?.() === false) return;
         closed = true;
         document.removeEventListener('keydown', key, true);
         dismiss(ov);

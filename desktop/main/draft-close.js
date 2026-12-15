@@ -45,6 +45,7 @@ export function createDraftCloseGate(window, waitMs = 1800) {
         const info = input;
         input = null;
         const notes = [];
+        if (info?.workflowEdit === true) notes.push('工作流编辑器中有未保存的修改，退出会丢失这些内容。');
         if (info?.saving === true) notes.push('消息正在暂存，请等到保存成功。');
         else if (info?.flushing === true) notes.push('消息还在提交，请先确认发送结果。');
         if (Number.isSafeInteger(info?.queued) && info.queued > 0)

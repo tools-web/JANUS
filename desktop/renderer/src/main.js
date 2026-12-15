@@ -608,8 +608,9 @@ async function startDrafts() {
     await restore();
 }
 function pendingOnExit() {
-    return pendingInputs({ views: S.views, detached: detachedQueues, drafts, editor: composer,
+    const pending = pendingInputs({ views: S.views, detached: detachedQueues, drafts, editor: composer,
         saving: heldMessages.pending(), flushing: flushing.size > 0, dirty: draftSync?.status(draftKey).dirty });
+    return document.querySelector('.wf-editor[data-uncommitted]') ? { ...pending, workflowEdit: true } : pending;
 }
 async function flushForClose(id) {
     try { await persistDrafts(); }

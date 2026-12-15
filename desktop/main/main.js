@@ -40,7 +40,8 @@ import { BUILTIN_SCENARIOS, listPlannerTemplates, savePlannerTemplate, removePla
 import { createWorktree, diffForMessage, gitCommitAll, gitFileDiff, gitStatus } from './git.js';
 import { loadPrefs, prefsRecovery, rememberProject, savePrefs } from './store.js';
 import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
-import { deleteWorkflow, loadRuns, loadWorkflows, saveWorkflow } from '../../src/workflow.js';
+import { loadRuns, loadWorkflows } from '../../src/workflow.js';
+import { removeWorkflowEdit, saveWorkflowEdit } from './workflow-edits.js';
 import { workflowRunSummaries } from '../renderer/src/workflow-history.js';
 import { discoverProjectChecks } from '../../src/project-check-discovery.js';
 import { inspectSkillsFromGithub, installSkillsFromGithub, listSkillBackups, restorePreviousSkill } from '../../src/skillinstall.js';
@@ -88,7 +89,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.22.0';
+const VERSION = '2.23.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -1772,16 +1773,18 @@ async function start() {
             manager.reloadAgents();
         },
         'agents.generate': desc => generateAgent(desc),
-        'workflows.list': loc => loadWorkflows(loc && !isRemoteLoc(loc) ? loc : null),
+        'workflows.list': loc => loadWorkflows(loc && !isRemoteLoc(loc) ? loc : null, true),
         'workflows.recommend': (loc, query, workspaceMode, isLocal, workDomain) => recommendWorkflows(query, cachedWorkflows(loc), { workspaceMode: workspaceMode || prefs.workspaceMode || 'work', workDomain: workDomain || prefs.workDomain || 'auto', isLocal: Boolean(isLocal), limit: 2 }),
         'workflows.discoverChecks': loc => discoverProjectChecks(loc),
-        'workflows.save': wf => {
+        'workflows.save': (wf, intent, loc) => {
+            const result = saveWorkflowEdit(wf, intent, loc && !isRemoteLoc(loc) ? loc : null);
             wfListCache.clear();
-            return saveWorkflow(wf);
+            return result;
         },
-        'workflows.remove': id => {
+        'workflows.remove': (id, revision) => {
+            removeWorkflowEdit(id, revision);
             wfListCache.clear();
-            return deleteWorkflow(id);
+            return true;
         },
         'workflows.generate': (desc, loc) => generateWorkflow(desc, listAgents(loc)),
         'workflows.runs': id => workflowRunSummaries(loadRuns(id)),
