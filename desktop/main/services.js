@@ -986,14 +986,6 @@ export function listSkills(loc) {
 export function skillInvocation(loc, text) {
     return expandSkillInvocation(text, loadSkills(localDir(loc), loadConfig().disabledSkills));
 }
-/** 删除一个自己安装 / 创建的 Skill（内置的只能停用） */
-export function removeSkill(file) {
-    const dir = path.dirname(path.resolve(file));
-    const roots = [path.join(PATHS.home, 'skills'), path.join(os.homedir(), '.claude', 'skills')];
-    if (!roots.some(r => dir.startsWith(path.resolve(r) + path.sep)))
-        throw new Error('只能删除 ~/.solo/skills 或 ~/.claude/skills 里的 Skill');
-    fs.rmSync(dir, { recursive: true, force: true });
-}
 /** 把界面上的表单（可能没填 Key，用已保存的）解析成可以调用的配置 */
 export function resolveInput(p) {
     const raw = readJSON(PATHS.config, {});

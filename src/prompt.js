@@ -147,19 +147,23 @@ export function readSkill(dir, source) {
     return { name: meta.name || path.basename(dir), description: meta.description || '', path: p, label: meta.label || undefined, source };
 }
 /** 内置 + 全局 + 项目的 Skills（同名时后者覆盖前者）；disabled 里的内置 Skill 不加载 */
-export function loadSkills(cwd, disabled = []) {
+export function loadSkills(cwd, disabled = [], onEntry) {
     const byName = new Map();
+    const record = skill => {
+        onEntry?.(skill);
+        byName.set(skill.name, skill);
+    };
     for (const d of subdirs(bundledSkillsDir())) {
         const s = readSkill(d, 'builtin');
         if (s && !disabled.includes(s.name))
-            byName.set(s.name, s);
+            record(s);
     }
     const dirs = skillDirs(cwd);
     dirs.forEach((root, i) => {
         for (const d of subdirs(root)) {
             const s = readSkill(d, root === PATHS.portableSkills ? 'portable' : i < 2 ? 'user' : 'project');
             if (s)
-                byName.set(s.name, s);
+                record(s);
         }
     });
     return [...byName.values()];

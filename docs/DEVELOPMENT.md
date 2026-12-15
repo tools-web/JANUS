@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.21.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.22.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -83,6 +83,14 @@ npm start -- "--user-data-dir=$lab\chromium"
 - `run-presets.js` 将所有预设作为一份带格式版本的加密文件写入。保存和删除都比较读取时的版本，在写锁内再次核对。等待系统加密服务期间不占用锁。预设不会写入项目目录。旧 `solo.wfLastInputs` 只支持手动读取和确认后清理。
 - 复测时使用独立配置。先保存两个字段和一个复核点，重启，手动编辑其中一项后应用。确认只填空项。改动模板后重新打开，再检查同名工作流无法复用旧值。选择分支、保存或应用都不应创建会话。
 
+## 技能与命令
+
+- `skill-library.js` 保留输入节点，分页渲染。筛选只读取元数据。批量选择独立于筛选和分页，提交前以全量列表生成实际变更并展示筛选外数量。
+- `loadSkills` 在同一轮遍历中报告各来源的候选项。`skill-index.js` 保留运行时选中的条目，按加载顺序逆序列出同名副本。预览后若接替来源、开关或目标目录变化，旧确认不能继续使用。
+- `skill-changes.js` 只接受已核对的内置项，写入前重读配置，拒绝过期或重复操作，保留未知名称。读取配置出错时只返回固定提示。技能管理调用只接受主窗口请求。
+- `skill-archive.js` 接受个人或共享根目录下直接子目录内的 `SKILL.md`。移出时用新建的独占目录保存原目录，恢复时只从受控记录中推导原位置。跨盘、目录重定向、目标占用或来源校验失败时停止。没有递归清除步骤。
+- 用独立的桌面配置、系统用户目录和模拟项目验证移出与恢复。至少覆盖目录带子文件、共享来源、同名覆盖、确认期间改动、重启和恢复冲突。操作示例见[技能整理说明](skill-library.md)。
+
 ## 任务收件箱与工作流复核点
 
 [使用示例](workflow-review.md)覆盖 F7、F8、复核点选择和退出后继续。开发时请注意以下边界。
@@ -124,6 +132,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 ## 设计参考
 
+- 参考 [VS Code 扩展管理](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace)的筛选和停用操作，以及 [Agent Skills 规范](https://agentskills.io/specification#progressive-disclosure)中按需展示技能信息的思路，设置页先展示名称、来源和摘要，展开后再查看路径与操作。
 - [agent-autoloop](https://github.com/KKKKhazix/agent-autoloop) 提供了遇到决策再找用户的思路。JANUS 把停点放在工作流步骤前，保存在原会话中。
 - [Saturn](https://github.com/Saturn-Universe/Saturn) 的模式切换和工具组织启发了按模式显示扩展入口。也参考了 VS Code 的[会话整理](https://code.visualstudio.com/docs/agents/run/sessions/organize-sessions)与[工具选择](https://code.visualstudio.com/docs/agents/run/tools)。本次没有引入这些项目的代码或额外运行依赖。
 
@@ -138,6 +147,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 ```powershell
 node --test test/workflow-route.test.mjs test/run-presets.test.mjs test/workflow-form.test.mjs
 node --test test/task-inbox.test.mjs test/workflow-checkpoints.test.mjs test/session-mcp.test.mjs test/desktop-review-ui.test.mjs
+node --test test/skill-catalog.test.mjs test/skill-index.test.mjs test/skill-changes.test.mjs test/skill-archive.test.mjs
 node --test test/inbox-projects.test.mjs test/turn-marks.test.mjs test/turn-preview.test.mjs
 node --test test/held-messages.test.mjs test/queue-shelf.test.mjs test/close-queue.test.mjs test/workflow-comparison.test.mjs
 ```

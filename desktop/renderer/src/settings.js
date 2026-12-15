@@ -1,5 +1,6 @@
 import { applyAppearance } from './appearance.js';
 export { applyAppearance };
+import { createSkillLibrary } from './skill-library.js';
 import { readCustodyView } from './custody-view.js';
 import { auditReviewPage } from './audit-review.js';
 import { createMitmCenterView, createReportCenterView, createTrafficAuditView, createVulnHubView, createWorkLinkGoalView } from './sentinel-panel.js';
@@ -14,7 +15,7 @@ import { MCP_FILTERS, filterMcpEntries, mcpEntryKey, mcpReadiness, mcpSafeError,
 import { createLocalCheckPanel } from './local-provider-settings.js';
 import { HOOK_PRESETS, mergeHookPreset, summarizeHooks } from './hook-presets.js';
 import { openToolSetupWizard } from './tool-setup-wizard.js';
-import { CHAT_MCP_LINKS, CHAT_SKILL_NAMES, CODING_ECOSYSTEM_LINKS, CODING_MCP_LINKS, CODING_SKILL_NAMES, DAILY_ECOSYSTEM_LINKS, FORENSICS_ECOSYSTEM_LINKS, FORENSICS_MCP_LINKS, FORENSICS_SKILL_NAMES, IR_ECOSYSTEM_LINKS, IR_MCP_LINKS, IR_SKILL_NAMES, SECURITY_ECOSYSTEM_LINKS, SECURITY_MCP_LINKS, SECURITY_SKILL_NAMES, categoryBadgeInfo, mcpWorkspaceMode, skillCategory, skillWorkspaceMode } from './workspace-mode.js';
+import { CHAT_MCP_LINKS, CHAT_SKILL_NAMES, CODING_ECOSYSTEM_LINKS, CODING_MCP_LINKS, CODING_SKILL_NAMES, DAILY_ECOSYSTEM_LINKS, FORENSICS_ECOSYSTEM_LINKS, FORENSICS_MCP_LINKS, FORENSICS_SKILL_NAMES, IR_ECOSYSTEM_LINKS, IR_MCP_LINKS, IR_SKILL_NAMES, SECURITY_ECOSYSTEM_LINKS, SECURITY_MCP_LINKS, SECURITY_SKILL_NAMES, mcpWorkspaceMode, skillWorkspaceMode } from './workspace-mode.js';
 const GROUPS = [
     ['个人', [
             { id: 'general', label: '常规', icon: 'settings', keywords: '权限模式 发送 通知 关闭 托盘 后台 开机 联网 代理 快捷方式 文件夹 自动继续 验证 出错 自主' },
@@ -52,7 +53,7 @@ const GROUPS = [
     ['扩展', [
             { id: 'mcp', label: 'MCP 插件', icon: 'plug', keywords: 'mcp 服务器 工具 搜索 状态 time 时间 时区 context7 文档 记忆 sqlite 智谱 github deepwiki fetch filesystem' },
             { id: 'agents', label: '子 Agent', icon: 'bot', keywords: '子 Agent 自定义 agents 审查员 探索者 执行者 测试员 规划师' },
-            { id: 'skills', label: 'Skills', icon: 'book', keywords: '技能 命令 github 安装 调试 测试 设计 取证 攻防 日常 写作' },
+            { id: 'skills', label: 'Skills', icon: 'book', keywords: '技能 命令 已移出 插件 共享 启用 停用 批量 恢复 github 安装 调试 测试 设计 取证 攻防 日常 写作' },
             { id: 'browser', label: '浏览器', icon: 'globe', keywords: 'browser 网页 截图 点击 localhost 测试' },
             { id: 'computer', label: '电脑操作', icon: 'monitor', keywords: 'computer use 电脑 桌面 鼠标 键盘 截屏 点击' },
         ]],
@@ -67,6 +68,7 @@ const ALIASES = { memory: 'personal', help: 'about' };
 let root = null;
 let onKey = null;
 let pageCleanup = null;
+let navCleanup = null;
 let pageGeneration = 0;
 function disposeSettingsPage() {
     pageGeneration++;
@@ -77,6 +79,8 @@ function disposeSettingsPage() {
 /** instant=true：换页重开时直接移除旧窗口，不播退场（避免两层遮罩叠在一起闪一下） */
 export function closeSettings(instant) {
     disposeSettingsPage();
+    navCleanup?.();
+    navCleanup = null;
     const r = root;
     root = null;
     if (r) {
@@ -94,13 +98,26 @@ export function openSettings(page = 'general', banner) {
     closeSettings(true);
     page = ALIASES[page] ?? page;
     const navList = h('div', { class: 'scroll' });
-    const search = h('input', { placeholder: '搜索设置' });
+    const search = h('input', { placeholder: '搜索设置', 'aria-label': '搜索设置分类' });
     const pageEl = h('div', { class: 'page' });
+    const compact = globalThis.matchMedia?.('(max-width: 800px)');
+    const currentTitle = h('span');
+    const browse = h('button', { class: 'settings-browse', type: 'button', 'aria-expanded': 'false',
+        onclick: () => sections(!panel.classList.contains('sections-open')) },
+        icon('layers'), h('span', null, '设置分类'), icon('right'), currentTitle, icon('down'));
+    function sections(open, focus = true) {
+        panel.classList.toggle('sections-open', open);
+        browse.setAttribute('aria-expanded', String(open));
+        if (focus) (open ? search : browse).focus({ preventScroll: true });
+        if (open) search.select();
+    }
     let cur = page;
     const go = async (p) => {
         disposeSettingsPage();
         const generation = pageGeneration;
         cur = p;
+        currentTitle.textContent = GROUPS.flatMap(([, pages]) => pages).find(x => x.id === p)?.label || '设置';
+        if (compact?.matches) sections(false, panel.classList.contains('sections-open'));
         navList.querySelectorAll('.ni').forEach(n => n.classList.toggle('on', n.dataset.p === p));
         const inner = h('div', { class: 'page-inner' });
         pageEl.replaceChildren(inner);
@@ -130,16 +147,34 @@ export function openSettings(page = 'general', banner) {
     };
     search.addEventListener('input', drawNav);
     search.addEventListener('keydown', e => {
-        if (e.key === 'Enter')
+        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.repeat) {
+            e.preventDefault();
             navList.querySelector('.ni')?.click();
+        }
     });
     drawNav();
-    const panel = h('div', { class: 'settings', role: 'dialog', 'aria-label': '设置' }, h('nav', null, h('label', { class: 'nav-search' }, icon('search'), search), navList), pageEl, iconBtn('x', '关闭（Esc）', closeSettings, 'close'));
+    const panel = h('div', { class: 'settings', role: 'dialog', 'aria-label': '设置' }, browse, h('nav', { 'aria-label': '设置分类' }, h('label', { class: 'nav-search' }, icon('search'), search), navList), pageEl, iconBtn('x', '关闭（Esc）', closeSettings, 'close'));
+    // Chromium may focus the body as soon as a media query hides the
+    // active input, before the matchMedia callback receives the change.
+    let focusArea = '';
+    panel.addEventListener('focusin', event => {
+        focusArea = event.target === browse ? 'browse' : event.target.closest('nav') ? 'nav' : '';
+    });
+    const onWidth = () => {
+        const movable = panel.contains(document.activeElement) || document.activeElement === document.body;
+        const restore = movable && !document.querySelector('.overlay:not(.leaving), .menu');
+        sections(false, restore && compact.matches && focusArea === 'nav');
+        if (restore && !compact.matches && focusArea === 'browse') search.focus({ preventScroll: true });
+    };
+    compact?.addEventListener('change', onWidth);
+    navCleanup = () => compact?.removeEventListener('change', onWidth);
     root = h('div', { class: 'settings-ov', onmousedown: (e) => e.target === root && closeSettings() }, panel);
     document.body.appendChild(root);
     onKey = (e) => {
-        if (e.key === 'Escape' && !document.querySelector('.overlay, .menu')) {
+        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !document.querySelector('.overlay, .menu')) {
             e.stopPropagation();
+            if (e.repeat) return;
+            if (compact?.matches && panel.classList.contains('sections-open')) return sections(false);
             closeSettings();
         }
     };
@@ -1802,27 +1837,14 @@ async function agentsPage(el) {
 }
 async function skillsPage(el) {
     const loc = currentLoc();
-    const cfg = await refreshConfig();
-    const [skills, commands, backups] = await Promise.all([call('skills.list', loc), call('commands.list', loc), call('skills.backups')]);
-    const custom = commands.filter(c => !c.builtin && !c.skill);
-    const builtin = skills.filter(s => s.source === 'builtin');
-    const mine = skills.filter(s => s.source !== 'builtin');
-    const normalizeSkillPath = value => {
-        const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '');
-        return S.boot.platform === 'win32' ? normalized.toLowerCase() : normalized;
-    };
-    const backupByPath = new Map(backups.map(backup => [normalizeSkillPath(backup.targetPath), backup]));
-    const backupForSkill = skill => backupByPath.get(normalizeSkillPath(skill.path.replace(/[\\/]SKILL\.md$/i, '')));
-    const disabled = new Set(cfg.disabledSkills);
-    const redraw = () => {
-        el.replaceChildren();
-        void skillsPage(el);
-    };
+    const redraw = () => void library.refresh();
     const url = h('input', { class: 'input mono', placeholder: 'https://github.com/owner/repo/tree/main/skills/xxx', style: 'flex:1; min-width:0' });
     const installBtn = h('button', { class: 'btn primary' }, icon('download'), '安装');
     const install = async (u = url.value.trim()) => {
+        if (!el.isConnected || installBtn.disabled) return;
         if (!u)
             return errorToast('粘贴 GitHub 链接');
+        const revision = url.value;
         installBtn.disabled = true;
         clear(installBtn, h('span', { class: 'spinner' }), '检查中…');
         try {
@@ -1840,7 +1862,8 @@ async function skillsPage(el) {
                 scripts.length ? `包含脚本：${scripts.join('、')}` : null,
                 '脚本不会自动运行。',
             ].filter(line => line !== null).join('\n');
-            if (!(await confirmDialog({ title: '确认安装这些 Skill？', message, ok: '确认安装' })))
+            if (!el.isConnected || url.value !== revision) return;
+            if (!(await confirmDialog({ title: '确认安装这些 Skill？', message, ok: '确认安装', defaultCancel: true })) || !el.isConnected || url.value !== revision)
                 return;
             clear(installBtn, h('span', { class: 'spinner' }), '安装中…');
             const r = await call('skills.install', u, preview.commitSha);
@@ -1856,69 +1879,31 @@ async function skillsPage(el) {
         }
     };
     installBtn.addEventListener('click', () => void install());
-    url.addEventListener('keydown', e => e.key === 'Enter' && void install());
-    const skillTag = (s) => {
-        const info = categoryBadgeInfo(skillCategory(s.name));
-        return h('span', { class: `badge ${info.cls}` }, info.label);
-    };
-    const skillRow = (s) => h('div', { class: `item-row skill-row ${s.enabled ? '' : 'off'}` }, h('span', { class: 'skill-ic' }, icon('book')), h('div', { class: 'body' }, h('b', null, s.label ?? s.name, s.label ? h('code', { class: 'aname' }, `/${s.name}`) : null, skillTag(s), s.source === 'project' ? h('span', { class: 'badge' }, '项目') : null), h('small', { style: 'white-space:normal' }, s.description || '（没有描述）')), h('button', { class: 'btn sm ghost', onclick: () => void call('shell.open', s.path) }, '查看'), s.source === 'builtin'
-        ? toggle(s.enabled, async (v) => {
-            if (v)
-                disabled.delete(s.name);
-            else
-                disabled.add(s.name);
-            await save({ disabledSkills: [...disabled] }, true);
-            toast(v ? `已启用 ${s.label ?? s.name}` : `已停用 ${s.label ?? s.name}`);
-        })
-        : h('span', { style: 'display:flex; gap:4px' }, h('button', { class: 'btn sm ghost', onclick: () => void call('shell.reveal', s.path) }, '所在文件夹'), s.source === 'user' && backupForSkill(s) ? h('button', { class: 'btn sm ghost', title: `恢复到提交 ${backupForSkill(s).commit.slice(0, 12) || '上一版'}`, onclick: async () => {
-            const backup = backupForSkill(s);
-            if (!(await confirmDialog({ title: `恢复「${s.label ?? s.name}」的上一版？`, message: backup.commit ? `将恢复到提交 ${backup.commit.slice(0, 12)}。` : '当前版本会被上一版替换。', ok: '恢复' })))
-                return;
-            try {
-                await call('skills.restore', backup.name, backup.targetPath);
-                toast(`已恢复 ${s.label ?? s.name}`);
-                redraw();
-            } catch (e) {
-                errorToast(e);
-            }
-        } }, '恢复上一版') : null, s.source === 'user' ? iconBtn('trash', '删除', async () => {
-            if (!(await confirmDialog({ title: `删除 Skill「${s.label ?? s.name}」？`, message: s.path.replace(/[\\/]SKILL\.md$/, ''), ok: '删除', danger: true })))
-                return;
-            try {
-                await call('skills.remove', s.path);
-                redraw();
-            }
-            catch (e) {
-                errorToast(e);
-            }
-        }) : null));
-    append(el, [
-        ...title('Skills 与命令', 'Skill 是做某一类任务的方法说明（一个带 SKILL.md 的文件夹）。任务匹配时模型会自动加载它；也可以输入 /名字 直接使用，例如 /systematic-debugging 测试一直失败。'),
-        h('div', { class: 'install-box' }, h('div', { class: 'h' }, icon('download'), '从 GitHub 安装'), h('div', { class: 'row' }, url, installBtn), h('div', { class: 'field-hint' }, '支持仓库、目录或 SKILL.md 的链接；一个仓库里有多个 Skill 会全部安装。试试：', h('a', { class: 'key-link', onclick: () => void install('https://github.com/anthropics/skills/tree/main/skills/mcp-builder') }, 'anthropics/skills · mcp-builder'), '　', h('a', { class: 'key-link', onclick: () => void install('https://github.com/obra/superpowers/tree/main/skills/using-git-worktrees') }, 'superpowers · using-git-worktrees'))),
-        ...section('内置', '改写自 obra/superpowers 和 anthropics/skills，针对 JANUS 的工具调整过。用不上的可以关掉，关掉的不会出现在模型的 Skill 列表里。'),
-        group(...builtin.map(skillRow)),
-        ...section('我安装的', '放在 ~/.solo/skills/ 或项目的 .solo/skills/，也兼容 .claude/skills/。和内置同名时用你的。'),
-        group(...(mine.length ? mine.map(skillRow) : [h('div', { class: 'empty', style: 'padding: 16px 18px' }, '还没有。可以从 GitHub 安装，或者点「新建 Skill」，也可以直接让 JANUS 帮你写：“把刚才的流程做成一个 skill”。')])),
-        h('div', { style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: async () => {
-                const name = await promptDialog({ title: '新建 Skill', message: '名称（字母、数字、-）', placeholder: 'pdf-report' });
-                if (!name)
-                    return;
-                const desc = await promptDialog({ title: '什么时候用这个 Skill？', placeholder: '生成 PDF 报告时' });
-                try {
-                    const file = await call('skills.create', name, desc ?? '');
-                    toast('已创建，打开编辑');
-                    void call('shell.open', file);
-                    redraw();
-                }
-                catch (e) {
-                    errorToast(e);
-                }
-            } }, icon('plus'), '新建 Skill')),
-        ...section('自定义命令', '~/.solo/commands/<名字>.md 会变成 /名字，内容里的 $ARGUMENTS 换成命令后面的参数（也认 .claude/commands）。'),
-        group(...(custom.length
-            ? custom.map(c => h('div', { class: 'item-row' }, icon('cmd'), h('div', { class: 'body' }, h('b', null, `/${c.name}`), h('small', null, c.description))))
-            : [h('div', { class: 'empty', style: 'padding: 16px 18px' }, '还没有自定义命令。')])),
-    ]);
+    url.setAttribute('aria-label', 'GitHub 技能链接');
+    url.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.repeat && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); void install(); }
+    });
+    const installBox = h('div', { class: 'install-box' },
+        h('div', { class: 'row' }, url, installBtn),
+        h('div', { class: 'field-hint' }, '支持 GitHub 仓库、目录或 SKILL.md 链接。安装前请核对清单，同仓库可能包含多个技能。'),
+        h('div', { class: 'field-hint' }, '示例',
+            ...['anthropics/skills/tree/main/skills/mcp-builder', 'obra/superpowers/tree/main/skills/using-git-worktrees'].map(path =>
+                h('button', { class: 'btn ghost sm', onclick: () => { url.value = 'https://github.com/' + path; url.focus(); } }, path.split('/').at(-1)))));
+    const newSkill = h('button', { class: 'btn sm', onclick: async () => {
+        const name = await promptDialog({ title: '新建 Skill', message: '名称（字母、数字、-）', placeholder: 'pdf-report' });
+        if (!name || !el.isConnected) return;
+        const desc = await promptDialog({ title: '什么时候用这个 Skill？', placeholder: '生成 PDF 报告时' });
+        if (desc == null || !el.isConnected) return;
+        try {
+            const file = await call('skills.create', name, desc);
+            toast('已创建，打开编辑');
+            void call('shell.open', file).catch(errorToast);
+            redraw();
+        } catch (e) { errorToast(e); }
+    } }, icon('plus'), '新建 Skill');
+    const library = createSkillLibrary({ loc, installBox, newSkill });
+    el.append(library.el);
+    await library.refresh();
 }
 // ───────────────────────── 导入 / 已归档 ─────────────────────────
 async function importPage(el) {
@@ -2275,7 +2260,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.21.0（2026-12-15）'),
+        ...section('本版更新 · 2.22.0（2026-12-15）'),
+        group(
+            row('整理技能', '在「设置 → Skills」按来源、开关或分类筛选。点名称查看同名副本和加载顺序。批量调整内置技能前可核对清单，在本页可撤销上一次开关操作。'),
+            row('移出与恢复', '个人和共享技能可移到本机的「已移出」列表，重开后仍可恢复。共享目录也可能被其他应用使用。原位置已占用时会停止恢复。'),
+            row('窄窗设置', '在小窗口点顶部「设置分类」切换页面，按 Esc 收起分类并返回。点「从 GitHub 安装」展开技能安装表单。')),
+        ...section('2.21.0（2026-12-15）'),
         group(
             row('回看对话', '点提问旁或回答末尾的书签。按 F7 选「回看」，可搜会话、项目或原轮次。选中标记后按空格预览，按 Enter 定位。'),
             row('按项目筛选', '点 F7 收件箱右上角的下拉箭头查看其他项目的任务和标记。同名目录会补充上一级名称，筛选不会切换项目。'),
