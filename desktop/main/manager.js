@@ -454,7 +454,8 @@ export class DesktopUI {
         if (sig?.aborted)
             return Promise.resolve('no');
         this.flush();
-        const view = { pid: uid('p'), tool: req.tool, label: req.label, input: trimInput(req.input), alwaysRule: req.alwaysRule, danger: req.danger, ...(req.note ? { note: req.note } : {}) };
+        const canDirect = req.canDirect?.() === true && !req.danger;
+        const view = { pid: uid('p'), ...(canDirect ? { canDirect: true } : {}), tool: req.tool, label: req.label, input: trimInput(req.input), alwaysRule: req.alwaysRule, danger: req.danger, ...(req.note ? { note: req.note } : {}) };
         return new Promise(resolveRaw => {
             let onAbort;
             const resolve = (ans) => {
@@ -476,7 +477,7 @@ export class DesktopUI {
             this.live.permissions.set(view.pid, { view, resolve, req });
             this.m.hooks.emit({ type: 'permission', sid: this.live.id, req: view });
             this.m.emitState(this.live);
-            this.m.hooks.notify('JANUS 需要你确认', `${req.tool} ${req.label}`.slice(0, 120), this.live.id);
+            this.m.hooks.notify('JANUS 需要你确认', req.tool + ' · 打开会话查看详情', this.live.id);
         });
     }
     askQuestion(q) {
@@ -1085,7 +1086,7 @@ export class Manager {
                 this.emitState(live);
             },
         };
-        live.rt = await createRuntime({ cwd: live.cwd, cfg: this.cfg, providerName: name, model, mode, serviceTier: selection.serviceTier, ui: live.ui, interactive: live.interactive, mcpClients: clients, host: live.host, extraTools: extra?.tools, backgroundAgents: true, sessionId: live.id, competition, workspaceMode: () => this.hooks.workspaceMode?.() ?? 'work', workDomain: () => this.hooks.workDomain?.() ?? 'auto', securityScope: () => this.hooks.securityScope?.() ?? '', budget: () => (live.data.runBudgetTokens ? { tokens: live.data.runBudgetTokens } : undefined) });
+        live.rt = await createRuntime({ cwd: live.cwd, cfg: this.cfg, providerName: name, model, mode, serviceTier: selection.serviceTier, ui: live.ui, interactive: live.interactive, desktopCommands: live.interactive && live.host.kind === 'local', mcpClients: clients, host: live.host, extraTools: extra?.tools, backgroundAgents: true, sessionId: live.id, competition, workspaceMode: () => this.hooks.workspaceMode?.() ?? 'work', workDomain: () => this.hooks.workDomain?.() ?? 'auto', securityScope: () => this.hooks.securityScope?.() ?? '', budget: () => (live.data.runBudgetTokens ? { tokens: live.data.runBudgetTokens } : undefined) });
         Object.assign(live.agent, selection);
         live.rt.hooks.getSessionId = () => live.id;
         live.agent.onBackgroundDone = () => this.backgroundDone(live);
@@ -1134,7 +1135,10 @@ export class Manager {
             data.serviceTierScope = paidTierScope(name, r);
         }
         const live = new Live(id, cwd, host, data);
-        await this.runtimeFor(live, o.provider, o.model, o.mode ?? this.cfg.permissionMode ?? this.hooks.defaultMode());
+        const localChat = live.interactive && host.kind === 'local';
+        const initial = o.mode ?? this.cfg.permissionMode ?? (localChat ? this.hooks.newLocalMode?.() : undefined)
+            ?? this.hooks.defaultMode();
+        await this.runtimeFor(live, o.provider, o.model, initial === 'direct' && !localChat ? 'ask' : initial);
         if (o.effort !== undefined)
             live.agent.effort = o.effort ?? undefined;
         if (o.showThinking !== undefined)
@@ -2640,6 +2644,24 @@ export class Manager {
         const p = l?.permissions.get(pid);
         if (!l || !p)
             return;
+        if (answer === 'direct') {
+            // Recheck the live request in the main process. The renderer cannot
+            // use a stale card or a different tool to change a session's mode.
+            const eligible = entry => !entry.req?.danger && !entry.req?.signal?.aborted
+                && entry.req?.canDirect?.() === true;
+            if (!l.interactive || l.host.kind !== 'local' || !['ask', 'edits'].includes(l.agent.mode)
+                || !eligible(p)) return;
+            const pending = [...l.permissions].filter(([, entry]) => eligible(entry));
+            l.agent.mode = 'direct';
+            for (const [key, entry] of pending) {
+                l.permissions.delete(key);
+                entry.resolve('yes');
+                this.hooks.emit({ type: 'permission-done', sid: id, pid: key });
+            }
+            if (l.agent.messages?.length) this.save(l);
+            this.emitState(l);
+            return;
+        }
         l.permissions.delete(pid);
         p.resolve(answer);
         this.hooks.emit({ type: 'permission-done', sid: id, pid });
@@ -3003,6 +3025,8 @@ export class Manager {
         const excluded = o.mcpExcluded === undefined ? undefined : checkedExclusions(o.mcpExcluded);
         const l = await this.ensure(id);
         const a = l.agent;
+        if (o.mode === 'direct' && (!l.interactive || l.host.kind !== 'local'))
+            throw new Error('命令直行只适用于本机交互会话');
         const beforeMcp = mcpSelection(l.data);
         const nextMcp = {
             mcpPaused: o.mcpPaused ?? !!beforeMcp.mcpPaused,

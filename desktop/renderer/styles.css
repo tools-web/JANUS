@@ -627,6 +627,29 @@ a { color: var(--accent-ink); }
 .dock { flex: none; padding: 0 var(--gutter) 10px; position: relative; }
 .dock-inner { max-width: calc(var(--col) - 2 * var(--gutter) + 16px); margin: 0 auto; display: flex; flex-direction: column; gap: 8px; position: relative; }
 .ask { border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); padding: 14px 16px; box-shadow: var(--edge), var(--shadow-input); animation: rise 0.36s var(--spring-soft); }
+.settings .row2.stack .seg.command-modes { flex-wrap: wrap; }
+@media (max-width: 800px) {
+    .settings .row2.stack .seg.command-modes button { flex: 1 0 30%; padding-inline: 5px; }
+}
+.ask-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ask-list:has(> .perm) { max-height: min(48vh, 520px); overflow: auto; overscroll-behavior: contain; }
+.ask-list:has(> .perm) > .ask { flex: none; min-width: 0; overflow-wrap: anywhere; }
+.ask.perm:focus-visible { outline-offset: -3px; }
+.ask.perm .ask-mask { font-size: 12px; line-height: 1.5; margin-top: 6px; color: var(--muted); }
+.ask.perm .scope-review { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
+.ask.perm .scope-review p { margin: 0 0 6px; line-height: 1.55; font-size: 12.5px; }
+.ask.perm .scope-review pre, .ask.perm details pre {
+    max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;
+    max-height: min(26vh, 220px); overflow: auto; font: 12px/1.6 var(--mono);
+    background: var(--code-bg); color: var(--ink-2); border-radius: 7px; padding: 8px; margin: 5px 0;
+}
+.ask.perm .scope-review .btn { margin: 4px 6px 0 0; }
+@media (max-width: 720px) {
+    .ask.perm { padding: 10px; }
+    .ask.perm .actions { gap: 6px; margin-top: 8px; }
+    .ask.perm .actions .rule { min-width: 0; max-width: 100%; margin-left: 0; }
+    .ask.perm .scope-review { padding: 8px; }
+}
 .ask.perm { border-color: color-mix(in srgb, var(--amber) 45%, var(--line-strong)); }
 .ask-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
 .ask-title .i { color: var(--amber); }

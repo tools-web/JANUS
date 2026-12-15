@@ -126,6 +126,11 @@ export function refreshModelCache(cfg = loadConfig(), o = {}) {
 // Compare against the stored profile, not transient model discovery results.
 const profileRevision = (name, own) => crypto.createHash('sha256')
     .update(JSON.stringify([name, own])).digest('hex');
+// Desktop default for new local chats. Legacy sessions and non-desktop entry points
+// keep their own defaults. Explicit configuration takes precedence over this choice.
+export function newLocalMode(cfg = {}) {
+    return cfg.permissionMode ?? distributionDefaults().defaultMode ?? 'direct';
+}
 export function configView(cfg = loadConfig()) {
     const profiles = [];
     const cache = readModelCache();
@@ -204,7 +209,7 @@ export function configView(cfg = loadConfig()) {
         provider: activeProviderName(cfg),
         profiles,
         presets: PRESETS.map(p => ({ label: p.label, name: p.name, group: p.group, type: p.profile.type, baseURL: p.profile.baseURL, integration: p.profile.integration, apiMode: p.profile.apiMode, modelHint: p.modelHint, models: p.models, note: p.note, keyUrl: p.keyUrl })),
-        permissionMode: cfg.permissionMode ?? distributionDefaults().defaultMode ?? 'ask',
+        permissionMode: newLocalMode(cfg),
         confirmDangerous: cfg.confirmDangerous === true,
         confirmOutsideWrites: cfg.confirmOutsideWrites === true,
         confirmEgressAfterInjection: cfg.confirmEgressAfterInjection === true,

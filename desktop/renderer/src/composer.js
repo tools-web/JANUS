@@ -12,6 +12,7 @@ export const MODES = [
     { id: 'plan', label: '计划模式', short: '计划模式', icon: 'map', desc: '只调研、出方案，不动任何文件；你批准后再动手', level: 1 },
     { id: 'ask', label: '询问权限', short: '询问权限', icon: 'shield', desc: '只读操作直接做；改文件、跑命令前先问你', level: 2 },
     { id: 'edits', label: '自动接受编辑', short: '自动编辑', icon: 'edit', desc: '项目里的文件直接改；跑命令前仍会问', level: 3 },
+    { id: 'direct', label: '命令直行', short: '命令直行', icon: 'terminal', desc: '普通本地命令直接运行，可能写入文件或联网。危险命令和敏感操作仍需确认，其他工具按询问模式处理。', level: 4 },
     { id: 'auto', label: '自动模式', short: '自动模式', icon: 'shield-check', desc: '常规操作直接做；会改东西的命令、联网、项目外的文件先由 AI 审核，越界或有风险的拦下', level: 4 },
     { id: 'yolo', label: '跳过权限', short: '跳过权限', icon: 'zap', desc: '普通工具操作免确认；危险操作、敏感文件仍会确认。任务提问是另一类提示，不会自动代答。', level: 5 },
 ];

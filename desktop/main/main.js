@@ -40,7 +40,7 @@ import { Manager } from './manager.js';
 import { BUILTIN_SCENARIOS, listPlannerTemplates, savePlannerTemplate, removePlannerTemplate } from '../../src/fgs-templates.js';
 import { createWorktree, diffForMessage, gitCommitAll, gitFileDiff, gitStatus } from './git.js';
 import { loadPrefs, prefsRecovery, rememberProject, savePrefs } from './store.js';
-import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
+import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, newLocalMode, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
 import { loadRuns, loadWorkflows } from '../../src/workflow.js';
 import { removeWorkflowEdit, saveWorkflowEdit } from './workflow-edits.js';
 import { workflowRunSummaries } from '../renderer/src/workflow-history.js';
@@ -90,7 +90,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.25.0';
+const VERSION = '2.26.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -756,7 +756,7 @@ async function start() {
     });
     manager = new Manager({
         workflowResumed: (id, sid, done) => scheduler?.resumed(id, sid, done),
-        emit, notify, defaultMode: () => prefs.defaultMode, defaultWeb: () => prefs.web, workspaceMode: () => prefs.workspaceMode || 'work', workDomain: () => prefs.workDomain || 'auto', securityScope: () => prefs.securityScope || '',
+        emit, notify, defaultMode: () => prefs.defaultMode, newLocalMode: () => newLocalMode(manager.cfg), defaultWeb: () => prefs.web, workspaceMode: () => prefs.workspaceMode || 'work', workDomain: () => prefs.workDomain || 'auto', securityScope: () => prefs.securityScope || '',
         extraTools: live => {
             const tools = [];
             const disposers = [];

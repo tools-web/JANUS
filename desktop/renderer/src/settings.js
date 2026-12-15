@@ -272,7 +272,11 @@ async function generalPage(el) {
     append(el, [
         ...title('常规'),
         ...section('权限'),
-        group(stackRow('默认权限模式', '新会话使用的模式；输入框左下角可以随时切换（Shift+Tab）', seg(MODES.map(m => [m.id, m.short]), cfg.permissionMode, v => void save({ permissionMode: v }, true))), row('完整访问权限', '新会话默认“跳过权限”：不经询问直接改文件、运行命令（危险命令仍会先问）。只在能随时恢复的环境里开启', toggle(cfg.permissionMode === 'yolo', async (v) => {
+        group(stackRow('默认权限模式', '新建本机会话默认「命令直行」。普通命令可直接写文件或联网，危险命令和敏感操作仍需确认。选「询问权限」可恢复逐次确认。已有会话可在输入框左下角切换（Shift+Tab）。', seg(MODES.map(m => [m.id, m.short]), cfg.permissionMode, async v => {
+            await save({ permissionMode: v }, true);
+            el.replaceChildren();
+            void generalPage(el);
+        }, 'command-modes')), row('完整访问权限', '开启后新会话使用「跳过权限」，普通命令和文件编辑等工具会直接执行。只在能随时恢复的环境里开启。', toggle(cfg.permissionMode === 'yolo', async (v) => {
             if (v && !(await confirmDialog({ title: '默认跳过权限？', message: '新会话会不经询问直接改文件、运行任何命令。', ok: '开启', danger: true }))) {
                 el.replaceChildren();
                 return void generalPage(el);
@@ -280,7 +284,7 @@ async function generalPage(el) {
             await save({ permissionMode: v ? 'yolo' : 'ask' }, true);
             el.replaceChildren();
             void generalPage(el);
-        })), row('危险命令仍要确认', '默认关闭：开启“跳过权限”后，常规高风险命令（git reset --hard、强制推送等）全部由 JANUS 自动允许、不再打断；rm -rf /、格式化磁盘、删整个项目与本机密钥始终保留安全底线。打开此项后常规高风险命令仍会先问你', toggle(cfg.confirmDangerous === true, v => void save({ confirmDangerous: v }, true))), row('项目外写文件要确认', '默认关闭。打开后，写入 / 修改项目目录（和 ~/.solo）之外的文件在任何模式下都先问你，包括“跳过权限”。防止模型把文件写到系统目录或别的项目里', toggle(cfg.confirmOutsideWrites === true, v => void save({ confirmOutsideWrites: v }, true))),row('读到可疑外部内容后外发也要确认', '默认关闭。会话里读到疑似注入的网页 / 题目 / 命令输出后，接下来联网、外发（curl、nc 等）也要先问你一次。做 CTF 经常要联网打靶，默认不额外确认；把本机密钥 / 敏感文件发出去的命令始终会问，不受此开关影响。灾难性删除与管道远程执行脚本在读到可疑内容后也始终重新确认', toggle(cfg.confirmEgressAfterInjection === true, v => void save({ confirmEgressAfterInjection: v }, true))), row('提问自动继续', '“跳过权限”模式下直接由 JANUS 自主决策继续、不再弹窗打断；其他模式下提问 1 分钟后显示倒计时，5 分钟没人回答按最佳判断继续（夜里跑的定时任务也一样）。关掉后所有模式下提问都会一直等你回答', toggle(cfg.askAutoContinue !== false, v => void save({ askAutoContinue: v }, true)))),
+        })), row('危险命令仍要确认', '只影响「跳过权限」。开启后还会询问重置工作区、强制推送等高风险命令。「命令直行」始终保留危险命令确认。', toggle(cfg.confirmDangerous === true, v => void save({ confirmDangerous: v }, true))), row('项目外写文件要确认', '默认关闭。打开后，写入 / 修改项目目录（和 ~/.solo）之外的文件在任何模式下都先问你，包括“跳过权限”。防止模型把文件写到系统目录或别的项目里', toggle(cfg.confirmOutsideWrites === true, v => void save({ confirmOutsideWrites: v }, true))),row('读到可疑外部内容后外发也要确认', '默认关闭。会话里读到疑似注入的网页 / 题目 / 命令输出后，接下来联网、外发（curl、nc 等）也要先问你一次。做 CTF 经常要联网打靶，默认不额外确认；把本机密钥 / 敏感文件发出去的命令始终会问，不受此开关影响。灾难性删除与管道远程执行脚本在读到可疑内容后也始终重新确认', toggle(cfg.confirmEgressAfterInjection === true, v => void save({ confirmEgressAfterInjection: v }, true))), row('提问自动继续', '“跳过权限”模式下直接由 JANUS 自主决策继续、不再弹窗打断；其他模式下提问 1 分钟后显示倒计时，5 分钟没人回答按最佳判断继续（夜里跑的定时任务也一样）。关掉后所有模式下提问都会一直等你回答', toggle(cfg.askAutoContinue !== false, v => void save({ askAutoContinue: v }, true)))),
         ...section('自主工作'),
         group(
             row('输入时智能推荐工作流', '在输入框描述多步骤任务（取证/攻防/编程/文档导出等）时，自动匹配对应工作流并提供一键预填启动；本地模型与 DeepSeek/GLM 等联网模型在对话中也会自动推荐并调用工作流', toggle(p.autoWorkflowHint !== false, v => void setPrefs({ autoWorkflowHint: v }))),
@@ -2260,7 +2264,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.25.0（2026-12-15）'),
+        ...section('本版更新 · 2.26.0（2026-12-15）'),
+        group(
+            row('命令直行', '新建本机交互会话默认直接运行普通命令。命令可能写文件或联网。手动选过的模式继续生效，危险和敏感操作仍需确认。'),
+            row('一次处理多条', '在普通命令审批卡上点「本会话命令直行」，可以同时处理符合条件的排队命令，后续普通命令直接运行。'),
+            row('减少明文显示', '审批卡片会遮盖常见令牌和密码，长规则会换行。通知只提示工具名称。')),
+        ...section('2.25.0（2026-12-15）'),
         group(
             row('存下半成品', '编辑工作流时按 Ctrl+Shift+S，名称或步骤正文可以稍后再填。每次保存都会新增一份本机加密草稿。'),
             row('比较草稿', '在「工作流 → 草稿」里搜索名称和备注。选择比较基准，查看步骤的顺序和字段变化。'),

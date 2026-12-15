@@ -682,6 +682,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         invalidateDiscovery('项目已变化，发现结果已清除；未手改的自动填入命令也已清除。请重新发现。');
         loc = nextLoc;
         drawLoc();
+        drawMode();
         if (needTemplate) void loadTemplates();
         invalidatePreview();
     }
@@ -752,8 +753,8 @@ export function runDialog(w, hk, presetLoc, options = {}) {
             if (current()) discover.disabled = false;
         }
     }
-    let mode = domain ? 'ask' : 'edits';
-    const permissions = { edits: '自动编辑', auto: '自动模式', ask: '逐个确认', yolo: '跳过权限' };
+    let mode = S.config?.permissionMode === 'direct' && !isRemote(loc) ? 'direct' : domain ? 'ask' : 'edits';
+    const permissions = { edits: '自动编辑', direct: '命令直行', auto: '自动模式', ask: '逐个确认', yolo: '跳过权限' };
     const modeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '新会话权限' });
     const modeButtons = Object.entries(permissions).map(([m, label]) => {
         const button = h('button', { type: 'button', onclick: () => {
@@ -766,7 +767,12 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         return { m, button };
     });
     function drawMode() {
+        if (isRemote(loc) && mode === 'direct') mode = 'ask';
         for (const { m, button } of modeButtons) {
+            if (m === 'direct') {
+                button.hidden = isRemote(loc);
+                button.title = '普通本地命令直接执行。危险命令、敏感操作和工作流确认步骤仍需确认。';
+            }
             button.className = mode === m ? 'on' : '';
             button.setAttribute('aria-pressed', String(mode === m));
         }
