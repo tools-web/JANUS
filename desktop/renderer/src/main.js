@@ -25,7 +25,9 @@ import { openHomeBrief } from './home-brief.js';
 import { openCommandCenter } from './command-center.js';
 import { createStartWorkspace } from './start-workspace.js';
 import { appendStarter } from './start-model.js';
-import { workflowTarget } from './workflow-target.js';
+import { inboxEntries, inboxResults, liveActivity } from './inbox-model.js';
+import { openInbox, paintReminder } from './inbox.js';
+import { canPauseAfterStep, workflowTarget } from './workflow-target.js';
 import { createDraftSync } from './draft-sync.js';
 import { mountDraftNotice } from './draft-notice.js';
 import { isLocalProfile, subagentsStayLocal } from './workflow-mode.js';
@@ -276,16 +278,28 @@ const transcript = new Transcript({
     chatAgent: taskItem => openSubagentChat(taskItem),
     retry: () => S.current && void act(() => call('chat.retry', S.current)),
     stopWorkflow: () => stopCurrent(),
-    resumeWorkflow: (opts) => S.current && void act(() => call('workflows.resume', S.current, opts)),
-    skipWorkflowStep: async () => {
-        const target = workflowTarget(currentView());
+    pauseNext: setWorkflowPause,
+    endCheckpoint: async run => {
+        const target = selectedWorkflow(run);
+        if (!target || !await confirmDialog({ title: '结束这次工作流？',
+            message: `第 ${run.index + 1} 步和后续步骤将不再执行。已有结果会保留，之后可以用同参数新建一次运行。`,
+            ok: '结束本次运行', danger: true, defaultCancel: true })) return;
+        if (workflowTarget(currentView())?.key !== target.key) return toast('会话或复核点已变化，请重新核对');
+        void act(() => call('workflows.endCheckpoint', target.sid, target.key));
+    },
+    resumeWorkflow: run => {
+        const target = selectedWorkflow(run);
+        if (target) resumeSelectedRun(target, {});
+    },
+    skipWorkflowStep: async run => {
+        const target = selectedWorkflow(run);
         if (!target)
             return;
         if (await confirmDialog({ title: '跳过当前步骤？', message: '当前步骤会标记为「跳过」，工作流将从下一步继续运行。', ok: '跳过并继续' }))
             resumeSelectedRun(target, { action: 'skip' });
     },
-    runWorkflowFrom: async (i) => {
-        const target = workflowTarget(currentView());
+    runWorkflowFrom: async (i, run) => {
+        const target = selectedWorkflow(run);
         if (!target)
             return;
         const stepTitle = currentView()?.state.workflow?.steps?.[i]?.title ?? `第 ${i + 1} 步`;
@@ -300,8 +314,8 @@ const transcript = new Transcript({
             return;
         resumeSelectedRun(target, { fromIndex: i, ...(note.trim() ? { guidance: note.trim() } : {}) });
     },
-    resumeWorkflowWithGuidance: async () => {
-        const target = workflowTarget(currentView());
+    resumeWorkflowWithGuidance: async run => {
+        const target = selectedWorkflow(run);
         if (!target)
             return;
         const note = await promptDialog({
@@ -322,13 +336,23 @@ const transcript = new Transcript({
         const w = list.find(x => x.id === run.id);
         if (!w)
             return toast('找不到对应的工作流模板');
-        runDialog(w, wfHooks, loc || undefined, { initialInputs: run.inputs });
+        runDialog(w, wfHooks, loc || undefined, { initialInputs: run.inputs, previousRun: run });
     },
 });
+function setWorkflowPause(run, enabled) {
+    const target = selectedWorkflow(run);
+    if (target) void act(() => call('workflows.pauseAfterStep', target.sid, target.key, enabled));
+}
+function selectedWorkflow(run) {
+    const target = workflowTarget(currentView());
+    if (target && workflowTarget({ sid: target.sid, state: { workflow: run } })?.key === target.key) return target;
+    toast('工作流或步骤已变化，请核对后再继续');
+    return null;
+}
 function resumeSelectedRun(target, options) {
     if (workflowTarget(currentView())?.key !== target.key)
         return toast('工作流或步骤已变化，请核对后再继续');
-    void act(() => call('workflows.resume', target.sid, options));
+    void act(() => call('workflows.resume', target.sid, { ...options, expected: target.key }));
 }
 /** 会话忙：模型在回复，或者工作流在跑 */
 function busy(v) {
@@ -446,9 +470,10 @@ function runSnapshot() {
     const locked = busy(v) || flushing.has(sid) ? '本轮运行中，结束后可以更换方案。'
         : v?.offline || v?.connecting ? '连接会话后可以更换方案。'
         : v?.perms.length || v?.questions.length ? '请先回应正在等待的请求。' : '';
+    const mcpLock = options.bgAgents || options.bgCommands ? '后台任务结束后可以调整 MCP。' : '';
     const key = JSON.stringify([S.screen, S.current, openSeq, sid, loc, options.mode, options.web, options.provider,
-        options.model, options.effort, options.serviceTier, manual, locked]);
-    return { sid, loc, options, profile, manual, key, locked };
+        options.model, options.effort, options.serviceTier, options.mcpPaused, manual, locked, mcpLock]);
+    return { sid, loc, options, profile, manual, key, locked, mcpLock };
 }
 function showRunSetup() {
     if (!['home', 'session'].includes(S.screen) || (S.screen === 'session' && !currentView()))
@@ -465,6 +490,7 @@ function showRunSetup() {
             } else {
                 S.homeOptions = mergeHomeOptions(S.homeOptions, patch, S.config);
                 setDelivery('home', manual);
+                startPage?.setMcpPaused(!!S.homeOptions.mcpPaused);
                 composer.sync();
                 composer.scheduleWfHint();
             }
@@ -617,6 +643,13 @@ const sidebar = new Sidebar({
 // 侧栏的构造函数不调 render，所以 rail 放在它后面声明是安全的（afterRender 第一次触发时 rail 已经有了）
 // 0.99.12：最左边的常驻图标栏（全局入口），侧栏只放会话
 const rail = new Rail({
+    toolContext: () => ({
+        area: currentWorkspaceMode() === 'chat' ? 'daily' : currentWorkDomain(),
+        canConfigure: S.screen === 'home' || !!currentView(),
+        paused: !!(currentView()?.state ?? S.homeOptions)?.mcpPaused,
+    }),
+    runSetup: showRunSetup,
+    inbox: () => showInbox(),
     home: () => void newSession(),
     newSession: () => void newSession(),
     toggleSidebar: () => setSidebar(!sidebarShown()),
@@ -816,15 +849,53 @@ function openDefenseModal(tab = 'deception') {
     });
 }
 const dismissedRecoveryIds = new Set();
-let homeRecoverySeq = 0;
-const INTERRUPT_REASON_LABEL = {
-    awaiting_subagent_refine: '待你细化子 Agent',
-    pending_tool_use: '未完成工具调用',
-    user_interrupted_tool: '工具已中断',
-    interrupted_turn: '上次已中断',
-    aborted_outcome: '异常中止',
-    active_goal: '持续目标进行中',
-};
+let inbox = null;
+let recovered = [], recoveryRevision = 0;
+function taskEntries() {
+    const queued = new Map();
+    for (const [sid, view] of S.views) if (view.queue?.length) queued.set(sid, view.queue.length);
+    for (const [sid, items] of detachedQueues) if (items.length) queued.set(sid, items.length);
+    return inboxEntries(S.sessions, { interrupted: recovered, unread: S.unread, queued });
+}
+function refreshInbox() {
+    const entries = taskEntries();
+    const { counts } = inboxResults(entries);
+    rail.setInbox(counts.waiting);
+    if (startPage?.el.isConnected) {
+        startPage.activity(counts);
+        paintReminder(startPage.recovery, entries, dismissedRecoveryIds, showInbox);
+    }
+    inbox?.render(entries);
+}
+async function refreshRecovery() {
+    const rev = ++recoveryRevision;
+    const rows = await call('session.interrupted', { maxAgeHours: 72, limit: 12 });
+    if (rev !== recoveryRevision) return;
+    recovered = Array.isArray(rows) ? rows : [];
+    refreshInbox();
+}
+function showInbox(initial = 'all') {
+    if (inbox) return inbox.focus();
+    inbox = openInbox({ project: currentLoc(), read: taskEntries, initial,
+        closed: () => { inbox = null; },
+        refresh: (withRecovery = true) => Promise.all([refreshSessions(), withRecovery && refreshRecovery()]),
+        visit: async row => {
+            try {
+                await openSession(row.id);
+                if (!viewingNow(row.id)) return;
+                const v = currentView();
+                if (row.type === 'refine') openSubagentChat();
+                else if (row.type === 'request' && (v.perms.length || v.questions.length)) {
+                    toBottom();
+                    dock.querySelector('.ask')?.scrollIntoView({ block: 'nearest' });
+                } else if (row.type === 'checkpoint' || (row.bucket === 'recover' && v.state.workflow?.result &&
+                    v.state.workflow.result !== 'done')) {
+                    revealSessionWorkflow(v);
+                } else if (row.type === 'queue') composer.focus();
+            } catch (error) { errorToast(error); }
+        },
+    });
+}
 function openSubagentChat(taskOrRef = null) {
     const sid = S.current;
     if (!sid)
@@ -1112,12 +1183,12 @@ function renderHome() {
                 }, h('i', { class: 'gp-dot' }), icon('pulse'), h('span', null, '遏制审批 HITL'))
                 : null;
     // 0.99.12：只留项目和领域护栏；工具箱在左边图标栏「扩展」，目标 / 探索在输入框「+」菜单（会话里也一样能用）
-    const homeRecoverySlot = h('section', { class: 'home-recovery', hidden: true, 'aria-label': '上次中断的会话' });
+    const homeRecoverySlot = h('section', { class: 'home-recovery', hidden: true, 'aria-label': '任务提醒' });
     const page = createStartWorkspace({
         loc, user: S.boot.user?.length <= 16 ? S.boot.user : '',
         chat: isChat, domain: wdomMeta, modes: WORK_DOMAIN_MODES,
         cards: isChat ? CHAT_HOME_CARDS : wdomMeta.cards,
-        guard: workGuardPill, editor: composer.el, recovery: homeRecoverySlot,
+        guard: workGuardPill, editor: composer.el, recovery: homeRecoverySlot, mcpPaused: !!S.homeOptions?.mcpPaused,
         hooks: {
             project: anchor => workspaceMenu(anchor, {
                 current: loc,
@@ -1131,6 +1202,7 @@ function renderHome() {
                 addServer: () => openSettings('connections'),
             }),
             domain: next => void setWorkDomain(next),
+            inbox: showInbox,
             open: id => void openSession(id),
             runSetup: showRunSetup,
             brief: () => openHomeBrief({ workspaceMode: wmode, workDomain: wdom,
@@ -1152,70 +1224,8 @@ function renderHome() {
     startPage = { ...page, key };
     scroller.replaceChildren(page.el);
     page.update(S.sessions);
-    // 2.7.1：零自动请求异步发现近期中断或存在 awaiting_user 待细化子 Agent 的会话，供显式确认续跑
-    const recSeq = ++homeRecoverySeq;
-    void call('session.interrupted', { maxAgeHours: 72, limit: 4 }).then(rows => {
-        if (recSeq !== homeRecoverySeq || S.screen !== 'home' || !homeRecoverySlot.isConnected)
-            return;
-        const visible = (Array.isArray(rows) ? rows : []).filter(r => r?.id && !dismissedRecoveryIds.has(r.id)).slice(0, 3);
-        if (!visible.length) {
-            homeRecoverySlot.hidden = true;
-            return;
-        }
-        const renderRows = (items) => {
-            if (!items.length) {
-                homeRecoverySlot.hidden = true;
-                homeRecoverySlot.textContent = '';
-                return;
-            }
-            homeRecoverySlot.hidden = false;
-            homeRecoverySlot.replaceChildren(
-                h('div', { class: 'hrec-head' },
-                    icon('history'),
-                    h('span', { class: 'hrec-t' }, `发现 ${items.length} 条可续跑 / 待细化会话（不自动发起请求）`),
-                    h('button', {
-                        type: 'button',
-                        class: 'hrec-dismiss',
-                        title: '本次启动暂不提示',
-                        onclick: () => {
-                            for (const it of items) dismissedRecoveryIds.add(it.id);
-                            renderRows([]);
-                        },
-                    }, '暂不提示'),
-                ),
-                h('div', { class: 'hrec-list' }, ...items.map(it => {
-                    const isAwait = it.awaitingSubagents > 0;
-                    const tagTxt = INTERRUPT_REASON_LABEL[it.reason] || '可续跑';
-                    const subMeta = [
-                        it.awaitingSubagents ? `${it.awaitingSubagents} 个子 Agent 待细化` : '',
-                        it.resumableSubagents ? `${it.resumableSubagents} 个子 Agent 可续跑` : '',
-                        it.pendingTools ? `${it.pendingTools} 步待完成` : '',
-                        it.cwd ? locName(it.loc || it.cwd) : '',
-                        it.updated ? ago(it.updated) : '',
-                    ].filter(Boolean).join(' · ');
-                    return h('div', { class: `hrec-row${isAwait ? ' is-wait' : ''}` },
-                        h('span', { class: `hrec-tag${isAwait ? ' wait' : ''}` }, tagTxt),
-                        h('span', { class: 'hrec-title', title: it.title }, it.title || '未命名会话'),
-                        subMeta ? h('span', { class: 'hrec-meta', title: subMeta }, subMeta) : null,
-                        isAwait ? h('button', {
-                            type: 'button',
-                            class: 'btn sm sc-btn-wait',
-                            onclick: async () => {
-                                await openSession(it.id);
-                                if (viewingNow(it.id)) openSubagentChat();
-                            },
-                        }, icon('message'), '去细化') : null,
-                        h('button', {
-                            type: 'button',
-                            class: 'btn sm ghost',
-                            onclick: () => void openSession(it.id),
-                        }, '打开'),
-                    );
-                })),
-            );
-        };
-        renderRows(visible);
-    }).catch(() => { });
+    refreshInbox();
+    void refreshRecovery().catch(() => {});
     // 回到首页时工作台跟着换成首页状态（不再停留在上一条会话的内容）
     panel.drawTabs();
     if (panel.isOpen)
@@ -1406,6 +1416,7 @@ function toggleAllTranscriptGroups(forceOpen) {
 }
 function showShortcuts() {
     openShortcutsModal({
+        inbox: () => showInbox(),
         search: () => openSearch(),
         newSession: () => { closeSettings(); void newSession(); },
         find: () => openFind(),
@@ -1578,12 +1589,11 @@ function renderTop(v) {
     wsBtn.title = `${locLabel(st.cwd)}${st.remote ? `\n${st.remote.label} · ${st.remote.connected ? '已连接' : '未连接'}` : ''}`;
     clear(wsBtn, st.remote ? h('span', { class: `st ${st.remote.connected ? 'on' : ''}` }) : null, icon(st.remote ? 'server' : 'folder'), h('span', null, st.remote ? `${st.remote.name}:${locName(st.cwd)}` : locName(st.cwd)), st.branch ? h('span', { class: 'br' }, icon('branch'), st.branch) : null);
     wsBtn.onclick = () => wsMenu(st);
-    // 2.6.65：Work 模式会话顶栏常驻「加题/爬题」入口，方便中途加新题与平台爬题
-    challengeBtn.hidden = currentWorkspaceMode() === 'chat';
+    const showSpecialized = currentWorkspaceMode() === 'work' && currentWorkDomain() === 'security';
+    challengeBtn.hidden = !showSpecialized;
     syncChallengeBtn();
-    // 2.6.67 / 2.6.75：会话顶栏常驻「知识库 / 审计」与「导出 WP」入口
-    kbBtn.hidden = false;
-    wpBtn.hidden = false;
+    kbBtn.hidden = !showSpecialized;
+    wpBtn.hidden = !showSpecialized;
     // 进度：使用和菜单相同的来源，不再让暂停快照盖住会话的新计划。
     const progress = sessionProgress(st, v.items);
     refreshPlanMenu(v, progress);
@@ -1894,11 +1904,34 @@ function autoContinuePill(auto, onSnooze) {
     tick();
     return el;
 }
+function revealSessionWorkflow(v) {
+    if (!v || v !== currentView()) return;
+    const card = v.items.find(item => item.kind === 'workflow');
+    if (card && transcript.reveal(card.id)) return;
+    toast('当前记录里找不到工作流卡片，请重新打开会话');
+}
+const visibleQueueSizes = new WeakMap();
 function renderQueueAndHints(v) {
     queueView.render(v);
+    if (v && (visibleQueueSizes.get(v) ?? 0) !== v.queue.length) {
+        visibleQueueSizes.set(v, v.queue.length);
+        refreshInbox();
+    }
     renderGoalBar(goalEl, v?.state.goal, goalHooks);
     renderOffline(v);
-    if (!v?.state.running && !v?.state.workflow?.active && (v?.state.bgAgents || v?.state.bgCommands)) {
+    if (v?.state.workflow?.result === 'paused' && !busy(v) && !v.state.bgAgents && !v.state.bgCommands) {
+        const run = v.state.workflow;
+        hintEl.replaceChildren(document.createTextNode(`工作流已暂停 · 第 ${run.index + 1} 步尚未执行`),
+            h('button', { class: 'hint-review', type: 'button', onclick: () => revealSessionWorkflow(v) }, '查看复核点'));
+    }
+    else if (canPauseAfterStep(v?.state.workflow)) {
+        const run = v.state.workflow;
+        hintEl.replaceChildren(document.createTextNode(`正在执行第 ${run.index + 1}/${run.steps.length} 步 · Esc 停止工作流`),
+            h('button', { class: 'hint-review', type: 'button', 'aria-pressed': String(!!run.pauseNext),
+                title: '当前步骤继续执行，进入下一步前暂停。已选复核点保持不变。',
+                onclick: () => setWorkflowPause(run, !run.pauseNext) }, run.pauseNext ? '取消临时暂停' : '本步结束后暂停'));
+    }
+    else if (!v?.state.running && !v?.state.workflow?.active && (v?.state.bgAgents || v?.state.bgCommands)) {
         const msg = v.state.bgAgents
             ? `${v.state.bgAgents} 个后台子 Agent 运行中，做完后 JANUS 会自动接着处理 · 可以在活动面板里查看`
             : `${v.state.bgCommands} 个后台命令运行中，结束后 JANUS 会看到结果${v.state.autoResume === false ? '（下次发消息时）' : '并自动接着处理'}`;
@@ -1913,6 +1946,9 @@ function renderQueueAndHints(v) {
                     ? `Esc / Ctrl+. 停止${v.state.bgAgents ? ` · ${v.state.bgAgents} 个后台子 Agent 运行中` : ''}${v.state.bgCommands ? ` · ${v.state.bgCommands} 个后台命令运行中` : ''}`
                     : '';
     }
+    if (v?.state.mcpPaused)
+        hintEl.append(h('button', { type: 'button', class: 'hint-review mcp-indicator',
+            title: '当前会话不使用 MCP 工具。按 F8 调整运行方案。', onclick: showRunSetup }, 'MCP 已暂停'));
     composer.sync();
 }
 /** 0.86：只读查看 / 后台连接中的提示条 */
@@ -2024,6 +2060,7 @@ async function refreshSessions() {
     S.sessions = sessions;
     sidebar.render();
     startPage?.update(sessions);
+    refreshInbox();
 }
 const refreshSessionsSoon = debounce(() => void refreshSessions(), 150);
 /**
@@ -2102,7 +2139,7 @@ function showView(id, o) {
     pruneViews();
     S.current = id;
     S.homeCwd = o.state.cwd;
-    S.unread.delete(id);
+    if (S.unread.delete(id)) refreshInbox();
     S.screen = 'session';
     renderSession(v);
     sidebar.render();
@@ -3287,6 +3324,7 @@ function paletteCommands() {
     const dark = document.documentElement.dataset.dark === '1';
     const list = [
         { label: '新建会话', icon: 'plus', keys: 'Ctrl+N', run: () => void newSession() },
+        { label: '任务收件箱', icon: 'inbox', keys: 'F7', hint: '待处理、运行中、复核点、恢复与结果', run: () => showInbox() },
         { label: '打开项目文件夹…', icon: 'folder', keys: 'Ctrl+Shift+O', run: () => void pickProject(S.screen !== 'session') },
         ...(['home', 'session'].includes(S.screen) ? [{ label: '运行方案…', icon: 'sliders', keys: 'F8', hint: '计划、协作、权限、队列、MCP', run: showRunSetup }] : []),
         { label: '快速运行工作流…', icon: 'flow', hint: '/wf', run: () => void openWorkflowPicker() },
@@ -3658,9 +3696,12 @@ function applyEvent(ev) {
     const v = S.views.get(ev.sid);
     if (!v) {
         // 没打开过的会话（例如定时任务）在后台完成：侧边栏标记
-        if (ev.type === 'state' && !ev.state.running && !ev.state.workflow?.active) {
-            S.unread.add(ev.sid);
-            refreshSessionsSoon();
+        if (ev.type === 'state') {
+            const prev = S.sessions.find(s => s.id === ev.sid);
+            const idle = !ev.state.running && !ev.state.workflow?.active && !ev.state.waiting;
+            if (idle && (!prev || prev.running || prev.waiting)) S.unread.add(ev.sid);
+            if (prev) updateSidebarRow(ev.state);
+            if (!prev || idle) refreshSessionsSoon();
         }
         return;
     }
@@ -3875,12 +3916,17 @@ installMotionPause();
 function updateSidebarRow(st) {
     const s = S.sessions.find(x => x.id === st.id);
     const running = Boolean(st.running || st.workflow?.active);
-    if (s && (s.running !== running || s.waiting !== st.waiting || s.title !== st.title)) {
+    const activity = liveActivity(st);
+    if (s && (s.running !== running || s.waiting !== st.waiting || s.title !== st.title ||
+        JSON.stringify(s.activity) !== JSON.stringify(activity))) {
         s.running = running;
         s.waiting = st.waiting;
         s.title = st.title;
+        s.workflow = st.workflow?.name;
+        s.activity = activity;
         sidebar.render();
-        startPage?.update(S.sessions);
+        if (startPage?.el.isConnected) startPage.update(S.sessions);
+        refreshInbox();
     }
 }
 // ───────── 快捷键 ─────────
@@ -3899,6 +3945,12 @@ document.addEventListener('keydown', e => {
         return;
     }
     if (pendingRule && !mod && !e.altKey && /^[yna]$/i.test(e.key)) return;
+    if (e.key === 'F7' && !mod && !e.altKey && !e.shiftKey && !e.isComposing && e.keyCode !== 229 &&
+        !e.defaultPrevented && !document.querySelector('.overlay, .settings-ov, .dialog, .menu')) {
+        e.preventDefault();
+        if (!e.repeat) showInbox();
+        return;
+    }
     if (e.key === 'F8' && !mod && !e.altKey && !e.shiftKey && !e.isComposing && !e.defaultPrevented &&
         ['home', 'session'].includes(S.screen) && !document.querySelector('.overlay, .settings-ov, .dialog, .menu')) {
         e.preventDefault();

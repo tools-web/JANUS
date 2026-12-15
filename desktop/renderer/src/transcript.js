@@ -963,17 +963,22 @@ export class Transcript {
                 }, 'sm') : null, Object.assign(iconBtn('refresh', '重新生成这一轮', () => !this.a.isRunning() && this.a.retry(), 'sm regen'), { hidden: !this.idle })));
             case 'notice':
                 return h('div', { class: `notice ${it.level}` }, icon(it.level === 'info' ? 'info' : 'alert'), h('span', null, it.text), it.level === 'error' ? h('button', { class: 'btn sm retry-btn', hidden: true, onclick: () => !this.a.isRunning() && this.a.retry() }, icon('refresh'), '重试') : null);
-            case 'workflow':
-                return workflowCard(it.run, {
+            case 'workflow': {
+                // Bind controls to the snapshot which supplied their labels.
+                const run = it.run;
+                return workflowCard(run, {
                     stop: () => this.a.stopWorkflow(),
-                    resume: () => this.a.resumeWorkflow(),
-                    skip: () => this.a.skipWorkflowStep?.(),
-                    runFrom: i => this.a.runWorkflowFrom?.(i),
-                    resumeWithGuidance: () => this.a.resumeWorkflowWithGuidance?.(),
-                    rerun: () => this.a.rerunWorkflow?.(it.run),
+                    pauseNext: enabled => this.a.pauseNext?.(run, enabled),
+                    endCheckpoint: () => this.a.endCheckpoint?.(run),
+                    resume: () => this.a.resumeWorkflow(run),
+                    skip: () => this.a.skipWorkflowStep?.(run),
+                    runFrom: i => this.a.runWorkflowFrom?.(i, run),
+                    resumeWithGuidance: () => this.a.resumeWorkflowWithGuidance?.(run),
+                    rerun: () => this.a.rerunWorkflow?.(run),
                     jumpStep: i => this.revealStep(i),
                     running: () => this.a.isRunning(),
                 });
+            }
             case 'compacted': {
                 const sum = h('div', { class: 'card', hidden: true }, h('div', { class: 'md', html: markdown(it.summary) }));
                 const btn = h('button', { onclick: () => {

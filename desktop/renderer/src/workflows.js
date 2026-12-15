@@ -8,7 +8,8 @@ import { prepareDomainTask, templateDomain } from './workbench-domains.js';
 import { writingTemplateInfo, filterWorkflowCatalog, loadPinnedWorkflows, sortWorkflowsWithPins, togglePinnedWorkflow } from './workflow-catalog.js';
 import { openWorkflowHistory } from './workflow-history-ui.js';
 import { workflowPreflight } from './workflow-preflight.js';
-import { createWorkflowLaunch } from './workflow-launch.js';
+import { createCheckpointPicker, createWorkflowLaunch } from './workflow-launch.js';
+import { canPauseAfterStep } from './workflow-target.js';
 import { defaultRunProfile, isLocalProfile, libraryModeNote, runModeHint, runnableProfiles } from './workflow-mode.js';
 import { categoryBadgeInfo, filterSecurityFlagWorkflows, workflowCategory, workflowWorkspaceMode } from './workspace-mode.js';
 import { DEFAULT_REPORT_TEMPLATES, SENTINEL_METHODS, normalizeReportTemplates, safeSentinelCall, validateReportTemplateSelection } from './sentinel-ipc.js';
@@ -546,6 +547,9 @@ export function runDialog(w, hk, presetLoc, options = {}) {
     let submitting = false, closed = false, dispatched = false;
     let loc = presetLoc ?? currentLoc() ?? S.prefs.recentProjects[0] ?? '';
     const originalLoc = loc;
+    const mcpPaused = h('input', { type: 'checkbox', class: 'wfl-pause-mcp',
+        checked: !!(currentView()?.state ?? S.homeOptions)?.mcpPaused,
+        onchange: () => invalidatePreview() });
     const writing = writingTemplateInfo(w);
     const sourceNote = writing ? h('p', { class: 'field-hint wf-template-source', role: 'status' }) : null;
     const locBtn = h('button', { class: 'wspick', type: 'button' });
@@ -553,7 +557,10 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         if (sourceNote) sourceNote.textContent = loc === originalLoc
             ? ['所选模板：' + writing.label, writing.note].filter(Boolean).join('。')
             : '打开时的模板：' + writing.label + '。项目已切换，新项目的同名模板可能不同。';
-        locBtn.replaceChildren(icon(isRemote(loc) ? 'server' : 'folder'), h('span', null, loc ? locLabel(loc) : '选择项目…'), icon('down'));
+        const label = loc ? locLabel(loc) : '选择项目…';
+        const compact = label.length > 46 ? label.slice(0, 14) + '…' + label.slice(-30) : label;
+        locBtn.replaceChildren(icon(isRemote(loc) ? 'server' : 'folder'), h('span', { dir: 'auto' }, compact), icon('down'));
+        locBtn.setAttribute('aria-label', label);
         locBtn.title = loc || '选择项目';
         if (fillLastBtn)
             fillLastBtn.hidden = Boolean(options.initialInputs) || !fields.length || !loadLastInputs(w.id, loc);
@@ -941,18 +948,20 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         h('div', { class: 'form-grid' },
             inputLabel('权限'), h('div', null, modeSeg,
                 h('div', { class: 'field-hint' }, '填写范围不会自动放行命令、网络、上传或部署。')),
-            modelSel ? [inputLabel('模型'), h('div', null, modelSel, modelHint)] : null),
+            modelSel ? [inputLabel('模型'), h('div', null, modelSel, modelHint)] : null,
+            inputLabel('插件'), h('label', { class: 'wfl-mcp-option' }, mcpPaused, '仅在这次新会话中暂停 MCP 工具')),
         fill ? h('p', { class: 'field-hint wfl-note' },
             '“填入输入框”只更新当前草稿，保留附件和原有设置。由你确认后发送。') : null,
         w.scope === 'project' && w.steps.some(x => x.kind === 'command')
             ? h('div', { class: 'notice warn wfl-note' }, icon('shield'),
                 h('span', null, `这个工作流来自项目文件（${w.path ?? '.solo/workflows'}），里面的命令运行前会先问你。`)) : null);
+    const checkpoints = createCheckpointPicker(w, options.previousRun);
     const steps = h('div', { class: 'wf-preview workflow-run-steps', role: 'list' },
         w.steps.map((s, i) => h('div', { class: 'r', role: 'listitem' },
             h('span', { class: 'n' }, String(i + 1)), icon(KIND_ICON[s.kind]),
-            h('span', { class: 't', title: s.title }, s.title), stepWho(s))));
+            h('span', { class: 't', title: s.title }, s.title), stepWho(s), checkpoints.buttons?.[i])));
     const launch = createWorkflowLaunch({
-        workflow: w, project: locBtn, template: tplSelect, form, fields, steps, preview, actions: [cancel, fill, check, go],
+        workflow: w, project: locBtn, template: tplSelect, form, fields, steps, checkpoints: checkpoints.header, preview, actions: [cancel, fill, check, go],
         read: () => ({ loc, permission: permissions[mode], profile: runnable.find(p => p.name === provider),
             templateReady: reportTemplateValid }),
     });
@@ -975,8 +984,8 @@ export function runDialog(w, hk, presetLoc, options = {}) {
         },
     });
     launch.body.closest?.('.dialog')?.setAttribute('aria-label', `运行「${w.name}」`);
-    const controls = [go, check, locBtn, fillLastBtn, tplSelect, modelSel, fill,
-        ...fields.map(f => f.el), ...modeSeg.children].filter(Boolean);
+    const controls = [go, check, locBtn, fillLastBtn, tplSelect, modelSel, fill, mcpPaused,
+        ...fields.map(f => f.el), ...modeSeg.children, ...checkpoints.controls].filter(Boolean);
     function lockInputs(locked) {
         draft?.disable(locked);
         for (const el of controls) el.disabled = locked;
@@ -1029,7 +1038,8 @@ export function runDialog(w, hk, presetLoc, options = {}) {
             dispatched = true;
             launch.phase('启动已提交，关闭窗口不会停止运行');
             cancel.textContent = '关闭';
-            const runOpts = { ...(provider ? { provider } : {}), ...(needTemplate && reportTemplateId ? { reportTemplateId } : {}) };
+            const runOpts = { ...checkpoints.options(), ...(mcpPaused.checked ? { mcpPaused: true } : {}),
+                ...(provider ? { provider } : {}), ...(needTemplate && reportTemplateId ? { reportTemplateId } : {}) };
             const sid = await call('workflows.run', loc, w.id, inputs, mode, ...(Object.keys(runOpts).length ? [runOpts] : []));
             if (!domain) saveLastInputs(w.id, loc, inputs);
             draft?.submitted();
@@ -1608,9 +1618,12 @@ export function workflowCard(run, a) {
                                     ? h('span', { class: 'badge wf-badge-stopped' }, icon('stop'), {stopped:'已停止',paused:'已暂停',interrupted:'已中断'}[life.state])
                                     : null;
     const inputs = Object.entries(run.inputs ?? {}).filter(([, v]) => typeof v === 'string' && v.trim());
-    const totalMs = run.finished && run.started ? run.finished - run.started : null;
+    const totalMs = run.finished && run.started ? Math.max(0, run.finished - run.started - (run.pausedMs || 0)) : null;
     const banner = workflowStatusBanner(life);
-    const canResume = !run.active && (['failed', 'stopped', 'cancelled'].includes(life.state) || (['paused','interrupted'].includes(life.state) && ['stopped','aborted','failed','cancelled','canceled'].includes(run.result)));
+    const checkpoint = !run.active && life.state === 'paused' && run.result === 'paused' && steps[run.index]?.status === 'waiting';
+    const canResume = checkpoint || (!run.active && (['failed', 'stopped', 'cancelled'].includes(life.state) || (['paused','interrupted'].includes(life.state) && ['stopped','aborted','failed','cancelled','canceled'].includes(run.result))));
+    const current = steps[run.index];
+    const canPause = a.pauseNext && canPauseAfterStep(run);
     return h('div', { class: `card wfrun ${run.active ? 'active' : ''}`, 'data-wf-state': life.state, ...(life.resumed ? { 'data-wf-resumed': '1' } : {}) },
         h('div', { class: 'card-title' }, icon('flow'), h('span', null, `工作流 · ${run.name}`), h('span', { class: 'grow' }), badge),
         inputs.length ? h('div', { class: 'wf-in' }, inputs.map(([k, v]) => h('div', null, h('b', null, `${k}：`), v.length > 160 ? `${v.slice(0, 160)}…` : v))) : null,
@@ -1622,20 +1635,26 @@ export function workflowCard(run, a) {
             const statusLabel = STATUS_TEXT[st] || '';
             return h('div', { class: `wf-t s-${st} ${i === run.index && run.active ? 'cur' : ''}`, 'data-step-status': st },
                 h('span', { class: 'st' }, stepStatusIcon(st, i)),
+                run.pauseBefore?.includes(i) ? icon('checkpoint', 'wf-checkpoint-mark') : null,
                 h('span', { class: `t${a.jumpStep ? ' clickable' : ''}`, title: a.jumpStep ? '点击跳到对话中这一步' : undefined, onclick: a.jumpStep ? () => a.jumpStep(i) : undefined }, s.title),
                 s.kind === 'agent' && s.agent ? agentChip(s.agent) : s.kind === 'parallel' ? h('span', { class: 'achip ag-gray' }, h('i'), (s.branches ?? []).join(' · ') || '并行') : s.kind === 'command' ? h('span', { class: 'achip ag-gray' }, h('i'), '命令') : s.kind === 'approval' ? h('span', { class: 'achip ag-gray' }, h('i'), '确认') : s.kind === 'review' ? agentChip(s.agent ?? 'reviewer') : null,
                 visits ? h('span', { class: 'wf-visits', title: `已执行 ${visits} 次` }, `×${visits}`) : null,
                 h('span', { class: 'grow' }),
                 s.durationMs ? h('span', { class: 'wf-dur' }, fmtDur(s.durationMs)) : null,
                 noteText ? h('span', { class: 'note', title: noteText }, noteText.slice(0, 60)) : statusLabel ? h('span', { class: 'note' }, statusLabel) : null,
-                !run.active && a.runFrom ? h('button', { class: 'btn sm ghost wf-step-jump', type: 'button', title: '从这一步重新运行', onclick: e => { e?.stopPropagation?.(); if (!a.running()) a.runFrom(i); } }, icon('play'), '从这步跑') : null);
+                !run.active && !checkpoint && run.result !== 'cancelled' && a.runFrom ? h('button', { class: 'btn sm ghost wf-step-jump', type: 'button', title: '从这一步重新运行', onclick: e => { e?.stopPropagation?.(); if (!a.running()) a.runFrom(i); } }, icon('play'), '从这步跑') : null);
         })),
         workflowExecution(run),
         h('div', { class: 'actions' },
+            canPause ? h('button', { class: 'btn sm wf-pause-next', type: 'button', 'aria-pressed': String(!!run.pauseNext),
+                title: '本步照常执行，到达下一个节点后暂停。原有复核点保持不变。',
+                onclick: () => a.pauseNext(!run.pauseNext) }, icon('pause'), run.pauseNext ? '取消临时暂停' : '本步结束后暂停') : null,
             run.active ? h('button', { class: 'btn sm', onclick: () => a.stop() }, icon('stop'), '停止工作流') : null,
             canResume ? h('button', { class: 'btn sm primary', onclick: () => !a.running() && a.resume() }, icon('play'), life.state === 'failed' ? '重试这一步并继续' : '从这一步继续') : null,
-            canResume && a.resumeWithGuidance ? h('button', { class: 'btn sm', type: 'button', onclick: () => !a.running() && a.resumeWithGuidance() }, icon('edit'), '补充说明并继续') : null,
-            canResume && a.skip && run.index < steps.length - 1 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => !a.running() && a.skip() }, icon('right'), '跳过此步') : null,
+            canResume && a.resumeWithGuidance && (!checkpoint || !['command', 'approval'].includes(current.kind)) ? h('button', { class: 'btn sm', type: 'button', onclick: () => !a.running() && a.resumeWithGuidance() }, icon('edit'), '补充说明并继续') : null,
+            canResume && !checkpoint && a.skip && run.index < steps.length - 1 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => !a.running() && a.skip() }, icon('right'), '跳过此步') : null,
+            checkpoint && a.endCheckpoint ? h('button', { class: 'btn sm ghost wf-end-checkpoint', type: 'button',
+                onclick: () => !a.running() && a.endCheckpoint() }, icon('stop'), '结束本次运行') : null,
             !run.active && a.rerun ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => a.rerun() }, icon('refresh'), '用同参数再跑') : null,
             h('span', { class: 'grow' }),
             h('span', { class: 'hint' }, `${done}/${steps.length} 步完成${skipped ? ` · 跳过 ${skipped}` : ''}${totalMs ? ` · 共 ${fmtDur(totalMs)}` : ''}`)));

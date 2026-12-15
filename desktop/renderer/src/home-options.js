@@ -44,6 +44,8 @@ export function mergeHomeOptions(current, patch, config) {
         next.mode = p.mode;
     if (Object.hasOwn(p, 'web'))
         next.web = Boolean(p.web);
+    if (p.mcpPaused === true) next.mcpPaused = true;
+    else if (p.mcpPaused === false) delete next.mcpPaused;
     if (Object.hasOwn(p, 'showThinking'))
         next.showThinking = Boolean(p.showThinking);
     if (Object.hasOwn(p, 'serviceTier'))
@@ -75,6 +77,7 @@ export function effectiveHomeOptions(homeOptions, config, prefs) {
         effort,
         mode,
         web,
+        ...(opts.mcpPaused === true ? { mcpPaused: true } : {}),
         serviceTier,
         serviceTierInfo: profile?.serviceTierInfo ?? null,
         showThinking,
@@ -90,5 +93,6 @@ export function pendingSessionOptions(homeOptions) {
         if (Object.hasOwn(homeOptions, k) && homeOptions[k] !== undefined)
             out[k] = homeOptions[k];
     }
+    if (homeOptions.mcpPaused === true) out.mcpPaused = true;
     return Object.keys(out).length ? out : null;
 }

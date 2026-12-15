@@ -171,8 +171,8 @@ let openMenu = null;
 export function closeMenu() {
     openMenu?.close();
 }
-// Only the daily form picker opts into managed focus. Menus with embedded
-// editors or coordinates instead of a trigger retain their own keyboard rules.
+// Menus with embedded editors or coordinates instead of a trigger retain
+// their own keyboard rules. Simple anchored lists can opt into managed focus.
 function pickerStep(buttons, current, key) {
     const enabled = buttons.filter(b => !b.disabled);
     if (!enabled.length) return null;
@@ -197,11 +197,11 @@ export function showMenu(anchor, items, opts = {}) {
     closeMenu();
     const buttons = [];
     const el = h('div', { class: 'menu', role: 'menu' });
-    const picker = opts.formPicker && anchor instanceof Element;
+    const picker = !!(opts.formPicker || opts.menuLabel) && anchor instanceof Element;
     if (picker) {
         anchor.setAttribute('aria-expanded', 'true');
-        el.classList.add('daily-project-menu');
-        el.setAttribute('aria-label', '选择项目');
+        if (opts.formPicker) el.classList.add('daily-project-menu');
+        el.setAttribute('aria-label', opts.menuLabel || '选择项目');
     }
     if (opts.width)
         el.style.width = `${opts.width}px`;
@@ -316,7 +316,7 @@ export function showMenu(anchor, items, opts = {}) {
     if (picker) {
         document.addEventListener('mousedown', outside, true);
         document.addEventListener('focusin', outside, true);
-    } else setTimeout(() => document.addEventListener('mousedown', outside, true));
+    } else setTimeout(() => { if (!closed) document.addEventListener('mousedown', outside, true); });
     document.addEventListener('keydown', key, true);
     const menu = openMenu = { el, close, update };
     if (picker) move(opts.formPicker === 'last' ? 'End' : 'Home');

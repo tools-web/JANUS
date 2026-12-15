@@ -49,7 +49,7 @@ export function catalogFromSnapshot(rows) {
     services.sort((a, b) => priority.indexOf(a.state) - priority.indexOf(b.state));
     const errors = services.filter(s => s.state === 'error').length;
     const untrusted = services.filter(s => s.state === 'untrusted').length;
-    const summary = ['MCP', '已连接 ' + connected + ' 个服务', !incomplete && registrations + ' 项工具',
+    const summary = ['MCP 目录', '已连接 ' + connected + ' 个服务', !incomplete && registrations + ' 项工具',
         errors && errors + ' 项异常', untrusted && untrusted + ' 项待信任'].filter(Boolean).join(' · ');
     return { services, summary };
 }
@@ -117,7 +117,7 @@ export function createMcpCatalog({ read, active, current }) {
     const list = h('div', { class: 'mc-list', tabindex: 0, role: 'region', 'aria-label': 'MCP 服务列表' });
     const panel = h('section', { class: 'mc-panel', hidden: true, 'aria-label': 'MCP 工具目录' },
         h('div', { class: 'mc-filter' }, search, state, refresh),
-        h('div', { class: 'mc-meta' }, count, h('span', null, '仅显示注册信息，刷新不会启动服务')), list);
+        h('div', { class: 'mc-meta' }, count, h('span', null, '仅显示已注册的服务。暂停会话工具后，其他会话仍可使用。')), list);
 
     function paint() {
         if (panel.hidden) return;

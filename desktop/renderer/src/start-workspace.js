@@ -1,6 +1,7 @@
 import { h, icon, ago, locLabel, locName, greeting, isRemote, logo } from './dom.js';
 import { loadPinnedWorkflows } from './workflow-catalog.js';
 import { sessionSummary } from './start-model.js';
+import { isActiveSession, needsAttention } from './inbox-model.js';
 
 const COLLAPSED = 'janus.start.compact.v1';
 const FAVORITES = 'janus.start.favorites.v1';
@@ -26,7 +27,7 @@ function choices(label, options, choose) {
  * and IME state intact across list refreshes. Fetch pinned templates only after
  * the user asks to see them, never as a precondition to typing the first prompt.
  */
-export function createStartWorkspace({ loc, user, chat, domain, modes, cards, guard, editor, recovery, hooks }) {
+export function createStartWorkspace({ loc, user, chat, domain, modes, cards, guard, editor, recovery, hooks, mcpPaused }) {
     let filter = loc ? 'project' : 'all';
     let compact = preference(COLLAPSED);
     let favorites = preference(FAVORITES);
@@ -44,7 +45,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
         }));
     const list = h('div', { class: 'start-list' });
     const starters = h('div', { class: 'start-list' });
-    const filters = choices('选择会话范围', [...(loc ? [['project', '本项目']] : []), ['all', '全部'], ['active', '进行中']], value => {
+    const filters = choices('选择会话范围', [...(loc ? [['project', '本项目']] : []), ['all', '全部'], ['active', '活跃']], value => {
         filter = value;
         paintSessions();
     });
@@ -53,12 +54,16 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
         preference(FAVORITES, favorites);
         paintStarters();
     });
-    const active = action('activity', '查看所有运行中或等待回应的会话', () => {
-        if (compact) toggleOverview();
-        filter = 'active';
-        paintSessions();
-        filters.el.querySelector('[aria-pressed=true]')?.focus();
-    });
+    const active = action('activity', '任务收件箱（F7）', () => hooks.inbox(),
+        icon('inbox'), h('span', null, '任务收件箱'), h('kbd', null, 'F7'));
+    function activity({ waiting, running }) {
+        active.classList.toggle('waiting', !!waiting);
+        const label = [waiting && waiting + ' 待处理', running && running + ' 运行中'].filter(Boolean).join(' · ');
+        const text = label ? '收件箱 · ' + label : '任务收件箱';
+        if (active.querySelector('span').textContent !== text) active.querySelector('span').textContent = text;
+        active.setAttribute('aria-label', ['任务收件箱（F7）', label].filter(Boolean).join(' · '));
+    }
+    const mcpState = h('span', { class: 'start-mcp', hidden: !mcpPaused }, 'MCP 已暂停');
     const expand = action('expand', '显示或收起下方列表', toggleOverview);
     const overview = h('div', { class: 'start-overview', id: 'start-overview' },
         h('section', { class: 'start-group', 'aria-label': '最近会话' },
@@ -76,10 +81,10 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
                 h('div', { class: 'start-context' }, project, domains, guard),
                 editor,
                 h('div', { class: 'start-actions' },
-                    action('action', '选择运行方案（F8）', hooks.runSetup, icon('sliders'), '运行方案', h('kbd', null, 'F8')),
+                    action('action', '选择运行方案（F8）', hooks.runSetup, icon('sliders'), '运行方案', h('kbd', null, 'F8'), mcpState),
                     action('action', '填写目标、材料和验收标准，追加到草稿', hooks.brief, icon('edit'), '任务简报'),
                     action('action', '管理本机程序、MCP 和技能', hooks.tools, icon('layers'), '工具管理'),
-                    !chat && action('action', '打开赛题中心', hooks.challenge, icon('target'), '赛题中心'),
+                    !chat && domain.id === 'security' && action('action', '打开赛题中心', hooks.challenge, icon('target'), '赛题中心'),
                     expand)),
             recovery, overview));
 
@@ -100,25 +105,21 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     function paintSessions() {
         filters.sync(filter);
         const summary = sessionSummary(sessions, loc, filter);
-        const label = [summary.waiting && summary.waiting + ' 待回应', summary.running && summary.running + ' 运行中']
-            .filter(Boolean).join(' · ');
-        active.hidden = !label;
-        if (active.textContent !== label) active.textContent = label;
-        active.classList.toggle('waiting', !!summary.waiting);
         const rows = summary.rows.slice(0, 4);
-        const signature = JSON.stringify([filter, rows.map(x => [x.id, x.title, x.cwd, x.updated, x.running, x.waiting, x.workflow, x.pinned])]);
+        const signature = JSON.stringify([filter, rows.map(x => [x.id, x.title, x.cwd, x.updated, x.running, x.waiting, x.workflow, x.pinned, x.activity])]);
         if (lastRows === signature) return;
         lastRows = signature;
         const focusId = list.contains(document.activeElement) && document.activeElement.dataset.session;
         const content = rows.map(row => {
             const title = row.title || '新会话';
-            const state = row.waiting ? '待回应' : row.running ? '运行中' : '';
+            const state = row.waiting ? '待回应' : row.activity?.refine ? '待细化' : needsAttention(row)
+                ? '待复核' : isActiveSession(row) ? '运行中' : row.activity?.outcome === 'failed' ? '失败' : '';
             const project = row.cwd ? locName(row.cwd) : '';
             const detail = [filter !== 'project' && project, row.workflow, row.updated && ago(row.updated)].filter(Boolean).join(' · ');
             const node = action('row', [title, state, row.cwd && locLabel(row.cwd)].filter(Boolean).join(' · '),
                 () => hooks.open(row.id), h('span', { class: 'start-symbol' }, icon(row.pinned ? 'pin' : row.workflow ? 'flow' : 'message')),
                 h('span', { class: 'start-copy' }, h('b', null, title), detail ? h('small', null, detail) : null),
-                state ? h('span', { class: 'start-state' + (row.waiting ? ' waiting' : '') }, state) : icon('right', 'start-tail'));
+                state ? h('span', { class: 'start-state' + (needsAttention(row) ? ' waiting' : state === '失败' ? ' failed' : '') }, state) : icon('right', 'start-tail'));
             node.dataset.session = row.id;
             return node;
         });
@@ -177,7 +178,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     }
 
     syncOverview();
-    return { el, update(next) {
+    return { el, activity, recovery, setMcpPaused(on) { mcpState.hidden = !on; }, update(next) {
         sessions = next;
         paintSessions();
         if (favorites && !compact && pinKey !== JSON.stringify(loadPinnedWorkflows())) {

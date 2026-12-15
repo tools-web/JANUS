@@ -12,9 +12,11 @@ import { assertImageCapability } from '../../src/image-policy.js';
 import { serviceTierInfo, validateServiceTier } from '../../src/service-tier.js';
 import { BUILTIN_MCP, builtinMcpConfigs, connectMcp, isBuiltinMcp } from '../../src/mcp.js';
 import { expandMentions } from '../../src/mentions.js';
-import { loadSession, loadSessionForPeek, newSessionId, saveSession, saveSessionAsync, takeSession, titleOf } from '../../src/session.js';
+import { loadSession, loadSessionForPeek, newSessionId, saveSession, saveSessionAsync, takeSession, titleOf, titleText } from '../../src/session.js';
+import { liveActivity } from '../renderer/src/inbox-model.js';
 import { learnSkill } from '../../src/skilllearn.js';
 import { loadWorkflows, newRun, prepareWorkflowResume, recordRun, runWorkflow } from '../../src/workflow.js';
+import { canPauseAfterStep, supportsCheckpoints, workflowTarget } from '../renderer/src/workflow-target.js';
 import { isLocalRuntime } from '../../src/local-provider.js';
 import { buildWorkflowHandoff, workflowExecution } from '../../src/workflow-journal.js';
 import { cleanOutput, createStreamDecoder, decodeOutput } from '../../src/shell.js';
@@ -730,13 +732,21 @@ export class Manager {
     }
     /** MCP 重新连接后，已打开的会话换上新的工具（下一轮生效） */
     refreshMcpTools() {
-        for (const l of this.live.values()) {
-            void this.mcpFor(l.cwd, Boolean(l.data.host)).then(clients => {
-                try {
-                    l.rt.setMcpTools(clients.flatMap(c => c.asTools()));
-                }
-                catch { }
-            });
+        for (const l of this.live.values()) void this.refreshSessionMcp(l);
+    }
+    /** A slow connection, project reload or global reconnect must never put
+     * tools back into a session that the user paused in the meantime. */
+    async refreshSessionMcp(l) {
+        const request = l.mcpRequest = Symbol();
+        const runtime = l.rt;
+        if (l.data.mcpPaused) return;
+        const current = () => l.mcpRequest === request && this.live.get(l.id) === l &&
+            l.rt === runtime && !l.data.mcpPaused && !l.deleting && !l.closing;
+        try {
+            const clients = await this.mcpFor(l.cwd, Boolean(l.data.host));
+            if (current()) runtime.setMcpTools(clients.flatMap(c => c.asTools()));
+        } catch {
+            if (current()) l.ui?.warn?.('本会话的 MCP 工具暂时无法刷新，请在 MCP 设置中核对连接。');
         }
     }
     /** 电脑操控 / 浏览器 / Chrome 扩展开关切换后，立即热更新所有已打开会话的工具集合（免重开会话） */
@@ -1013,7 +1023,7 @@ export class Manager {
     }
     // ───────────────────────── 会话生命周期 ─────────────────────────
     async runtimeFor(live, pname, model, mode) {
-        const clients = await this.mcpFor(live.cwd, live.host.kind !== 'local');
+        const clients = live.data.mcpPaused ? [] : await this.mcpFor(live.cwd, live.host.kind !== 'local');
         let name = pname || activeProviderName(this.cfg);
         const tierSource = live.rt?.agent ?? live.data;
         const serviceTier = validateServiceTier(tierSource.serviceTier);
@@ -1109,6 +1119,7 @@ export class Manager {
             id, cwd, host: hostName, created: Date.now(), updated: Date.now(), title: '', provider: '', model: '',
             messages: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, taskId: o.taskId, customTitle: o.title,
             serviceTier: validateServiceTier(o.serviceTier),
+            ...(o.mcpPaused === true ? { mcpPaused: true } : {}),
             // 0.99.5：定时任务单次运行的 token 上限（scheduler 按过去正常运行用量算）
             ...(Number(o.runBudgetTokens) > 0 ? { runBudgetTokens: Math.round(Number(o.runBudgetTokens)) } : {}),
         };
@@ -1258,6 +1269,8 @@ export class Manager {
             bgCommands: a.bgWatch.size,
             autoResume: this.cfg.autoResumeBackground !== false,
             waiting: l.permissions.size + l.questions.size > 0,
+            permissionCount: l.permissions.size,
+            questionCount: l.questions.size,
             status: l.status,
             mode: a.mode,
             provider: l.pname,
@@ -1269,6 +1282,7 @@ export class Manager {
             lastServiceTier: a.lastServiceTier ? { ...a.lastServiceTier } : undefined,
             showThinking: a.showThinking,
             web: a.web,
+            mcpPaused: l.data.mcpPaused === true,
             usage: { ...a.usage },
             lastContext: a.lastContext,
             contextWindow: a.provider.r.contextWindow,
@@ -1385,6 +1399,7 @@ export class Manager {
             serviceTierInfo: serviceTierInfo(r ?? { model }),
             lastServiceTier: data.lastServiceTier ? { ...data.lastServiceTier } : undefined,
             web: data.web,
+            mcpPaused: data.mcpPaused === true,
             usage,
             contextWindow: r?.contextWindow,
             caseDir: data.caseDir || undefined,
@@ -2891,6 +2906,7 @@ export class Manager {
             mode: a.mode, effort: a.effort, serviceTier: validateServiceTier(a.serviceTier), web: a.web, customTitle: `${title}（分叉）`, forkedFrom: id,
             serviceTierScope: a.serviceTierScope ? { ...a.serviceTierScope } : undefined,
             serviceTierNotice: a.serviceTierNotice,
+            ...(l.data.mcpPaused ? { mcpPaused: true } : {}),
         };
         saveSession(data);
         this.hooks.emit({ type: 'sessions' });
@@ -2935,7 +2951,8 @@ export class Manager {
         });
         // 走正常的新建会话（空会话不落盘，不能先写文件再打开）：同项目、同主机、同模型和权限；
         // Fast 等付费档位不自动带过去
-        const nid = await this.create(toLoc(l.data.host, l.cwd), { mode: a.mode, provider: l.pname, model: a.provider.r.model, title: `${title}（续）` });
+        const nid = await this.create(toLoc(l.data.host, l.cwd), { mode: a.mode, provider: l.pname, model: a.provider.r.model,
+            title: `${title}（续）`, ...(l.data.mcpPaused ? { mcpPaused: true } : {}) });
         const n = this.live.get(nid);
         n.agent.caseDir = a.caseDir || undefined;
         if (a.effort)
@@ -2966,10 +2983,14 @@ export class Manager {
         this.save(l);
     }
     async setOptions(id, o) {
+        if (o.mcpPaused !== undefined && typeof o.mcpPaused !== 'boolean') throw new Error('MCP 暂停设置无效');
         const l = await this.ensure(id);
         const a = l.agent;
-        if (this.isBusy(l) && (o.mode || o.provider || o.model || o.serviceTier !== undefined || o.web !== undefined || o.effort !== undefined))
+        const changeMcp = o.mcpPaused !== undefined && o.mcpPaused !== !!l.data.mcpPaused;
+        if (this.isBusy(l) && (changeMcp || o.mode || o.provider || o.model || o.serviceTier !== undefined || o.web !== undefined || o.effort !== undefined))
             throw new Error('运行中不能切换，等这一轮结束');
+        if (changeMcp && (a.backgroundAgents?.length || a.bgWatch?.size || l.permissions?.size || l.questions?.size))
+            throw new Error('会话有后台任务或待回应请求，处理完再更换 MCP 设置');
         const nextTier = validateServiceTier(o.serviceTier === undefined ? a.serviceTier : o.serviceTier);
         let nextProvider;
         let nextName = l.pname;
@@ -2988,6 +3009,16 @@ export class Manager {
         if (nextTier === 'priority' && !serviceTierInfo(nextProvider?.r ?? a.provider.r).fastSupported)
             throw new Error('当前服务或模型未声明支持 Fast；请先确认服务能力与费用。');
         // Validate all paid-tier changes before mutating the active provider or session options.
+        if (changeMcp) {
+            // Write the session choice first. If storage fails, keep the same
+            // visible state and never widen the available tools on a retry.
+            if (a.messages.length || l.data.workflow || l.data.fgs)
+                this.saveSessionData(this.sessionData(l, { mcpPaused: o.mcpPaused }));
+            l.data.mcpPaused = o.mcpPaused;
+            l.mcpRequest = undefined;
+            if (o.mcpPaused) l.rt.setMcpTools([]);
+            else void this.refreshSessionMcp(l);
+        }
         if (nextProvider) {
             const before = { name: l.pname, model: a.provider.r.model };
             a.provider = nextProvider;
@@ -3232,13 +3263,19 @@ export class Manager {
                 branches: s.kind === 'parallel' ? s.branches.map(b => b.title) : undefined,
             })),
             index: w.index,
+            revision: w.revision ?? 0,
+            pauseBefore: w.pauseBefore ?? [],
+            pauseNext: Boolean(w.pauseNext),
+            pausedMs: w.pausedMs ?? 0,
+            scheduled: Boolean(l.data.taskId),
+            managedEnvironment: Boolean(w.workflow.fcsScenario),
             resumedFrom: w.resumedFrom,
             path: w.path ?? [],
             choices: w.choices ?? {},
             result: w.result,
             active: Boolean(l.wf?.running),
             phase: l.wf?.phase ?? (w.phase === 'interrupted' ? w.phase : ({ done: 'succeeded', failed: 'failed',
-                stopped: 'cancelled', paused: 'paused' }[w.result] ?? (w.phase ? 'interrupted' : 'pending'))),
+            stopped: 'cancelled', cancelled: 'cancelled', paused: 'paused' }[w.result] ?? (w.phase ? 'interrupted' : 'pending'))),
             inputs: w.inputs,
             started: w.started,
             finished: w.finished,
@@ -3248,10 +3285,13 @@ export class Manager {
     /** 在某个项目上开一条新会话运行工作流 */
     async runWorkflow(loc, wf, inputs, mode, o = {}) {
         // Validate before creating a session; CLI and scheduled starts share newRun's rules.
-        const run = newRun(wf, inputs);
+        if (o.taskId && o.pauseBefore?.length) throw new Error('定时任务不能设置手动复核点');
+        const run = newRun(wf, inputs, { reportTemplateId: o.reportTemplateId,
+            pauseBefore: o.pauseBefore, expectedDefinition: o.expectedDefinition });
         const first = wf.inputs.map(i => inputs[i.name]?.trim()).find(Boolean);
-        const title = `${o.taskId ? '⏱ ' : ''}${wf.name}${first ? `：${first.replace(/\s+/g, ' ').slice(0, 30)}` : ''}`;
-        const sid = await this.create(loc, { mode, title, taskId: o.taskId, provider: o.provider || undefined, model: o.provider ? o.model || undefined : undefined, runBudgetTokens: o.runBudgetTokens });
+        const title = `${o.taskId ? '⏱ ' : ''}${wf.name}${first ? `：${titleText(first).slice(0, 30)}` : ''}`;
+        const sid = await this.create(loc, { mode, title, taskId: o.taskId, provider: o.provider || undefined, model: o.provider ? o.model || undefined : undefined,
+            runBudgetTokens: o.runBudgetTokens, ...(o.mcpPaused === true ? { mcpPaused: true } : {}) });
         const l = this.live.get(sid);
         l.data.workflow = run;
         l.ui.add({ kind: 'workflow', id: uid('w'), run: this.wfView(l) });
@@ -3294,7 +3334,8 @@ export class Manager {
         if (!wf)
             throw new Error(`没有工作流 ${wfId}`);
         const a = l.agent;
-        const sid = await this.runWorkflow(toLoc(l.data.host, l.cwd), wf, inputs, a.mode, { provider: l.pname, model: a.provider?.r?.model });
+        const sid = await this.runWorkflow(toLoc(l.data.host, l.cwd), wf, inputs, a.mode,
+            { provider: l.pname, model: a.provider?.r?.model, ...(l.data.mcpPaused ? { mcpPaused: true } : {}) });
         l.wfStarted = (l.wfStarted ?? 0) + 1;
         return { sid, title: this.live.get(sid)?.data?.title ?? wf.name };
     }
@@ -3305,6 +3346,14 @@ export class Manager {
             throw new Error('这条会话没有工作流');
         if (l.wf?.running)
             throw new Error('工作流正在运行');
+        if (run.result === 'cancelled') throw new Error('本次工作流已结束，可用同参数重新运行');
+        if (run.result === 'paused' && (l.agent?.backgroundAgents?.length || l.agent?.bgWatch?.size || l.permissions?.size || l.questions?.size))
+            throw new Error('请先处理当前请求并等待后台任务结束');
+        if (opts?.expected !== undefined || run.result === 'paused') {
+            const target = workflowTarget({ sid: id, state: { workflow: this.wfView(l) } });
+            if (!target || target.key !== opts?.expected)
+                throw new Error('工作流或步骤已变化，请重新核对');
+        }
         if (l.data.fgs || this.isBusy(l))
             throw new Error('探索会话不能运行工作流；会话忙碌时请先停止');
         if (l.inputController || l.attachmentAborts.size)
@@ -3335,6 +3384,49 @@ export class Manager {
         }
         this.startWorkflow(l, { resume: true });
     }
+    endCheckpoint(id, expected) {
+        const l = this.live.get(id);
+        const run = l?.data.workflow;
+        if (!l?.interactive || run?.result !== 'paused' || run.statuses[run.index] !== 'waiting' ||
+            !supportsCheckpoints(run.workflow) || this.isBusy(l) || l.data.fgs || l.permissions.size || l.questions.size ||
+            l.agent.backgroundAgents.length || l.agent.bgWatch.size ||
+            workflowTarget({ sid: id, state: { workflow: this.wfView(l) } })?.key !== expected)
+            throw new Error('会话忙碌或复核点已变化，请重新核对');
+        const now = Date.now();
+        const next = { ...run, result: 'cancelled', phase: 'cancelled', finished: now,
+            revision: (run.revision ?? 0) + 1, pausedMs: (run.pausedMs || 0) + Math.max(0, now - (run.finished || now)),
+            statuses: [...run.statuses], notes: [...run.notes] };
+        next.statuses[run.index] = 'cancelled';
+        next.notes[run.index] = '已在复核点结束。本步及后续步骤没有执行，已有结果保留。';
+        // No driver is started. Persist only this decision before replacing
+        // the live run, so a failed write leaves a usable review card.
+        this.saveSessionData(this.sessionData(l, { workflow: next }));
+        l.data.workflow = next;
+        if (l.wf) l.wf.phase = 'cancelled';
+        const card = l.items.find(item => item.kind === 'workflow');
+        if (card) l.ui.patch(card.id, { run: this.wfView(l) });
+        this.emitState(l);
+        try { recordRun(next, { sessionId: id }); }
+        catch { l.ui.warn('会话已保存，暂时无法更新工作流运行记录。'); }
+        this.hooks.emit({ type: 'sessions' });
+    }
+    pauseAfterStep(id, expected, enabled) {
+        const l = this.live.get(id);
+        const run = l?.data.workflow;
+        const workflow = run && this.wfView(l);
+        if (!l?.interactive || !run || l.wf?.stop || !canPauseAfterStep(workflow) ||
+            typeof enabled !== 'boolean' || workflowTarget({ sid: id, state: { workflow } })?.key !== expected)
+            throw new Error('工作流或步骤已变化，请重新核对');
+        // This only affects the next node reached by the runner. The current
+        // model call, command and any approval stay under the original policy.
+        const previous = run.pauseNext;
+        run.pauseNext = enabled;
+        try { this.save(l, { strict: true }); }
+        catch (error) { run.pauseNext = previous; throw error; }
+        const card = l.items.find(i => i.kind === 'workflow');
+        if (card) l.ui.patch(card.id, { run: this.wfView(l) });
+        this.emitState(l);
+    }
     stopWorkflow(id) {
         const l = this.live.get(id);
         if (!l?.wf?.running || l.wf.stop)
@@ -3351,6 +3443,7 @@ export class Manager {
         // Resume is explicit. Snapshot persisted history before the runner mutates
         // statuses, then consume it only at the first actual AI step.
         let handoff = resume ? buildWorkflowHandoff(run) : '';
+        run.revision = (run.revision ?? 0) + 1;
         if (resume) run.resumedFrom = run.index;
         let finish;
         l.wf = { running: true, phase: resume ? 'resuming' : 'starting', stop: false, done: new Promise(r => (finish = r)) };
@@ -3374,6 +3467,7 @@ export class Manager {
         const unattended = !l.interactive;
         const trusted = new Set();
         const driver = {
+            continueCheckpoint: resume && run.result === 'paused',
             send: async (text, meta) => {
                 const workflowHistory = handoff;
                 handoff = '';
@@ -3514,11 +3608,13 @@ export class Manager {
                     l.ui.warn(`工作流「${name}」部分完成，所选范围还剩 ${campaign.remaining} 道题`);
                 else if (r === 'done')
                     l.ui.info(`工作流「${name}」完成`);
+                else if (r === 'paused')
+                    l.ui.info(`工作流已在「${failedAt}」前暂停。可稍后从任务收件箱继续。`);
                 else if (r === 'stopped')
                     l.ui.warn('工作流已停止。点工作流卡片上的「继续」可以从当前步骤接着运行');
                 else
                     l.ui.error(`工作流在「${failedAt}」这一步失败了${run.notes[run.index] ? `：${run.notes[run.index]}` : ''}。处理后可以点「继续」重试这一步`);
-                notification = [r === 'done' && campaign?.remaining ? `工作流部分完成：${name}` : r === 'done' ? `工作流完成：${name}` : r === 'stopped' ? `工作流已停止：${name}` : `工作流失败：${name}`, failedAt, l.id];
+                notification = [r === 'paused' ? `工作流等待复核：${name}` : r === 'done' && campaign?.remaining ? `工作流部分完成：${name}` : r === 'done' ? `工作流完成：${name}` : r === 'stopped' ? `工作流已停止：${name}` : `工作流失败：${name}`, failedAt, l.id];
             }
             catch (e) {
                 // Do not turn an already finished/stopped run into a failure because its notification failed.
@@ -3611,7 +3707,9 @@ export class Manager {
             const st = this.stateOf(l);
             out.set(l.id, {
                 id: l.id, cwd: l.loc, host: l.data.host, title: st.title, updated: l.data.updated, turns: l.agent.messages.filter(isUserTurn).length,
-                running: st.running || Boolean(l.wf?.running), waiting: st.waiting, taskId: l.data.taskId, archivedAt: l.data.archivedAt, pinned: l.data.pinned, workflow: st.workflow?.name,
+                running: st.running || Boolean(l.wf?.running), waiting: st.waiting, taskId: l.data.taskId, archivedAt: l.data.archivedAt, pinned: l.data.pinned,
+                workflow: st.workflow?.name ? titleText(st.workflow.name) : undefined,
+                activity: liveActivity(st),
             });
         }
         return out;

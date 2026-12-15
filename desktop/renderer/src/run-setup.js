@@ -19,7 +19,7 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     const { options, profile, sid, loc, manual } = before;
     const owner = document.activeElement;
     let favorite = loadFavorite();
-    let choice = { id: '', manual, noWeb: false };
+    let choice = { id: '', manual, noWeb: false, mcpPaused: !!options.mcpPaused };
     let saving = false;
     const active = () => body.isConnected && !closed;
     let closed = false;
@@ -29,7 +29,9 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     const applyButton = button('btn primary', '应用运行方案', save, '应用方案');
     const cancel = button('btn', '取消', () => close(), '取消');
     const favoriteButton = button('rs-link', '载入已收藏的方案', () => {
-        if (favorite) { choice = { ...favorite }; render(); }
+        // A saved profile may narrow tools. Only an explicit uncheck may
+        // restore MCP for a session, including when loading a legacy favorite.
+        if (favorite) { choice = { ...favorite, mcpPaused: choice.mcpPaused || !!favorite.mcpPaused }; render(); }
     }, icon('history'), '载入常用');
     const pin = button('rs-link', '收藏或取消收藏当前方案', () => {
         if (!choice.id) return;
@@ -50,6 +52,8 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         return button('rs-option', title, () => { choice.manual = item; render(); }, title);
     });
     const noWeb = h('input', { type: 'checkbox', onchange: () => { choice.noWeb = noWeb.checked; render(); } });
+    const pauseMcp = h('input', { class: 'rs-pause-mcp', type: 'checkbox',
+        onchange: () => { choice.mcpPaused = pauseMcp.checked; render(); } });
     const changes = h('div', { class: 'rs-changes', role: 'status', 'aria-live': 'polite' });
     const note = h('p', { class: 'rs-note' });
     const notice = h('p', { class: 'rs-error', role: 'alert', hidden: true });
@@ -75,7 +79,9 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         h('div', { class: 'rs-cards', role: 'group', 'aria-label': '运行方案，再次点击取消选择' }, profiles),
         h('div', { class: 'rs-row' }, h('b', null, '后续消息'), h('div', { class: 'rs-policy', role: 'group', 'aria-label': '消息队列' }, policy)),
         note,
-        h('label', { class: 'rs-web' }, noWeb, '关闭网页搜索与抓取', h('small', null, '模型服务与 MCP 仍可联网')),
+        h('div', { class: 'rs-limits' },
+            h('label', { class: 'rs-web' }, noWeb, '关闭网页搜索与抓取', h('small', null, '模型和其他工具仍可联网')),
+            h('label', { class: 'rs-web' }, pauseMcp, '暂停 MCP 工具', h('small', null, '只影响此会话，共享服务仍可运行'))),
         changes,
         h('div', { class: 'rs-integrations' }, catalog?.toggle ?? h('span', null, '远程项目，请在 MCP 设置中核对'),
             setLink('MCP 设置', 'settings', () => settings('mcp')),
@@ -91,7 +97,8 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
     const dialog = body.closest('.dialog');
     dialog.setAttribute('aria-label', '运行方案');
     function matchesFavorite() {
-        return favorite?.id === choice.id && favorite.manual === choice.manual && favorite.noWeb === choice.noWeb;
+        return favorite?.id === choice.id && favorite.manual === choice.manual && favorite.noWeb === choice.noWeb &&
+            !!favorite.mcpPaused === !!choice.mcpPaused;
     }
     function render() {
         const patch = sessionPatch(options, choice);
@@ -104,6 +111,7 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         pin.setAttribute('aria-pressed', String(matchesFavorite()));
         pin.replaceChildren(icon('pin'), matchesFavorite() ? '取消常用' : '设为常用');
         noWeb.checked = choice.noWeb;
+        pauseMcp.checked = choice.mcpPaused;
         note.textContent = choice.manual
             ? '队列保留在本窗口，空输入框按发送键只提交第一条。'
             : '本轮正常结束后，按队列顺序逐条发送。停止或出错时暂停。';
@@ -113,9 +121,10 @@ export function openRunSetup({ snapshot, apply, settings, tools }) {
         changes.replaceChildren(
             summary('权限', permission(options.mode), permission(after.mode)),
             summary('思考请求', effort(options), effort(after)),
-            summary('网页', options.web ? '开' : '关', after.web ? '开' : '关'));
+            summary('网页', options.web ? '开' : '关', after.web ? '开' : '关'),
+            summary('MCP', options.mcpPaused ? '暂停' : '按配置', after.mcpPaused ? '暂停' : '按配置'));
         changes.title = '思考力度的实际支持情况取决于模型和服务商';
-        const blocked = before.locked;
+        const blocked = before.locked || (patch.mcpPaused !== undefined && before.mcpLock);
         notice.hidden = !blocked;
         notice.textContent = blocked || '';
         applyButton.disabled = Boolean(blocked || saving || (!Object.keys(patch).length && choice.manual === manual));

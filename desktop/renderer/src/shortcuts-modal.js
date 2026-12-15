@@ -21,6 +21,7 @@ export const SHORTCUT_GROUPS = [
     {
         title: '工作台与面板控制',
         items: [
+            { keys: ['F7'], label: '任务收件箱 · 待处理、复核点与恢复', action: 'inbox' },
             { keys: ['F8'], label: '配置运行方案与消息队列', action: 'runSetup' },
             { keys: ['F9'], label: '专注模式 · 临时收起或恢复两侧栏', action: 'focusMode' },
             { keys: ['Ctrl', 'J'], label: '展开 / 收起右侧工作台', action: 'panel' },

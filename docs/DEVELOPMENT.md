@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.17.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.18.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -76,6 +76,16 @@ npm start -- "--user-data-dir=$lab\chromium"
 | `transcript-stream.js` | 追加未完成的正文或代码，收到完整答复后以 Markdown 解析结果为准。 |
 | `turn-navigator.js` | 根据当前可见消息定位轮次，更新活动刻度。 |
 
+## 任务收件箱与工作流复核点
+
+[使用示例](workflow-review.md)覆盖 F7、F8、复核点选择和退出后继续。开发时请注意以下边界。
+
+- `inbox-model.js` 把会话摘要整理为待处理、运行中、可恢复和近期结果。待授权或待回答优先。每个会话只列一次，排队数附在同一行。Windows 本地盘符与 UNC 路径忽略大小写，远程路径保留服务器名与路径大小写。
+- `src/session.js` 按修改时间和文件大小缓存摘要。新增字段只记录状态、计数和步骤序号。较旧的中断摘要按需补齐，读取不再挤占打开会话的预读缓存。
+- `workflow-target.js` 同时供启动窗口、主进程和运行器使用。启动时核对模板和选中的步骤。后续操作核对会话、运行版本、步骤及访问次数，防止切换会话或回环后误用旧按钮。
+- `src/workflow.js` 在进入节点前保存复核点并退出运行器。用户确认继续只放行当次访问，分支再次回到该节点仍会暂停。暂停时间从累计运行耗时扣除。复核点与权限询问各自独立。
+- `desktop/main/manager.js` 在创建桌面会话及恢复存档时读取 MCP 暂停设置。重连结果必须仍属于同一会话、同一运行环境和最近一次刷新。暂停选项随分叉和续接继承。
+
 ## 运行方案和队列策略
 
 首页的「运行方案」、会话输入框的权限菜单和 F8 打开同一个面板。下面的预设只请求相应的会话参数，模型服务决定实际支持的思考力度。
@@ -88,7 +98,7 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 只想调整队列时可以不选方案。网页工具开关默认保持现状，勾选关闭只影响内置网页搜索和抓取。模型服务、MCP 和终端的网络访问由各自配置控制。工作流启动窗口使用独立的模型和权限选项。
 
-- `run-policy.js` 只输出相对当前会话的差异。常用方案仅保存预设编号、队列偏好和网页工具关闭选项，使用时需显式载入并应用。
+- `run-policy.js` 只输出相对当前会话的差异。常用方案只保存预设编号、队列偏好、关闭网页工具和暂停 MCP 的选项，使用时需显式载入并应用。载入常用方案不会恢复已暂停的 MCP 工具。
 - `run-setup.js` 展示运行前后的差异，通过现有状态接口读取 MCP 注册数量。读取时不发起模型请求。服务已连接不代表其中的每个工具都能成功调用。
 - `input-queue.js` 以会话队列对象区分界面状态。待发送消息、逐条确认选项和撤销记录保留在当前窗口内存中。最近一次移除后 20 秒内最多可撤销 5 条。退出前请处理未发送消息。
 - `main.js` 在运行转为空闲时判断是否接续。停止、错误、等待响应、未成功完成的工作流、需在本地处理的指令都会暂停自动发送。空输入框显式发送时，逐条确认仅处理队首一条。普通对话运行期间可能将消息补充进本轮，工作流运行期间不接受队列插入。
@@ -96,10 +106,19 @@ npm start -- "--user-data-dir=$lab\chromium"
 
 ## 设计参考
 
+- [agent-autoloop](https://github.com/KKKKhazix/agent-autoloop) 提供了遇到决策再找用户的思路。JANUS 把停点放在工作流步骤前，保存在原会话中。
+- [Saturn](https://github.com/Saturn-Universe/Saturn) 的模式切换和工具组织启发了按模式显示扩展入口。也参考了 VS Code 的[会话整理](https://code.visualstudio.com/docs/agents/run/sessions/organize-sessions)与[工具选择](https://code.visualstudio.com/docs/agents/run/tools)。本次没有引入这些项目的代码或额外运行依赖。
+
 - 参考 [Anthropic 对工作流与 Agent 的区分](https://www.anthropic.com/research/building-effective-agents)和 [OpenCode 的规划与执行入口](https://github.com/anomalyco/opencode#agents)，JANUS 将普通会话方案与有固定步骤的工作流分开，并沿用现有权限系统。
 - [VS Code 的队列交互](https://github.com/microsoft/vscode-docs/blob/main/docs/chat/chat-overview.md)区分了排队和运行中补充。JANUS 保留原有发送习惯，另提供逐条确认、键盘排序和撤销。
 - 结合 [Anthropic 的工具设计文章](https://www.anthropic.com/research/writing-tools-for-agents)，用筛选和摘要减少一次展示的无关信息。Windows 识别路径参考 [Scoop 目录结构](https://github.com/ScoopInstaller/Scoop/wiki/Scoop-Folder-Layout)、[7-Zip 清单](https://github.com/ScoopInstaller/Main/blob/master/bucket/7zip.json)、[SQLite 清单](https://github.com/ScoopInstaller/Main/blob/master/bucket/sqlite.json)及 [Chocolatey 安装说明](https://docs.chocolatey.org/en-us/choco/setup/)。发现文件后仍需自行核对来源与版本。
 
 ## 如何验证
 
-运行 `npm test`。这组测试覆盖部分草稿保存、账本与导出、上下文和直聊行为。测试通过不表示每个外部工具、模型、工作流或系统均可用，也不构成安全认证。提交问题前请先移除日志、请求头、路径和截图中的私人信息。
+运行 `npm test`。若只检查本版新增的任务排序、索引、工作流恢复及 MCP 隔离，可运行以下命令。
+
+```powershell
+node --test test/task-inbox.test.mjs test/workflow-checkpoints.test.mjs test/session-mcp.test.mjs test/desktop-review-ui.test.mjs
+```
+
+完整测试还覆盖部分草稿保存、账本与导出、上下文和直聊行为。测试通过不表示每个外部工具、模型、工作流或系统均可用，也不构成安全认证。提交问题前请先移除日志、请求头、路径和截图中的私人信息。

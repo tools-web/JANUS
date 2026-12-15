@@ -285,9 +285,12 @@ test('motion pause: does nothing where the Web Animations API is missing', () =>
 test('motion-lite.css: loaded after styles.css and before the ui-0912 layout layer', () => {
     const html = read('desktop/renderer/index.html');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1]);
+    // Feature styles can follow the layout layer. The animation override must
+    // still load exactly once, after the base CSS and immediately before it.
+    for (const name of ['styles.css', 'motion-lite.css', 'ui-0912.css'])
+        assert.equal(links.filter(link => link === name).length, 1, name);
     assert.ok(links.indexOf('motion-lite.css') > links.indexOf('styles.css'));
-    assert.equal(links.at(-1), 'ui-0912.css');
-    assert.equal(links.at(-2), 'motion-lite.css');
+    assert.equal(links.indexOf('ui-0912.css'), links.indexOf('motion-lite.css') + 1);
     assert.match(read('desktop/renderer/src/main.js'), /^installMotionPause\(\);$/m);
 });
 
