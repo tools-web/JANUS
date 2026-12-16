@@ -10,13 +10,23 @@
     [int]$X = 0,
     [int]$Y = 0,
     [int]$W = 0,
-    [int]$H = 0
+    [int]$H = 0,
+    [string]$RuntimeId = "",
+    [switch]$Focus
 )
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Write-Result($result) {
+    $result | ConvertTo-Json -Depth 6 -Compress
+}
+
+try {
+    # Window enumeration and focus should still work if the UIA assemblies are missing.
+    if ($Action -in 'check','ui_tree','resolve_element') {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+    }
 
 $win32 = @"
 using System;
@@ -29,6 +39,9 @@ public static class SoloWin32 {
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -43,12 +56,24 @@ public static class SoloWin32 {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int awareness);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
+        public uint size, flags;
+        public IntPtr active, focus, capture, menuOwner, moveSize, caret;
+        public RECT caretBox;
+    }
 
     public static void EnableDpi() {
-        try { SetProcessDpiAwareness(2); } catch { try { SetProcessDPIAware(); } catch {} }
+        // Windows PowerShell may already have a process-wide DPI mode.
+        try { if (SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero) return; } catch {}
+        try { if (SetProcessDpiAwareness(2) == 0) return; } catch {}
+        try { SetProcessDPIAware(); } catch {}
     }
 
     public class WinInfo {
@@ -93,180 +118,395 @@ public static class SoloWin32 {
         return list;
     }
 
-    public static bool FocusWindow(IntPtr h) {
+    public static bool Matches(IntPtr h, int expectedPid) {
+        uint pid;
+        return GetWindowThreadProcessId(h, out pid) != 0 && pid == (uint)expectedPid && IsWindowVisible(h);
+    }
+
+    public static bool OnTop(IntPtr h, int expectedPid) {
+        return Matches(h, expectedPid) && GetForegroundWindow() == h && !IsIconic(h);
+    }
+
+    public static int EditStyle(IntPtr root, int pid, IntPtr child, string expectedClass) {
+        if (child == IntPtr.Zero || !Matches(child, pid) || GetAncestor(child, 2) != root) return 0;
+        var name = new StringBuilder(256);
+        if (GetClassName(child, name, name.Capacity) == 0 ||
+            !String.Equals(name.ToString(), expectedClass, StringComparison.OrdinalIgnoreCase)) return 0;
+        return GetWindowLong(child, -16); // GWL_STYLE; a genuine child must have WS_CHILD.
+    }
+
+    public static bool EditFocused(IntPtr root, int expectedPid, IntPtr child) {
+        uint pid;
+        uint tid = GetWindowThreadProcessId(child, out pid);
+        if (tid == 0 || pid != (uint)expectedPid || !OnTop(root, expectedPid)) return false;
+        var info = new GUITHREADINFO();
+        info.size = (uint)Marshal.SizeOf(typeof(GUITHREADINFO));
+        return GetGUIThreadInfo(tid, ref info) && info.active == root && info.focus == child;
+    }
+
+    public static bool HitTest(IntPtr h, int expectedPid, int x, int y) {
+        var hit = WindowFromPoint(new POINT { X = x, Y = y });
+        return hit != IntPtr.Zero && GetAncestor(hit, 2) == h && IsWindowEnabled(h) && OnTop(h, expectedPid);
+    }
+
+    public static bool FocusWindow(IntPtr h, int expectedPid) {
         EnableDpi();
+        if (!Matches(h, expectedPid) || !IsWindowEnabled(h)) return false;
+        if (OnTop(h, expectedPid)) return true;
         if (IsIconic(h)) ShowWindow(h, 9); // SW_RESTORE
         IntPtr fg = GetForegroundWindow();
         uint curTid = GetCurrentThreadId();
         uint dummy;
         uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
         uint tgtTid = GetWindowThreadProcessId(h, out dummy);
-        if (fgTid != 0 && fgTid != curTid) AttachThreadInput(curTid, fgTid, true);
-        if (tgtTid != 0 && tgtTid != curTid) AttachThreadInput(curTid, tgtTid, true);
-        BringWindowToTop(h);
-        bool ok = SetForegroundWindow(h);
-        if (tgtTid != 0 && tgtTid != curTid) AttachThreadInput(curTid, tgtTid, false);
-        if (fgTid != 0 && fgTid != curTid) AttachThreadInput(curTid, fgTid, false);
-        return ok;
+        bool attachedFg = false, attachedTarget = false;
+        try {
+            if (fgTid != 0 && fgTid != curTid) attachedFg = AttachThreadInput(curTid, fgTid, true);
+            if (tgtTid != 0 && tgtTid != curTid && tgtTid != fgTid)
+                attachedTarget = AttachThreadInput(curTid, tgtTid, true);
+            if (!Matches(h, expectedPid)) return false;
+            BringWindowToTop(h);
+            SetForegroundWindow(h);
+        } finally {
+            if (attachedTarget) AttachThreadInput(curTid, tgtTid, false);
+            if (attachedFg) AttachThreadInput(curTid, fgTid, false);
+        }
+        for (int i = 0; i < 8 && !OnTop(h, expectedPid); i++)
+            System.Threading.Thread.Sleep(25);
+        return OnTop(h, expectedPid);
     }
 }
 "@
 
 Add-Type -TypeDefinition $win32 -Language CSharp
-
-function Find-TargetWindow {
-    param([long]$h, [int]$p, [string]$t)
-    $wins = [SoloWin32]::ListWindows()
-    if ($h -ne 0) {
-        $m = $wins | Where-Object { $_.hwnd -eq $h } | Select-Object -First 1
-        if ($m) { return $m }
-    }
-    if ($p -gt 0) {
-        $m = $wins | Where-Object { $_.pid -eq $p } | Select-Object -First 1
-        if ($m) { return $m }
-    }
-    if ($t) {
-        $tl = $t.ToLowerInvariant()
-        $m = $wins | Where-Object { $_.title.ToLowerInvariant().Contains($tl) -or $_.process.ToLowerInvariant().Contains($tl) } | Select-Object -First 1
-        if ($m) { return $m }
-    }
-    return $wins | Where-Object { $_.fg } | Select-Object -First 1
-}
-
-if ($Action -eq 'check') {
-    [SoloWin32]::EnableDpi()
-    $wins = [SoloWin32]::ListWindows()
-    $fg = $wins | Where-Object { $_.fg } | Select-Object -First 1
-    @{ ok = $true; windowCount = $wins.Count; foreground = if ($fg) { $fg.title } else { "" } } | ConvertTo-Json -Compress
+} catch {
+    Write-Result @{ ok = $false; error = "无法加载 Windows 窗口或 UI Automation 组件。" }
     exit 0
 }
 
-if ($Action -eq 'list_windows') {
-    $wins = [SoloWin32]::ListWindows()
-    $res = @($wins | Select-Object -First 50)
-    @{ windows = $res } | ConvertTo-Json -Depth 4 -Compress
-    exit 0
+# PowerShell variables are case-insensitive. In particular $W remains a width,
+# never a place to store a WinInfo object.
+function Find-WindowMatch {
+    param($Windows, [long]$Handle, [int]$ProcessId, [string]$Caption)
+    $matchesFound = @($Windows)
+    if ($Handle) { $matchesFound = @($matchesFound | Where-Object { $_.hwnd -eq $Handle }) }
+    if ($ProcessId) { $matchesFound = @($matchesFound | Where-Object { $_.pid -eq $ProcessId }) }
+    if ($Caption) {
+        $needle = $Caption.Trim()
+        if (!$needle) { throw '请提供有效的窗口标题。' }
+        $exact = @($matchesFound | Where-Object { $_.title -eq $needle })
+        if ($exact.Count) {
+            $matchesFound = $exact
+        } else {
+            $matchesFound = @($matchesFound | Where-Object {
+                $_.title.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                $_.process.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            })
+        }
+    }
+    if (!$Handle -and !$ProcessId -and !$Caption) {
+        $matchesFound = @($matchesFound | Where-Object { $_.fg })
+    }
+    if (!$matchesFound.Count) { throw '没有匹配的可见窗口，请重新调用 list_windows 核对目标。' }
+    if ($matchesFound.Count -gt 1) { throw '有多个匹配窗口，请用 list_windows 中的 hwnd 指定一个窗口。' }
+    return $matchesFound[0]
 }
 
-if ($Action -eq 'focus_window') {
-    $w = Find-TargetWindow -h $Hwnd -p $TargetPid -t $Title
-    if (-not $w) {
-        @{ ok = $false; error = "找不到匹配的窗口" } | ConvertTo-Json -Compress
-        exit 0
-    }
-    $ok = [SoloWin32]::FocusWindow([IntPtr]$w.hwnd)
-    @{ ok = $true; activated = $ok; window = $w } | ConvertTo-Json -Depth 4 -Compress
-    exit 0
+function Get-TargetWindow {
+    return Find-WindowMatch ([SoloWin32]::ListWindows()) $Hwnd $TargetPid $Title
 }
 
-if ($Action -eq 'window_action') {
-    $w = Find-TargetWindow -h $Hwnd -p $TargetPid -t $Title
-    if (-not $w) {
-        @{ ok = $false; error = "找不到匹配的窗口" } | ConvertTo-Json -Compress
-        exit 0
+function Get-CurrentWindow($Target) {
+    return Find-WindowMatch ([SoloWin32]::ListWindows()) $Target.hwnd $Target.pid ''
+}
+
+function Confirm-WindowFocus($Target) {
+    if (![SoloWin32]::FocusWindow([IntPtr]$Target.hwnd, $Target.pid)) {
+        throw '无法将目标窗口切到前台。请检查窗口是否被对话框阻挡，或手动切换后重试。'
     }
-    $ptr = [IntPtr]$w.hwnd
+    $current = Get-CurrentWindow $Target
+    if (!$current.fg -or $current.minimized) { throw '窗口焦点已变化，请重新选择目标。' }
+    return $current
+}
+
+function Get-ControlIdentity($Element) {
+    try {
+        $parts = $Element.GetRuntimeId()
+        if ($parts -and $parts.Length) { return 'rid:' + ($parts -join ',') }
+    } catch {}
+    return ''
+}
+
+function Get-WinFormsKind($Properties) {
+    if ($Properties.ClassName -match '^WindowsForms10\.(BUTTON|EDIT)\.app\.\d+\.[0-9a-f]+(?:_r\d+)?(?:_ad\d+)?\z') {
+        if ($Matches[1] -eq 'EDIT') { return 'Edit' }
+        return 'Button'
+    }
+    return ''
+}
+
+function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
+    $box = $Properties.BoundingRectangle
+    if ($Properties.IsOffscreen -or $box.IsEmpty -or $box.Width -lt 4 -or $box.Height -lt 4 -or
+        $box.Width -gt 32000 -or $box.Height -gt 32000) { return }
+    $kind = $Properties.ControlType.ProgrammaticName.Replace('ControlType.', '')
+    $nativeKind = Get-WinFormsKind $Properties
+    if ($nativeKind -and $kind -eq 'Pane') { $kind = $nativeKind }
+    $password = [bool]$Properties.IsPassword
+    $enabled = [bool]$Properties.IsEnabled
+    $focused = [bool]$Properties.HasKeyboardFocus
+    if ($nativeKind -eq 'Edit') {
+        $handle = [IntPtr]$Properties.NativeWindowHandle
+        $style = [SoloWin32]::EditStyle([IntPtr]$Target.hwnd, $Target.pid, $handle, $Properties.ClassName)
+        # Legacy providers sometimes report every edit as a non-password pane.
+        # Missing WS_CHILD means the style could not be verified. ES_PASSWORD is 0x20.
+        $password = $password -or !($style -band 0x40000000) -or [bool]($style -band 0x20)
+        $enabled = $enabled -and !$password -and !($style -band 0x08000000)
+        $focused = $enabled -and [SoloWin32]::EditFocused([IntPtr]$Target.hwnd, $Target.pid, $handle)
+    }
+    $allowText = !$password -and $nativeKind -ne 'Edit'
+    $name = if ($allowText) { ([string]$Element.Current.Name).Trim() } else { '' }
+    $aid = if ($Properties.AutomationId) { $Properties.AutomationId.Trim() } else { '' }
+    $value = ''
+    if ($IncludeValue -and $allowText) {
+        try {
+            $pattern = $null
+            if ($Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+                $text = [string]$pattern.Current.Value
+                $value = $text.Substring(0, [Math]::Min(80, $text.Length))
+            }
+        } catch {}
+    }
+    return [PSCustomObject]@{
+        type = $kind
+        name = $name.Substring(0, [Math]::Min(90, $name.Length))
+        id = $aid.Substring(0, [Math]::Min(60, $aid.Length))
+        value = $value
+        runtimeId = Get-ControlIdentity $Element
+        password = $password
+        enabled = $enabled
+        focused = $focused
+        x = [int]$box.X
+        y = [int]$box.Y
+        w = [int]$box.Width
+        h = [int]$box.Height
+    }
+}
+
+function Read-WindowTree($Target, [string]$Identity = '') {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Target.hwnd)
+    if (!$root) { throw '无法读取该窗口的 UI Automation 树。' }
+    $interactive = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
+        'Button','Edit','Document','ComboBox','CheckBox','RadioButton','MenuItem','TabItem',
+        'ListItem','TreeItem','Hyperlink','Slider','SplitButton','DataItem','SpinButton','MenuBar'
+    ))
+    $search = $Query.Trim().ToLowerInvariant()
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $cache = [System.Windows.Automation.CacheRequest]::new()
+    # Legacy edits may expose their contents as Name even when IsPassword is false.
+    foreach ($prop in 'ControlType','IsOffscreen','BoundingRectangle','IsKeyboardFocusable','IsPassword',
+                      'AutomationId','ClassName','NativeWindowHandle','IsEnabled','HasKeyboardFocus') {
+        $field = $prop + 'Property'
+        $cache.Add([System.Windows.Automation.AutomationElement]::$field)
+    }
+    $queue = [System.Collections.Generic.Queue[object]]::new()
+    $queue.Enqueue(@{ element = $root; depth = 0 })
+    $items = [System.Collections.Generic.List[object]]::new()
+    $limit = [Math]::Max(1, [Math]::Min(200, $MaxElements))
+    $depthLimit = if ($Identity) { 12 } else { [Math]::Max(1, [Math]::Min(12, $MaxDepth)) }
+    $visited = 0
+    $truncated = $false
+    while ($queue.Count -gt 0 -and $items.Count -lt $limit -and $visited -lt 1400) {
+        $node = $queue.Dequeue()
+        $el = $node.element
+        $depth = $node.depth
+        $visited++
+        if ($depth -gt 0) {
+            if ($Identity) {
+                if ((Get-ControlIdentity $el) -ceq $Identity) { return $el }
+            } else {
+                try {
+                    $props = $el.Cached
+                    $kind = $props.ControlType.ProgrammaticName.Replace('ControlType.', '')
+                    if ($interactive.Contains($kind) -or ($kind -eq 'Pane' -and (Get-WinFormsKind $props)) -or
+                        ($kind -in 'Text','Custom','Group' -and $props.IsKeyboardFocusable)) {
+                        $info = Get-ControlInfo $el $props $true $Target
+                        if ($info -and (!$search -or
+                            ($info.name + ' ' + $info.id + ' ' + $info.type + ' ' + $info.value).ToLowerInvariant().Contains($search))) {
+                            $items.Add($info)
+                        }
+                    }
+                } catch {
+                    # A transient node may disappear between the walker and the property read.
+                    $truncated = $true
+                }
+            }
+        }
+        if ($depth -ge $depthLimit) { continue }
+        try {
+            $child = $walker.GetFirstChild($el, $cache)
+            $children = 0
+            while ($child -and $children -lt 100 -and ($queue.Count + $visited) -lt 1400) {
+                $queue.Enqueue(@{ element = $child; depth = $depth + 1 })
+                $children++
+                $child = $walker.GetNextSibling($child, $cache)
+            }
+            if ($child) { $truncated = $true }
+        } catch {
+            if (!$depth) { throw '目标窗口未提供可访问的控件树，请尝试截屏定位。' }
+            $truncated = $true
+        }
+    }
+    if ($Identity) { throw '原控件已变化或无法定位，请重新运行 ui_tree。' }
+    return @{ ok = $true; window = $Target; elements = $items.ToArray(); visited = $visited;
+              truncated = ($truncated -or $queue.Count -gt 0) }
+}
+
+# A child element (such as text inside a button) may own the point.
+# Require both the native root window and the UIA ancestry to agree.
+function Test-ControlPoint($Target, $Identity, [int]$AtX, [int]$AtY) {
+    if (![SoloWin32]::HitTest([IntPtr]$Target.hwnd, $Target.pid, $AtX, $AtY)) { return $false }
+    try {
+        $point = [System.Windows.Point]::new($AtX, $AtY)
+        $hit = [System.Windows.Automation.AutomationElement]::FromPoint($point)
+        $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+        for ($i = 0; $hit -and $i -lt 20; $i++) {
+            if ($hit.Current.IsPassword -or !$hit.Current.IsEnabled) { return $false }
+            if ((Get-WinFormsKind $hit.Current) -eq 'Edit') {
+                $info = Get-ControlInfo $hit $hit.Current $false $Target
+                if (!$info -or $info.password -or !$info.enabled) { return $false }
+            }
+            if ((Get-ControlIdentity $hit) -ceq $Identity) { return $true }
+            if ($hit.Current.NativeWindowHandle -eq $Target.hwnd) { break }
+            $hit = $walker.GetParent($hit)
+        }
+    } catch {}
+    return $false
+}
+
+function Resolve-Control($Target, [string]$Identity, [bool]$MayFocus) {
+    if ($Identity -cnotmatch '^rid:-?\d+(,-?\d+)*$' -or $Identity.Length -gt 512) {
+        throw '控件身份无效，请重新运行 ui_tree 获取编号。'
+    }
+    if (!$Target.fg -and !$MayFocus) { throw '目标窗口已失去焦点，请先切回目标窗口。' }
+    $element = Read-WindowTree $Target $Identity
+    if ($element.Current.IsPassword) { throw '密码控件不允许自动点击或输入，请手动操作。' }
+    if (!$element.Current.IsEnabled) { throw '控件当前不可用，请等待或重新选择。' }
+    if ((Get-WinFormsKind $element.Current) -eq 'Edit') {
+        $before = Get-ControlInfo $element $element.Current $false $Target
+        if (!$before -or $before.password -or !$before.enabled) {
+            throw '编辑框可能受密码保护、不可用或无法核实，请手动操作。'
+        }
+    }
+    if (!$Target.fg -or $Target.minimized) {
+        if (!$MayFocus) { throw '目标窗口不在前台。' }
+        $Target = Confirm-WindowFocus $Target
+    }
+    $info = Get-ControlInfo $element $element.Current $false $Target
+    if (!$info -or !$info.enabled -or $info.password -or $info.runtimeId -cne $Identity) {
+        throw '控件已隐藏、禁用或发生变化，请重新运行 ui_tree。'
+    }
+    $atX = [int][Math]::Round($info.x + $info.w / 2)
+    $atY = [int][Math]::Round($info.y + $info.h / 2)
+    if (!(Test-ControlPoint $Target $Identity $atX $atY)) {
+        # The provider may know a safe point for irregularly shaped controls.
+        $point = [System.Windows.Point]::new(0, 0)
+        if (!$element.TryGetClickablePoint([ref]$point)) { throw '目标控件被遮挡或没有可点击位置。' }
+        $atX = [int]$point.X
+        $atY = [int]$point.Y
+        if ($atX -lt $info.x -or $atX -ge $info.x + $info.w -or $atY -lt $info.y -or $atY -ge $info.y + $info.h -or
+            !(Test-ControlPoint $Target $Identity $atX $atY)) {
+            throw '目标控件被遮挡或当前焦点已变化，请重新核对。'
+        }
+    }
+    if (![SoloWin32]::OnTop([IntPtr]$Target.hwnd, $Target.pid)) { throw '目标窗口已失去焦点。' }
+    $info | Add-Member -NotePropertyMembers @{ clickX = $atX; clickY = $atY }
+    return @{ ok = $true; window = $Target; element = $info }
+}
+
+function Invoke-WindowChange($Target, $Parameters) {
+    $ptr = [IntPtr]$Target.hwnd
+    if (![SoloWin32]::Matches($ptr, $Target.pid)) { throw '目标窗口已经关闭或改变。' }
     switch ($SubAction) {
         'minimize' { [void][SoloWin32]::ShowWindow($ptr, 6) }
         'maximize' { [void][SoloWin32]::ShowWindow($ptr, 3) }
         'restore'  { [void][SoloWin32]::ShowWindow($ptr, 9) }
-        'close'    { [void][SoloWin32]::PostMessage($ptr, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
-        'move'     { [void][SoloWin32]::MoveWindow($ptr, $X, $Y, $(if ($W -gt 0) { $W } else { $w.w }), $(if ($H -gt 0) { $H } else { $w.h }), $true) }
-        'resize'   { [void][SoloWin32]::MoveWindow($ptr, $(if ($X -ne 0) { $X } else { $w.x }), $(if ($Y -ne 0) { $Y } else { $w.y }), $(if ($W -gt 0) { $W } else { $w.w }), $(if ($H -gt 0) { $H } else { $w.h }), $true) }
-        default {
-            @{ ok = $false; error = "未知窗口操作：$SubAction" } | ConvertTo-Json -Compress
-            exit 0
+        'close' {
+            if (![SoloWin32]::PostMessage($ptr, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+                throw '窗口没有接受关闭请求。'
+            }
+            return @{ ok = $true; subAction = $SubAction; requested = $true; window = $Target }
         }
+        { $_ -in 'move','resize' } {
+            $hasX = $Parameters.ContainsKey('X')
+            $hasY = $Parameters.ContainsKey('Y')
+            if ($hasX -ne $hasY -or ($SubAction -eq 'move' -and !$hasX)) {
+                throw '移动窗口需要同时提供 x 和 y。'
+            }
+            if (($SubAction -eq 'resize' -and ($W -le 0 -or $H -le 0)) -or $W -lt 0 -or $H -lt 0) {
+                throw '调整窗口大小需要有效的宽度和高度。'
+            }
+            if ($Target.minimized -or $Target.maximized) { throw '请先用 restore 还原窗口，再移动或调整它的大小。' }
+            $left = if ($hasX) { $X } else { $Target.x }
+            $top = if ($hasY) { $Y } else { $Target.y }
+            $width = if ($W -gt 0) { $W } else { $Target.w }
+            $height = if ($H -gt 0) { $H } else { $Target.h }
+            if (![SoloWin32]::MoveWindow($ptr, $left, $top, $width, $height, $true)) {
+                throw 'Windows 未能移动窗口或调整窗口大小。'
+            }
+        }
+        default { throw '未知窗口操作。' }
     }
-    @{ ok = $true; subAction = $SubAction; window = $w } | ConvertTo-Json -Depth 4 -Compress
-    exit 0
+    $current = Get-CurrentWindow $Target
+    if (($SubAction -eq 'minimize' -and !$current.minimized) -or
+        ($SubAction -eq 'maximize' -and !$current.maximized) -or
+        ($SubAction -eq 'restore' -and ($current.minimized -or $current.maximized))) {
+        throw '窗口没有切换到请求的状态。'
+    }
+    return @{ ok = $true; subAction = $SubAction; window = $current }
 }
 
-if ($Action -eq 'ui_tree') {
-    [SoloWin32]::EnableDpi()
-    $w = Find-TargetWindow -h $Hwnd -p $TargetPid -t $Title
-    if (-not $w) {
-        @{ ok = $false; error = "找不到可读取 UI 树的窗口" } | ConvertTo-Json -Compress
-        exit 0
+try {
+    if (($PSBoundParameters.ContainsKey('Hwnd') -and $Hwnd -le 0) -or
+        ($PSBoundParameters.ContainsKey('TargetPid') -and $TargetPid -le 0)) {
+        throw '请使用有效的窗口句柄和进程号。'
     }
-    $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$w.hwnd)
-    if (-not $root) {
-        @{ ok = $false; error = "无法读取该窗口的 UI Automation 树" } | ConvertTo-Json -Compress
-        exit 0
-    }
-
-    $interactiveTypes = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
-        'Button','Edit','Document','ComboBox','CheckBox','RadioButton','MenuItem','TabItem',
-        'ListItem','TreeItem','Hyperlink','Slider','SplitButton','DataItem','SpinButton','MenuBar'
-    ))
-    $ql = if ($Query) { $Query.ToLowerInvariant() } else { "" }
-    $tw = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    $queue = [System.Collections.Generic.Queue[object]]::new()
-    $queue.Enqueue(@{ el = $root; depth = 0 })
-    $items = [System.Collections.Generic.List[object]]::new()
-    $visited = 0
-    $maxVisited = 1400
-
-    while ($queue.Count -gt 0 -and $items.Count -lt $MaxElements -and $visited -lt $maxVisited) {
-        $node = $queue.Dequeue()
-        $el = $node.el
-        $depth = $node.depth
-        $visited++
-
-        try {
-            $cur = $el.Current
-            $off = $cur.IsOffscreen
-            $rect = $cur.BoundingRectangle
-            $ctype = $cur.ControlType.ProgrammaticName.Replace('ControlType.', '')
-            $name = if ($cur.Name) { $cur.Name.Trim() } else { "" }
-            $aid = if ($cur.AutomationId) { $cur.AutomationId.Trim() } else { "" }
-
-            $validRect = (-not $rect.IsEmpty) -and ($rect.Width -ge 4) -and ($rect.Height -ge 4) -and ($rect.Width -lt 10000) -and ($rect.Height -lt 10000)
-            $isInteresting = $interactiveTypes.Contains($ctype) -or (($ctype -eq 'Text' -or $ctype -eq 'Custom' -or $ctype -eq 'Group') -and $name.Length -gt 0 -and $name.Length -le 80 -and $cur.IsKeyboardFocusable)
-
-            if ($depth -gt 0 -and (-not $off) -and $validRect -and $isInteresting) {
-                $val = ""
-                try {
-                    $vp = $null
-                    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
-                        $v = $vp.Current.Value
-                        if ($v) { $val = $v.ToString().Substring(0, [Math]::Min(80, $v.ToString().Length)) }
-                    }
-                } catch {}
-                $matched = $true
-                if ($ql) {
-                    $matched = ($name.ToLowerInvariant().Contains($ql) -or $aid.ToLowerInvariant().Contains($ql) -or $ctype.ToLowerInvariant().Contains($ql) -or $val.ToLowerInvariant().Contains($ql))
-                }
-                if ($matched) {
-                    $items.Add([PSCustomObject]@{
-                        type = $ctype
-                        name = if ($name.Length -gt 90) { $name.Substring(0, 90) } else { $name }
-                        id = if ($aid.Length -gt 60) { $aid.Substring(0, 60) } else { $aid }
-                        value = $val
-                        enabled = [bool]$cur.IsEnabled
-                        focused = [bool]$cur.HasKeyboardFocus
-                        x = [int]$rect.X
-                        y = [int]$rect.Y
-                        w = [int]$rect.Width
-                        h = [int]$rect.Height
-                    })
-                }
+    switch ($Action) {
+        'check' {
+            $wins = [SoloWin32]::ListWindows()
+            $fg = $wins | Where-Object { $_.fg } | Select-Object -First 1
+            Write-Result @{ ok = $true; windowCount = $wins.Count; foreground = if ($fg) { $fg.title } else { '' } }
+        }
+        'list_windows' {
+            $wins = [SoloWin32]::ListWindows()
+            Write-Result @{ ok = $true; windows = @($wins | Select-Object -First 50) }
+        }
+        'focus_window' {
+            if (!$Hwnd -and !$TargetPid -and !$Title) { throw '请指定要聚焦的窗口。' }
+            $targetWindow = Confirm-WindowFocus (Get-TargetWindow)
+            Write-Result @{ ok = $true; activated = $true; window = $targetWindow }
+        }
+        'window_action' {
+            Write-Result (Invoke-WindowChange (Get-TargetWindow) $PSBoundParameters)
+        }
+        'ui_tree' {
+            $targetWindow = Get-TargetWindow
+            $tree = Read-WindowTree $targetWindow
+            if (![SoloWin32]::Matches([IntPtr]$targetWindow.hwnd, $targetWindow.pid)) {
+                throw '读取期间目标窗口已关闭或改变。'
             }
-
-            if ($depth -lt $MaxDepth) {
-                $child = $tw.GetFirstChild($el)
-                $childCount = 0
-                while ($child -and $childCount -lt 80) {
-                    $queue.Enqueue(@{ el = $child; depth = $depth + 1 })
-                    $child = $tw.GetNextSibling($child)
-                    $childCount++
-                }
-            }
-        } catch {}
+            Write-Result $tree
+        }
+        'resolve_element' {
+            if (!$Hwnd -or !$TargetPid -or !$RuntimeId) { throw '请先运行 ui_tree 获取窗口和控件身份。' }
+            Write-Result (Resolve-Control (Get-TargetWindow) $RuntimeId $Focus.IsPresent)
+        }
+        default { throw '未知的 Windows 桌面操作。' }
     }
-
-    @{ ok = $true; window = $w; elements = $items; visited = $visited } | ConvertTo-Json -Depth 5 -Compress
-    exit 0
+} catch {
+    # Keep provider exceptions, untrusted window text and command arguments out of errors.
+    $message = if ($_.Exception.GetType() -eq [System.Management.Automation.RuntimeException] -and
+                   $_.FullyQualifiedErrorId -ceq $_.Exception.Message) { $_.Exception.Message }
+               else { 'Windows 无法核对窗口或控件状态，请刷新后重试。' }
+    Write-Result @{ ok = $false; activated = $false; error = $message }
 }
-
-@{ ok = $false; error = "未知动作：$Action" } | ConvertTo-Json -Compress

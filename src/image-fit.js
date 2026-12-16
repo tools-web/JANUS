@@ -18,6 +18,10 @@ export function setImageFitter(fn) {
 export function hasImageFitter() {
     return typeof fitter === 'function';
 }
+/** Force the desktop codec to decode and re-encode even a small, rejected image. */
+export function reencodeImage(buf, mediaType) {
+    return fitter?.(buf, mediaType, { maxEdge: MAX_IMAGE_EDGE, maxBytes: MAX_IMAGE_RAW }) ?? null;
+}
 const u16be = (b, o) => (b[o] << 8) | b[o + 1];
 const u32be = (b, o) => b.readUInt32BE(o);
 
@@ -52,7 +56,7 @@ const PNG_CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
  * 1.2.0：上传给多模态模型前做像素流与容器完整性预检（防 CTF 篡改宽高 CRC / 截断流 / 伪装加密文件触发服务端 HTTP 400 卡死会话，
  * 并自动剥离 JPEG EOI 或 PNG IEND 之后追加的超大 Polyglot 载荷如 8BIM+ZIP）。
  */
-export function inspectImageIntegrity(buf, mediaType = '') {
+export function inspectImageIntegrity(buf, mediaType = '', maxInflatedBytes = 128 * 1024 * 1024) {
     if (!Buffer.isBuffer(buf) || buf.length < 8)
         return { ok: false, reason: 'empty or truncated image (<8 bytes)' };
 
@@ -98,7 +102,8 @@ export function inspectImageIntegrity(buf, mediaType = '') {
                 const storedCrc = buf.readUInt32BE(o + 8 + len);
                 const calcCrc = crc32(buf.subarray(o + 4, o + 8 + len));
                 if (storedCrc !== calcCrc)
-                    return { ok: false, reason: `PNG IDAT CRC32 mismatch at offset ${o}` };
+                    return { ok: false, reason: `PNG IDAT CRC32 mismatch at offset ${o}`,
+                        idatChecksum: { offset: o + 8 + len, expected: calcCrc } };
                 idats.push(buf.subarray(o + 8, o + 8 + len));
                 idatTotal += len;
             }
@@ -113,7 +118,7 @@ export function inspectImageIntegrity(buf, mediaType = '') {
             return { ok: false, reason: !idats.length ? 'PNG contains no IDAT pixel data' : 'truncated PNG missing IEND chunk' };
         if (idatTotal <= 12 * 1024 * 1024) {
             try {
-                const raw = zlib.inflateSync(idats.length === 1 ? idats[0] : Buffer.concat(idats), { maxOutputLength: 128 * 1024 * 1024 });
+                const raw = zlib.inflateSync(idats.length === 1 ? idats[0] : Buffer.concat(idats), { maxOutputLength: Math.min(maxInflatedBytes, 128 * 1024 * 1024) });
                 if (interlace === 0) {
                     const rowBytes = 1 + Math.ceil((width * (PNG_CHANNELS[colorType] ?? 1) * bitDepth) / 8);
                     const expectedMin = height * rowBytes;

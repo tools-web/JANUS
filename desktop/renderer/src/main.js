@@ -1845,12 +1845,16 @@ function permCard(v, p) {
         const fb = h('input', { class: 'input', placeholder: '或者告诉 JANUS 该怎么做（回车发送）' });
         const sid = v.sid, pid = p.pid, rule = p.alwaysRule;
         const display = permissionDisplay(p, v.state.remote?.name);
+        const computer = p.tool === 'Computer';
+        const canRemember = computer ? rule === 'Computer(desktop)' && !v.state.remote
+            : typeof rule === 'string' && !!rule.trim();
         let reviewOpen = false;
         const live = () => {
             const current = currentView();
             return S.screen === 'session' && current?.sid === sid && card.isConnected
                 && askCards.get(`p:${sid}:${pid}`) === card
-                && typeof rule === 'string' && rule.trim() && current.perms.some(x => x.pid === pid && x.alwaysRule === rule);
+                && canRemember && (!computer || !current.state.remote)
+                && current.perms.some(x => x.pid === pid && x.tool === p.tool && x.alwaysRule === rule);
         };
         const closeReview = (restoreFocus = false) => {
             if (!reviewOpen) return;
@@ -1865,33 +1869,35 @@ function permCard(v, p) {
                 return call('chat.permission', sid, pid, a);
             });
         };
-        const openRule = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-open',
+        const openRule = canRemember ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-open',
             'aria-expanded': 'false', title: '先查看匹配规则，再确认是否授权本会话',
             onclick: () => {
                 if (reviewOpen || card.dataset.permAnswered || !live()
                     || document.querySelector('.ask.perm[data-scope-review="open"]')) return;
                 reviewOpen = true; review.hidden = false; card.dataset.scopeReview = 'open';
                 openRule.setAttribute('aria-expanded', 'true'); cancel.focus();
-            } }, p.canDirect === true ? '按规则允许…' : '本次会话都允许');
-        const cancel = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-cancel',
-            onclick: () => closeReview(true) }, '取消');
-        const confirm = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-confirm',
+            } }, p.canDirect === true ? '按规则允许…' : '本次会话都允许') : null;
+        const cancel = canRemember ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-cancel',
+            onclick: () => closeReview(true) }, '取消') : null;
+        const confirm = canRemember ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'perm-scope-confirm',
             onclick: () => {
                 if (!reviewOpen || card.dataset.permAnswered || !live()) { closeReview(); return; }
                 answer('always');
-            } }, '确认本会话规则');
-        const review = h('div', { class: 'scope-review', hidden: true, role: 'group', 'aria-label': '核对本会话授权范围', 'data-testid': 'perm-scope-review' },
-            h('p', null, '仅本会话有效。匹配此规则的待处理和后续请求可能不再逐次询问。'),
+            } }, '确认本会话规则') : null;
+        const review = canRemember ? h('div', { class: 'scope-review', hidden: true, role: 'group', 'aria-label': '核对本会话授权范围', 'data-testid': 'perm-scope-review' },
+            h('p', null, computer
+                ? '仅限本会话。允许 JANUS 操作本机窗口、截屏和使用鼠标键盘，符合范围的待处理与后续请求将直接执行。关闭「电脑操作」开关即可撤销。直接读取剪贴板、打开或关闭程序的指令仍需确认。点击和组合键也可能改变应用状态。'
+                : '仅本会话有效。匹配此规则的待处理和后续请求可能不再逐次询问。'),
             h('pre', { 'data-testid': 'perm-scope-rule' }, display.alwaysRule),
-            cancel, confirm);
+            cancel, confirm) : null;
         fb.addEventListener('keydown', e => {
             if (e.key === 'Enter' && !e.isComposing && fb.value.trim())
                 answer({ feedback: fb.value.trim() });
         });
-        const verb = p.tool === 'Edit' || p.tool === 'Write' ? '修改文件' : p.tool === 'Bash' || p.tool === 'PowerShell' ? '运行命令' : p.tool === 'WebFetch' ? '访问网页' : p.tool === 'Browser' ? '操作浏览器' : `使用 ${display.tool}`;
+        const verb = p.tool === 'Edit' || p.tool === 'Write' ? '修改文件' : p.tool === 'Bash' || p.tool === 'PowerShell' ? '运行命令' : p.tool === 'WebFetch' ? '访问网页' : p.tool === 'Browser' ? '操作浏览器' : computer ? '操作电脑' : `使用 ${display.tool}`;
         const allowOnce = h('button', { class: 'btn primary sm', 'data-once-answer': 'yes', onclick: () => answer('yes') }, '允许', h('span', { class: 'kbd' }, 'Y'));
         const denyOnce = h('button', { class: 'btn sm ghost', 'data-once-answer': 'no', onclick: () => answer('no') }, '拒绝', h('span', { class: 'kbd' }, 'N'));
-        const canDirect = req => req.canDirect === true && !req.danger;
+        const canDirect = req => !computer && req.canDirect === true && !req.danger;
         const direct = canDirect(p) ? h('button', {
             class: 'btn sm', type: 'button', 'data-testid': 'perm-direct',
             title: '允许当前和排队中的普通本地命令，后续普通命令直接运行。仍保留危险和敏感操作确认。',
@@ -3529,6 +3535,7 @@ function paletteCommands() {
         { label: '项目', icon: 'folder', run: () => go('projects') },
         { label: '子 Agent', icon: 'bot', hint: '内置和自定义的子 Agent', run: () => openSettings('agents') },
         { label: '设置', icon: 'settings', keys: 'Ctrl+,', run: () => openSettings('general') },
+        { label: '电脑操作与自检', icon: 'monitor', hint: 'Computer · 桌面、键鼠、截图、窗口控件', run: () => openSettings('computer') },
         { label: '模型服务', icon: 'spark', hint: 'API Key、模型', run: () => openSettings('providers') },
         { label: 'SSH 连接', icon: 'server', run: () => openSettings('connections') },
         { label: 'MCP 插件', icon: 'plug', run: () => openSettings('mcp') },
