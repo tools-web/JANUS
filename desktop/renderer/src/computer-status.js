@@ -19,6 +19,9 @@ export function computerCapabilities(report) {
     const screens = Array.isArray(report?.displays) ? report.displays.map(screenLabel).filter(Boolean) : [];
     const windows = report?.windowCount;
     const hasCount = Number.isSafeInteger(windows) && windows >= 0;
+    const languages = Array.isArray(report?.ocr?.languages) ? report.ocr.languages
+        .filter(tag => typeof tag === 'string' && /^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(tag) && tag.length <= 64)
+        .slice(0, 4).map(tag => ({ zh: '中文', en: '英语', ja: '日语', ko: '韩语' }[tag.split('-')[0]] ?? tag)) : [];
     return [
         {
             id: 'controls', icon: 'keyboard', label: '鼠标和键盘', ready: report?.controls === true,
@@ -40,6 +43,12 @@ export function computerCapabilities(report) {
                 'Windows UI 自动化接口可用。',
             remedy: '请确认本机可以运行 Windows PowerShell，再重新检测。' +
                 (report?.capture === true && screens.length ? '也可以先按截图定位。' : ''),
+        },
+        {
+            id: 'ocr', icon: 'file', label: '本地文字识别', ready: report?.ocr?.available === true && languages.length > 0,
+            hint: '检查 Windows OCR 语言。支持图片附件和屏幕文字。',
+            detail: '可用语言 · ' + [...new Set(languages)].join('、'),
+            remedy: '请在 Windows 语言选项里检查文字识别组件。也可使用窗口控件读取文字。',
         },
     ];
 }
@@ -92,7 +101,7 @@ export function mountComputerStatus(el, { windows, remote, plan, enabled, save, 
                     report ? icon(c.ready ? 'check' : 'alert') : null, status),
                 h('span', { class: 'computer-detail' }, !report ? c.hint : c.ready ? c.detail : c.remedy));
         }));
-        return capabilities.filter(c => c.ready).length;
+        return capabilities.filter(c => c.ready).length + ' / ' + capabilities.length;
     }
     async function inspect() {
         if (!windows || disposed || checking) return;
@@ -116,7 +125,7 @@ export function mountComputerStatus(el, { windows, remote, plan, enabled, save, 
             return;
         }
         const ready = paintHealth(result);
-        summary.textContent = ready + ' / 3 项就绪 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        summary.textContent = ready + ' 项就绪 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
     }
     paintHealth();
 
@@ -131,12 +140,13 @@ export function mountComputerStatus(el, { windows, remote, plan, enabled, save, 
             reason ? h('div', { class: 'computer-reason' }, icon(remote ? 'server' : 'info'), h('span', null, reason)) : null),
         windows ? h('section', { class: 'computer-inspection', 'aria-label': '环境自检' },
             h('div', { class: 'computer-line' }, h('h2', null, '环境自检'), summary, button),
-            h('p', null, '自检只检查本机组件，不会开启电脑操作或授权后续动作。'),
+            h('p', null, '自检按需准备随包组件，不会截屏、输入或开启电脑操作。'),
             health) : null,
         windows ? h('section', { class: 'computer-help', 'aria-label': '操作说明' },
             h('h2', null, '开始使用'),
             h('p', null, '打开目标窗口，回到本机会话，告诉 JANUS 应用名称和要做的事。点击偏移时，请它重新读取窗口控件或截取当前屏幕。'),
-            h('p', null, '截图可能包含私人信息。确认前请检查屏幕内容，密码和验证码由你自己输入。'),
+            h('p', null, '模型看不到图片时，可让 JANUS 识别屏幕指定区域的文字。截图或识别文字可能发给当前模型，请避开密码和验证码。'),
+            h('p', null, '只需提取图片文字时，把图片添加到输入框，点「提取文字」校对。此操作无需开启电脑权限。'),
             h('p', null, '普通点击、输入和截图可在确认卡片中授权本次会话。读取剪贴板、关闭窗口或打开应用仍需单独确认。'),
             h('p', null, '在 JANUS 中按 Esc 或点「停止」可中断运行。关闭电脑操作开关会清除会话授权。')) : null));
     return () => { disposed = true; };

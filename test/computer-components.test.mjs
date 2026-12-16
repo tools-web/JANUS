@@ -39,7 +39,7 @@ const report = {
 };
 test('the native fallback, DPI and visible window count are independent of window names', () => {
     const cards = computerCapabilities(report);
-    assert.deepEqual(cards.map(c => [c.id, c.ready]), [['controls', true], ['capture', true], ['uia', true]]);
+    assert.deepEqual(cards.map(c => [c.id, c.ready]), [['controls', true], ['capture', true], ['uia', true], ['ocr', false]]);
     assert.match(cards[0].detail, /Windows/);
     assert.match(cards[1].detail, /主屏.*1920.*1080.*150%\n.*1600.*900.*100%/);
     assert.match(cards[2].detail, /3/);
@@ -48,9 +48,9 @@ test('the native fallback, DPI and visible window count are independent of windo
 
 test('a loaded package alone does not mark the mouse, screen or UIA as available', () => {
     const ready = changes => computerCapabilities({ ...report, ...changes }).map(c => c.ready);
-    assert.deepEqual(ready({ nut: true, controls: false, uia: false }), [false, true, false]);
-    assert.deepEqual(ready({ capture: false }), [true, false, true]);
-    assert.deepEqual(ready({ displays: [] }), [true, false, true]);
+    assert.deepEqual(ready({ nut: true, controls: false, uia: false }), [false, true, false, false]);
+    assert.deepEqual(ready({ capture: false }), [true, false, true, false]);
+    assert.deepEqual(ready({ displays: [] }), [true, false, true, false]);
     const bad = computerCapabilities({ ...report, windowCount: 'excluded-count',
         displays: [null, { width: 'excluded-width', height: 12, scaleFactor: 'excluded-scale' }] });
     assert.equal(bad[1].ready, false);

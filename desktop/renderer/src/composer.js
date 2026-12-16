@@ -3,6 +3,7 @@ import { remoteComputerSession } from './computer-status.js';
 import { call, pathForFile } from './api.js';
 import { attachmentLabel, attachmentOpenPath, pathAttachment } from './attachment-display.js';
 import { imageFromDataUrl } from './attachment-image.js';
+import { attachmentOcrButton } from './attachment-ocr.js';
 import { S, emit } from './state.js';
 import { effectiveHomeOptions } from './home-options.js';
 import { clear, fmtTokens, h, icon, imgSrc, modelLabel } from './dom.js';
@@ -1196,6 +1197,7 @@ export class Composer {
     }
     // ───────── 附件 ─────────
     renderAtts() {
+        if (this.ocrPreview && !this.ocrPreview.current()) this.ocrPreview.close();
         this.renderAttachmentStatus();
         this.attsEl.hidden = !this.atts.length;
         this.attsEl.replaceChildren(...this.atts.map((a, i) => {
@@ -1212,9 +1214,11 @@ export class Composer {
                 } }, icon('external')) : null;
             const preview = h('span', { class: `attachment-preview${a.image ? ' is-image' : ''}`, 'aria-hidden': 'true' },
                 a.image ? h('img', { src: imgSrc(a.image), alt: '' }) : icon('file'));
+            const name = h('span', { class: 'attachment-name', title: label }, label);
+            const ocr = S.boot?.platform === 'win32' ? attachmentOcrButton(this, a) : null;
             return h('div', { class: 'attachment-card', role: 'group', 'aria-label': label },
                 preview,
-                h('span', { class: 'attachment-name', title: label }, label),
+                ocr ? h('div', { class: 'attachment-caption' }, name, ocr) : name,
                 h('div', { class: 'attachment-actions' }, open, remove));
         }));
     }

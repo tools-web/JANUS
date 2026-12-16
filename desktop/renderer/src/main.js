@@ -1488,11 +1488,11 @@ function jumpTranscriptTurn(dir = 1) {
 }
 function toggleAllTranscriptGroups(forceOpen) {
     if (S.screen !== 'session') return toast('请先打开一个会话');
-    const anyOpen = transcript.groupList.some(g => g.open) || Boolean(transcript.el.querySelector('.think-card.open'));
+    const anyOpen = transcript.groupList.some(g => g.open) || Boolean(transcript.el.querySelector('.think-card.open, details.notice-bundle[open]'));
     const want = forceOpen !== undefined ? Boolean(forceOpen) : !anyOpen;
     reading.hold();
     const res = transcript.setAllGroupsOpen(want);
-    toast(res.changed ? (want ? `已展开 ${res.changed} 处过程 / 思考组` : `已折叠 ${res.changed} 处过程 / 思考组`) : (want ? '全部过程组已处于展开状态' : '全部过程组已处于折叠状态'), 'info', 2000, 'grpfold');
+    toast(res.changed ? (want ? `已展开 ${res.changed} 组过程、思考或通知` : `已折叠 ${res.changed} 组过程、思考或通知`) : (want ? '所有分组已处于展开状态' : '所有分组已处于折叠状态'), 'info', 2000, 'grpfold');
 }
 function showShortcuts() {
     openShortcutsModal({
@@ -1553,7 +1553,7 @@ function viewMenu() {
         { sep: true },
         { label: '跳到下一条报错', icon: 'target', desc: 'Alt+E', onClick: () => jumpTranscriptError(1) },
         { label: '跳到上一轮提问', icon: 'up', desc: 'Alt+↑', onClick: () => jumpTranscriptTurn(-1) },
-        { label: '全部折叠 / 展开过程与思考组', icon: 'list', desc: 'Alt+C', onClick: () => toggleAllTranscriptGroups() },
+        { label: '全部折叠 / 展开过程、思考与通知', icon: 'list', desc: 'Alt+C', onClick: () => toggleAllTranscriptGroups() },
         { label: '轮换视图', icon: 'refresh', desc: 'Ctrl+O', onClick: () => void setView() },
         { label: '快捷键与指令速查…', icon: 'book', desc: 'Ctrl+/', onClick: () => showShortcuts() },
     ], { width: 300, alignRight: true });
@@ -1886,7 +1886,7 @@ function permCard(v, p) {
             } }, '确认本会话规则') : null;
         const review = canRemember ? h('div', { class: 'scope-review', hidden: true, role: 'group', 'aria-label': '核对本会话授权范围', 'data-testid': 'perm-scope-review' },
             h('p', null, computer
-                ? '仅限本会话。允许 JANUS 操作本机窗口、截屏和使用鼠标键盘，符合范围的待处理与后续请求将直接执行。关闭「电脑操作」开关即可撤销。直接读取剪贴板、打开或关闭程序的指令仍需确认。点击和组合键也可能改变应用状态。'
+                ? '仅限本会话。允许 JANUS 操作本机窗口、截屏、识别屏幕文字和使用鼠标键盘，符合范围的待处理与后续请求将直接执行。关闭「电脑操作」开关即可撤销。截图和识别文字可能发送给模型。直接读取剪贴板、打开或关闭程序的指令仍需确认。点击和组合键也可能改变应用状态。'
                 : '仅本会话有效。匹配此规则的待处理和后续请求可能不再逐次询问。'),
             h('pre', { 'data-testid': 'perm-scope-rule' }, display.alwaysRule),
             cancel, confirm) : null;
@@ -3535,7 +3535,7 @@ function paletteCommands() {
         { label: '项目', icon: 'folder', run: () => go('projects') },
         { label: '子 Agent', icon: 'bot', hint: '内置和自定义的子 Agent', run: () => openSettings('agents') },
         { label: '设置', icon: 'settings', keys: 'Ctrl+,', run: () => openSettings('general') },
-        { label: '电脑操作与自检', icon: 'monitor', hint: 'Computer · 桌面、键鼠、截图、窗口控件', run: () => openSettings('computer') },
+        { label: '电脑操作与自检', icon: 'monitor', hint: 'Computer · 桌面、键鼠、截图、窗口控件、OCR 文字识别', run: () => openSettings('computer') },
         { label: '模型服务', icon: 'spark', hint: 'API Key、模型', run: () => openSettings('providers') },
         { label: 'SSH 连接', icon: 'server', run: () => openSettings('connections') },
         { label: 'MCP 插件', icon: 'plug', run: () => openSettings('mcp') },

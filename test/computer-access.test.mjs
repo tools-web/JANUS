@@ -82,6 +82,7 @@ test('the installed Computer policy separates screenshot access from a read-only
     assert.deepEqual(await f.permit({ action: 'wait', screenshot_after: true }), once);
     assert.equal(f.requests[0].alwaysRule, rule);
     assert.deepEqual(await f.permit(sequence({ action: 'focus_window', hwnd: 123 }, click)), remembered);
+    assert.deepEqual(await f.permit({ action: 'read_screen' }), remembered);
     for (const step of [clipboard, { action: 'open_app' }, { action: 'window_action', window_op: 'close' }]) {
         assert.equal((await f.permit(sequence(click, step))).ok, false);
         assert.equal(f.requests.at(-1).alwaysRule, '');

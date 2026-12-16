@@ -1,6 +1,7 @@
 // solo 桌面端主进程：窗口、协议、IPC、通知、托盘、代理、定时任务。
 import { BrowserWindow, Menu, Notification, Tray, app, dialog, ipcMain, nativeImage, nativeTheme, net, protocol, safeStorage, screen, session as esession, shell, } from 'electron';
 import { makeDesktopFetch, makeFreshFetch } from './net-fetch.js';
+import { extractAttachmentText } from './desktop-ocr.js';
 import { nativeImageFitter } from './image-fitter.js';
 import { setImageFitter } from '../../src/image-fit.js';
 import crypto from 'node:crypto';
@@ -90,7 +91,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.28.0';
+const VERSION = '2.29.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -948,6 +949,7 @@ async function start() {
         },
         'chrome.info': () => ({ token: chromeBridge.token, port: chromeBridge.port, connected: chromeBridge.connected(), enabled: Boolean(prefs.chromeControl), extPath: path.join(PATHS.bundled, 'chrome-extension') }),
         'computer.check': () => checkComputerEnv(),
+        'image.ocr': request => extractAttachmentText(request?.image, nativeImage),
         'project.pick': async () => {
             const r = await dialog.showOpenDialog(win, { title: '选择项目文件夹', properties: ['openDirectory', 'createDirectory'], defaultPath: prefs.lastProject && !isRemoteLoc(prefs.lastProject) ? prefs.lastProject : undefined });
             if (r.canceled || !r.filePaths[0])

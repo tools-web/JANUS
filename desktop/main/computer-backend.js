@@ -39,13 +39,13 @@ export async function windowsInput(request, signal) {
     return result;
 }
 
-const common = new Set(['screenshot', 'list_displays', 'list_windows', 'cursor_position', 'mouse_move',
+const common = new Set(['screenshot', 'read_screen', 'list_displays', 'list_windows', 'cursor_position', 'mouse_move',
     'left_click', 'middle_click', 'right_click', 'double_click', 'triple_click', 'left_click_drag',
     'scroll', 'type', 'key', 'wait', 'focus_window', 'ui_tree', 'click_element', 'type_element']);
 export function sessionAction(input) {
     if (input?.action !== 'sequence') return common.has(input?.action);
     return Array.isArray(input.steps) && input.steps.length >= 1 && input.steps.length <= 12 &&
-        input.steps.every(step => common.has(step?.action));
+        input.steps.every(step => !['screenshot', 'read_screen'].includes(step?.action) && common.has(step?.action));
 }
 
 // One physical desktop, even when several sessions or tool calls are running.

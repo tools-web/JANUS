@@ -5,6 +5,7 @@ import { copyText, viewImage } from './ui.js';
 import { agentChip, agentInfo, workflowCard } from './workflows.js';
 import { addChildToIndex, indexChildrenByParent } from './task-index.js';
 import { attachmentLabel } from './attachment-display.js';
+import { appendRoutineNotice, replaceNoticeNode, routineNotice } from './notice-bundle.js';
 const NAMES = {
     Read: '读取', Edit: '编辑', Write: '写入', Bash: '命令', PowerShell: '命令', Grep: '搜索', Glob: '查找文件', RepoMap: '代码地图',
     WebFetch: '抓取网页', WebSearch: '联网搜索', Task: '子 Agent', TodoWrite: '任务清单', AskUserQuestion: '提问', Browser: '浏览器', Skill: 'Skill',
@@ -207,6 +208,8 @@ export class Transcript {
     }
     /** 切换视图：没手动展开 / 收起过的卡片和步骤按新视图重排（只重画步骤行，不重建整条对话） */
     applyView() {
+        for (const group of this.el.querySelectorAll('details.notice-bundle:not([data-manual])'))
+            group.open = this.view === 'verbose';
         for (const g of this.groupList) {
             if (!g.toggled)
                 this.setGroupOpen(g, this.defaultOpen(g));
@@ -657,7 +660,7 @@ export class Transcript {
         const el = h('div', { class: 'render-error', 'data-id': it?.id ?? '' }, icon('alert'), h('span', { class: 're-t' }, `这一条（${RENDER_KIND[it?.kind] ?? it?.kind ?? '未知类型'}）显示出错，已跳过，不影响其他内容`), h('button', { class: 'link re-copy', type: 'button', onclick: () => void copyText(`${it?.kind ?? ''} ${it?.id ?? ''}\n${String(e?.stack ?? e)}`) }, '复制错误'));
         try {
             if (old?.isConnected)
-                old.replaceWith(el);
+                replaceNoticeNode(old, el);
             else
                 this.insert(el);
             if (it?.id)
@@ -693,6 +696,8 @@ export class Transcript {
         if (!el)
             return;
         this.els.set(it.id, el);
+        if (it.kind === 'notice' && appendRoutineNotice(this.lastBlock(), el, this.view === 'verbose'))
+            return;
         this.insert(el);
         if (it.kind === 'changes' && !this.batching)
             this.refreshUndoButtons();
@@ -741,8 +746,9 @@ export class Transcript {
         }
         const fresh = this.render(it);
         if (fresh) {
-            el.replaceWith(fresh);
+            replaceNoticeNode(el, fresh);
             this.els.set(id, fresh);
+            if (it.kind === 'notice') this.actionRev++;
         }
     }
     /** 流式增量：数据已由调用方追加到 item 上（和会话状态共用同一个对象），这里只负责刷新显示 */
@@ -962,7 +968,7 @@ export class Transcript {
                     if (q) this.a.quoteReply(q);
                 }, 'sm') : null, Object.assign(iconBtn('refresh', '重新生成这一轮', () => !this.a.isRunning() && this.a.retry(), 'sm regen'), { hidden: !this.idle })));
             case 'notice':
-                return h('div', { class: `notice ${it.level}` }, icon(it.level === 'info' ? 'info' : 'alert'), h('span', null, it.text), it.level === 'error' ? h('button', { class: 'btn sm retry-btn', hidden: true, onclick: () => !this.a.isRunning() && this.a.retry() }, icon('refresh'), '重试') : null);
+                return h('div', { class: `notice ${it.level}`, 'data-routine': routineNotice(it) }, icon(it.level === 'info' ? 'info' : 'alert'), h('span', null, it.text), it.level === 'error' ? h('button', { class: 'btn sm retry-btn', hidden: true, onclick: () => !this.a.isRunning() && this.a.retry() }, icon('refresh'), '重试') : null);
             case 'workflow': {
                 // Bind controls to the snapshot which supplied their labels.
                 const run = it.run;
@@ -1465,6 +1471,8 @@ export class Transcript {
         }
         if (!el)
             return false;
+        const bundle = it.kind === 'notice' && el.closest('details.notice-bundle');
+        if (bundle) bundle.open = true;
         el.scrollIntoView({ block: opts.block ?? 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
         el.classList.remove('flash');
         void el.offsetWidth;
@@ -1492,7 +1500,14 @@ export class Transcript {
                 changed++;
             }
         }
-        return { total: this.groupList.length, changed, open: want };
+        const bundles = this.el.querySelectorAll('details.notice-bundle');
+        for (const bundle of bundles) {
+            bundle.dataset.manual = '1';
+            if (bundle.open === want) continue;
+            bundle.open = want;
+            changed++;
+        }
+        return { total: this.groupList.length + bundles.length, changed, open: want };
     }
     /** 2.6.71：按用户提问轮次快速跳转（Alt+↑ 上一轮 / Alt+↓ 下一轮） */
     jumpTurn(dir = 1) {

@@ -9,6 +9,7 @@ import { resolveSoloHome } from './solo-home.js';
 const helpers = new Map([
     ['image', new URL('./image-helper.ps1', import.meta.url)],
     ['input', new URL('../desktop/main/computer-input.ps1', import.meta.url)],
+    ['ocr', new URL('./local-ocr.ps1', import.meta.url)],
 ]);
 const digest = data => createHash('sha256').update(data).digest('hex');
 const preparing = new Map();
@@ -61,11 +62,11 @@ export async function runHelper(name, payload, signal) {
     const source = bytes.toString('utf8').replace(/^\uFEFF/, '');
     const encoded = Buffer.from(source, 'utf16le').toString('base64');
     const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const maxBuffer = name === 'image' ? 4 * 1024 * 1024 : 8192;
+    const maxBuffer = name === 'image' ? 4 * 1024 * 1024 : name === 'ocr' ? 64 * 1024 : 8192;
     return new Promise((resolve, reject) => {
         const child = execFile(exe, ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded], {
             windowsHide: true, encoding: 'buffer', maxBuffer, timeout: 20000,
-            signal: name === 'image' ? signal : undefined,
+            signal: name === 'input' ? undefined : signal,
         }, (error, output) => {
             if (signal?.aborted) return reject(new Error('Interrupted'));
             if (error) return reject(new Error(error.killed ? '本地组件超时，请核对操作结果' : '本地组件运行失败'));
