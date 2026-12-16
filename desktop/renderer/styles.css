@@ -757,6 +757,23 @@ a { color: var(--accent-ink); }
 .composer .attachment-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; background: var(--hover); }
 @container composer (max-width: 360px) { .composer .attachment-card { grid-template-columns: 40px minmax(0, 1fr) auto; flex-basis: 100%; max-width: 100%; min-height: 64px; gap: 8px; padding: 8px; } .composer .attachment-preview { width: 40px; height: 40px; } .composer .attachment-preview > .i { width: 20px; height: 20px; } .composer .attachment-action { width: 32px; height: 32px; } }
 @media (prefers-reduced-motion: reduce) { .composer .attachment-card, .composer .attachment-action { transition: none; } }
+.attachment-caption { min-width: 0; display: grid; gap: 2px; justify-items: start; }
+.composer .attachment-caption .attachment-name { -webkit-line-clamp: 1; max-width: 100%; }
+.attachment-caption button { min-height: 26px; max-width: 100%; padding: 1px 3px; margin-left: -3px; border: 0; border-radius: 4px; background: transparent; color: var(--accent-ink); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.attachment-caption button:hover { text-decoration: underline; background: var(--hover); }
+.attachment-caption button:focus-visible { outline: 2px solid var(--accent); }
+.dialog.wide:has(.ocr-preview) { width: min(920px, calc(100vw - 32px)); max-height: 90vh; }
+.ocr-review { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.ocr-review img, .dialog .ocr-review textarea { width: 100%; min-width: 0; height: clamp(150px, 46vh, 490px); margin: 0; }
+.ocr-review img { object-fit: contain; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; }
+.dialog .ocr-review textarea { resize: none; font-family: var(--font); font-size: 14px; }
+.dialog .ocr-status { margin: 10px 0 0; font-size: 13px; }
+.dialog .ocr-preview .actions { flex-wrap: wrap; margin-top: 12px; }
+@media (max-width: 660px) {
+    .ocr-review { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .ocr-review img { height: 18vh; }
+    .dialog .ocr-review textarea { height: 25vh; }
+}
 .cbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; margin-top: 10px; }
 /* Keep the send action inside the padded editor; long model names may shrink, not push it out. */
 .cbar > .icon-btn, .cbar > .cpill { flex-shrink: 0; }

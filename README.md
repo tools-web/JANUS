@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.28.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.29.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.29.0**　图片附件可以在本机提取文字、校对后再发。纯文字模型也能识别屏幕文字。连续的后台成功通知自动合并，失败提醒保持可见。[查看图解](docs/desktop-ocr.md)
 
 **v2.28.0**　按 **Ctrl+K** 搜「电脑操作与自检」。新版修复窗口聚焦、控件定位和副屏点击，支持会话授权。缺少键鼠组件或模型无法解码图片时，自动调用本地后备工具。[查看图解](docs/computer-control.md)
 
@@ -56,6 +58,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **本地文字识别与通知折叠（v2.29.0）** | 图片转文字，按区域读屏，合并连续的常规通知。[查看用法](docs/desktop-ocr.md) |
 | **电脑操作与自动修复（v2.28.0）** | 检测 Windows 操控环境，按控件操作，按需安装随包组件，修复被拒绝的图片。[查看用法](docs/computer-control.md) |
 | **任务看板（v2.27.0）** | 按状态查看任务，叠加项目和关键词筛选，临时关注正在跟进的会话。[查看用法](docs/task-board.md) |
 | **命令直行（v2.26.0）** | 普通本地命令默认直接运行，也能从审批卡片切换单个会话。[查看用法](docs/command-mode.md) |

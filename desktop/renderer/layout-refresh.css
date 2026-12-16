@@ -684,6 +684,41 @@
 }
 .notice.error .i { color: var(--red); }
 
+.notice-bundle { min-width: 0; margin-block: 7px; }
+.notice-bundle > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  list-style: none;
+}
+.notice-bundle > summary::-webkit-details-marker { display: none; }
+.notice-bundle > summary:hover { background: var(--hover); color: var(--ink); }
+.notice-bundle > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.notice-bundle > summary .i { flex: none; width: 14px; height: 14px; }
+.notice-bundle[open] > summary .i { transform: rotate(90deg); }
+.notice-bundle > .notice {
+  margin: 0 0 0 18px;
+  max-width: calc(100% - 18px);
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+.notice-bundle > .notice .i { display: none; }
+.notice-bundle > .notice span { overflow-wrap: anywhere; }
+
 /* 文件变更卡片：高亮文件名 + 次要目录路径 */
 .codeblock,
 .card { box-shadow: var(--edge); }
