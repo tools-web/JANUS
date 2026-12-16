@@ -9,7 +9,7 @@
  * @typedef {{id:string, updated?:number, reason?:string, awaitingSubagents?:number, pendingTools?:number}} Recovery
  * @typedef {{queued?:Map<string,number>, held?:Map<string,number>, unread?:Set<string>, interrupted?:Recovery[], now?:number}} Extras
  * @typedef {{id:string, title:string, cwd:string, workflow:string, updated:number, type:string, bucket:Bucket,
- *    label:string, detail:string, icon:string, rank:number, unread:boolean, managed:boolean, stamp:string}} Entry
+ *    label:string, detail:string, step:number, total:number, icon:string, rank:number, unread:boolean, managed:boolean, stamp:string}} Entry
  * @typedef {{id?:string, result?:string, index?:number, steps?:unknown[], active?:boolean}} Run
  */
 const recent = 72 * 3600_000;
@@ -84,9 +84,15 @@ export function inboxEntries(sessions, extras = {}) {
         const held = count(extras.held?.get(s.id));
         const unread = !!extras.unread?.has(s.id);
         const workflow = s.workflow || '';
-        const step = a.step && a.total ? `第 ${a.step}/${a.total} 步` : '';
-        const waiting = count(a.permissions) + count(a.questions);
-        const busy = !!(s.running || a.background || a.outcome === 'active');
+        const total = count(a.total);
+        const position = count(a.step) <= total ? count(a.step) : 0;
+        const step = position ? '第 ' + position + '/' + total + ' 步' : '';
+        const permissions = count(a.permissions), questions = count(a.questions);
+        const waiting = permissions + questions;
+        const background = count(a.background);
+        const pendingTools = count(interrupted?.pendingTools);
+        const outcome = ['paused', 'stopped', 'failed', 'done', 'cancelled', 'active'].includes(a.outcome) ? a.outcome : '';
+        const busy = !!(s.running || background || outcome === 'active');
         const refine = count(a.refine) || (!busy ? count(interrupted?.awaitingSubagents) : 0);
         const pending = queued > 0 ? `${queued} 条排队` : '';
         const saved = held > 0 ? `${held} 条暂存` : '';
@@ -94,32 +100,32 @@ export function inboxEntries(sessions, extras = {}) {
         function add(bucket, type, label, icon, rank, detail = '') {
             const details = [detail, step, pending, saved].filter(Boolean).join(' · ');
             entries.push({ id: s.id, title: s.title || '新会话', cwd: s.cwd || '', workflow,
-                updated, type, bucket, label, detail: details, icon, rank, unread, managed: a.managed,
-                stamp: JSON.stringify([s.id, s.cwd, type, updated, a.outcome, a.step, a.total, a.permissions, a.questions, refine, queued, held]) });
+                updated, type, bucket, label, detail: details, step: position, total, icon, rank, unread, managed: a.managed,
+                stamp: JSON.stringify([s.id, s.cwd, type, updated, outcome, position, total, permissions, questions, refine, queued, held, background, pendingTools]) });
         }
         if (s.waiting || waiting) {
-            const text = [a.permissions && `${a.permissions} 项权限`, a.questions && `${a.questions} 个问题`].filter(Boolean).join(' · ');
-            add('waiting', 'request', a.permissions ? '待确认' : a.questions ? '待回答' : '待回应',
-                a.permissions ? 'shield' : 'message', 0, text);
+            const text = [permissions && `${permissions} 项权限`, questions && `${questions} 个问题`].filter(Boolean).join(' · ');
+            add('waiting', 'request', permissions ? '待确认' : questions ? '待回答' : '待回应',
+                permissions ? 'shield' : 'message', 0, text);
         } else if (refine) {
             add('waiting', 'refine', '待细化', 'bot', 1, `${refine} 个子 Agent`);
         } else if (busy) {
-            add('running', 'running', s.running || a.outcome === 'active' ? '运行中' : '后台运行', 'pulse', 4,
-                a.background ? `${a.background} 项后台任务` : '');
-        } else if (a.outcome === 'paused') {
+            add('running', 'running', s.running || outcome === 'active' ? '运行中' : '后台运行', 'pulse', 4,
+                background ? `${background} 项后台任务` : '');
+        } else if (outcome === 'paused') {
             add('waiting', 'checkpoint', '待复核', 'checkpoint', 2, '步骤前暂停');
         } else if (queued) {
             add('waiting', 'queue', '待发送', 'list', 3);
         } else if (held) {
             add('waiting', 'held', '待取回', 'archive', 3);
-        } else if (a.failed || a.outcome === 'failed') {
+        } else if (a.failed || outcome === 'failed') {
             add('recover', 'failed', '运行失败', 'alert', 5);
-        } else if (a.outcome === 'stopped' || a.stopped || interrupted) {
+        } else if (outcome === 'stopped' || a.stopped || interrupted) {
             const goal = interrupted?.reason === 'active_goal';
             add('recover', 'stopped', goal ? '目标未完成' : '已中断', goal ? 'target' : 'history', 6,
-                interrupted?.pendingTools ? `${interrupted.pendingTools} 步待核对` : '');
-        } else if (unread || ((a.outcome === 'done' || a.outcome === 'cancelled') && updated && now - updated <= recent)) {
-            const ended = a.outcome === 'cancelled';
+                pendingTools ? `${pendingTools} 步待核对` : '');
+        } else if (unread || ((outcome === 'done' || outcome === 'cancelled') && updated && now - updated <= recent)) {
+            const ended = outcome === 'cancelled';
             add('finished', 'finished', unread ? '有新动态' : ended ? '已取消' : '已完成',
                 unread ? 'message' : ended ? 'stop' : 'check', unread ? 7 : 8);
         }

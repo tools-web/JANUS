@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.26.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.27.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -82,6 +82,12 @@ npm start -- "--user-data-dir=$lab\chromium"
 - `workflow-form.js` 用项目原始标识、作用域和工作流 ID 计算本机查找键。按模板定义和字段顺序另外计算版本摘要。两者通过 Web Crypto 在窗口内生成。应用时重新核对空项和已有旗标。
 - `run-presets.js` 将所有预设作为一份带格式版本的加密文件写入。保存和删除都比较读取时的版本，在写锁内再次核对。等待系统加密服务期间不占用锁。预设不会写入项目目录。旧 `solo.wfLastInputs` 只支持手动读取和确认后清理。
 - 复测时使用独立配置。先保存两个字段和一个复核点，重启，手动编辑其中一项后应用。确认只填空项。改动模板后重新打开，再检查同名工作流无法复用旧值。选择分支、保存或应用都不应创建会话。
+
+## 任务看板
+
+F7 和命令面板共用 `desktop/renderer/src/inbox.js`。列表与看板都从 `inbox-model.js` 读取任务摘要，先按项目、搜索词和关注筛选，再由 `inbox-board.js` 分列、分页和计算方向键的目标。单个状态的网格宽度取自 CSS 变量 `--cols`。工作流可能跳转或重复，步骤圆点只标记当前索引。
+
+`inbox-board-ui.js` 只把手动选择的布局写入 `janus.inbox.layout.v1`。关注的会话 ID 放在当前窗口的 Set 中。卡片沿用收件箱的状态核对和会话跳转，不新增 IPC 或执行入口。改动后运行 `node --test test/inbox-board.test.mjs test/task-inbox.test.mjs test/inbox-projects.test.mjs`，再用桌面端检查多列翻页、窄窗键盘导航和任务状态变化时的焦点。
 
 ## 桌面命令权限
 

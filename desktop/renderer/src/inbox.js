@@ -2,6 +2,8 @@ import { ago, h, icon, locName, locParts, isRemote } from './dom.js';
 import { confirmDialog, errorToast, openDialog, showMenu, toast } from './ui.js';
 import { inboxResults, projectKey } from './inbox-model.js';
 import { inboxProjects } from './inbox-projects.js';
+import { boardColumns, boardNeighbor, boardPageSize } from './inbox-board.js';
+import { boardNodes, isWatched, preferBoard, saveLayout, toggleWatch } from './inbox-board-ui.js';
 
 const groups = [
     ['all', '全部'], ['waiting', '待处理'], ['running', '运行中'], ['recover', '可恢复'], ['finished', '近期结果'],
@@ -46,7 +48,10 @@ export function paintReminder(slot, entries, dismissed, show) {
 /** Live, read-only task overview. All decisions stay inside the owning session. */
 export function openInbox({ project, read, refresh, visit, closed, marks, initial = 'all' }) {
     const opener = document.activeElement;
-    let filter = initial, selected = '', loading = false, disposed = false, opening = false;
+    let filter = initial === 'board' ? 'all' : initial, selected = '', loading = false, disposed = false, opening = false;
+    let board = initial === 'board' || preferBoard(), only = false, limits = {}, columns = [];
+    const showingBoard = () => board && filter !== 'marks';
+    const actionFor = row => row.managed ? '从侧栏打开' : actions[row.type];
     let projects = [], labels = new Map(), menu, queryRevision = 0;
     const projectTitle = loc => labels.get(projectKey(loc))?.name || projectName(loc);
     let rows = [], limit = 40, signature = '', composing = false;
@@ -94,10 +99,25 @@ export function openInbox({ project, read, refresh, visit, closed, marks, initia
         b.dataset.filter = id;
         return b;
     });
+    const switchView = button('ib-switch', '切换到任务看板', () => {
+        if (opening || disposed) return;
+        board = !board;
+        only = false;
+        if (!saveLayout(board)) toast('视图偏好仅在本窗口有效');
+        reset();
+    });
+    const watchedCount = h('span');
+    const watched = button('ib-only', '仅看本窗口关注的任务', () => {
+        if (opening || disposed) return;
+        only = !only;
+        reset();
+    }, icon('star'), h('span', { class: 'ib-only-text' }, '仅看关注'), watchedCount);
     const summary = h('span', { role: 'status', 'aria-live': 'polite' });
     const help = h('span');
     const body = h('div', { class: 'task-inbox' }, heading,
-        h('label', { class: 'ib-search' }, icon('search'), input, h('kbd', null, '↑ ↓')),
+        h('div', { class: 'ib-tools' },
+            h('label', { class: 'ib-search' }, icon('search'), input, h('kbd', null, '↑ ↓')),
+            watched, switchView),
         h('div', { class: 'ib-tabs', role: 'group', 'aria-label': '筛选状态' }, tabs),
         error, list,
         h('footer', null, summary, help));
@@ -108,13 +128,16 @@ export function openInbox({ project, read, refresh, visit, closed, marks, initia
         closed();
         if (!opening && opener?.isConnected) opener.focus({ preventScroll: true });
     } });
-    body.closest('.dialog').setAttribute('aria-label', '任务收件箱');
+    const dialog = body.closest('.dialog');
 
     function reset() {
         queryRevision++;
         showError('');
         limit = 40;
+        limits = {};
+        signature = '';
         list.scrollTop = 0;
+        for (const deck of list.querySelectorAll('.ib-deck')) deck.scrollTop = 0;
         render();
     }
     function showError(message) {
@@ -140,6 +163,7 @@ export function openInbox({ project, read, refresh, visit, closed, marks, initia
         opening = true;
         const wanted = queryRevision;
         showError('');
+        if (list.contains(document.activeElement)) input.focus({ preventScroll: true });
         list.inert = true;
         reload.disabled = true;
         try {
@@ -176,7 +200,7 @@ export function openInbox({ project, read, refresh, visit, closed, marks, initia
     }
     function createRow(row) {
         const project = projectTitle(row.cwd);
-        const action = row.managed ? '从侧栏打开' : actions[row.type];
+        const action = actionFor(row);
         const details = [project, row.workflow && !row.title.startsWith(row.workflow) && row.workflow, row.detail]
             .filter(Boolean).join(' · ');
         const title = row.managed ? '涉及独立运行环境，请从会话侧栏打开' : [row.label, row.title, details, action].join(' · ');
@@ -265,20 +289,54 @@ export function openInbox({ project, read, refresh, visit, closed, marks, initia
         remove.dataset.key = row.key;
         return h('div', { class: 'ib-mark-row' }, jump, preview, remove, panel);
     }
+    function change(id) {
+        if (disposed || opening || !showingBoard()) return;
+        queryRevision++;
+        toggleWatch(id);
+        render();
+    }
+    function more(id, start) {
+        if (disposed || opening) return;
+        queryRevision++;
+        limits[id] = start + boardPageSize;
+        render();
+        const lane = [...list.querySelectorAll('.ib-lane')].find(el => el.dataset.lane === id);
+        const first = lane?.querySelectorAll('.ib-card')[start];
+        (first?.querySelector('button:not(:disabled)') ?? input).focus();
+    }
     function render(entries = read()) {
         if (disposed || composing) return;
         const reviewing = filter === 'marks';
         const allMarks = marks?.list() ?? [];
         const marked = (selected || input.value) ? marks?.list(selected, input.value) ?? [] : allMarks;
         ({ projects, index: labels } = inboxProjects(entries, allMarks, project, selected));
-        const { counts, rows: next } = inboxResults(entries, {
+        const onBoard = showingBoard();
+        body.classList.toggle('board-mode', onBoard);
+        const title = onBoard ? '任务看板' : '任务收件箱';
+        dialog.setAttribute('aria-label', title);
+        if (heading.querySelector('h2').textContent !== title) heading.querySelector('h2').textContent = title;
+        list.classList.toggle('ib-board', onBoard);
+        list.classList.toggle('ib-single', onBoard && filter !== 'all');
+        switchView.hidden = reviewing;
+        if (switchView.dataset.layout !== String(board)) {
+            switchView.dataset.layout = String(board);
+            switchView.title = board ? '切换到任务列表' : '切换到任务看板';
+            switchView.setAttribute('aria-label', switchView.title);
+            switchView.replaceChildren(icon(board ? 'list' : 'layers'), h('span', null, board ? '列表' : '看板'));
+        }
+        watched.hidden = !onBoard;
+        watched.setAttribute('aria-pressed', String(only));
+        const followed = onBoard ? entries.filter(r => isWatched(r.id)) : [];
+        watchedCount.textContent = onBoard ? inboxResults(followed, {project: selected, query: input.value}).counts.all : '';
+        const { counts, rows: next } = inboxResults(onBoard && only ? followed : entries, {
             filter: reviewing ? 'all' : filter, project: selected, query: input.value,
         });
         counts.marks = marked.length;
         input.placeholder = reviewing ? '搜索会话、项目或轮次（如第6轮）' : '搜索会话、项目或工作流';
         input.setAttribute('aria-label', reviewing ? '搜索回看标记' : '搜索任务');
         help.textContent = reviewing ? '选中标记后按空格预览，按 Enter 定位' : '打开会话后再确认操作或继续工作流';
-        list.setAttribute('aria-label', reviewing ? '回看标记' : '任务列表');
+        if (onBoard) help.textContent = '方向键移动 · Enter 打开 · 星标只在本窗口保留';
+        list.setAttribute('aria-label', reviewing ? '回看标记' : onBoard ? '任务看板' : '任务列表');
         scopeBox.hidden = !projects.length;
         scopeLabel.textContent = selected || project ? projectTitle(selected || project) : '全部项目';
         scope.setAttribute('aria-pressed', String(!!selected));
@@ -292,17 +350,23 @@ export function openInbox({ project, read, refresh, visit, closed, marks, initia
             tab.lastChild.textContent = counts[id];
         });
         rows = reviewing ? marked : next;
-        const visible = rows.slice(0, limit);
-        const key = JSON.stringify([filter, selected, input.value, rows.length,
+        columns = onBoard ? boardColumns(rows, { filter, limits }) : [];
+        const visible = onBoard ? columns.flatMap(c => c.rows) : rows.slice(0, limit);
+        const key = JSON.stringify([onBoard, only, filter, selected, input.value, rows.length, columns.map(c => c.total),
             visible.map(r => reviewing ? [r.key, r.mark.saved, r.title, projectTitle(r.cwd), r.reason, r.label] :
-                [r.stamp, r.title, r.workflow, r.label, r.detail, r.managed, projectTitle(r.cwd)])]);
+                [r.stamp, r.title, r.workflow, r.label, r.detail, r.managed, projectTitle(r.cwd), onBoard && isWatched(r.id)])]);
         if (signature === key) return;
         signature = key;
         const previous = document.activeElement;
         const focused = list.contains(previous);
         collapsePreview();
-        const nodes = visible.map(reviewing ? markNode : createRow);
-        if (rows.length > limit) nodes.push(button('ib-more', reviewing ? '显示更多标记' : '显示更多任务', () => {
+        const offsets = new Map();
+        if (onBoard) for (const deck of list.querySelectorAll('.ib-deck'))
+            offsets.set(deck.parentElement.dataset.lane, deck.scrollTop);
+        const top = list.scrollTop;
+        const nodes = onBoard && rows.length ? boardNodes(columns, { open, change, projectTitle, actionFor, more })
+            : visible.map(reviewing ? markNode : createRow);
+        if (!onBoard && rows.length > limit) nodes.push(button('ib-more', reviewing ? '显示更多标记' : '显示更多任务', () => {
             const first = limit;
             limit += 40;
             render();
@@ -310,26 +374,34 @@ export function openInbox({ project, read, refresh, visit, closed, marks, initia
             (reviewing ? item?.querySelector('button:not(:disabled)') : item)?.focus();
         }, `显示更多 · 还有 ${rows.length - limit} 项`));
         if (!nodes.length) {
-            const filtered = input.value.trim() || selected || (!reviewing && filter !== 'all');
+            const filtered = input.value.trim() || selected || (!reviewing && filter !== 'all') || (onBoard && only);
             const empty = h('div', { class: 'ib-empty' }, icon(filtered ? 'search' : 'check'),
                 h('strong', null, reviewing ? (filtered ? '没有匹配的标记' : '还没有回看标记') :
-                    filtered ? '没有匹配的任务' : '目前没有待处理的任务'),
-                h('span', null, filtered ? '试试其他状态或项目。' : reviewing ?
+                    onBoard && only ? '没有符合条件的关注任务' : filtered ? '没有匹配的任务' : '目前没有待处理的任务'),
+                h('span', null, onBoard && only ? '取消筛选后，点任务卡上的星标即可关注。' : filtered ? '试试其他状态或项目。' : reviewing ?
                     '点提问旁或回答末尾的书签，下次可以从这里直接回到那一轮。' :
                     '需要你确认的操作、进行中的会话和最近完成的工作流会显示在这里。'),
                 filtered && button('ib-more', '清除全部筛选', () => {
-                    input.value = ''; filter = reviewing ? 'marks' : 'all'; selected = ''; reset(); input.focus();
+                    input.value = ''; filter = reviewing ? 'marks' : 'all'; selected = ''; only = false; reset(); input.focus();
                 }, '清除筛选'));
             nodes.push(empty);
         }
         list.replaceChildren(...nodes);
+        if (onBoard) {
+            list.scrollTop = top;
+            for (const deck of list.querySelectorAll('.ib-deck'))
+                deck.scrollTop = offsets.get(deck.parentElement.dataset.lane) ?? 0;
+        }
         summary.textContent = (selected ? '所选项目' : '全部项目') + ' · ' + rows.length + (reviewing ? ' 个标记' : ' 项');
         if (reviewing && marks.error()) showError(marks.error());
         if (focused && !opening) {
-            const selector = previous.classList.contains('ib-unmark') ? '.ib-unmark' :
+            const selector = previous.classList.contains('ib-watch') ? '.ib-watch' :
+                previous.classList.contains('ib-more') ? '.ib-more' :
+                previous.classList.contains('ib-unmark') ? '.ib-unmark' :
                 previous.classList.contains('ib-peek') ? '.ib-peek' : '.ib-row';
             const match = [...list.querySelectorAll(selector)].find(n => n.dataset.key === previous.dataset.key && !n.disabled);
             (match || input).focus({ preventScroll: true });
+            if (onBoard && match) match.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
     }
     input.addEventListener('compositionstart', () => { composing = true; });
@@ -337,7 +409,18 @@ export function openInbox({ project, read, refresh, visit, closed, marks, initia
     input.addEventListener('input', () => { if (!composing) reset(); });
     body.addEventListener('keydown', e => {
         if (e.defaultPrevented || composing || e.isComposing || e.keyCode === 229 || opening ||
-            e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) return;
+            e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        if (showingBoard() && e.target.matches?.('.ib-watch, .ib-row') && e.key.startsWith('Arrow')) {
+            e.preventDefault();
+            const width = columns.length === 1 ? Number(getComputedStyle(list).getPropertyValue('--cols')) : 1;
+            const id = boardNeighbor(columns, e.target.dataset.key, e.key, width);
+            const match = id && [...list.querySelectorAll('.ib-row')].find(el => el.dataset.key === id);
+            const target = match ?? (e.key === 'ArrowUp' ? input : null);
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) return;
         if (e.key === ' ') {
             if (e.target.matches?.('.ib-row[data-type=mark]:not(:disabled)')) {
                 e.preventDefault();
