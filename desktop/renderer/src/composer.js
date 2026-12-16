@@ -1,4 +1,5 @@
 import { createComposerLayout } from './composer-layout.js';
+import { remoteComputerSession } from './computer-status.js';
 import { call, pathForFile } from './api.js';
 import { attachmentLabel, attachmentOpenPath, pathAttachment } from './attachment-display.js';
 import { imageFromDataUrl } from './attachment-image.js';
@@ -843,16 +844,22 @@ export class Composer {
             errorToast(e);
         }
     }
+    computerSaving = false;
     async toggleComputer() {
-        if (S.boot.platform !== 'win32')
+        if (S.boot.platform !== 'win32' || this.computerSaving || remoteComputerSession(this.hk.state(), this.hk.cwd?.()))
             return;
+        this.computerSaving = true;
+        this.sync();
         try {
             S.prefs = await call('prefs.set', { computer: !S.prefs.computer });
             emit('prefs');
-            this.sync();
         }
-        catch (e) {
-            errorToast(e);
+        catch {
+            toast('电脑操作开关未保存，请在设置中重试。', 'error');
+        }
+        finally {
+            this.computerSaving = false;
+            this.sync();
         }
     }
     syncSig = '';
@@ -866,13 +873,14 @@ export class Composer {
         // 0.80 UI：默认 Standard 档不再占位显示，只有 Fast 才单独标出（详情仍在悬停提示和模型菜单里）
         const fast = (st ? st.serviceTier : ho?.serviceTier) === 'priority';
         const webOn = st ? Boolean(st.web) : Boolean(ho?.web);
-        const compOn = S.boot.platform === 'win32' ? Boolean(S.prefs.computer) : false;
+        const remote = remoteComputerSession(st, this.hk.cwd?.());
+        const compOn = S.boot.platform === 'win32' && !remote && Boolean(S.prefs.computer);
         const dom = S.prefs?.workDomain || 'auto';
         const wmode = S.prefs?.workspaceMode || 'work';
         const model = st?.model ?? ho?.model ?? def ?? '';
         const provKey = st?.provider ?? ho?.provider ?? '';
         const busyNow = this.running();
-        const sig = `${running ? 1 : 0}|${busyNow ? 1 : 0}|${mode.id}|${provKey}|${model}|${eff.id ?? ''}|${fast ? 1 : 0}|${webOn ? 1 : 0}|${compOn ? 1 : 0}|${dom}|${wmode}|${st ? 1 : 0}`;
+        const sig = `${running ? 1 : 0}|${busyNow ? 1 : 0}|${mode.id}|${provKey}|${model}|${eff.id ?? ''}|${fast ? 1 : 0}|${webOn ? 1 : 0}|${compOn ? 1 : 0}|${remote ? 1 : 0}|${this.computerSaving ? 1 : 0}|${dom}|${wmode}|${st ? 1 : 0}`;
         if (sig !== this.syncSig) {
             this.syncSig = sig;
             this.modeBtn.className = `cpill mode mode-${mode.id}`;
@@ -887,13 +895,17 @@ export class Composer {
             this.webBtn.setAttribute('aria-pressed', String(webOn));
             if (S.boot.platform === 'win32') {
                 this.compBtn.hidden = false;
+                this.compBtn.disabled = remote || this.computerSaving;
+                this.compBtn.setAttribute('aria-label', remote ? '电脑操作，SSH 会话不可用' : '电脑操作');
+                this.compBtn.setAttribute('aria-busy', String(this.computerSaving));
                 this.compBtn.setAttribute('aria-pressed', String(compOn));
                 this.compBtn.className = `cpill comp ${compOn ? 'on' : ''}`;
                 // DOM 的 replaceChildren 会把 null 变成文字 "null"（之前关着时显示"电脑 null"），只传实际节点
                 this.compBtn.replaceChildren(...[icon('monitor'), h('span', { class: 'lbl' }, '电脑'), compOn ? h('i', { class: 'cap-dot', 'aria-hidden': 'true' }) : null].filter(Boolean));
-                this.compBtn.title = compOn
-                    ? '电脑操作：开（支持多屏高分屏、中文剪贴板防乱码、UI 控件树精准点击、窗口管理与连招）。点击关闭 · 当前会话立即生效'
-                    : '电脑操作：关。点击开启，让 agent 能精准操控本机桌面（支持 UI 控件树与中文输入）· 当前会话立即生效';
+                this.compBtn.title = remote ? 'SSH 会话无法操作本机桌面，请切换到本机项目。'
+                    : this.computerSaving ? '正在保存电脑操作设置…'
+                    : compOn ? '电脑操作已开启。点击关闭并清除本机会话授权。按 Ctrl+K 搜「电脑操作」可自检。'
+                    : '点击开启所有本机会话的电脑操作。按 Ctrl+K 搜「电脑操作」可自检。';
             }
             else {
                 this.compBtn.hidden = true;

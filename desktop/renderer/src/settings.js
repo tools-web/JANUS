@@ -5,7 +5,8 @@ import { readCustodyView } from './custody-view.js';
 import { auditReviewPage } from './audit-review.js';
 import { createMitmCenterView, createReportCenterView, createTrafficAuditView, createVulnHubView, createWorkLinkGoalView } from './sentinel-panel.js';
 import { call, onEvent } from './api.js';
-import { S, currentLoc, emit } from './state.js';
+import { S, currentLoc, currentView, emit } from './state.js';
+import { mountComputerStatus, remoteComputerSession } from './computer-status.js';
 import { append, ago, clear, debounce, dismiss, enter, fmtTokens, h, icon, iconBtn, isRemote, locLabel, locName, logo, shortPath } from './dom.js';
 import { confirmDialog, errorToast, openDialog, promptDialog, showMenu, toast } from './ui.js';
 import { MODES } from './composer.js';
@@ -55,7 +56,7 @@ const GROUPS = [
             { id: 'agents', label: '子 Agent', icon: 'bot', keywords: '子 Agent 自定义 agents 审查员 探索者 执行者 测试员 规划师' },
             { id: 'skills', label: 'Skills', icon: 'book', keywords: '技能 命令 已移出 插件 共享 启用 停用 批量 恢复 github 安装 调试 测试 设计 取证 攻防 日常 写作' },
             { id: 'browser', label: '浏览器', icon: 'globe', keywords: 'browser 网页 截图 点击 localhost 测试' },
-            { id: 'computer', label: '电脑操作', icon: 'monitor', keywords: 'computer use 电脑 桌面 鼠标 键盘 截屏 点击' },
+            { id: 'computer', label: '电脑操作', icon: 'monitor', keywords: 'computer use 电脑 桌面 鼠标 键盘 截屏 截图 点击 窗口 控件 键鼠 输入 自检 UIA' },
         ]],
     ['其他', [
             { id: 'import', label: '导入', icon: 'import', keywords: 'Claude Code Codex 迁移' },
@@ -435,53 +436,17 @@ async function editMemory(loc, file, done) {
     ta.focus();
 }
 // ───────────────────────── 电脑操作 ─────────────────────────
-async function computerPage(el) {
-    const p = S.prefs;
-    const win = S.boot.platform === 'win32';
-    const checkResult = h('div', { class: 'test-result', style: 'margin-top:6px' });
-    const checkBtn = h('button', {
-        class: 'btn sm',
-        disabled: !win,
-        onclick: async () => {
-            checkBtn.disabled = true;
-            checkResult.className = 'test-result';
-            checkResult.replaceChildren(h('span', { class: 'spinner' }), '正在检测屏幕、输入驱动与 Windows UI Automation…');
-            try {
-                const r = await call('computer.check');
-                const disp = (r.displays ?? []).map(d => `#${d.index}${d.primary ? '(主屏)' : ''} ${d.width}×${d.height} @${Math.round(d.scaleFactor * 100)}%`).join(' · ');
-                checkResult.className = `test-result ${r.ok ? 'ok' : 'bad'}`;
-                checkResult.textContent = `${r.note}${disp ? ` | 屏幕：${disp}` : ''}${r.uia ? ` | 可见窗口 ${r.windowCount} 个` : ''}`;
-            }
-            catch (e) {
-                checkResult.className = 'test-result bad';
-                checkResult.textContent = String(e?.message ?? e);
-            }
-            finally {
-                checkBtn.disabled = !win;
-            }
-        },
-    }, icon('pulse'), '检测操控环境');
-    append(el, [
-        ...title('电脑操作', '给 agent 一个升级版 Computer 工具：支持多屏高分屏 DPI 精准定位、局部高清放大截屏、Windows UI Automation 控件树精准点击、窗口聚焦/缩放、中文防输入法乱码粘贴、平滑拖拽、四向滚动与多步连招。'),
-        win ? null : h('div', { class: 'tip-box' }, icon('alert'), h('span', null, '电脑操作目前只支持 Windows，这台机器用不了。')),
-        group(
-            row('允许 agent 操作电脑', '给 agent 提供 Computer 工具（切换后当前已打开的本机会话立即生效，无需重开）', toggle(Boolean(p.computer) && win, v => void setPrefs({ computer: v }), !win)),
-            stackRow('环境自检', '检查 nut.js 键鼠驱动、多屏 DPI 缩放参数与 Windows UI Automation 控件树是否就绪', h('div', { style: 'display:flex; flex-direction:column; gap:6px; width:100%' }, h('div', null, checkBtn), checkResult)),
-        ),
-        ...section('核心能力'),
-        group(
-            row('UI 控件树精准定位（UIA）', '直接读取原生窗口 / Electron / 系统设置的控件树与准确坐标，减少纯视觉盲点误触'),
-            row('中文与多行防乱码输入', '输入中文、符号或多行文本时自动通过剪贴板安全粘贴并恢复原剪贴板，绕过输入法拦截'),
-            row('窗口管理与多步连招', '支持列出/聚焦/缩放窗口、临时最小化 JANUS 避免遮挡，以及单回合执行最多 12 步连招并自动截屏'),
-        ),
-        ...section('安全'),
-        group(
-            row('每步都先问你', '截屏会拍下桌面画面，操作会真的动你的鼠标键盘——所以不管什么权限模式（包括「跳过权限」）都会先询问。确认时可以选「本次会话都允许」，这条会话里就不再逐步问'),
-            row('别让它碰密码', 'JANUS 被要求不把密码、验证码这类秘密交给 agent 输入。需要登录或输入敏感信息时，请你自己来'),
-            row('看得见、停得下', '每一步在对话里都有记录；等待、拖拽与多步连招均支持按 Esc 或点击停止随时中断'),
-        ),
-        h('div', { class: 'tip-box' }, icon('info'), h('span', null, '能用命令行、文件工具或内置浏览器完成的事，agent 会优先用那些（更快更稳）；Computer 只用于真正图形化的桌面步骤。')),
-    ]);
+function computerPage(el) {
+    const state = currentView()?.state;
+    append(el, title('电脑操作', '让 JANUS 查找 Windows 窗口、识别控件、点击和输入。'));
+    return mountComputerStatus(el, {
+        windows: S.boot.platform === 'win32',
+        remote: remoteComputerSession(state, currentLoc()),
+        plan: (state?.mode ?? S.homeOptions.mode ?? S.config?.permissionMode ?? S.prefs.defaultMode) === 'plan',
+        enabled: () => Boolean(S.prefs.computer),
+        save: computer => setPrefs({ computer }),
+        check: () => call('computer.check'),
+    });
 }
 // ───────────────────────── 浏览器 ─────────────────────────
 async function browserPage(el) {
@@ -2264,7 +2229,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.27.0（2026-12-16）'),
+        ...section('本版更新 · 2.28.0（2026-12-16）'),
+        group(
+            row('电脑操作', '修复窗口聚焦、控件识别和副屏坐标。用控件编号输入前会再次核对焦点。按 Ctrl+K 搜「电脑操作与自检」。'),
+            row('会话授权', '在确认卡片里可授权本会话的常用电脑操作。关闭电脑操作开关可撤销授权。'),
+            row('本地工具自动补齐', '缺少键鼠组件或需要图片重编码时，可按需安装随包的 Windows 小工具。图片解码报错会先尝试修复并校验，再重试模型请求。')),
+        ...section('2.27.0（2026-12-16）'),
         group(
             row('任务看板', '按 F7，点「看板」即可按状态查看任务和工作流步骤。用方向键选中卡片，按 Enter 回到会话。'),
             row('临时关注', '点卡片上的星标，再选「仅看关注」。仅在当前窗口保留，可叠加项目和关键词筛选。'),

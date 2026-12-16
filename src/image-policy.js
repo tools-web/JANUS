@@ -42,7 +42,7 @@ export function assertImageCapability(profile, input) {
 }
 
 export function assertImageFallbackAllowed(profile, error, input) {
-    if (!isStrictImageProfile(profile) || !isImageReject(error) || !containsInputImages(input)) return;
+    if (!isStrictImageProfile(profile) || !isImageReject(error, true) || !containsInputImages(input)) return;
     const label = localIntegrationLabel(profile);
     const failure = new Error(`${label} 服务拒绝了图片输入；已停止，未自动去掉图片重试。请核对服务的图片能力，或改用支持图片的模型。`, { cause: error });
     failure.code = 'STRATA_IMAGE_REJECTED';

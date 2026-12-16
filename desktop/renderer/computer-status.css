@@ -1,0 +1,67 @@
+/* Settings can be a narrow column beside the main nav or fill the whole dialog. */
+.computer-status {
+    container: computer / inline-size;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+.computer-status [hidden] { display: none !important; }
+.computer-status p { color: var(--muted); font-size: 13px; margin: 5px 0 0; }
+.computer-status .computer-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.computer-status .computer-line h2 { margin: 0; }
+.computer-status .computer-line b { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+.computer-status .computer-line button { flex: none; }
+.computer-status [aria-disabled=true] { cursor: default; }
+.computer-status button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+.computer-access { padding: 15px 17px; }
+.computer-access .computer-error { color: var(--red); }
+.computer-access:has(.computer-toggle.on) .computer-scope { color: var(--accent-ink); }
+.computer-scope { color: var(--muted); font-size: 13px; font-weight: 550; }
+.computer-summary { margin-right: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.computer-reason {
+    display: flex; align-items: flex-start; gap: 8px; margin-top: 12px;
+    padding-top: 11px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13px;
+}
+.computer-reason .i { flex: none; margin-top: 2px; width: 16px; height: 16px; }
+.computer-inspection { margin-top: 22px; }
+.computer-health {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+    list-style: none; margin: 13px 0 0; padding: 0;
+}
+.computer-health li {
+    display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto 1fr;
+    align-items: center; gap: 5px 8px; min-width: 0; padding: 14px;
+    border-radius: 12px; background: var(--surface); border: 1px solid var(--line);
+}
+.computer-health b { grid-column: 1 / -1; margin-top: 5px; font-size: 14px; font-weight: 600; }
+.computer-health .computer-symbol {
+    display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
+    color: var(--ink-2); background: var(--active);
+}
+.computer-symbol .i { width: 17px; height: 17px; }
+.computer-badge {
+    grid-row: 1; grid-column: 2; display: inline-flex; align-items: center; gap: 4px;
+    color: var(--muted); font-size: 12px; font-weight: 550;
+}
+.computer-badge .i { width: 14px; height: 14px; }
+.computer-health [data-state=ready] .computer-badge { color: var(--accent-ink); }
+.computer-health [data-state=ready] .computer-symbol { color: var(--accent-ink); background: var(--accent-soft); }
+.computer-health [data-state=unavailable] .computer-badge { color: var(--red); }
+.computer-detail {
+    grid-column: 1 / -1; align-self: start; white-space: pre-line;
+    color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.computer-help p + p { margin-top: 9px; }
+@container computer (max-width: 545px) {
+    .computer-health { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+    .computer-health li { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto 1fr; padding: 12px; }
+    .computer-health b { grid-column: 2; margin: 0; }
+    .computer-health .computer-badge { grid-column: 3; }
+    .computer-health .computer-detail { grid-column: 2 / -1; }
+}
+@container computer (max-width: 370px) {
+    .computer-access { padding: 13px; }
+    .computer-status .computer-line { gap: 6px 8px; }
+    .computer-status .computer-line h2 { margin-right: auto; }
+    .computer-summary { order: 1; flex-basis: 100%; }
+    .computer-health .computer-detail { grid-column: 1 / -1; }
+}

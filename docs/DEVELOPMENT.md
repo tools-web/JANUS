@@ -1,6 +1,6 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.27.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
+本目录对应 JANUS Desktop 2.28.0 的公开学习版。先读 [用途与责任声明](../DISCLAIMER.md)。示例以 Windows、Node.js 24、npm 和 Electron 44.5.1 为准，其他组合未在本次发布中验证。
 
 ## 从干净配置开始
 
@@ -82,6 +82,14 @@ npm start -- "--user-data-dir=$lab\chromium"
 - `workflow-form.js` 用项目原始标识、作用域和工作流 ID 计算本机查找键。按模板定义和字段顺序另外计算版本摘要。两者通过 Web Crypto 在窗口内生成。应用时重新核对空项和已有旗标。
 - `run-presets.js` 将所有预设作为一份带格式版本的加密文件写入。保存和删除都比较读取时的版本，在写锁内再次核对。等待系统加密服务期间不占用锁。预设不会写入项目目录。旧 `solo.wfLastInputs` 只支持手动读取和确认后清理。
 - 复测时使用独立配置。先保存两个字段和一个复核点，重启，手动编辑其中一项后应用。确认只填空项。改动模板后重新打开，再检查同名工作流无法复用旧值。选择分支、保存或应用都不应创建会话。
+
+## Windows 电脑操作和组件恢复
+
+`desktop/main/computer.js` 使用 `computer-backend.js` 串行安排桌面操作。Windows UI Automation 在 `computer-uia.ps1` 中核对窗口、控件身份和焦点。会话授权只保存在当前工具实例，停用即清除。不能把普通命令的权限模式当作电脑操作授权。
+
+`src/bundled-helper.js` 只识别随包提供的 input 和 image 两种组件。源码目录和安装包都需要包含 `desktop/main/computer-input.ps1` 和 `src/image-helper.ps1`。首次需要时把随包副本复制到应用数据目录下的 helpers/v1，按 SHA-256 验证后运行。调用参数经标准输入传入。`src/image-recovery.js` 在模型拒绝解码图片时优先尝试修正格式和应用编码器，必要时调用后备组件。
+
+运行 `node --test "test/computer*.test.mjs" test/image-recovery.test.mjs`。无桌面输入的 Windows 测试仅做组件自检和模拟控件测试。实际鼠标、键盘与屏幕测试请使用隔离桌面及无隐私数据的测试程序。
 
 ## 任务看板
 

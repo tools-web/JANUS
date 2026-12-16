@@ -47,6 +47,8 @@ import { CTF_RULES, CTF_RULES_FAST, CTF_RULES_FAST_SOLO, CTF_RULES_SOLO, domainS
 import { CTF_SUBAGENT_TYPES, autoTriageAfterShell, autoTriageForTask, extractChallengeTopic, inferCtfSubagentType, stripTopicPrefix } from './ctf-autotriage.js';
 import { openInteractiveSummaries } from './interactive.js';
 import { validateServiceTier } from './service-tier.js';
+import { isInvalidImageError } from './providers/common.js';
+import { recoverRejectedImage } from './image-recovery.js';
 import { draftThrottle } from './tool-draft.js';
 import { TOOL_NAME_ALIASES, canonicalToolName, normToolName } from './tool-names.js';
 import { INTERACTIVE_REFINE_INSTRUCTION, MAX_CHAT_LOG_PERSISTED, MAX_CHAT_TEXT_PERSISTED, appendSubChatEntry, buildBatchSubagentRefinementBrief, buildSubagentCompletionRefinementNote, buildSubagentRefinementBrief, formatDirectUserSubagentPrompt, nextSubChatId, normalizeSubagentChatLog, reconstructChatLog, recordUserRefinement } from './subagent-chat.js';
@@ -129,77 +131,8 @@ export function toolSchemaCulprit(e, defs = []) {
 }
 /** 一次请求最多因为工具结构被拒摘掉几个工具（防止报错格式认错时一个个摘光） */
 const MAX_SCHEMA_DROPS = 3;
-/**
- * 1.2.0：服务端返回 400/422 指出历史中的图片块损坏、截断或无法解码时，自动摘掉坏图块并保留文本提示后重试当前步，
- * 避免一张 CTF 伪装图 / 篡改 CRC 图把整条长程会话永久卡在 HTTP 400。
- */
-export function isInvalidImageError(e) {
-    const status = Number(e?.status ?? 0);
-    const msg = String(e?.message ?? e ?? '');
-    if (status && status !== 400 && status !== 422)
-        return false;
-    if (!status && !/\bHTTP\s*4(?:00|22)\b/i.test(msg))
-        return false;
-    return /invalid image|image data is corrupted|corrupted or truncated|could not be decoded|unable to process image|failed to decode image|cannot decode image/i.test(msg);
-}
-export function stripCorruptImagesFromMessages(messages, errMsg = '') {
-    if (!Array.isArray(messages) || !messages.length)
-        return 0;
-    const REPLACEMENT = '[Corrupted or undecodable image block was automatically removed after model API HTTP 400 decode failure. Inspect or repair the file using StegoMedia or Read(mode="analyze") instead.]';
-    const stripInMsg = (msg) => {
-        if (!msg || !Array.isArray(msg.content))
-            return 0;
-        let removed = 0;
-        const nextContent = [];
-        for (const b of msg.content) {
-            if (b?.type === 'image') {
-                removed++;
-                nextContent.push({ type: 'text', text: REPLACEMENT });
-            }
-            else if (b?.type === 'tool_result' && Array.isArray(b.content)) {
-                let innerRemoved = 0;
-                const inner = [];
-                for (const x of b.content) {
-                    if (x?.type === 'image') {
-                        innerRemoved++;
-                        removed++;
-                    }
-                    else {
-                        inner.push(x);
-                    }
-                }
-                if (innerRemoved > 0) {
-                    inner.push({ type: 'text', text: REPLACEMENT });
-                    nextContent.push({ ...b, content: inner });
-                }
-                else {
-                    nextContent.push(b);
-                }
-            }
-            else {
-                nextContent.push(b);
-            }
-        }
-        if (removed > 0)
-            msg.content = nextContent;
-        return removed;
-    };
-    const m = errMsg.match(/\bmessages(?:\[(\d+)\]|\.(\d+)\b)/i);
-    if (m) {
-        const idx = Number(m[1] ?? m[2]);
-        if (Number.isInteger(idx) && messages[idx]) {
-            const n = stripInMsg(messages[idx]);
-            if (n > 0)
-                return n;
-        }
-    }
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const n = stripInMsg(messages[i]);
-        if (n > 0)
-            return n;
-    }
-    return 0;
-}
+export { isInvalidImageError };
+export { stripCorruptImagesFromMessages } from './image-recovery.js';
 /**
  * 0.99.22：模型调用了不存在的工具时的回复（参考 Strata 0.2.16 的做法：附上最接近的真工具名，让它改了接着做）。
  * 以前把全部工具名（含没发给模型的 MCP / 延后工具，可能上百个）一股脑列出来；现在只列这轮发给它的，外加最接近的那个。
@@ -2172,6 +2105,7 @@ export class Agent {
         let sizeRecovery = 0; // 0.99.44：请求体超大小上限（413）的恢复做到第几步：1 去早先的图、2 压缩
         let schemaDrops = 0;
         let imageDecodeFixes = 0;
+        const repairedImages = new WeakSet();
         let invalidToolArgRetries = 0;
         await this.probeLocalContext().catch(() => { }); // 0.99.39：本机 LM Studio 实际加载的上下文
         for (let step = 0; step < maxSteps; step++) {
@@ -2241,6 +2175,7 @@ export class Agent {
             }
             let sentTools = [];
             let pendingCacheCheck = null;
+            let outputStarted = false;
             try {
                 await this.maybeLoadSentinelTools();
                 const suffix = this.requestSuffix();
@@ -2256,8 +2191,8 @@ export class Agent {
                     ttlMs: cacheTtl,
                 });
                 res = await this.raceWithAbort(this.provider.call({ system: this.system + suffix, systemBase: this.system, systemSuffix: suffix, cacheKey: this.cacheKey, ...(cacheTtl !== undefined ? { cacheTtl } : {}), messages: this.messages, tools: sentTools, knownTools: this.knownDeferredTools(sentTools), signal, effort: this.effort, serviceTier: this.serviceTier, showThinking: this.showThinking, noServerTools: Boolean(this.o.phasePolicy) || !this.web }, {
-                    onText: d => this.ui.text(d),
-                    onThinking: d => this.ui.thinking(d),
+                    onText: d => { if (d) outputStarted = true; this.ui.text(d); },
+                    onThinking: d => { if (d) outputStarted = true; this.ui.thinking(d); },
                     onToolInput: draft ? d => draft.push(d) : undefined,
                     onRetry: (n, ms, why) => {
                         // 2.6.13：限流 / 过载的退避等待不算进子 Agent 的时限
@@ -2313,14 +2248,16 @@ export class Agent {
                         : '请检查实际实例；若加载窗口太小，可在 LM Studio / Ollama 里把 Context Length 调到 32768 以上再加载。';
                     e.message += `\n\n本轮采用的上下文上限只有 ${this.provider.r.contextWindow} token，可能装不下 JANUS 的系统提示和工具说明。${hint}调整后再点「继续」。`;
                 }
-                // 1.2.0：历史里混入损坏 / 截断 / 伪装的图片块导致服务端解码报错 400 —— 自动摘掉坏图块并重试这一步
-                if (imageDecodeFixes < 3 && isInvalidImageError(e)) {
-                    const stripped = stripCorruptImagesFromMessages(this.messages, String(e?.message ?? ''));
-                    if (stripped > 0) {
+                // Only a rejected image can be replaced. Never repeat the tool that produced it.
+                if (!outputStarted && imageDecodeFixes < 3 && !isManagedLocalIntegration(this.provider.r) && isInvalidImageError(e)) {
+                    const recovery = await recoverRejectedImage(this.messages, e.message, repairedImages, { signal });
+                    if (recovery) {
                         imageDecodeFixes++;
                         this.ui.endStream();
                         this.ui.status(null);
-                        this.ui.warn(`模型服务无法解码历史中的损坏图片（HTTP 400），已自动移除 ${stripped} 张异常图片块并重试这一步（可改用 StegoMedia 分析或修复）`);
+                        const action = { normalize: '已在本机修正图片格式', native: '已用内置编码器重新生成图片',
+                            helper: '已用本地图片工具重新生成图片', omit: '已自动移除 1 张异常图片块，保留其他内容' }[recovery];
+                        this.ui.warn(`模型服务无法解码图片，${action}。正在重试本次模型请求。`);
                         continue;
                     }
                 }
@@ -2907,7 +2844,11 @@ export class Agent {
             return reject(`Tool input for ${tool.name} was not valid JSON (${rawLen} raw chars; the response may have been cut off by max_tokens or contained malformed JSON). ${specific}`, '参数不完整');
         }
         // 调用前按 schema 校验参数：缺字段 / 类型 / 枚举不对就直接返回具体错误和示例，不白跑一次工具
-        const schemaErrs = validateInput(tool.schema, input);
+        // Earlier Computer clients used numeric steps for drag and a step array for sequence.
+        const drag = tool.name === 'Computer' && input.action === 'left_click_drag' && Number.isSafeInteger(input.steps);
+        const schemaErrs = validateInput(tool.schema, drag
+            ? { ...input, drag_steps: input.drag_steps ?? input.steps, steps: undefined }
+            : input);
         if (schemaErrs.length) {
             if (!this.o.phasePolicy)
                 for (const e of schemaErrs)
@@ -3000,6 +2941,7 @@ export class Agent {
             const ctx = {
                 cwd: this.cwd,
                 mode: this.mode,
+                vision: this.provider?.r?.vision,
                 skipConnectivityCheck: this.isFlagFirstMode(),
                 roeApprovedByUser: verdict.by === 'user',
                 askAutoContinue: this.root.o.askAutoContinue?.() !== false,
@@ -3838,6 +3780,23 @@ export class Agent {
             && shellCall && !alias && !outside && !danger && hook !== 'ask';
         const canDirect = () => localCommand && !signal?.aborted
             && (this.mode === 'ask' || this.mode === 'edits' || this.mode === 'direct');
+        // Computer owns a revocable, in-memory grant. Only its own desktop warning
+        // is eligible. Ordinary session rules never substitute for this decision.
+        const computer = tool.name === 'Computer';
+        const desktopWarning = computer && arg === 'desktop' && !alias && !tool.shell && !paths.length && !outside
+            && sensitive && danger === sensitive && !memoryPoisonDanger && !sentinelRoE && !domainGuardDanger
+            && !baseDanger && !(skipDanger && tool.danger?.(input)) && hook !== 'ask';
+        const canTrustDesktop = () => !!desktopWarning && this.host.kind === 'local'
+            && this.o.desktopCommands === true && this.o.interactive === true
+            && !this.parent && !this.o.isSubagent && !this.o.phasePolicy && !this.tainted
+            && this.mode !== 'plan' && !signal?.aborted && this.findTool('Computer') === tool
+            && !this.deny.some(matchRule) && typeof tool.trustDesktop === 'function'
+            && typeof tool.isDesktopTrusted === 'function' && tool.canTrustDesktop?.(input) === true
+            && (input?.action !== 'sequence' || (Array.isArray(input.steps) && input.steps.length > 0
+                && input.steps.every(step => step && step.action !== 'sequence' && tool.canTrustDesktop(step) === true)));
+        const desktopAllowed = () => canTrustDesktop() && tool.isDesktopTrusted() === true;
+        if (desktopAllowed())
+            return { ok: true, by: 'session' };
         // PreToolUse hook 可以放行（allow）或强制询问（ask），但不越过 deny 规则、计划模式和危险命令
         if (!danger && hook !== 'ask') {
             if (hook === 'allow')
@@ -3846,7 +3805,7 @@ export class Agent {
             const usable = (r) => !(this.mode === 'auto' && broadRule(r));
             if (allowedBy(this.allow.filter(usable)))
                 return { ok: true, by: 'rule' };
-            if (allowedBy(this.sessionRules.filter(usable)))
+            if (!computer && allowedBy(this.sessionRules.filter(usable)))
                 return { ok: true, by: 'session' };
             if (this.mode === 'yolo' || (this.root.mode === 'direct' && canDirect()))
                 return { ok: true, by: 'mode' };
@@ -3863,7 +3822,8 @@ export class Agent {
         if (this.o.interactive === false) {
             return { ok: false, message: `Permission required for ${tool.name}(${label}) but this is an unattended run (non-interactive mode or a scheduled task), so nobody can approve it. Skip this step, continue with what you can do, and tell the user in your final message which action needs approval (they can allow it with an allow rule or a less restrictive permission mode).` };
         }
-        const alwaysRule = suggestRule(tool.name, arg, Boolean(tool.shell));
+        const alwaysRule = computer ? (canTrustDesktop() ? 'Computer(desktop)' : '')
+            : suggestRule(tool.name, arg, Boolean(tool.shell));
         // 2.6.3（参考 Codex CLI 0.171）：停止之后才到的询问（自动模式 AI 审核、hook 正在跑时点了停止，子 Agent 慢一步）
         // 以前照样弹卡 —— 卡属于已经停掉的那一轮，Agent 还在干等它。已经停了就不问；问着的时候停了也不再等
         const INTERRUPTED = { ok: false, message: 'Interrupted by user before this tool ran.' };
@@ -3882,7 +3842,8 @@ export class Agent {
                 danger: danger ?? (outside ? '访问项目目录之外的路径' : undefined),
                 note: this.escalated ? this.escalated : undefined,
                 ...(canDirect() ? { canDirect } : {}),
-                alreadyAllowed: () => !danger && hook !== 'ask' && allowedBy(this.sessionRules),
+                alreadyAllowed: computer ? () => !!alwaysRule && desktopAllowed()
+                    : () => !danger && hook !== 'ask' && allowedBy(this.sessionRules),
                 signal,
             });
             ans = signal ? await new Promise((resolve, reject) => {
@@ -3900,6 +3861,13 @@ export class Agent {
         if (ans === 'yes')
             return { ok: true, by: 'user' };
         if (ans === 'always') {
+            if (computer) {
+                // The tool can be switched off or replaced while the card is open.
+                if (!alwaysRule || !canTrustDesktop())
+                    return { ok: false, message: 'Desktop permission is no longer available for this request. No action was taken.' };
+                tool.trustDesktop();
+                return { ok: true, by: 'user' };
+            }
             if (!this.sessionRules.includes(alwaysRule))
                 this.sessionRules.push(alwaysRule);
             return { ok: true, by: 'user' };

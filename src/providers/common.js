@@ -1,6 +1,6 @@
 import { imageSize } from '../image-fit.js';
 /** 不能看图的模型收到图片时换成这句话 */
-export const NO_IMAGE = '[图片已省略：当前模型不支持看图。如需读取图片文字/内容，请用 OcrRead、视觉 MCP 或 Python(ddddocr/tesseract/PIL) 直接分析上方随附的本地图片路径；需要看网页时用 Browser snapshot / console]';
+export const NO_IMAGE = '[图片已省略，当前模型未收到图像。不要猜测画面、坐标或操作结果。电脑操作可用 Computer 的 list_windows、ui_tree 核对目标控件，避免重复执行已有回执的动作。网页可用 Browser snapshot。只有明确提供本地图片路径时才用 OcrRead 读取文件。]';
 export const emptyUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 
 // —— 2.6.34：请求体里的孤立代理项（对照 T3 Code 0.1.13 一批「不再切出半个 emoji」修复、Claude Code 的「no low surrogate in string」400）——
@@ -256,15 +256,27 @@ export async function errorFromResponse(res) {
 export function isAbort(e, signal) {
     return signal?.aborted || e?.name === 'AbortError';
 }
+/** Decode errors are recoverable by the agent. A model without vision needs the provider's text-only retry. */
+export function isInvalidImageError(e) {
+    if (e?.midStream || ['balance', 'quota', 'policy'].includes(e?.category)) return false;
+    const msg = String(e?.message ?? e ?? '').slice(0, 2048);
+    const status = Number(e?.status || msg.match(/\bHTTP\s*(400|422)\b/i)?.[1]);
+    if (status !== 400 && status !== 422) return false;
+    if (/unsupported image input|does not support.{0,32}image|not (?:a )?(?:vision|multimodal) model|不支持(?:图片|图像)输入/i.test(msg)) return false;
+    return /invalid[_ ]image\b|invalid_image_(?:data|format|base64)|(?:corrupt(?:ed)?|truncated|invalid base64).{0,40}image|image.{0,64}(?:corrupt|truncated|could not be decoded|failed to decode|invalid base64)|(?:failed to decode|cannot decode|unable to process|could not decode) (?:the )?image|(?:图片|图像).{0,16}(?:损坏|无法解码|解码失败)/i.test(msg);
+}
 /** 服务端因为图片拒绝了请求（模型其实不看图，但能力表标错了）→ 可以剥掉图片重试 */
-export function isImageReject(e) {
+export function isImageReject(e, includeDecode = false) {
+    if (isInvalidImageError(e)) return includeDecode;
     return e instanceof ApiError && (e.status === 400 || e.status === 415 || e.status === 422)
         && !['balance', 'quota', 'policy'].includes(e.category)
         && /image|unsupported.*(image|media|file)|media_type|invalid.*image|vision|multimodal|not.*support.*image/i.test(String(e.message ?? ''));
 }
-/** 这批消息里有没有图片 */
+/** 用户附件和工具返回的截图都可能是请求里唯一的图片。不要扫描工具入参或文本。 */
 export function hasImages(messages) {
-    return (messages ?? []).some(m => Array.isArray(m.content) && m.content.some(b => b?.type === 'image'));
+    return Array.isArray(messages) && messages.some(m => Array.isArray(m?.content) && m.content.some(b =>
+        b?.type === 'image' || (b?.type === 'tool_result' && Array.isArray(b.content) &&
+            b.content.some(part => part?.type === 'image'))));
 }
 /**
  * 已经向界面输出了内容之后连接断了：不能自动重试（会把同样的内容再输出一遍），
