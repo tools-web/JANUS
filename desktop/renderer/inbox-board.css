@@ -1,0 +1,114 @@
+/* F7 uses the same search, status filters and opening checks in either layout. */
+.task-inbox .ib-tools {
+    display: flex; gap: 8px; align-items: stretch;
+    padding-inline: var(--gutter); min-width: 0;
+}
+.task-inbox .ib-tools .ib-search { margin: 0; flex: 1; min-width: 0; }
+.task-inbox :is(.ib-only, .ib-switch) {
+    display: inline-flex; gap: 6px; align-items: center; justify-content: center;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+    border-radius: 10px; padding: 0 12px; font-size: 13px; font-weight: 550; flex: none;
+}
+.task-inbox [hidden] { display: none !important; }
+.task-inbox :is(.ib-only, .ib-switch, .ib-watch):hover { color: var(--ink); background: var(--hover); }
+.task-inbox .ib-only[aria-pressed=true], .ib-card .ib-watch[aria-pressed=true] {
+    color: var(--accent-ink); background: var(--accent-soft);
+}
+.ib-only[aria-pressed=true] svg, .ib-watch[aria-pressed=true] svg { fill: currentColor; }
+.ib-only span:last-child { font-variant-numeric: tabular-nums; }
+.dialog.wide:has(> .task-inbox.board-mode) { width: min(1240px, 100%); }
+.task-inbox.board-mode { height: min(796px, 90dvh); }
+.task-inbox .ib-board {
+    --cols: 4; display: grid; grid-template-columns: repeat(var(--cols), minmax(0,1fr));
+    gap: 12px; padding: 16px var(--gutter); scroll-padding-block: 14px;
+}
+.ib-board > .ib-empty, .ib-board.ib-single > .ib-lane { grid-column: 1 / -1; }
+.ib-lane {
+    --lane: var(--accent-ink);
+    min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 13px;
+    background: color-mix(in srgb, var(--sunken) 76%, var(--raised)); border: 1px solid var(--line);
+}
+.ib-lane[data-lane=waiting] { --lane: var(--amber); }
+.ib-lane[data-lane=running] { --lane: var(--progress-ink, var(--accent-ink)); }
+.ib-lane[data-lane=recover] { --lane: var(--red); }
+.ib-lane-head { display: flex; align-items: center; gap: 8px; padding: 14px; }
+.ib-lane-head i { width: 8px; height: 8px; background: var(--lane); border-radius: 50%; }
+.ib-lane-head strong { font-size: 14px; font-weight: 620; }
+.ib-lane-head span {
+    margin-left: auto; padding: 2px 8px; border-radius: 7px; color: var(--ink-2);
+    background: var(--raised); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.ib-deck {
+    display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 10px;
+    overflow-y: auto; scrollbar-width: thin; padding: 0 8px 10px; scroll-padding-block: 8px;
+}
+.ib-single .ib-deck {
+    display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); align-content: start;
+}
+.ib-single .ib-more { grid-column: 1 / -1; }
+.ib-lane-empty {
+    padding: 23px 10px; box-sizing: border-box; border: 1px dashed var(--line-strong);
+    color: var(--muted); font-size: 12px; text-align: center; border-radius: 10px;
+}
+.ib-card {
+    position: relative; border-radius: 10px; min-width: 0; flex: none;
+    background: var(--raised); border: 1px solid var(--line);
+}
+.ib-card:focus-within, .ib-card:hover { border-color: var(--line-strong); }
+.ib-card[data-watch=true] { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.task-inbox .ib-row.ib-card-body {
+    --tone: var(--lane); display: flex; flex-direction: column; align-items: stretch;
+    gap: 7px; padding: 12px 13px 10px; width: 100%; height: 100%; border-radius: 9px;
+    white-space: normal; line-height: 1.45; overflow-wrap: anywhere;
+}
+.ib-card .ib-watch {
+    position: absolute; right: 6px; top: 6px; padding: 0; border-radius: 7px;
+    display: grid; place-items: center; width: 30px; height: 30px; color: var(--muted);
+}
+.ib-card :is(.ib-card-state, .ib-card-project, .ib-card-position, .ib-card-foot, .ib-card-foot > span) {
+    display: flex; align-items: center; min-width: 0; gap: 5px; font-size: 12px;
+}
+.ib-card-state { min-height: 18px; font-weight: 560; color: var(--tone); margin-right: 25px; }
+.ib-card .ib-card-state .i, .ib-card .ib-card-project .i, .ib-card .ib-card-foot .i { width: 14px; height: 14px; }
+.ib-card-title { font-weight: 615; line-height: 1.45; font-size: 14.5px; }
+.ib-card-title {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.ib-card-project span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.ib-card-project span + span::before { content: '·'; margin-right: 5px; }
+.ib-card-project, .ib-card-foot time { color: var(--muted); font-size: 12px; }
+.ib-card-note, .ib-card-position { color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ib-track {
+    position: relative; flex: 1; min-width: 20px; margin: 0 4px 0 7px;
+    height: 3px; border-radius: 4px; background: var(--line-strong);
+}
+.ib-track i {
+    position: absolute; top: 50%; left: clamp(4px, var(--position), calc(100% - 4px)); width: 8px; height: 8px; border-radius: 50%;
+    transform: translate(-50%,-50%); background: var(--tone); outline: 2px solid var(--raised);
+}
+.ib-card-foot {
+    justify-content: space-between; color: var(--ink-2); font-weight: 510;
+    border-top: 1px solid var(--line); padding-top: 9px; margin-top: auto;
+}
+.ib-card-foot time { font-weight: 400; }
+.ib-row:is(:hover, :focus-visible) .ib-card-foot span { color: var(--accent-ink); }
+@container inbox (max-width: 949px) {
+    .task-inbox .ib-board { --cols: 2; align-content: start; grid-auto-rows: max-content; }
+    .task-inbox .ib-lane { display: block; }
+    .ib-board .ib-deck { overflow: visible; }
+    .ib-board:not(.ib-single) .ib-card-body { height: auto; }
+}
+@container inbox (max-width: 570px) {
+    .task-inbox .ib-board { --cols: 1; padding: 10px 12px; }
+    .task-inbox .ib-tools { padding-inline: 14px; gap: 5px; }
+    .task-inbox :is(.ib-switch, .ib-only) { padding-inline: 9px; }
+    .ib-only .ib-only-text { display: none; }
+    .task-inbox .ib-tools .ib-search { padding-inline: 8px; gap: 5px; }
+    .task-inbox .ib-tools .ib-search input { font-size: 13px; }
+    .ib-lane-head { padding: 11px 13px; }
+}
+@container inbox (max-width: 410px) {
+    .ib-switch span { display: none; }
+    .task-inbox .ib-head h2 { font-size: 15px; }
+    .task-inbox .ib-project-filter { max-width: 30%; }
+}

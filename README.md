@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.26.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.27.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -21,9 +21,9 @@
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
 
-**v2.26.0**　新建本机会话默认开启 **命令直行**。已有会话可以在审批卡上一次放行排队中的普通命令。命令可能修改文件或联网，危险与敏感操作仍会询问。[查看权限范围与切换方式](docs/command-mode.md)
+**v2.27.0**　按 **F7 → 看板**，把待处理、运行中、可恢复和近期结果放在一起看。点星标临时关注几项，任务换列也能跟上。[任务看板图解](docs/task-board.md)
 
-**v2.25.0**　工作流写到一半，按 **Ctrl+Shift+S** 加密存到本机。下次在「工作流 → 草稿」里比较版本，打开副本继续改，原模板会保留。[工作流草稿图解](docs/workflow-drafts.md)
+**v2.26.0**　新建本机会话默认开启 **命令直行**。已有会话可以在审批卡上一次放行排队中的普通命令。命令可能修改文件或联网，危险与敏感操作仍会询问。[查看权限范围与切换方式](docs/command-mode.md)
 
 我做 JANUS，是想把一次任务里的三个问题放在一起：**让模型做什么、允许它动什么、事后怎么核对它究竟做了什么。** 如果只需要问答，可以不开工具；需要动手时，再选工作目录、模型和权限。任务结束后，除了看回答，还可以回到行动记录核对结果。
 
@@ -56,6 +56,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **任务看板（v2.27.0）** | 按状态查看任务，叠加项目和关键词筛选，临时关注正在跟进的会话。[查看用法](docs/task-board.md) |
 | **命令直行（v2.26.0）** | 普通本地命令默认直接运行，也能从审批卡片切换单个会话。[查看用法](docs/command-mode.md) |
 | **工作流草稿（v2.25.0）** | 手动保存未完成的工作流，按步骤比较两个版本，从副本新建个人模板。[查看用法](docs/workflow-drafts.md) |
 | **分屏与工作流库（v2.24.0）** | 窄窗会话列表、多词搜索、按步骤筛选、收藏保护和列表视图。[查看用法](docs/workflow-library.md) |

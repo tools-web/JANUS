@@ -28,6 +28,7 @@ import { createStartWorkspace } from './start-workspace.js';
 import { appendStarter } from './start-model.js';
 import { inboxEntries, inboxResults, liveActivity } from './inbox-model.js';
 import { openInbox, paintReminder } from './inbox.js';
+import { forgetWatch } from './inbox-board-ui.js';
 import { createTurnMarks } from './turn-marks-ui.js';
 import { canPauseAfterStep, workflowTarget } from './workflow-target.js';
 import { createDraftSync } from './draft-sync.js';
@@ -3421,6 +3422,7 @@ async function removeSession(id) {
             await call('session.remove', id, held?.revision ?? '');
             heldMessages.forget(id);
             turnMarks.forget(id);
+            forgetWatch(id);
             detachedQueues.delete(id);
             S.views.delete(id);
         }
@@ -3517,6 +3519,7 @@ function paletteCommands() {
     const list = [
         { label: '新建会话', icon: 'plus', keys: 'Ctrl+N', run: () => void newSession() },
         { label: '回看标记', icon: 'bookmark', hint: '已收藏的对话轮次 · 书签', run: () => showInbox('marks') },
+        { label: '任务看板', icon: 'layers', hint: '分栏查看进度、临时关注会话', run: () => showInbox('board') },
         { label: '任务收件箱', icon: 'inbox', keys: 'F7', hint: '待处理、运行中、复核点、恢复与结果', run: () => showInbox() },
         { label: '打开项目文件夹…', icon: 'folder', keys: 'Ctrl+Shift+O', run: () => void pickProject(S.screen !== 'session') },
         ...(['home', 'session'].includes(S.screen) ? [{ label: '运行方案…', icon: 'sliders', keys: 'F8', hint: '计划、协作、权限、队列、MCP', run: showRunSetup }] : []),
