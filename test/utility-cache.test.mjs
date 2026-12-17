@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { deflateRawSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -40,7 +41,17 @@ test('the frozen catalog pins the exact GitHub asset per executable and rejects 
     for (const entry of utilityCatalog) {
         assert.ok(Object.isFrozen(entry));
         assert.match(entry.id, /^[a-z]+$/);
-        assert.match(entry.url, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\/[\w.-]+\/[\w.-]+amd64\.exe$/);
+        assert.match(entry.url, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\/[\w.-]+\/[\w.-]+(?:\.exe|\.zip)$/);
+        assert.match(entry.url.split('/').at(-1), /(?:windows.*amd64|x86_64.*windows|windows.*x86_64)/i);
+        assert.equal(!!entry.zip, entry.url.endsWith('.zip'));
+        if (entry.zip) {
+            assert.ok(Object.isFrozen(entry.zip));
+            const { size, sha256, offset, length } = entry.zip;
+            assert.ok([size, offset, length].every(Number.isSafeInteger));
+            assert.ok(size < 20_000_000 && offset >= 30 && length > 0 && offset + length <= size);
+            assert.match(sha256, /^[0-9a-f]{64}$/);
+            assert.notEqual(sha256, entry.sha256);
+        }
         assert.ok(entry.url.includes(entry.version));
         assert.ok(Number.isSafeInteger(entry.size) && entry.size > 0 && entry.size < 20_000_000);
         assert.match(entry.sha256, /^[0-9a-f]{64}$/);
@@ -55,6 +66,39 @@ test('the frozen catalog pins the exact GitHub asset per executable and rejects 
             assert.throws(() => utilityPath('jq', bad), /目录/);
     }
     assert.deepEqual(await fs.readdir(home), []);
+});
+
+test('ZIP payloads require independent archive and program hashes before writing one executable', { skip: !windows }, async t => {
+    const home = await sandbox(t);
+    const entry = utilityCatalog.find(t => t.id === 'fd');
+    const exe = Buffer.alloc(entry.size, 42);
+    const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+    const source = await fs.readFile(new URL('../src/utility-cache.js', import.meta.url), 'utf8');
+    const fixture = async (program, corrupt = false) => {
+        const compressed = deflateRawSync(program);
+        // Deliberately not a real ZIP. Only the pinned DEFLATE range is used.
+        const archive = Buffer.alloc(entry.zip.size, 43);
+        assert.ok(compressed.length < entry.zip.length);
+        compressed.copy(archive, entry.zip.offset);
+        archive.write('../untrusted.dll');
+        const adjusted = source.replace(entry.sha256, hash(exe)).replace(entry.zip.sha256, hash(archive))
+            .replace('./solo-home.js', new URL('../src/solo-home.js', import.meta.url).href);
+        const cache = await import('data:text/javascript;base64,' + Buffer.from(adjusted).toString('base64'));
+        if (corrupt) archive[0] ^= 1;
+        return cache.ensureUtility(entry.id, { home, fetchImpl: async url => {
+            assert.equal(url, entry.url);
+            return new Response(archive, { headers: { 'content-length': entry.zip.size } });
+        } });
+    };
+    await assert.rejects(fixture(exe, true), /校验/);
+    await assert.rejects(fixture(Buffer.alloc(entry.size, 1)), /校验/);
+    await assert.rejects(fixture(exe.subarray(1)), /校验/);
+    await assert.rejects(fixture(Buffer.alloc(entry.size + 1, 42)), /校验/);
+    assert.deepEqual(await fs.readdir(home), []);
+    const file = await fixture(exe);
+    assert.equal(file, path.join(home, 'helpers', 'cli', 'fd-' + hash(exe), 'fd.exe'));
+    assert.deepEqual(await fs.readdir(path.dirname(file)), ['fd.exe']);
+    assert.deepEqual(await fs.readFile(file), exe);
 });
 
 test('untrusted redirects, failed HTTP, oversized and wrong bytes fail closed before any write', { skip: !windows }, async t => {

@@ -456,6 +456,8 @@ function computerPage(el) {
         plan: (state?.mode ?? S.homeOptions.mode ?? S.config?.permissionMode ?? S.prefs.defaultMode) === 'plan',
         enabled: () => Boolean(S.prefs.computer),
         save: computer => setPrefs({ computer }),
+        screenEnabled: () => S.prefs.computerScreenFallback !== false,
+        saveScreen: computerScreenFallback => setPrefs({ computerScreenFallback }),
         check: () => call('computer.check'),
     });
 }
@@ -2240,7 +2242,11 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.30.0（2026-12-17）'),
+        ...section('本版更新 · 2.31.0（2026-12-17）'),
+        group(
+            row('找不到控件时自动读屏', '前台窗口里找不到原生控件时，JANUS 可以用屏幕文字定位。核对两次后再点击，输入前还会检查焦点。'),
+            row('新增 8 个小工具', '文件查找、文本预览、表格处理、代码统计、拼写检查和空间查询都能按需准备。可在「小工具」筛选和批量下载。')),
+        ...section('2.30.0（2026-12-17）'),
         group(
             row('等控件就绪再操作', '指定窗口和按钮、输入框的名称或编号，JANUS 可以等到控件出现并启用再操作。同名目标会停止并提示。'),
             row('小工具按需准备', '本机命令可直接使用 jq、yq、dasel、shfmt 和 rg。按 Ctrl+K 搜「小工具」查看来源、下载或修复。')),

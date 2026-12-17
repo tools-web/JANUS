@@ -1,6 +1,9 @@
 // Standalone Windows x64 executables. Pin the upstream GitHub Release asset,
 // its byte size and SHA-256 together. Neither prompts nor diagnostics are URLs.
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { promisify } from 'node:util';
+import { inflateRaw } from 'node:zlib';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { resolveSoloHome } from './solo-home.js';
@@ -26,7 +29,65 @@ export const utilityCatalog = Object.freeze([
         sha256: '78a8d36b2e43fb791f47e34a8185f0252da0111dba89f86bc66482d0815859a5',
         url: 'https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_windows_amd64.exe',
     },
+    {
+        id: 'fd', version: '10.5.2', size: 4163584,
+        sha256: '2fe8ed92c57e0d1b3a84b66cf69ec8fac15330d0012147a64b4be521bbddfa83',
+        url: 'https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-pc-windows-msvc.zip',
+        zip: Object.freeze({ size: 1564536, offset: 32275, length: 1515024,
+            sha256: '7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6' }),
+    },
+    {
+        id: 'bat', version: '0.27.0', size: 8411136,
+        sha256: '2bbc1d075854847671e92646fa3b8df65265683d82a4e0011dfbcd87e94b40f4',
+        url: 'https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-pc-windows-msvc.zip',
+        zip: Object.freeze({ size: 4014447, offset: 16765, length: 3952834,
+            sha256: '3c0b0a9765bd4679de82a1f2772c522025eea5a1de5f7b97c6fa119c25721b1b' }),
+    },
+    {
+        id: 'mlr', version: '6.24.0', size: 18583552,
+        sha256: 'c1cb9e32ecb2ad4917f6aab11b40ab6493d2f1c6bd5748fa574a72e183ba7e9c',
+        url: 'https://github.com/johnkerl/miller/releases/download/v6.24.0/miller-6.24.0-windows-amd64.zip',
+        zip: Object.freeze({ size: 6429768, offset: 9115, length: 6420339,
+            sha256: 'c3f4bfc178b0263dc4cdb4d7da1cf605a16e0ee29b4b0efbce4f459101e5d189' }),
+    },
+    {
+        id: 'scc', version: '4.1.0', size: 18639360,
+        sha256: 'b22c38e5bd888d98cdc3987cd125b0041fa1154ed4ef59238052d156461324e8',
+        url: 'https://github.com/boyter/scc/releases/download/v4.1.0/scc_Windows_x86_64.zip',
+        zip: Object.freeze({ size: 7244303, offset: 33981, length: 7210096,
+            sha256: '4a433984f45ff29c94eeb3af6db5b511c58f5bf74063dccedafcbf473cb8ff31' }),
+    },
+    {
+        id: 'dust', version: '1.2.8', size: 2889728,
+        sha256: 'af5813e77b7e65ba68d13052fd61bb97074e96eae530148b1693783454a5333f',
+        url: 'https://github.com/bootandy/dust/releases/download/v1.2.8/dust-v1.2.8-x86_64-pc-windows-msvc.zip',
+        zip: Object.freeze({ size: 1098572, offset: 73, length: 1090633,
+            sha256: 'adfbdab0765c72e5e3a8c43ae9e92f4076cdb30c6364b68817301fb85fe44ecd' }),
+    },
+    {
+        id: 'typos', version: '1.53.0', size: 10979840,
+        sha256: 'cc23163b983dc2434d2c6fb1e98ef7f2a7601d1057f3c2d6395a148c4c997ed6',
+        url: 'https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-pc-windows-msvc.zip',
+        zip: Object.freeze({ size: 3277960, offset: 69756, length: 3207034,
+            sha256: '275d91f4f695cd26a1f296154e4073ff1efbbe7ebbdd6d041ed5cd5dd96ebf1b' }),
+    },
+    {
+        id: 'sd', version: '1.1.0', size: 2290176,
+        sha256: '68a3be6e02d688ff8ecaf80ef6473cf2516442f01070a4d1a5eb69daa3db5234',
+        url: 'https://github.com/chmln/sd/releases/download/v1.1.0/sd-v1.1.0-x86_64-pc-windows-msvc.zip',
+        zip: Object.freeze({ size: 888027, offset: 12222, length: 874263,
+            sha256: '59837c2e7c911099aca1cc46b663bcdc5a949fd3e9fbbaf34fc73e5d5d71007c' }),
+    },
+    {
+        id: 'duf', version: '0.9.1', size: 3410432,
+        sha256: 'd30824f5487f7bdaea54df214aa5eb26ec3b85f41c02f706598773e79ce03611',
+        url: 'https://github.com/muesli/duf/releases/download/v0.9.1/duf_0.9.1_windows_x86_64.zip',
+        zip: Object.freeze({ size: 1362804, offset: 1560, length: 1361084,
+            sha256: '503934be81f847d9ddb1b739834217480633435ad16515dd199e372c0b2e1afc' }),
+    },
 ].map(Object.freeze));
+
+const inflate = promisify(inflateRaw);
 
 const inFlight = new Map();
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -68,8 +129,15 @@ async function verified(file, spec, signal) {
     if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) throw cacheError();
     if (info.size !== spec.size) return false;
     signal?.throwIfAborted();
-    const bytes = await fs.readFile(file, { signal });
-    return bytes.length === spec.size && digest(bytes) === spec.sha256;
+    // A status refresh can check the whole catalog at once. Stream instead of
+    // retaining every executable in memory, and cap reads if the file changes.
+    const hash = createHash('sha256');
+    let length = 0;
+    for await (const chunk of createReadStream(file, { signal, end: spec.size })) {
+        hash.update(chunk);
+        length += chunk.length;
+    }
+    return length === spec.size && hash.digest('hex') === spec.sha256;
 }
 
 function releaseAsset(location) {
@@ -100,9 +168,10 @@ async function download(spec, signal, fetchImpl) {
         await response.body?.cancel().catch(() => {});
         response = await get(releaseAsset(response.headers.get('location')));
     }
+    const asset = spec.zip ?? spec;
     const declared = response.headers.get('content-length');
     if (response.status !== 200 || !response.body || response.redirected ||
-        (declared !== null && Number(declared) !== spec.size)) {
+        (declared !== null && Number(declared) !== asset.size)) {
         await response.body?.cancel().catch(() => {});
         throw response.status === 200 ? integrityError() : new Error('小工具下载失败，请稍后重试。');
     }
@@ -110,19 +179,28 @@ async function download(spec, signal, fetchImpl) {
     const cancel = () => { void reader.cancel().catch(() => {}); };
     signal.addEventListener('abort', cancel, { once: true });
     try {
-        const bytes = Buffer.alloc(spec.size);
+        const bytes = Buffer.alloc(asset.size);
         let n = 0;
         while (true) {
             signal.throwIfAborted();
             const { done, value } = await reader.read();
             if (done) break;
-            if (n + value.byteLength > spec.size) throw integrityError();
+            if (n + value.byteLength > asset.size) throw integrityError();
             bytes.set(value, n);
             n += value.byteLength;
         }
         signal.throwIfAborted();
-        if (n !== spec.size || digest(bytes) !== spec.sha256) throw integrityError();
-        return bytes;
+        if (n !== asset.size || digest(bytes) !== asset.sha256) throw integrityError();
+        if (!spec.zip) return bytes;
+
+        // For this exact upstream ZIP, pin the raw DEFLATE stream of the one
+        // x64 .exe. Offset = local header offset + 30 + name and extra lengths.
+        // No archive-supplied paths, scripts or other entries are ever used.
+        const { offset, length } = spec.zip;
+        const exe = await inflate(bytes.subarray(offset, offset + length), { maxOutputLength: spec.size });
+        signal.throwIfAborted();
+        if (exe.length !== spec.size || digest(exe) !== spec.sha256) throw integrityError();
+        return exe;
     } catch {
         cancel();
         signal.throwIfAborted();

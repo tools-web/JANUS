@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bindUtilities, configureUtilities, installedUtility, manuallyPrepare, prepareCommand, utilityHeads } from '../src/utility-runtime.js';
+import { bindUtilities, configureUtilities, installedUtility, manuallyPrepare, prepareCommand, utilityHeads, utilityStatus } from '../src/utility-runtime.js';
+import { utilityCatalog } from '../src/utility-cache.js';
 
 const ids = (cmd, shell = 'bash') => utilityHeads(cmd, shell).map(t => t.id);
 const lookup = async () => null;
@@ -13,6 +14,26 @@ test('direct calls and pipelines select only executable words', () => {
     assert.deepEqual(ids("rg 'x' 2>&1 | jq ."), ['rg','jq']);
     assert.deepEqual(ids("echo 'a'';yq' | jq .", 'powershell'), ['jq']);
     assert.deepEqual(ids("echo test \\| jq ."), []);
+});
+
+test('the command parser and settings page follow the pinned catalog, including ZIP downloads', async () => {
+    const report = await utilityStatus({ PATH: '' }, { lookup, ensure: async () => 'cached.exe' });
+    assert.deepEqual(report.tools.map(t => t.id), ['rg', ...utilityCatalog.map(t => t.id)]);
+    assert.equal(report.tools[0].downloadSize, 0);
+    for (const entry of utilityCatalog) {
+        const status = report.tools.find(t => t.id === entry.id);
+        assert.ok(status.summary);
+        assert.equal(status.size, entry.size);
+        assert.equal(status.downloadSize, entry.zip?.size ?? entry.size);
+        const { id } = entry;
+        assert.deepEqual(ids(id + ' --version'), [id]);
+        assert.deepEqual(ids('& ' + id.toUpperCase() + '.EXE --version', 'powershell'), [id]);
+        assert.deepEqual(ids('echo "missing ' + id + '; ' + id + ' --help"'), []);
+    }
+    assert.deepEqual(ids('fd -e js | bat -p; mlr --csv cat input.csv | sd first last'), ['fd', 'bat', 'mlr', 'sd']);
+    assert.deepEqual(ids('scc .; dust -d 1; typos note.txt; duf --json', 'powershell'), ['scc', 'dust', 'typos', 'duf']);
+    for (const cmd of ['backup.bat', 'fd.ps1', 'echo sd', 'echo "duf not found" # ; bat', 'echo .mlr ; ./scc'])
+        assert.deepEqual(ids(cmd), []);
 });
 
 test('no installation from quoted data, diagnostics, comments, paths, nested commands or opaque scripts', () => {
