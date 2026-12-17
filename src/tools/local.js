@@ -62,7 +62,7 @@ export function makeLocalTools(remote, cfg) {
     const LocalRead = { ...onLocal(Read, 'LocalRead', cwd, where), sensitive: fileSensitive };
     const LocalEdit = { ...onLocal(Edit, 'LocalEdit', cwd, where), sensitive: fileSensitive };
     const LocalWrite = { ...onLocal(Write, 'LocalWrite', cwd, where), sensitive: fileSensitive };
-    const shell = makeShellTool(L, cwd);
+    const shell = makeShellTool(L, cwd, { localUtilities: false });
     const LocalShell = onLocal(shell, `Local${shell.name}`, cwd, `${where} Use it to work on the user's local files IN PLACE with the programs installed on their computer — especially large files (disk images, captures, datasets, archives), which must be analyzed here rather than uploaded to the server. For disk and memory images prefer the mcp__forensics__ tools when available. Check what is installed first (e.g. where or which python, 7z, strings); for long analyses use run_in_background. Background processes started here stop when solo exits.`);
     return [LocalRead, LocalEdit, LocalWrite, LocalShell, makeTransferTool(remote, L, cwd, cfg)];
 }

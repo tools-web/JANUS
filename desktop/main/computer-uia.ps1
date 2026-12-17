@@ -5,6 +5,8 @@
     [int]$TargetPid = 0,
     [string]$Title = "",
     [string]$Query = "",
+    [string]$Selector = "",
+    [switch]$AllWindows,
     [int]$MaxElements = 120,
     [int]$MaxDepth = 8,
     [int]$X = 0,
@@ -281,6 +283,8 @@ function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
         type = $kind
         name = $name.Substring(0, [Math]::Min(90, $name.Length))
         id = $aid.Substring(0, [Math]::Min(60, $aid.Length))
+        nameTruncated = $name.Length -gt 90
+        idTruncated = $aid.Length -gt 60
         value = $value
         runtimeId = Get-ControlIdentity $Element
         password = $password
@@ -294,6 +298,11 @@ function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
 }
 
 function Read-WindowTree($Target, [string]$Identity = '') {
+    $matchFilter = $null
+    if ($Selector) {
+        $matchFilter = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Selector)) | ConvertFrom-Json
+        if (!$matchFilter.name -and !$matchFilter.id) { throw '缺少控件名称或 AutomationId。' }
+    }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Target.hwnd)
     if (!$root) { throw '无法读取该窗口的 UI Automation 树。' }
     $interactive = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
@@ -313,6 +322,7 @@ function Read-WindowTree($Target, [string]$Identity = '') {
     $queue.Enqueue(@{ element = $root; depth = 0 })
     $items = [System.Collections.Generic.List[object]]::new()
     $limit = [Math]::Max(1, [Math]::Min(200, $MaxElements))
+    if ($matchFilter) { $limit = 2 }
     $depthLimit = if ($Identity) { 12 } else { [Math]::Max(1, [Math]::Min(12, $MaxDepth)) }
     $visited = 0
     $truncated = $false
@@ -322,16 +332,25 @@ function Read-WindowTree($Target, [string]$Identity = '') {
         $depth = $node.depth
         $visited++
         if ($depth -gt 0) {
-            if ($Identity) {
+            if ($Identity -and !$matchFilter) {
                 if ((Get-ControlIdentity $el) -ceq $Identity) { return $el }
             } else {
                 try {
                     $props = $el.Cached
                     $kind = $props.ControlType.ProgrammaticName.Replace('ControlType.', '')
                     if ($interactive.Contains($kind) -or ($kind -eq 'Pane' -and (Get-WinFormsKind $props)) -or
+                        ($kind -eq 'Text' -and $matchFilter.role -eq 'Text') -or
                         ($kind -in 'Text','Custom','Group' -and $props.IsKeyboardFocusable)) {
-                        $info = Get-ControlInfo $el $props $true $Target
-                        if ($info -and (!$search -or
+                        $info = Get-ControlInfo $el $props (!$matchFilter) $Target
+                        # A selector never needs ValuePattern or a prefix match.
+                        if ($matchFilter) {
+                            if ($info -and (!$matchFilter.role -or $info.type -eq $matchFilter.role) -and
+                                (!$matchFilter.name -or (!$info.nameTruncated -and $info.name.Equals([string]$matchFilter.name))) -and
+                                (!$matchFilter.id -or (!$info.idTruncated -and $info.id.Equals([string]$matchFilter.id)))) {
+                                $items.Add($info)
+                                $candidate = $el
+                            }
+                        } elseif ($info -and (!$search -or
                             ($info.name + ' ' + $info.id + ' ' + $info.type + ' ' + $info.value).ToLowerInvariant().Contains($search))) {
                             $items.Add($info)
                         }
@@ -342,9 +361,13 @@ function Read-WindowTree($Target, [string]$Identity = '') {
                 }
             }
         }
-        if ($depth -ge $depthLimit) { continue }
+        if ($depth -ge $depthLimit -and !$matchFilter) { continue }
         try {
             $child = $walker.GetFirstChild($el, $cache)
+            if ($depth -ge $depthLimit) {
+                if ($child) { $truncated = $true }
+                continue
+            }
             $children = 0
             while ($child -and $children -lt 100 -and ($queue.Count + $visited) -lt 1400) {
                 $queue.Enqueue(@{ element = $child; depth = $depth + 1 })
@@ -356,6 +379,12 @@ function Read-WindowTree($Target, [string]$Identity = '') {
             if (!$depth) { throw '目标窗口未提供可访问的控件树，请尝试截屏定位。' }
             $truncated = $true
         }
+    }
+    if ($Identity -and $matchFilter) {
+        # Re-check uniqueness and identity together immediately before the hit test.
+        if ($items.Count -gt 1) { throw '有多个匹配控件，请补充定位条件。' }
+        if ($truncated -or $queue.Count) { throw '控件树不完整，无法确认唯一目标。' }
+        if ($items.Count -eq 1 -and $items[0].runtimeId -ceq $Identity) { return $candidate }
     }
     if ($Identity) { throw '原控件已变化或无法定位，请重新运行 ui_tree。' }
     return @{ ok = $true; window = $Target; elements = $items.ToArray(); visited = $visited;
@@ -479,7 +508,11 @@ try {
         }
         'list_windows' {
             $wins = [SoloWin32]::ListWindows()
-            Write-Result @{ ok = $true; windows = @($wins | Select-Object -First 50) }
+            if ($AllWindows) {
+                Write-Result @{ ok = $true; windows = @($wins | Select-Object hwnd,pid,title) }
+            } else {
+                Write-Result @{ ok = $true; windows = @($wins | Select-Object -First 50) }
+            }
         }
         'focus_window' {
             if (!$Hwnd -and !$TargetPid -and !$Title) { throw '请指定要聚焦的窗口。' }

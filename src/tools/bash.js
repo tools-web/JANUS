@@ -1,3 +1,4 @@
+import { prepareCommand } from '../utility-runtime.js';
 import { backgroundLog } from '../host.js';
 import { isReadOnlyCommand } from '../permissions.js';
 import { WSL_PROXY_NOTICE, cleanOutput, createStreamDecoder, decodeOutput, usesWsl } from '../shell.js';
@@ -168,12 +169,14 @@ export function filterWslNotice(out, state) {
     state.wslNoticeShown = true;
     return `${out}\n\n[solo: the "wsl: …localhost proxy…" line above is a WSL notice printed on every wsl call; it is hidden from now on. It means the Windows localhost proxy is not mirrored into WSL — if network access fails inside WSL, set http_proxy / https_proxy inside WSL to the Windows host's IP and proxy port, or ask the user to switch WSL to networkingMode=mirrored in .wslconfig.]`;
 }
-export function makeShellTool(host, cwd) {
+export function makeShellTool(host, cwd, { localUtilities = true } = {}) {
     const sh = host.shell;
     const ps = sh.kind === 'powershell';
     const noticeState = { wslNoticeShown: false };
     const name = ps ? 'PowerShell' : 'Bash';
     const remote = host.kind === 'ssh';
+    const utilities = localUtilities && host.kind === 'local' && host.platform === 'win32';
+    const prepare = (command, env, ctx) => utilities ? prepareCommand(command, host, env, ctx) : { command, note: '' };
     const syntax = ps
         ? 'Windows PowerShell 5.1 syntax: chain with ";" (no "&&"), use Get-ChildItem / Select-String / Get-Content, $env:VAR for env vars.'
         : remote
@@ -185,7 +188,8 @@ export function makeShellTool(host, cwd) {
     return {
         name,
         shell: true,
-        description: `Run a shell command (${sh.desc}) and return combined stdout+stderr. Use ${syntax}
+        description: `Run a shell command (${sh.desc}) and return combined stdout+stderr. Use ${syntax}${utilities && process.versions.electron ?
+            '\n- Windows desktop: invoke jq for JSON, yq for YAML, dasel for tabular data or shfmt for shell formatting, and rg for search directly by name. JANUS checks simple local commands and pipelines before execution, and can prepare approved missing tools automatically. Avoid separate installation commands. Does not apply to WSL or nested scripts.' : ''}
 - Each call starts a fresh shell in the working directory (${cwd}); cd/variables don't persist between calls — chain commands instead.
 - Default timeout 120s (max 600s); recursive file searches (grep -r, rg, find, fd) default to 60s — search the specific subfolder (never ~ or a drive root), put "| head -N" before any "| sort", and prefer the Glob / Grep tools. For dev servers, watchers and other long-running processes set run_in_background (common ones like npm run dev, vite, flask run, uvicorn are moved to the background automatically). Jobs that may take minutes or longer (password cracking, big scans, large image analysis, long builds) should also run in the background; continue with other work and use WaitBackground only when you need the result.
 - Don't poll background commands with sleep (sleep 60; tail log): you are notified when they exit. A leading sleep while background commands run is turned into a wait that wakes up as soon as one of them finishes.
@@ -217,7 +221,9 @@ export function makeShellTool(host, cwd) {
             const auto = Boolean(autoKind);
             if (input.run_in_background || auto) {
                 const bgEnv = host.kind === 'local' ? forensicsToolEnv() : undefined;
-                const info = await host.startBackground(cmd, ctx.cwd, bgEnv);
+                const bound = await prepare(cmd, bgEnv, ctx);
+                ctx.signal?.throwIfAborted();
+                const info = await host.startBackground(bound.command, ctx.cwd, bgEnv);
                 ctx.watchBackground?.(info.id, cmd);
                 await new Promise(r => setTimeout(r, 2000));
                 const head = (await backgroundLog(info.id, 3000).catch(() => '')).trim();
@@ -227,7 +233,7 @@ export function makeShellTool(host, cwd) {
                         : '';
                 return {
                     content: `${why}Started in background (pid ${info.pid}${remote ? ` on ${host.label}` : ''}).\nLog file: ${info.log}\nOutput so far:\n${head || '(none yet)'}\n\nYou will be notified automatically when it exits (with its exit code and last output) — no need to poll; keep working on other things. If your next step needs its result and there is nothing else to do, call WaitBackground${auto ? '' : ` with pid ${info.pid}`}. Read the log file to check progress in the meantime. Stop it with: ${stop}${remote ? '' : '\n(Background processes are stopped when solo exits.)'}`,
-                    display: `后台 pid ${info.pid}${auto ? '（自动转后台）' : ''}`,
+                    display: `后台 pid ${info.pid}${auto ? '（自动转后台）' : ''}` + (bound.note ? ' · ' + bound.note : ''),
                 };
             }
             // 2.6.41 + 2.6.53 + 2.6.56：递归搜索默认 60s；若命令里显式写了 `timeout 300 ...` 则自动对齐外层时限；smartSleep 唤醒后至少保底 30s 执行窗口
@@ -260,7 +266,9 @@ export function makeShellTool(host, cwd) {
             // 这类输出 GBK 的命令运行时满屏 ���（最终结果另行按 GBK 解码是对的，只是看着运行中的过程是乱的）
             const live = { stdout: createStreamDecoder(), stderr: createStreamDecoder() };
             const env = host.kind === 'local' ? forensicsToolEnv() : undefined;
-            const r = await host.run(runCmd, { cwd: ctx.cwd, signal: ctx.signal, timeout: execTimeout, env, onData: (d, s) => { const str = (live[s] ?? live.stdout).push(d); if (str) ctx.ui.toolProgress(str); } });
+            const bound = await prepare(runCmd, env, ctx);
+            ctx.signal?.throwIfAborted();
+            const r = await host.run(bound.command, { cwd: ctx.cwd, signal: ctx.signal, timeout: execTimeout, env, onData: (d, s) => { const str = (live[s] ?? live.stdout).push(d); if (str) ctx.ui.toolProgress(str); } });
             for (const dec of [live.stdout, live.stderr]) {
                 const tail = dec.end?.();
                 if (tail)
@@ -311,7 +319,7 @@ export function makeShellTool(host, cwd) {
             return {
                 content,
                 isError: failed,
-                display: wake ? `${display} · ${wake.display}` : display,
+                display: (wake ? `${display} · ${wake.display}` : display) + (bound.note ? ' · ' + bound.note : ''),
             };
         },
     };

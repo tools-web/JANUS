@@ -53,6 +53,7 @@ import { makeBrowserTool } from './browser.js';
 import { ChromeBridge, makeChromeTool } from './chrome-bridge.js';
 import { checkComputerEnv, makeComputerTool } from './computer.js';
 import { ForensicsMountManager } from './forensics-mounts.js';
+import { configureUtilities, utilityStatus, manuallyPrepare } from '../../src/utility-runtime.js';
 import { autoDetectAndSaveForensics, clearToolPathCache, forensicsConfigFile, loadForensicsConfig, resolveDomainTools, resolveForensicsTools, saveForensicsConfig } from '../../src/forensics-env.js';
 import { buildInstallPlan, runInstallPlan } from '../../src/tool-installer.js';
 import { chooseExistingTool } from './existing-tool.js';
@@ -91,7 +92,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.29.0';
+const VERSION = '2.30.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -222,6 +223,10 @@ let draftCloseGate = null;
 let tray = null;
 let quitting = false;
 let prefs = loadPrefs();
+configureUtilities(() => prefs.autoUtilities !== false);
+function localUtilityPaths() {
+    return Object.fromEntries(resolveForensicsTools().filter(t => t.found && t.path).map(t => [t.env, t.path]));
+}
 if (prefsRecovery())
     log('prefs', `desktop.json ${prefsRecovery().reason}，已用默认设置启动${prefsRecovery().aside ? `；原文件另存为 ${prefsRecovery().aside}` : '；原文件没动'}`);
 let manager;
@@ -949,6 +954,8 @@ async function start() {
         },
         'chrome.info': () => ({ token: chromeBridge.token, port: chromeBridge.port, connected: chromeBridge.connected(), enabled: Boolean(prefs.chromeControl), extPath: path.join(PATHS.bundled, 'chrome-extension') }),
         'computer.check': () => checkComputerEnv(),
+        'utilities.check': () => utilityStatus(localUtilityPaths()),
+        'utilities.prepare': id => manuallyPrepare(id, localUtilityPaths()),
         'image.ocr': request => extractAttachmentText(request?.image, nativeImage),
         'project.pick': async () => {
             const r = await dialog.showOpenDialog(win, { title: '选择项目文件夹', properties: ['openDirectory', 'createDirectory'], defaultPath: prefs.lastProject && !isRemoteLoc(prefs.lastProject) ? prefs.lastProject : undefined });
