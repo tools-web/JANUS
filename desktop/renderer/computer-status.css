@@ -14,7 +14,8 @@
 .computer-status button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
 .computer-access { padding: 15px 17px; }
 .computer-access .computer-error { color: var(--red); }
-.computer-access:has(.computer-toggle.on) .computer-scope { color: var(--accent-ink); }
+.computer-fallback { margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--line); }
+.computer-line:has(.toggle.on) .computer-scope { color: var(--accent-ink); }
 .computer-scope { color: var(--muted); font-size: 13px; font-weight: 550; }
 .computer-summary { margin-right: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .computer-reason {

@@ -57,13 +57,19 @@ function page(t, hooks) {
     const el = new Element('main');
     const dispose = mountUtilityStatus(el, { windows: true, check: async () => report(), ...hooks });
     const find = name => el.all().find(n => n.className?.split(' ').includes('utility-' + name));
-    return { el, find, dispose };
+    const filter = status => el.all().find(n => n.attrs['data-filter'] === status);
+    const visible = () => find('list').children.map(c => c.attrs['data-tool']);
+    const search = text => {
+        find('search').value = text;
+        find('search').input();
+    };
+    return { el, find, dispose, filter, visible, search };
 }
 
 test('opening and refreshing only probe status, manual download and repair verify readiness even with automatic downloads off', async t => {
     const r = report(false);
     const calls = [];
-    const { el, find } = page(t, {
+    const { find } = page(t, {
         check: async () => { calls.push('check'); return r; },
         prepare: async id => { calls.push(id); r.tools.find(item => item.id === id).status = 'ready'; },
     });
@@ -79,7 +85,8 @@ test('opening and refreshing only probe status, manual download and repair verif
     assert.equal(find('prepare').textContent, '修复');
     await download.click(); // detached, stale button
     await find('prepare').click();
-    assert.equal(el.querySelectorAll('button').length, 2);
+    assert.equal(find('list').querySelectorAll('button').length, 0);
+    assert.equal(find('batch').hidden, true);
     assert.equal(find('summary').textContent, '5 / 5 可用');
     assert.deepEqual(calls, ['check', 'check', 'jq', 'check', 'dasel', 'check']);
 });
@@ -139,4 +146,127 @@ test('non-Windows pages never probe and a disposed page ignores late replies', a
     gate.resolve(report());
     await Promise.resolve();
     assert.equal(find('prepare'), undefined);
+});
+
+test('catalog search narrows counts and actions by source, name and purpose, never starting a download', async t => {
+    const r = report();
+    r.tools.push({ ...tool('scc', 'missing'), summary: '统计代码' }, tool('x', 'unsupported'));
+    const calls = [];
+    const { filter, find, visible, search } = page(t, { check: async () => r, prepare: async id => calls.push(id) });
+    await Promise.resolve();
+    assert.deepEqual(visible(), ['jq', 'yq', 'rg', 'dasel', 'shfmt', 'scc', 'x']);
+    const stale = find('prepare');
+    search('  发布者  ');
+    assert.deepEqual(visible(), []);
+    assert.equal(find('batch').hidden, true);
+    assert.equal(find('empty').hidden, false);
+    await stale.click();
+    search('  Publisher/   代码 ');
+    assert.deepEqual(visible(), ['scc']);
+    assert.equal(filter('missing').textContent, '待下载1');
+    filter('damaged').click();
+    assert.deepEqual(visible(), []);
+    find('reset').click();
+    assert.equal(document.activeElement, find('search'));
+    assert.equal(filter('all').attrs['aria-pressed'], 'true');
+    filter('ready').click();
+    assert.deepEqual(visible(), ['yq', 'rg', 'shfmt']);
+    filter('missing').click();
+    assert.deepEqual(visible(), ['jq', 'scc']);
+    filter('damaged').click();
+    assert.deepEqual(visible(), ['dasel']);
+    search('DAsel');
+    assert.deepEqual(visible(), ['dasel']);
+    assert.deepEqual(calls, []);
+});
+
+test('batch prepares only visible pending tools, reports verified partial success and keeps failed tools retryable', async t => {
+    const r = report(false);
+    r.tools[0].downloadSize = 512;
+    r.tools.push({ ...tool('outside', 'missing'), summary: '其他' }, tool('unavailable', 'unknown'));
+    const calls = [];
+    const { find, el, search } = page(t, {
+        check: async () => { calls.push('check'); return r; },
+        prepare: async id => {
+            calls.push(id);
+            if (id === 'jq') throw Error('private');
+            r.tools.find(row => row.id === id).status = 'ready';
+        },
+    });
+    await Promise.resolve();
+    search('处理文件');
+    assert.match(find('batch').textContent, /下载并修复 2 项 · 2 KB/);
+    await find('batch').click();
+    assert.deepEqual(calls, ['check', 'jq', 'dasel', 'check']);
+    assert.equal(find('batch').hidden, true);
+    assert.equal(find('toggle').attrs['aria-checked'], 'false');
+    assert.equal(find('notice').textContent, '1 项已就绪 · 1 项未就绪');
+    assert.match(find('error').textContent, /jq/);
+    assert.doesNotMatch(el.textContent, /private/);
+    assert.equal(find('prepare').attrs['aria-label'], '重试 jq');
+    assert.equal(find('summary').textContent, '4 / 7 可用');
+    assert.equal(find('search').value, '处理文件');
+});
+
+test('batch stop finishes the current item, rechecks status and leaves unstarted items alone', async t => {
+    const r = report(), gate = Promise.withResolvers(), calls = [];
+    const { find, filter } = page(t, {
+        check: async () => { calls.push('check'); return r; },
+        prepare: async id => {
+            calls.push(id);
+            await gate.promise;
+            r.tools.find(row => row.id === id).status = 'ready';
+        },
+    });
+    await Promise.resolve();
+    const pending = find('batch').click();
+    assert.equal(find('list').attrs['aria-busy'], 'true');
+    assert.match(find('notice').textContent, /1 \/ 2 .*jq/);
+    assert.equal(find('progress').max, 2);
+    assert.deepEqual(find('list').querySelectorAll('button').map(b => b.textContent), ['准备中…', '排队中']);
+    assert.equal(find('stop').hidden, false);
+    await find('prepare').click();
+    await find('batch').click();
+    await find('refresh').click();
+    filter('ready').click();
+    assert.equal(filter('all').attrs['aria-pressed'], 'true');
+    find('stop').click();
+    assert.equal(find('stop').attrs['aria-disabled'], 'true');
+    gate.resolve();
+    await pending;
+    assert.deepEqual(calls, ['check', 'jq', 'check']);
+    assert.equal(find('stop').hidden, true);
+    assert.equal(find('list').attrs['aria-busy'], 'false');
+    assert.match(find('notice').textContent, /已停止 .*1 项已就绪 .*1 项未开始/);
+    assert.equal(find('prepare').attrs['aria-label'], '修复 dasel');
+});
+
+test('leaving the page stops the queue, and an unverified batch cannot be started again until refreshed', async t => {
+    const gate = Promise.withResolvers(), calls = [];
+    const old = page(t, {
+        check: async () => { calls.push('check'); return report(); },
+        prepare: async id => { calls.push(id); await gate.promise; },
+    });
+    await Promise.resolve();
+    const pending = old.find('batch').click();
+    old.dispose();
+    gate.resolve();
+    await pending;
+    assert.deepEqual(calls, ['check', 'jq']);
+    let count = 0;
+    const { find, filter } = page(t, {
+        check: async () => ++count === 2 ? null : report(),
+        prepare: async id => calls.push(id),
+    });
+    await Promise.resolve();
+    await find('batch').click();
+    assert.match(find('error').textContent, /状态尚未确认/);
+    assert.equal(find('batch').attrs['aria-disabled'], 'true');
+    await find('batch').click();
+    filter('missing').click();
+    assert.equal(find('prepare').attrs['aria-disabled'], 'true');
+    await find('prepare').click();
+    assert.deepEqual(calls, ['check', 'jq', 'jq', 'dasel']);
+    await find('refresh').click();
+    assert.equal(find('prepare').attrs['aria-disabled'], 'false');
 });

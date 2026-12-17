@@ -13,12 +13,21 @@ const summaries = {
     dasel: '在 CSV、JSON、TOML 等格式间转换数据',
     shfmt: '检查和统一 Shell 脚本格式',
     rg: '按关键词快速搜索本地项目文件',
+    fd: '按名称、类型或扩展名查找文件和目录',
+    bat: '按行查看文件并高亮代码语法',
+    mlr: '用 Miller 筛选、排序和汇总 CSV、TSV 或 JSON 表格',
+    scc: '按编程语言统计项目文件和代码行数',
+    dust: '按大小查看目录树，定位占用空间较多的文件夹',
+    typos: '检查源代码和文档中的英文拼写',
+    sd: '用字面量或正则表达式查找和替换文本',
+    duf: '查看本机磁盘容量、已用和可用空间',
 };
 const bundled = { id: 'rg', version: '14.1.1', size: 5407744,
     sha256: 'f162b54de2adfc72d78adb1dbada2dedda111ae0a5e2f6e9500f4f909664c5d2' };
 const packagedRg = fileURLToPath(new URL('../vendor/rg/rg.exe', import.meta.url));
 const catalog = [bundled, ...utilityCatalog];
 const ids = new Set(catalog.map(t => t.id));
+const mentionsTool = new RegExp('\\b(?:' + [...ids].join('|') + ')\\b', 'i');
 const windows = process.platform === 'win32' && process.arch === 'x64';
 let desktopPolicy;
 export function configureUtilities(getEnabled) { desktopPolicy = getEnabled; }
@@ -27,7 +36,7 @@ export function configureUtilities(getEnabled) { desktopPolicy = getEnabled; }
 // alone so text in a here-document, a comment or a JSON filter cannot opt in.
 export function utilityHeads(command, shell) {
     if (!['bash', 'powershell'].includes(shell) || typeof command !== 'string' ||
-        /[\r\n\0]/.test(command) || !/\b(?:jq|yq|dasel|shfmt|rg)\b/i.test(command)) return [];
+        /[\r\n\0]/.test(command) || !mentionsTool.test(command)) return [];
     const ps = shell === 'powershell';
     if (ps && /[‘’“”]|--%/.test(command)) return [];
     const found = [];
@@ -129,11 +138,11 @@ export async function utilityStatus(env, opts = {}) {
         const { id } = spec;
         const base = { id, label: id === 'rg' ? 'ripgrep · rg' : id, summary: summaries[id],
             source: spec.url ? new URL(spec.url).pathname.split('/').slice(1, 3).join('/') : 'JANUS',
-            version: spec.version, size: spec.size };
+            version: spec.version, size: spec.size, downloadSize: spec.zip?.size ?? (spec.url ? spec.size : 0) };
         if (!windows) return { ...base, status: 'unsupported' };
         try {
             let { status } = await resolveUtility(id, env, { ...opts, download: false });
-            if (status === 'system') return { ...base, status, source: '本机环境', size: 0, version: '' };
+            if (status === 'system') return { ...base, status, source: '本机环境', size: 0, downloadSize: 0, version: '' };
             if (status === 'missing') {
                 const file = utilityPath(id, opts.home);
                 try { await fs.lstat(file); status = 'damaged'; }

@@ -25,6 +25,13 @@ try {
         Assert-Integer $q.x
         Assert-Integer $q.y
     }
+    $guard = $null -ne $q.hwnd -or $null -ne $q.pid
+    if ($guard) {
+        Assert-Integer $q.hwnd
+        Assert-Integer $q.pid
+        if ($q.hwnd -le 0 -or $q.pid -le 0 -or
+            ($action -ne 'left_click' -and $action -ne 'type') -or ($click -and !$position)) { throw 'target' }
+    }
     if ($drag) {
         Assert-Integer $q.to_x
         Assert-Integer $q.to_y
@@ -75,6 +82,22 @@ public static class JanusInput {
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point p, uint flags);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("shcore.dll")] static extern int SetProcessDpiAwareness(int mode);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPhysicalPoint(Point p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+    public static void Guard(long hwnd, uint pid, bool atPoint, int x, int y) {
+        IntPtr root = new IntPtr(hwnd);
+        uint process;
+        if (GetForegroundWindow()!=root || !IsWindowEnabled(root) ||
+                GetWindowThreadProcessId(root,out process)==0 || process!=pid) throw new InvalidOperationException();
+        if (atPoint) {
+            IntPtr hit=WindowFromPhysicalPoint(new Point(x,y));
+            if (hit==IntPtr.Zero || GetAncestor(hit,2)!=root || !IsWindowEnabled(hit) ||
+                GetWindowThreadProcessId(hit,out process)==0 || process!=pid) throw new InvalidOperationException();
+        }
+    }
     public static void Initialize() {
         if (size != (IntPtr.Size == 8 ? 40 : 28)) throw new InvalidOperationException();
         try {
@@ -171,17 +194,35 @@ public static class JanusInput {
     [JanusInput]::Initialize()
     $result = @{ok=$true}
     $failure = '无法操作当前桌面。请解锁 Windows 并检查目标窗口。'
+    if ($guard) {
+        $failure = '目标窗口或焦点已改变，操作已停止，请核对当前界面。'
+        [JanusInput]::Guard($q.hwnd,$q.pid,$click,$q.x,$q.y)
+    }
     if ($action -eq 'cursor_position') {
         $p = [JanusInput]::Cursor()
         $result.x = $p.x
         $result.y = $p.y
     } elseif ($action -eq 'type') {
+        if ($guard -and $q.clear -eq $true) {
+            [JanusInput]::Act('key',@(162,65),0,0,0,0,'',0)
+            [JanusInput]::Guard($q.hwnd,$q.pid,$false,0,0)
+            [JanusInput]::Act('key',@(8),0,0,0,0,'',0)
+        }
+        if ($guard) { [JanusInput]::Guard($q.hwnd,$q.pid,$false,0,0) }
         [JanusInput]::TypeText($q.text)
+        if ($guard -and $q.submit -eq $true) {
+            [JanusInput]::Guard($q.hwnd,$q.pid,$false,0,0)
+            [JanusInput]::Act('key',@(13),0,0,0,0,'',0)
+        }
     } elseif ($action -ne 'check') {
         if ($position -and ($click -or $drag -or $action -in 'mouse_move','scroll')) {
             $failure = '指针无法到达目标坐标。请重新截屏并核对显示器。'
             if ($drag) { [JanusInput]::Validate($q.to_x,$q.to_y) }
             [JanusInput]::Move($q.x,$q.y)
+            if ($guard) {
+                $failure = '指针移动后目标窗口或焦点已改变，已停止点击。'
+                [JanusInput]::Guard($q.hwnd,$q.pid,$true,$q.x,$q.y)
+            }
         }
         if ($action -ne 'mouse_move') {
             $failure = 'Windows 未完成输入。请核对目标窗口及其权限。'

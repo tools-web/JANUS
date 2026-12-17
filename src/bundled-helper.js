@@ -54,7 +54,7 @@ export function ensureHelper(name, home = resolveSoloHome()) {
 
 // Run the verified bytes, never a path that could change between check and use.
 // Only the input travels on stdin. Keep it out of process arguments and errors.
-export async function runHelper(name, payload, signal) {
+export async function runHelper(name, payload, signal, { layout = false } = {}) {
     if (process.platform !== 'win32') throw new Error('此组件仅支持 Windows');
     signal?.throwIfAborted();
     const bytes = await ensureHelper(name);
@@ -62,10 +62,11 @@ export async function runHelper(name, payload, signal) {
     const source = bytes.toString('utf8').replace(/^\uFEFF/, '');
     const encoded = Buffer.from(source, 'utf16le').toString('base64');
     const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const maxBuffer = name === 'image' ? 4 * 1024 * 1024 : name === 'ocr' ? 64 * 1024 : 8192;
+    const maxBuffer = name === 'image' ? 4 * 1024 * 1024 : name === 'ocr' ? (layout ? 512 : 64) * 1024 : 8192;
     return new Promise((resolve, reject) => {
         const child = execFile(exe, ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded], {
             windowsHide: true, encoding: 'buffer', maxBuffer, timeout: 20000,
+            env: name === 'ocr' ? { ...process.env, JANUS_OCR_LAYOUT: layout ? '1' : '0' } : undefined,
             signal: name === 'input' ? undefined : signal,
         }, (error, output) => {
             if (signal?.aborted) return reject(new Error('Interrupted'));

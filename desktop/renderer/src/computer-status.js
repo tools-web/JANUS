@@ -53,27 +53,40 @@ export function computerCapabilities(report) {
     ];
 }
 
-export function mountComputerStatus(el, { windows, remote, plan, enabled, save, check }) {
+export function mountComputerStatus(el, { windows, remote, plan, enabled, save, check, screenEnabled, saveScreen }) {
     let disposed = false, saving = false, checking = false;
     const scope = h('span', { class: 'computer-scope', role: 'status' });
     const error = h('p', { role: 'alert', class: 'computer-error', hidden: true });
     const toggle = h('button', {
         type: 'button', role: 'switch', class: 'toggle computer-toggle', disabled: !windows,
-        'aria-label': '允许 JANUS 操作本机电脑', onclick: updateSwitch,
+        'aria-label': '允许 JANUS 操作本机电脑', onclick: () => updateSwitch(),
+    });
+    const autoScope = h('span', { class: 'computer-scope', role: 'status' });
+    const auto = h('button', {
+        type:'button', role:'switch', class:'toggle computer-auto-screen', disabled:!windows,
+        'aria-label':'找不到控件时自动识别屏幕文字', onclick: () => updateSwitch(true),
     });
     function paintSwitch() {
+        const allow = screenEnabled?.() !== false;
+        auto.classList.toggle('on', allow);
+        auto.setAttribute('aria-checked', String(allow));
+        auto.setAttribute('aria-disabled', String(!windows || saving));
+        autoScope.textContent = allow ? '已开启' : '已关闭';
         const on = windows && enabled();
         toggle.classList.toggle('on', on);
         toggle.setAttribute('aria-checked', String(on));
         toggle.setAttribute('aria-disabled', String(!windows || saving));
         scope.textContent = !windows ? '不支持' : saving ? '保存中…' : on ? '已开启' : '已关闭';
     }
-    async function updateSwitch() {
+    async function updateSwitch(screen = false) {
         if (!windows || disposed || saving) return;
         saving = true;
         error.hidden = true;
         paintSwitch();
-        try { await save(!enabled()); }
+        try {
+            if (screen) await saveScreen(!screenEnabled());
+            else await save(!enabled());
+        }
         catch {
             if (disposed) return;
             error.textContent = '开关未保存。请检查本机设置目录是否可写，再试一次。';
@@ -136,6 +149,10 @@ export function mountComputerStatus(el, { windows, remote, plan, enabled, save, 
         h('div', { class: 'group computer-access' },
             h('div', { class: 'computer-line' }, h('b', null, '允许操作本机电脑'), scope, toggle),
             h('p', null, '所有本机 Windows 会话共用此开关。SSH 会话无法使用此工具。'),
+            windows && screenEnabled && saveScreen ? h('div', { class:'computer-fallback' },
+                h('div', { class:'computer-line' }, h('b', null, '找不到控件时自动识别屏幕文字'), autoScope, auto),
+                h('p', null, '开启电脑操作后生效。先查找原生控件，再用本机文字识别定位前台窗口。两次识别都找到唯一目标才会继续，输入前还会核对真实输入框。'),
+                h('p', null, '自动定位只在本机处理画面。单独请求截图或读取文字时，内容可能发送给当前模型。')) : null,
             error,
             reason ? h('div', { class: 'computer-reason' }, icon(remote ? 'server' : 'info'), h('span', null, reason)) : null),
         windows ? h('section', { class: 'computer-inspection', 'aria-label': '环境自检' },
@@ -145,7 +162,7 @@ export function mountComputerStatus(el, { windows, remote, plan, enabled, save, 
         windows ? h('section', { class: 'computer-help', 'aria-label': '操作说明' },
             h('h2', null, '开始使用'),
             h('p', null, '说清窗口标题、控件名称和停止位置。例如「等到项目周报窗口的预览按钮可用，点一次，然后停下」。同名控件可用自动化 ID 区分。'),
-            h('p', null, '模型看不到图片时，可让 JANUS 识别屏幕指定区域的文字。截图或识别文字可能发给当前模型，请避开密码和验证码。'),
+            h('p', null, '目标窗口应完整显示在同一块屏幕上。若有同名按钮、遮挡或位置变化，JANUS 会停止。请避开密码和验证码。'),
             h('p', null, '只需提取图片文字时，把图片添加到输入框，点「提取文字」校对。此操作无需开启电脑权限。'),
             h('p', null, '普通点击、输入和截图可在确认卡片中授权本次会话。读取剪贴板、关闭窗口或打开应用仍需单独确认。'),
             h('p', null, '在 JANUS 中按 Esc 或点「停止」可中断运行。关闭电脑操作开关会清除会话授权。')) : null));

@@ -92,7 +92,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.30.0';
+const VERSION = '2.31.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -792,7 +792,8 @@ async function start() {
             }
             // 电脑操作只在本机桌面有意义：本机会话 + Windows + 设置里开了
             if (prefs.computer && process.platform === 'win32' && live.host?.kind !== 'ssh') {
-                const c = makeComputerTool({ soloWindow: () => win });
+                const c = makeComputerTool({ soloWindow: () => win,
+                    screenEnabled: () => Boolean(prefs.computer) && prefs.computerScreenFallback !== false });
                 tools.push(c);
                 disposers.push(() => c.dispose());
             }

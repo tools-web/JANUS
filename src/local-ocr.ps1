@@ -8,6 +8,17 @@ if (-not $engine -and $languages.Count) {
     [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime] > $null
     $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new($languages[0]))
 }
+$layout = $env:JANUS_OCR_LAYOUT -eq '1'
+# An installed Chinese recognizer handles both Han characters and Latin UI labels.
+# Keep the user's preferred engine for standalone text extraction.
+if ($layout -and $engine -and $engine.RecognizerLanguage.LanguageTag -like 'en-*') {
+    $mixed = $languages | Where-Object { $_ -like 'zh-*' } | Select-Object -First 1
+    if ($mixed) {
+        [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime] > $null
+        $alternate = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new($mixed))
+        if ($alternate) { $engine = $alternate }
+    }
+}
 
 # Empty stdin probes the engine. Recognition accepts PNG bytes only, never a path.
 $source = [IO.MemoryStream]::new()
@@ -43,6 +54,35 @@ try {
     $pixels = $decoder.GetSoftwareBitmapAsync([Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8, [Windows.Graphics.Imaging.BitmapAlphaMode]::Ignore)
     $bitmap = Wait-OcrResult $pixels ([Windows.Graphics.Imaging.SoftwareBitmap])
     $result = Wait-OcrResult ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+    if ($layout) {
+        # Bound the wire format independently from the PNG. Only emit whole lines
+        # and flag partial results so missing duplicate labels cannot look unique.
+        $lines = [Collections.Generic.List[object]]::new()
+        $truncated = $false
+        $wordCount = $charCount = $wordChars = 0
+        foreach ($line in $result.Lines) {
+            $charCount += $line.Text.Length
+            if ($lines.Count -ge 512 -or $charCount -gt 8000) {
+                $truncated = $true
+                break
+            }
+            $words = [Collections.Generic.List[object]]::new()
+            foreach ($word in $line.Words) {
+                $wordCount++
+                $wordChars += $word.Text.Length
+                if ($wordCount -gt 2048 -or $wordChars -gt 8000) { $truncated = $true; break }
+                $box = $word.BoundingRect
+                $words.Add(@{ text = $word.Text; x = $box.X; y = $box.Y; width = $box.Width; height = $box.Height })
+            }
+            if ($truncated) { break }
+            $lines.Add(@{ text = $line.Text; words = $words.ToArray() })
+        }
+        @{
+            width = $bitmap.PixelWidth; height = $bitmap.PixelHeight; lines = $lines.ToArray()
+            angle = $result.TextAngle; truncated = $truncated
+        } | ConvertTo-Json -Compress -Depth 7
+        return
+    }
     $text = @($result.Lines | ForEach-Object { $_.Text }) -join "`n"
     $truncated = $text.Length -gt 8000
     if ($truncated) {

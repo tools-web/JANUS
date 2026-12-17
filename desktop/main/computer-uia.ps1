@@ -26,7 +26,7 @@ function Write-Result($result) {
 
 try {
     # Window enumeration and focus should still work if the UIA assemblies are missing.
-    if ($Action -in 'check','ui_tree','resolve_element') {
+    if ($Action -in 'check','ui_tree','resolve_element','screen_target') {
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
     }
 
@@ -57,6 +57,10 @@ public static class SoloWin32 {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hWnd, ref POINT pt);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out int value, int size);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
@@ -151,6 +155,84 @@ public static class SoloWin32 {
         return hit != IntPtr.Zero && GetAncestor(hit, 2) == h && IsWindowEnabled(h) && OnTop(h, expectedPid);
     }
 
+    // Return physical client coordinates only. Avoid collecting unrelated titles.
+    static bool Uncovered(IntPtr root, int left, int top, int right, int bottom) {
+        // WindowFromPoint skips disabled and transparent windows. Those can still
+        // obscure pixels in the screenshot, so check windows above the client too.
+        int limit = 512;
+        for (IntPtr other = GetWindow(root, 3); other != IntPtr.Zero; other = GetWindow(other, 3)) { // GW_HWNDPREV
+            if (--limit < 0) return false;
+            if (!IsWindowVisible(other) || IsIconic(other)) continue;
+            RECT r;
+            if (!GetWindowRect(other, out r)) return false;
+            if (r.Left >= right || r.Right <= left || r.Top >= bottom || r.Bottom <= top ||
+                r.Right <= r.Left || r.Bottom <= r.Top) continue;
+            int cloaked;
+            if (DwmGetWindowAttribute(other, 14, out cloaked, 4) != 0 || cloaked == 0) return false;
+        }
+        return true;
+    }
+
+    public static int[] ScreenArea(IntPtr root, int pid, string title) {
+        EnableDpi();
+        int cloaked;
+        RECT frame, client;
+        if (!OnTop(root, pid) || !IsWindowEnabled(root) || GetAncestor(root, 2) != root ||
+            DwmGetWindowAttribute(root, 14, out cloaked, 4) != 0 || cloaked != 0 ||
+            !GetWindowRect(root, out frame) || !GetClientRect(root, out client)) return null;
+        if (!String.IsNullOrEmpty(title)) {
+            var text = new StringBuilder(512);
+            if (GetWindowText(root, text, text.Capacity) == 0 ||
+                !String.Equals(title, text.ToString().Trim(), StringComparison.OrdinalIgnoreCase)) return null;
+        }
+        var a = new POINT { X = client.Left, Y = client.Top };
+        var b = new POINT { X = client.Right, Y = client.Bottom };
+        if (!ClientToScreen(root, ref a) || !ClientToScreen(root, ref b)) return null;
+        int left = Math.Min(a.X,b.X), top = Math.Min(a.Y,b.Y);
+        int right = Math.Max(a.X,b.X), bottom = Math.Max(a.Y,b.Y);
+        if (left >= right || top >= bottom || left < frame.Left || right > frame.Right ||
+            top < frame.Top || bottom > frame.Bottom || !Uncovered(root,left,top,right,bottom) ||
+            !OnTop(root, pid)) return null;
+        return new int[] { frame.Left, frame.Top, frame.Right - frame.Left, frame.Bottom - frame.Top,
+                           left, top, right - left, bottom - top };
+    }
+
+    public static bool ScreenHit(IntPtr root, int pid, int x, int y, bool edit) {
+        var point = new POINT { X = x, Y = y };
+        var hit = WindowFromPoint(point);
+        if (!OnTop(root,pid) || !Matches(hit,pid) || GetAncestor(hit,2) != root) return false;
+        // Descend including disabled children. An inactive child must not be
+        // mistaken for an exposed part of its enabled parent.
+        var current = root;
+        bool sawHit = false;
+        int remaining = 512;
+        var name = new StringBuilder(256);
+        for (int i = 0; i < 40; ++i) {
+            if (!Matches(current,pid) || !IsWindowEnabled(current) ||
+                GetClassName(current,name,name.Capacity) == 0) return false;
+            var cls = name.ToString().ToUpperInvariant();
+            if (cls == "EDIT" || cls.StartsWith("RICHEDIT") ||
+                cls.StartsWith("WINDOWSFORMS10.EDIT.") || cls.StartsWith("WINDOWSFORMS10.RICHEDIT")) {
+                int style = GetWindowLong(current,-16);
+                if (!edit || style == 0 || (style & 0x0820) != 0) return false; // ES_PASSWORD | ES_READONLY
+            }
+            if (current == hit) sawHit = true;
+            // Keep the same physical coordinate space at every level, even for
+            // mirrored windows or children with a different DPI awareness.
+            IntPtr child = GetWindow(current,5); // GW_CHILD
+            for (; child != IntPtr.Zero; child = GetWindow(child,2)) { // GW_HWNDNEXT
+                if (--remaining < 0) return false;
+                if (!IsWindowVisible(child)) continue;
+                RECT r;
+                if (!GetWindowRect(child,out r)) return false;
+                if (x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom) break;
+            }
+            if (child == IntPtr.Zero) return sawHit && OnTop(root,pid);
+            current = child;
+        }
+        return false;
+    }
+
     public static bool FocusWindow(IntPtr h, int expectedPid) {
         EnableDpi();
         if (!Matches(h, expectedPid) || !IsWindowEnabled(h)) return false;
@@ -240,11 +322,17 @@ function Get-ControlIdentity($Element) {
 }
 
 function Get-WinFormsKind($Properties) {
-    if ($Properties.ClassName -match '^WindowsForms10\.(BUTTON|EDIT)\.app\.\d+\.[0-9a-f]+(?:_r\d+)?(?:_ad\d+)?\z') {
+    if ($Properties.ClassName -match '^WindowsForms10\.(BUTTON|EDIT|STATIC)\.app\.\d+\.[0-9a-f]+(?:_r\d+)?(?:_ad\d+)?\z') {
         if ($Matches[1] -eq 'EDIT') { return 'Edit' }
+        if ($Matches[1] -eq 'STATIC') { return 'Text' }
         return 'Button'
     }
     return ''
+}
+
+function Test-ReadOnlyEdit($Element) {
+    $readOnly = $Element.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::IsReadOnlyProperty, $true)
+    return $readOnly -is [bool] -and $readOnly
 }
 
 function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
@@ -266,7 +354,7 @@ function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
         $enabled = $enabled -and !$password -and !($style -band 0x08000000)
         $focused = $enabled -and [SoloWin32]::EditFocused([IntPtr]$Target.hwnd, $Target.pid, $handle)
     }
-    $allowText = !$password -and $nativeKind -ne 'Edit'
+    $allowText = !$password -and $nativeKind -ne 'Edit' -and $SubAction -ne 'edit'
     $name = if ($allowText) { ([string]$Element.Current.Name).Trim() } else { '' }
     $aid = if ($Properties.AutomationId) { $Properties.AutomationId.Trim() } else { '' }
     $value = ''
@@ -304,7 +392,10 @@ function Read-WindowTree($Target, [string]$Identity = '') {
         if (!$matchFilter.name -and !$matchFilter.id) { throw '缺少控件名称或 AutomationId。' }
     }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Target.hwnd)
-    if (!$root) { throw '无法读取该窗口的 UI Automation 树。' }
+    if (!$root) {
+        if (!$Identity) { return @{ ok=$false; unavailable=$true; error='无法读取该窗口的 UI Automation 树。' } }
+        throw '无法核实控件身份，请重新读取窗口。'
+    }
     $interactive = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
         'Button','Edit','Document','ComboBox','CheckBox','RadioButton','MenuItem','TabItem',
         'ListItem','TreeItem','Hyperlink','Slider','SplitButton','DataItem','SpinButton','MenuBar'
@@ -338,7 +429,11 @@ function Read-WindowTree($Target, [string]$Identity = '') {
                 try {
                     $props = $el.Cached
                     $kind = $props.ControlType.ProgrammaticName.Replace('ControlType.', '')
-                    if ($interactive.Contains($kind) -or ($kind -eq 'Pane' -and (Get-WinFormsKind $props)) -or
+                    # Legacy WinForms labels are exposed as Pane. Include them
+                    # only in explicit static text lookups, never as click targets.
+                    $native = if ($kind -eq 'Pane') { Get-WinFormsKind $props } else { '' }
+                    if ($interactive.Contains($kind) -or $native -in 'Edit','Button' -or
+                        ($native -eq 'Text' -and $matchFilter.role -eq 'Text' -and !$Identity) -or
                         ($kind -eq 'Text' -and $matchFilter.role -eq 'Text') -or
                         ($kind -in 'Text','Custom','Group' -and $props.IsKeyboardFocusable)) {
                         $info = Get-ControlInfo $el $props (!$matchFilter) $Target
@@ -413,14 +508,84 @@ function Test-ControlPoint($Target, $Identity, [int]$AtX, [int]$AtY) {
     return $false
 }
 
+# Screen OCR supplies a physical point, never an instruction to click. Validate
+# native ownership and the raw UIA ancestry without requesting text or focus.
+function Confirm-ScreenPoint($Target, [bool]$Edit) {
+    $ptr = [IntPtr]$Target.hwnd
+    if (![SoloWin32]::ScreenHit($ptr, $Target.pid, $X, $Y, $Edit)) {
+        throw '文字位置被遮挡、控件受保护或窗口已变化。'
+    }
+    $point = [System.Windows.Point]::new($X,$Y)
+    $hit = [System.Windows.Automation.AutomationElement]::FromPoint($point)
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    $field = $null
+    for ($i = 0; $hit -and $i -lt 40; $i++) {
+        $p = $hit.Current
+        if ($p.IsPassword -or !$p.IsEnabled -or $p.IsOffscreen) {
+            throw '文字位置是密码框、不可用或已隐藏的控件，已停止操作。'
+        }
+        $kind = $p.ControlType.ProgrammaticName.Replace('ControlType.', '')
+        if ($kind -eq 'Edit' -or (Get-WinFormsKind $p) -eq 'Edit') {
+            if (!$Edit -or $field) { throw '识别位置属于输入框，请先确认目标。' }
+            $field = Get-ControlInfo $hit $p $false $Target
+            if (!$field -or $field.type -ne 'Edit' -or $field.password -or !$field.enabled -or
+                $field.runtimeId -cnotmatch '^rid:-?\d+(,-?\d+)*$' -or $field.runtimeId.Length -gt 512 -or
+                !$p.BoundingRectangle.Contains($point) -or (Test-ReadOnlyEdit $hit)) {
+                throw '未能确认可写的非密码输入框，已停止输入。'
+            }
+        } elseif ($kind -in 'ComboBox','Spinner') {
+            throw '文字位置属于复合输入控件，请用控件编号操作。'
+        }
+        if ($p.NativeWindowHandle -eq $Target.hwnd) {
+            if ($p.ProcessId -ne $Target.pid) { break }
+            if ($Edit -and !$field) { throw '文字位置没有可核实的输入框。' }
+            return $field
+        }
+        $hit = $walker.GetParent($hit)
+    }
+    throw '无法核实文字位置属于目标窗口，已停止操作。'
+}
+
+function Get-ScreenTarget($Parameters) {
+    $hasPoint = $Parameters.ContainsKey('X')
+    $edit = $SubAction -eq 'edit'
+    if (!$Hwnd -or !$TargetPid -or $Focus -or $hasPoint -ne $Parameters.ContainsKey('Y') -or
+        ($SubAction -and !$edit) -or ($edit -and !$hasPoint)) {
+        throw '请指定目标窗口句柄和进程号，检查位置时须同时提供 x 和 y。'
+    }
+    $ptr = [IntPtr]$Hwnd
+    $rects = [SoloWin32]::ScreenArea($ptr,$TargetPid,$Title)
+    if (!$rects) { throw '请确保目标窗口仍在前台，未最小化且客户区没有被遮挡。' }
+    $target = @{ hwnd=$Hwnd; pid=$TargetPid; fg=$true; minimized=$false
+                 x=$rects[0]; y=$rects[1]; w=$rects[2]; h=$rects[3] }
+    $client = @{ x=$rects[4]; y=$rects[5]; w=$rects[6]; h=$rects[7] }
+    $result = @{ ok=$true; window=$target; client=$client }
+    if ($hasPoint) {
+        if ($X -lt $client.x -or $Y -lt $client.y -or $X -ge $client.x + $client.w -or $Y -ge $client.y + $client.h) {
+            throw '指定位置超出窗口客户区。'
+        }
+        $element = Confirm-ScreenPoint $target $edit
+        # UIA providers can be slow. Recheck native geometry and hit after the read.
+        if (($rects -join ',') -ne ([SoloWin32]::ScreenArea($ptr,$TargetPid,$Title) -join ',') -or
+            ![SoloWin32]::ScreenHit($ptr,$TargetPid,$X,$Y,$edit)) {
+            throw '确认期间窗口或控件已变化，请重新定位。'
+        }
+        $result.point = @{ x=$X; y=$Y }
+        if ($edit) { $result.element = $element }
+    }
+    return $result
+}
+
 function Resolve-Control($Target, [string]$Identity, [bool]$MayFocus) {
     if ($Identity -cnotmatch '^rid:-?\d+(,-?\d+)*$' -or $Identity.Length -gt 512) {
         throw '控件身份无效，请重新运行 ui_tree 获取编号。'
     }
+    if ($SubAction -eq 'edit') { $MayFocus = $false }
     if (!$Target.fg -and !$MayFocus) { throw '目标窗口已失去焦点，请先切回目标窗口。' }
     $element = Read-WindowTree $Target $Identity
     if ($element.Current.IsPassword) { throw '密码控件不允许自动点击或输入，请手动操作。' }
     if (!$element.Current.IsEnabled) { throw '控件当前不可用，请等待或重新选择。' }
+    if ((Get-WinFormsKind $element.Current) -eq 'Text') { throw '静态文字只用于等待。' }
     if ((Get-WinFormsKind $element.Current) -eq 'Edit') {
         $before = Get-ControlInfo $element $element.Current $false $Target
         if (!$before -or $before.password -or !$before.enabled) {
@@ -435,6 +600,9 @@ function Resolve-Control($Target, [string]$Identity, [bool]$MayFocus) {
     if (!$info -or !$info.enabled -or $info.password -or $info.runtimeId -cne $Identity) {
         throw '控件已隐藏、禁用或发生变化，请重新运行 ui_tree。'
     }
+    if ($SubAction -eq 'edit' -and ($info.type -ne 'Edit' -or (Test-ReadOnlyEdit $element))) {
+        throw '当前控件不是可写输入框。'
+    }
     $atX = [int][Math]::Round($info.x + $info.w / 2)
     $atY = [int][Math]::Round($info.y + $info.h / 2)
     if (!(Test-ControlPoint $Target $Identity $atX $atY)) {
@@ -447,6 +615,9 @@ function Resolve-Control($Target, [string]$Identity, [bool]$MayFocus) {
             !(Test-ControlPoint $Target $Identity $atX $atY)) {
             throw '目标控件被遮挡或当前焦点已变化，请重新核对。'
         }
+    }
+    if ($SubAction -eq 'edit' -and ![SoloWin32]::ScreenHit([IntPtr]$Target.hwnd,$Target.pid,$atX,$atY,$true)) {
+        throw '待输入控件被遮挡或已改变，已停止输入。'
     }
     if (![SoloWin32]::OnTop([IntPtr]$Target.hwnd, $Target.pid)) { throw '目标窗口已失去焦点。' }
     $info | Add-Member -NotePropertyMembers @{ clickX = $atX; clickY = $atY }
@@ -529,6 +700,9 @@ try {
                 throw '读取期间目标窗口已关闭或改变。'
             }
             Write-Result $tree
+        }
+        'screen_target' {
+            Write-Result (Get-ScreenTarget $PSBoundParameters)
         }
         'resolve_element' {
             if (!$Hwnd -or !$TargetPid -or !$RuntimeId) { throw '请先运行 ui_tree 获取窗口和控件身份。' }
