@@ -3535,6 +3535,7 @@ function paletteCommands() {
         { label: '项目', icon: 'folder', run: () => go('projects') },
         { label: '子 Agent', icon: 'bot', hint: '内置和自定义的子 Agent', run: () => openSettings('agents') },
         { label: '设置', icon: 'settings', keys: 'Ctrl+,', run: () => openSettings('general') },
+        { label: '小工具与自动准备', icon: 'cards', hint: '工具箱 · 下载、校验、jq、yq、dasel、shfmt、rg', run: () => openSettings('utilities') },
         { label: '电脑操作与自检', icon: 'monitor', hint: 'Computer · 桌面、键鼠、截图、窗口控件、OCR 文字识别', run: () => openSettings('computer') },
         { label: '模型服务', icon: 'spark', hint: 'API Key、模型', run: () => openSettings('providers') },
         { label: 'SSH 连接', icon: 'server', run: () => openSettings('connections') },

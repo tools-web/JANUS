@@ -100,6 +100,15 @@ $results.notFound = & $run -Action ui_tree -Title 'Missing' | ConvertFrom-Json
 $results.conflict = & $run -Action ui_tree -Hwnd 200 -TargetPid 10 | ConvertFrom-Json
 $results.ambiguous = & $run -Action ui_tree -Title 'edit' | ConvertFrom-Json
 $results.tree = & $run -Action ui_tree -Title 'Editor' | ConvertFrom-Json
+$selector = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"id":"editor","role":"Edit","name":"Example"}'))
+$other = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"name":"example"}'))
+$results.select = & $run -Action ui_tree -Hwnd 200 -Selector $selector | ConvertFrom-Json
+$results.wrongCase = & $run -Action ui_tree -Hwnd 200 -Selector $other | ConvertFrom-Json
+$results.allWindows = & $run -Action list_windows -AllWindows | ConvertFrom-Json
+$current.ControlType.ProgrammaticName = 'ControlType.Text'
+$label = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"role":"Text","name":"Example"}'))
+$results.label = & $run -Action ui_tree -Hwnd 200 -Selector $label | ConvertFrom-Json
+$current.ControlType.ProgrammaticName = 'ControlType.Edit'
 $results.blockedFocus = & $run -Action focus_window -Hwnd 200 | ConvertFrom-Json
 [FixtureWindows]::FocusAttempts = 0
 [FixtureWindows]::AllowFocus = $true
@@ -116,6 +125,8 @@ $results.disabled = & $run @ref -Focus | ConvertFrom-Json
 $current.IsEnabled = $true
 $results.earlyFocus = [FixtureWindows]::FocusAttempts
 $results.hit = & $run @ref -Focus | ConvertFrom-Json
+$results.exactHit = & $run @ref -Selector $selector | ConvertFrom-Json
+$results.drift = & $run @ref -Selector $other | ConvertFrom-Json
 $results.attempts = [FixtureWindows]::FocusAttempts
 $canHit = $false
 $results.obstructed = & $run @ref | ConvertFrom-Json
@@ -177,6 +188,12 @@ test('Windows UIA selects exact windows, validates controls and preserves physic
         assert.deepEqual(r.filtered.elements, []);
         assert.equal(r.tree.elements[0].runtimeId, 'rid:42,-3,7');
         assert.equal(r.tree.elements[0].name, 'Example');
+        assert.deepEqual(r.allWindows.windows.map(w => w.hwnd), [100, 200]);
+        assert.deepEqual(r.wrongCase.elements, []);
+        assert.equal(r.select.elements[0].id, 'editor');
+        assert.equal(r.label.elements[0].type, 'Text');
+        assert.equal(r.exactHit.ok, true, r.exactHit.error);
+        assert.equal(r.drift.ok, false);
         assert.equal(r.passwordTree.elements[0].password, true);
         assert.equal(r.passwordTree.elements[0].value, '');
         assert.equal(r.passwordTree.elements[0].name, '');

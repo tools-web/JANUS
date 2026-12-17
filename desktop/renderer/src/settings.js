@@ -6,6 +6,7 @@ import { auditReviewPage } from './audit-review.js';
 import { createMitmCenterView, createReportCenterView, createTrafficAuditView, createVulnHubView, createWorkLinkGoalView } from './sentinel-panel.js';
 import { call, onEvent } from './api.js';
 import { S, currentLoc, currentView, emit } from './state.js';
+import { mountUtilityStatus } from './utility-status.js';
 import { mountComputerStatus, remoteComputerSession } from './computer-status.js';
 import { append, ago, clear, debounce, dismiss, enter, fmtTokens, h, icon, iconBtn, isRemote, locLabel, locName, logo, shortPath } from './dom.js';
 import { confirmDialog, errorToast, openDialog, promptDialog, showMenu, toast } from './ui.js';
@@ -56,6 +57,7 @@ const GROUPS = [
             { id: 'agents', label: '子 Agent', icon: 'bot', keywords: '子 Agent 自定义 agents 审查员 探索者 执行者 测试员 规划师' },
             { id: 'skills', label: 'Skills', icon: 'book', keywords: '技能 命令 已移出 插件 共享 启用 停用 批量 恢复 github 安装 调试 测试 设计 取证 攻防 日常 写作' },
             { id: 'browser', label: '浏览器', icon: 'globe', keywords: 'browser 网页 截图 点击 localhost 测试' },
+            { id: 'utilities', label: '小工具', icon: 'cards', keywords: '小工具 下载 自动 安装 准备 命令 工具箱 jq yq shfmt dasel rg ripgrep SHA-256' },
             { id: 'computer', label: '电脑操作', icon: 'monitor', keywords: 'computer use 电脑 桌面 鼠标 键盘 截屏 截图 点击 窗口 控件 键鼠 输入 自检 UIA' },
         ]],
     ['其他', [
@@ -436,6 +438,15 @@ async function editMemory(loc, file, done) {
     ta.focus();
 }
 // ───────────────────────── 电脑操作 ─────────────────────────
+function utilitiesPage(el) {
+    append(el, title('小工具', '本机命令需要工具时，优先使用已有程序。下载的工具只供 JANUS 使用。'));
+    return mountUtilityStatus(el, {
+        windows: S.boot.platform === 'win32',
+        check: () => call('utilities.check'),
+        prepare: id => call('utilities.prepare', id),
+        save: autoUtilities => setPrefs({ autoUtilities }),
+    });
+}
 function computerPage(el) {
     const state = currentView()?.state;
     append(el, title('电脑操作', '让 JANUS 查找 Windows 窗口、识别控件、点击和输入。'));
@@ -2229,7 +2240,11 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.29.0（2026-12-16）'),
+        ...section('本版更新 · 2.30.0（2026-12-17）'),
+        group(
+            row('等控件就绪再操作', '指定窗口和按钮、输入框的名称或编号，JANUS 可以等到控件出现并启用再操作。同名目标会停止并提示。'),
+            row('小工具按需准备', '本机命令可直接使用 jq、yq、dasel、shfmt 和 rg。按 Ctrl+K 搜「小工具」查看来源、下载或修复。')),
+        ...section('2.29.0（2026-12-16）'),
         group(
             row('从图片提取文字', '添加 PNG 或 JPEG 图片后，点「提取文字」。校对后可以用文字替换图片，发送前也能恢复原图。'),
             row('识别屏幕文字', '纯文字模型也能读取指定区域的文字。按 Ctrl+K 搜「电脑操作与自检」检查 Windows OCR 语言。'),
@@ -4202,6 +4217,6 @@ const PAGE_RENDER = {
     'sentinel-reports': el => createReportCenterView(el, { projectId: currentLoc() || '' }),
     'sentinel-vulns': el => createVulnHubView(el, { projectId: currentLoc() || '' }),
     'sentinel-worklink': el => createWorkLinkGoalView(el, { projectId: currentLoc() || '' }),
-    mcp: mcpPage, agents: agentsPage, skills: skillsPage, browser: browserPage, computer: computerPage, coding: codingPage, forensics: forensicsPage, security: securityPage, ir: irPage, daily: dailyPage, websearch: webSearchPage,
+    mcp: mcpPage, agents: agentsPage, skills: skillsPage, browser: browserPage, computer: computerPage, utilities: utilitiesPage, coding: codingPage, forensics: forensicsPage, security: securityPage, ir: irPage, daily: dailyPage, websearch: webSearchPage,
     import: importPage, archived: archivedPage, diag: diagPage, about: aboutPage,
 };
