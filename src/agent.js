@@ -1281,9 +1281,8 @@ export class Agent {
             return this.toolSearchTool;
         return this.tools.find(t => t.name === name);
     }
-    /** 处理一条用户输入，直到模型完成本轮 */
-    /** 处理一条用户输入，直到模型完成本轮。kind = 'task' 是系统发起的一轮（处理后台子 agent 的结果） */
-    async send(content, meta, kind) {
+    /** kind = 'task' 是系统发起的一轮。instant 仅由本机输入链传入，历史消息不能触发。 */
+    async send(content, meta, kind, instant) {
         if (this.abort)
             throw new Error('上一轮还在运行');
         const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
@@ -1292,13 +1291,14 @@ export class Agent {
             this.tainted = false;
             this.taintReason = '';
         }
-        const notes = [...this.pendingNotes.splice(0), ...this.taskNotes.splice(0)].map(text => ({ type: 'text', text }));
+        // Keep pending model context and goal state for the next actual model turn.
+        const notes = instant ? [] : [...this.pendingNotes.splice(0), ...this.taskNotes.splice(0)].map(text => ({ type: 'text', text }));
         if (this.mode === 'plan')
             notes.push({ type: 'text', text: PLAN_NOTE });
         // 目标模式：你发的每条消息都给一轮新的续做次数；轮数用完 / 等你处理而停下的，你回复后接着追
         // （工作流的步骤不追目标，各步骤自己有检查；运行中才设定的目标在这一轮结束时开始追）
         const g = this.goal;
-        const pursue = !meta?.step && !this.o.isSubagent;
+        const pursue = !instant && !meta?.step && !this.o.isSubagent;
         if (g && pursue && !kind) {
             if (g.status === 'exhausted' || g.status === 'blocked')
                 g.status = 'active';
@@ -1356,13 +1356,17 @@ export class Agent {
                 this.o.snapshots.warm();
             }
             // 隔了一个多小时才继续：提示缓存早已过期，顺手清掉较早的工具结果（放进 try 内受 abort 管控）
-            if (this.lastReplyAt && Date.now() - this.lastReplyAt > 60 * 60_000 && this.lastContext > 40_000 && !this.abort.signal.aborted)
+            if (!instant && this.lastReplyAt && Date.now() - this.lastReplyAt > 60 * 60_000 && this.lastContext > 40_000 && !this.abort.signal.aborted)
                 await this.raceWithAbort(this.runMicrocompact(), this.abort.signal).catch(() => { });
             if (!kind && !(await this.beforeTurn(msg, blocks, this.abort.signal))) {
                 this.lastOutcome = { status: 'halt', reason: 'before-turn hook' };
                 return;
             }
             this.haltReason = undefined;
+            if (instant) {
+                await this.runInstantComputer(instant, this.abort.signal);
+                return;
+            }
             const end = await this.loop(this.abort.signal);
             // 0.99.5：停下的原因（比如用满预算）带出去，定时任务据此写"没做完：…"
             this.lastOutcome = { status: this.abort.signal.aborted ? 'aborted' : (end === 'goal_continue' ? 'done' : end), ...(end === 'halt' && this.haltReason ? { reason: this.haltReason } : {}) };
@@ -1392,6 +1396,8 @@ export class Agent {
             }
         }
         finally {
+            // Release this turn's desktop observer even after a hook stops the turn.
+            try { this.findTool('Computer')?.endTurn?.(this.abort?.signal); } catch { }
             // 这一轮用了备用模型：下一轮再试主模型
             if (this.mainProvider) {
                 this.provider = this.mainProvider;
@@ -1438,6 +1444,30 @@ export class Agent {
                 }
             }
         }
+    }
+    suspendDesktopWatch() {
+        // Only a visible desktop prompt hands control back to the user.
+        this.findTool('Computer')?.suspendWatch?.(this.abort?.signal);
+    }
+    async runInstantComputer({ tool, input, feedback }, signal) {
+        signal.throwIfAborted();
+        if (this.findTool('Computer') !== tool || !this.o.interactive || this.host.kind !== 'local' || this.o.isSubagent)
+            throw new Error('电脑操作已关闭或会话已切换，请重新确认目标。');
+        // runTools keeps the normal schema, hooks, permissions, audit, cancellation
+        // and tool card. Store the pair together, including denials and failures.
+        const use = { type: 'tool_use', name: 'Computer', id: 'toolu_' + crypto.randomUUID(), input };
+        const [result] = await this.runTools([use], signal);
+        this.messages.push({ role: 'assistant', content: [use], ts: Date.now() },
+            { role: 'user', content: [result] });
+        this.turnTools++;
+        if (signal.aborted) return; // send() records the interruption in finally
+        this.lastOutcome = result.is_error ? { status: 'halt', reason: '电脑口令未完成' } : { status: 'done' };
+        const text = result.is_error ? '电脑口令未完成，请查看上方工具记录。' :
+            feedback?.(use.id) || '已执行电脑口令。';
+        this.messages.push({ role: 'assistant', content: [{ type: 'text', text }], ts: Date.now() });
+        this.ui.text(text);
+        this.ui.endStream();
+        this.ui.checkpoint?.();
     }
     /**
      * 子目录里的说明文件（参考 Claude Code / gemini-cli / codex 的分层说明）：工具第一次碰到某个子目录里的文件时，
@@ -2771,6 +2801,7 @@ export class Agent {
             await this.root.o.ensureSentinelTools();
         }
         const results = new Array(uses.length);
+        const batch = {};
         const fixNotes = new Map();
         for (const u of uses) {
             const note = this.fixToolCall(u);
@@ -2794,7 +2825,7 @@ export class Agent {
             const group = uses.slice(i, j);
             const parallel = group.length > 1;
             await Promise.all(group.map(async (u, k) => {
-                const r = withNote(u, await this.runOne(u, find(u.name), signal, parallel));
+                const r = withNote(u, await this.runOne(u, find(u.name), signal, parallel, batch));
                 results[i + k] = r;
                 tallyStep(this.stepTally ??= newStepTally(), u.name, r, signal.aborted);
             }));
@@ -2802,7 +2833,7 @@ export class Agent {
         }
         return results;
     }
-    async runOne(u, tool, signal, parallel) {
+    async runOne(u, tool, signal, parallel, batch) {
         const fail = (msg) => ({ type: 'tool_result', tool_use_id: u.id, content: msg, is_error: true });
         const input = u.input ?? {};
         const call = { id: u.id, input, parallel };
@@ -2946,6 +2977,8 @@ export class Agent {
                 roeApprovedByUser: verdict.by === 'user',
                 askAutoContinue: this.root.o.askAutoContinue?.() !== false,
                 signal,
+                turnSignal: this.abort?.signal,
+                batch,
                 ui,
                 readState: this.readState,
                 readHashes: this.readHashes,

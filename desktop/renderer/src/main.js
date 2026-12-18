@@ -5,6 +5,7 @@ import { sessionProgress, mergeLiveProgress } from './session-progress.js';
 import { createSessionToolbar } from './session-toolbar.js';
 import { call, onEvent } from './api.js';
 import { currentRunTool, recordVisibleUpdate, runObservation } from './run-observation.js';
+import { activeComputer, computerAction, computerFeedback } from './computer-status.js';
 import { S, currentLoc, currentView, emit, makeView, on } from './state.js';
 import { ago, clear, debounce, dismiss, enter, fmtElapsed, fmtTokens, h, icon, iconBtn, isRemote, locLabel, locName, modelLabel } from './dom.js';
 import { Transcript, TRANSCRIPT_FILTERS, draftVerb, renderDiff, toolName, toolVerb } from './transcript.js';
@@ -242,7 +243,9 @@ const runObservationStop = h('button', {type:'button',class:'btn sm ghost run-ob
     const v = currentView();
     if (!runObservationEl.hidden && v?.sid === runObservationEl.dataset.sid && busy(v)) stopCurrent();
 }}, '停止本轮');
-const runObservationEl = h('div', {class:'offline-bar run-observation',hidden:true,'aria-label':'运行观察'}, icon('clock'), runObservationCopy, runObservationStop);
+const runObservationEl = h('div', {class:'offline-bar run-observation',hidden:true,'aria-label':'运行观察'},
+    icon('clock', 'run-observation-clock'), icon('monitor', 'computer-indicator'), runObservationCopy,
+    h('kbd', { class:'computer-shortcut' }, 'Ctrl+.'), runObservationStop);
 // 目标模式：输入框上方的目标栏
 const goalEl = h('div', { class: 'goal-bar', hidden: true });
 /** 0.86：会话只能看记录（服务器连不上 / 项目目录没了）或正在后台连接时，输入框上方的提示条 */
@@ -374,12 +377,15 @@ function busy(v) {
     return Boolean(v && (v.state.running || v.state.workflow?.active));
 }
 const stoppingSids = new Set();
+function pauseQueueForStop(sid) {
+    pausedQueues.add(sid);
+    stopEpochs.set(sid, (stopEpochs.get(sid) ?? 0) + 1);
+}
 function stopCurrent() {
     const v = currentView();
     if (!v)
         return;
-    pausedQueues.add(v.sid);
-    stopEpochs.set(v.sid, (stopEpochs.get(v.sid) ?? 0) + 1);
+    pauseQueueForStop(v.sid);
     const alreadyStopping = stoppingSids.has(v.sid);
     stoppingSids.add(v.sid);
     if (alreadyStopping)
@@ -1357,13 +1363,23 @@ function renderTopForPage(title) {
 }
 /** 顶栏运行状态：等你确认 / 回答优先；运行中显示当前动作和已运行时间。点一下跳到对应位置 */
 function paintRunObservation(v) {
-    const info = runObservation(v);
+    const computer = activeComputer(v);
+    const stopping = stoppingSids.has(v?.sid);
+    const info = computer ? {
+        text: stopping ? '正在停止电脑操作 · 消息队列已暂停' :
+            computerAction(computer) + ' · ' + computerFeedback(computer).split('\n').at(-1),
+        detail: '接管会中断当前运行并暂停消息队列。在 JANUS 中也可按 Ctrl+.',
+    } : runObservation(v);
     runObservationEl.hidden = !info;
     if (!info) return;
+    runObservationEl.classList.toggle('computer-active', Boolean(computer));
+    runObservationCopy.setAttribute('aria-live', computer ? 'polite' : 'off');
+    runObservationStop.title = computer ? info.detail : '';
     runObservationEl.dataset.sid = v.sid;
     runObservationEl.title = info.detail;
     if (runObservationCopy.textContent !== info.text) runObservationCopy.textContent = info.text;
-    const label = stoppingSids.has(v.sid) ? '再次点击强制停止' : v.state.workflow?.active ? '停止工作流' : '停止本轮';
+    const label = computer ? (stopping ? '强制停止' : '接管') :
+        stopping ? '再次点击强制停止' : v.state.workflow?.active ? '停止工作流' : '停止本轮';
     if (runObservationStop.textContent !== label) runObservationStop.textContent = label;
 }
 function paintRun(v) {
@@ -1392,7 +1408,7 @@ function paintRun(v) {
                 : wfStep?.title ? `工作流 · ${wfStep.title}` : '工作流运行中';
         const what = cur ? toolVerb(cur.name) ?? `正在使用${toolName(cur.name)}` : v.draft ? draftVerb(v.draft.name) : wf ? wfWhat : v.state.running ? (v.state.status || '会话运行中') : '工作流运行中';
         paintRunPill('run-pill no-drag', what, v.started ? fmtElapsed(Date.now() - v.started) : null);
-        runPill.title = cur?.label ? `${what}：${cur.label}` : what;
+        runPill.title = cur?.name === 'Computer' ? computerAction(cur) : cur?.label ? `${what}：${cur.label}` : what;
         runPill.onclick = cur ? () => transcript.reveal(cur.id) : () => toBottom();
     }
     syncRunTimer(!waiting && !document.hidden);
@@ -3875,6 +3891,19 @@ function applyEvent(ev) {
         return terminal.onEvent(ev.tid, ev.chunk, ev.exit);
     if (ev.type === 'subagent')
         return subagentChat.onEvent(ev);
+    if (ev.type === 'computer.takeover') {
+        if (!ev.sid || typeof ev.sid !== 'string' || !['escape', 'pointer'].includes(ev.reason)) return;
+        // The main process has already requested the stop. Only pause the
+        // owning session's pending messages, including an in-flight flush.
+        pauseQueueForStop(ev.sid);
+        const owner = S.views.get(ev.sid);
+        if (busy(owner)) stoppingSids.add(ev.sid);
+        const current = currentView()?.sid === ev.sid;
+        if (owner && current) renderDock(owner);
+        const source = ev.reason === 'escape' ? 'Esc' : '鼠标';
+        toast('已通过' + source + '接管电脑，' + (current ? '本会话' : '对应会话') + '的消息队列已暂停。', 'info', 4000, 'computer-takeover');
+        return;
+    }
     if (ev.type === 'focus-session')
         return void openSession(ev.sid);
     if (ev.type === 'open-settings')
@@ -3965,6 +3994,7 @@ function applyEvent(ev) {
                 it[ev.field] = (it[ev.field] ?? '') + ev.delta;
             if (isCur) {
                 transcript.delta(ev.id, ev.field);
+                if (it?.name === 'Computer' && ev.field === 'progress') paintRunObservation(v);
                 if (typeof ev.delta === 'string' && ev.delta.includes('}')) {
                     if (typeof chatFlagTicker !== 'undefined')
                         chatFlagTicker.update(v, true);

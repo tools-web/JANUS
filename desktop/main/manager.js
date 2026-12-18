@@ -113,6 +113,18 @@ export function saveInlineImage(att, dir = PATHS.tmp) {
         return null;
     }
 }
+// Only raw, explicit desktop chat input may take the local shortcut. Never
+// interpret expanded prompts, attachments, replayed history or workflow data.
+function instantComputer(l, text, attachments, o) {
+    if (o.directUser !== true || o.internal || o.step || o.display != null || l.data.fgs ||
+        !l.interactive || l.host?.kind !== 'local' || !Array.isArray(attachments) || attachments.length ||
+        typeof text !== 'string' || text.length > 200 || /[\p{C}\p{Zl}\p{Zp}]/u.test(text)) return;
+    const match = /^ *(?:电脑|Freefall) *[：:] *(.+?) *$/i.exec(text);
+    if (!match) return;
+    const tool = l.agent.findTool('Computer');
+    const input = tool?.instant?.(match[1]);
+    if (input) return { tool, input, feedback: id => l.byId.get(id)?.display };
+}
 function reserveInput(l) {
     if (l.inputController)
         throw new Error('正在准备另一条输入，请等待完成或先停止');
@@ -453,6 +465,7 @@ export class DesktopUI {
         const sig = req.signal;
         if (sig?.aborted)
             return Promise.resolve('no');
+        this.live.agent?.suspendDesktopWatch?.();
         this.flush();
         const canDirect = req.canDirect?.() === true && !req.danger;
         const view = { pid: uid('p'), ...(canDirect ? { canDirect: true } : {}), tool: req.tool, label: req.label, input: trimInput(req.input), alwaysRule: req.alwaysRule, danger: req.danger, ...(req.note ? { note: req.note } : {}) };
@@ -485,6 +498,7 @@ export class DesktopUI {
         const sig = q.signal;
         if (sig?.aborted)
             return Promise.resolve(STOPPED);
+        this.live.agent?.suspendDesktopWatch?.();
         this.flush();
         const view = { qid: uid('q'), question: q.question, options: q.options, placeholder: q.placeholder };
         return new Promise(resolveRaw => {
@@ -2034,14 +2048,15 @@ export class Manager {
         const a = l.agent;
         if (this.isBusy(l, { allowWorkflow: Boolean(o.internal) }))
             throw new Error('这条会话还在运行，等它结束或先停止');
-        if (!l.data.fgs && needsSetup(a.provider.r))
+        const instant = instantComputer(l, text, attachments, o);
+        if (!instant && !l.data.fgs && needsSetup(a.provider.r))
             throw new Error('还没有配置模型服务的 API Key：打开 设置 → 模型服务');
         const workflow = l.wf;
         const controller = reserveInput(l);
         try {
             if (this.live.get(id) === l)
                 this.emitState(l);
-            const blocks = await this.inputBlocks(l, text, attachments, controller);
+            const blocks = instant ? [{ type: 'text', text }] : await this.inputBlocks(l, text, attachments, controller);
             checkInput(controller);
             if (this.live.get(id) !== l || l.agent !== a)
                 throw new Error('会话已关闭或已切换，请重新发送');
@@ -2060,7 +2075,7 @@ export class Manager {
                 if (o.internal) throw new Error('探索会话不能运行普通工作流');
                 this.appendExplorationInput(l, blocks, o.display ?? text, l.data.fgs.revision);
             }
-            else this.sendBlocks(l, blocks, o.step, o.display);
+            else this.sendBlocks(l, blocks, o.step, o.display, undefined, instant);
         }
         finally {
             releaseInput(l, controller);
@@ -2459,11 +2474,11 @@ export class Manager {
             markdown: formatDeliverablesSummary(report),
         };
     }
-    sendBlocks(l, blocks, step, display, kind) {
+    sendBlocks(l, blocks, step, display, kind, instant) {
         const a = l.agent;
         if (l.data.fgs || this.isBusy(l, { allowWorkflow: true, allowInput: true }))
             throw new Error('这条会话还在运行或属于探索模式，请使用探索面板');
-        assertImageCapability(a.provider.r, [a.messages, blocks]);
+        if (!instant) assertImageCapability(a.provider.r, [a.messages, blocks]);
         l.lastError = undefined;
         // 你主动发话了（不是处理后台结果的内部轮）：解除上一次“停止”对自动续轮的抑制，自动续轮计数也清零
         if (kind !== 'task') {
@@ -2473,7 +2488,9 @@ export class Manager {
         }
         l.steerItems = [];
         const cpBefore = a.checkpoints.length;
-        const done = a.send(blocks, step || display ? { ...(step ? { step } : {}), ...(display ? { display } : {}) } : undefined, kind); // 同步部分已把用户消息放进 messages
+        const meta = instant ? { computerInstant: true } :
+            step || display ? { ...(step ? { step } : {}), ...(display ? { display } : {}) } : undefined;
+        const done = a.send(blocks, meta, kind, instant); // 同步部分已把用户消息放进 messages
         const msg = a.messages[a.messages.length - 1];
         const u = userParts(msg);
         // 处理后台结果的一轮：上面已经有“后台子 Agent 已完成”的提示，不再加用户气泡
@@ -2546,6 +2563,8 @@ export class Manager {
         if (idx < 0)
             throw new Error('没有可以重试的消息');
         const msg = a.messages[idx];
+        if (msg.meta?.computerInstant)
+            throw new Error('即时操作不会自动重放，请确认目标窗口后重新发送口令。');
         const blocks = msg.content.filter(b => !(b.type === 'text' && NOTE.test(b.text)));
         assertImageCapability(a.provider.r, [a.messages.slice(0, idx), blocks]);
         await a.rewind(idx, false);

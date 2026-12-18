@@ -14,7 +14,8 @@
 .computer-status button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
 .computer-access { padding: 15px 17px; }
 .computer-access .computer-error { color: var(--red); }
-.computer-fallback { margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--line); }
+.computer-fallback, .computer-steps { margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--line); }
+.computer-steps b { font-size: 14px; }
 .computer-line:has(.toggle.on) .computer-scope { color: var(--accent-ink); }
 .computer-scope { color: var(--muted); font-size: 13px; font-weight: 550; }
 .computer-summary { margin-right: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -52,6 +53,35 @@
     color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums;
 }
 .computer-help p + p { margin-top: 9px; }
+
+/* Computer takes over the existing run strip even when activity is folded. */
+.run-observation:not(.computer-active) :is(.computer-indicator,.computer-shortcut),
+.run-observation.computer-active .run-observation-clock { display: none; }
+.run-observation.computer-active {
+    container: computer-run / inline-size;
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+    background: var(--accent-soft);
+}
+.run-observation.computer-active > .computer-indicator { color: var(--accent-ink); width: 16px; height: 16px; }
+.computer-shortcut, .computer-steps kbd {
+    white-space: nowrap; font: 11.5px var(--mono); color: var(--ink-2);
+    padding: 2px 5px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line);
+}
+.computer-active .btn.run-observation-stop {
+    min-width: 62px; min-height: 28px; font-weight: 600;
+    background: var(--primary); border-color: transparent; color: var(--on-primary);
+}
+.computer-active .btn.run-observation-stop:hover {
+    background: color-mix(in srgb, var(--primary) 88%, var(--bg));
+}
+.computer-active .run-observation-stop:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.act-row[data-name="Computer"] .act-line .meta { min-width: 0; flex-shrink: 1; }
+.computer-receipt { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-row[data-name="Computer"] .io pre { max-height: 8em; font-family: inherit; }
+.act-row[data-name="Computer"] .io .live-out { color: var(--accent-ink); }
+@container computer-run (max-width: 420px) {
+    .computer-shortcut { display: none; }
+}
 @container computer (max-width: 545px) {
     .computer-health { grid-template-columns: minmax(0, 1fr); gap: 7px; }
     .computer-health li { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto 1fr; padding: 12px; }
