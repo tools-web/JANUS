@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeComputer, computerAction, computerFeedback } from '../desktop/renderer/src/computer-status.js';
+import { activeComputer, computerAction, computerFeedback, computerStep } from '../desktop/renderer/src/computer-status.js';
 import { Transcript } from '../desktop/renderer/src/transcript.js';
 
 const tool = {
@@ -42,7 +42,52 @@ test('Computer transcript accepts only known phases, actions and receipts', () =
     assert.equal(computerFeedback({ ...tool, status: 'denied' }), '已拒绝');
 });
 
-test('Computer detail follows toolProgress deltas, then replaces them with the receipt only', t => {
+test('Computer separates the current stage from earlier progress and distinguishes changed from verified', () => {
+    let progress = '';
+    for (const [message, index] of [
+        ['正在确认目标窗口', 0], ['正在核对点击区域', 0], ['正在执行单步操作', 1],
+        ['正在等待界面反馈', 2], ['正在验证预期结果', 2],
+    ]) {
+        progress += 'Freefall · ' + message + '\n';
+        const step = computerStep({ ...tool, progress });
+        assert.equal(step.index, index);
+        assert.equal(step.steps[index].state, 'running');
+        assert.equal(step.steps.filter(s => s.state === 'done').length, index);
+        assert.equal(step.text, 'Freefall · ' + message);
+    }
+    const done = { ...tool, status: 'done', progress, display: 'Freefall · 界面已变化' };
+    assert.equal(computerStep(done).tone, 'observed');
+    const step = computerStep({ ...done, computerFeedback: {
+        reason: 'verified', phase: 'review', targetMs: 0, actionMs: 12, reviewMs: 1289,
+    } });
+    assert.equal(step.tone, 'verified');
+    assert.deepEqual(step.steps.map(s => s.duration), ['0 ms', '12 ms', '1289 ms']);
+    assert.ok(!step.hint);
+    assert.deepEqual(computerStep({ ...done, display: '3 个窗口' }).steps, []);
+    assert.deepEqual(computerStep({ ...tool, progress: '未找到原生控件，正在本机识别窗口文字…' }).steps, []);
+    assert.notEqual(computerStep({ ...done, status: 'error', computerFeedback: { reason: 'verified' } }).tone, 'verified');
+});
+
+test('Computer recovery explains the blocked phase without trusting arbitrary captions, errors or times', () => {
+    for (const reason of ['mismatch', 'stalled', 'stale', 'blocked', 'interrupted', 'unchanged', 'unavailable', 'switched']) {
+        const step = computerStep({ ...tool, status: 'error', display: 'synthetic-screen', computerFeedback: {
+            reason, phase: 'action', actionMs: -1, targetMs: 'synthetic-input', reviewMs: 142, hint: 'synthetic-hint',
+        } });
+        assert.equal(step.tone, 'attention');
+        assert.ok(step.hint);
+        assert.doesNotMatch(JSON.stringify(step), /synthetic-/);
+        assert.deepEqual(step.steps.map(s => s.state), ['done', 'attention', 'pending']);
+        assert.ok(step.steps.every(s => !s.duration));
+    }
+    const old = { ...tool, status: 'done', display: 'Freefall · 未检测到变化', output: '动作 1 ms，回看 1 ms' };
+    assert.equal(computerStep(old).tone, 'attention');
+    assert.ok(computerStep(old).steps.every(s => !s.duration));
+    const invalid = computerStep({ ...old, display: undefined, computerFeedback: {reason:'__proto__', phase:'synthetic-phase'} });
+    assert.equal(invalid.steps.length, 0);
+    assert.equal(invalid.text, '步骤已结束');
+});
+
+test('Computer detail follows toolProgress deltas, then shows the receipt and recovery advice', t => {
     class Element {
         children = [];
         className = '';
@@ -84,13 +129,21 @@ test('Computer detail follows toolProgress deltas, then replaces them with the r
     it.progress += 'synthetic-screen\nFreefall · 正在等待界面反馈\n';
     view.delta(it.id, 'progress');
     view.flushOut();
-    assert.equal(row.querySelector('.live-out').textContent, 'Freefall · 正在确认目标窗口\nFreefall · 正在等待界面反馈');
-    const done = { ...it, status: 'done', display: 'Freefall · 未检测到变化' };
+    assert.equal(row.querySelector('.live-out').textContent, 'Freefall · 正在等待界面反馈');
+    const track = row.querySelector('.computer-track');
+    assert.deepEqual(track.children.map(c => c.props['data-state']), ['done', 'done', 'running']);
+    const done = { ...it, status: 'done', display: 'Freefall · 未检测到变化',
+        computerFeedback: { reason: 'unchanged', targetMs: 543, actionMs: 111, reviewMs: 1678 } };
     const receipt = view.renderRow(done);
     assert.equal(receipt.querySelector('.computer-receipt').textContent, done.display);
+    assert.equal(receipt.querySelector('.computer-times').textContent, '动作 111 ms · 回看 1678 ms');
+    assert.ok(receipt.querySelector('.computer-attention'));
+    assert.ok(receipt.querySelector('.recovery'));
+    assert.equal(receipt.querySelector('.st-ok'), null);
     assert.equal(receipt.querySelector('.live-out'), null);
     const detail = new Element();
     view.fillDetail(detail, done);
-    assert.equal(detail.textContent, '电脑操作回执' + done.display);
+    assert.equal(detail.querySelector('.result-label').textContent, done.display);
+    assert.match(detail.textContent, /确认目标543 ms.*执行动作111 ms.*回看界面1678 ms/);
     for (const item of [receipt, detail, view.subLine(done)]) assert.doesNotMatch(JSON.stringify(item), /synthetic-/);
 });

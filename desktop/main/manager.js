@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { checkedExclusions, mcpClientsFor, mcpSelection } from './mcp-selection.js';
-import { addUsage, estimateCost, isUserTurn } from '../../src/agent.js';
+import { chatInstant, INSTANT_BUSY } from './freefall-instant.js';
+import { addUsage, computerFeedbackFields, estimateCost, isUserTurn } from '../../src/agent.js';
 import { createRuntime } from '../../src/runtime.js';
 import { contextWindowStatus } from '../../src/context-window-status.js';
 import { PATHS, activeProviderName, fastModelSpec, isTrusted, loadConfig, needsSetup, parseModelSpec, readJSON, resolveProfile, setTrusted, } from '../../src/config.js';
@@ -113,17 +114,27 @@ export function saveInlineImage(att, dir = PATHS.tmp) {
         return null;
     }
 }
-// Only raw, explicit desktop chat input may take the local shortcut. Never
-// interpret expanded prompts, attachments, replayed history or workflow data.
-function instantComputer(l, text, attachments, o) {
-    if (o.directUser !== true || o.internal || o.step || o.display != null || l.data.fgs ||
-        !l.interactive || l.host?.kind !== 'local' || !Array.isArray(attachments) || attachments.length ||
-        typeof text !== 'string' || text.length > 200 || /[\p{C}\p{Zl}\p{Zp}]/u.test(text)) return;
-    const match = /^ *(?:电脑|Freefall) *[：:] *(.+?) *$/i.exec(text);
-    if (!match) return;
+function instantComputer(l, command) {
+    if (!l.interactive || l.host?.kind !== 'local' || l.data.fgs)
+        throw new Error('请在本机的普通主会话中使用电脑口令。');
     const tool = l.agent.findTool('Computer');
-    const input = tool?.instant?.(match[1]);
-    if (input) return { tool, input, feedback: id => l.byId.get(id)?.display };
+    if (!tool?.instant) throw new Error('请先在本机开启电脑操作，再确认目标窗口。');
+    const input = tool.instant(command.text);
+    if (!input) throw new Error(command.repeat
+        ? '没有可继续的滚动操作。请重新确认窗口，并在滚动后 15 秒内发送续滚口令。'
+        : '尚未确认目标窗口或目标已过期。请先让 JANUS 核对目标窗口，再发送口令。');
+    return { tool, input, feedback: id => l.byId.get(id)?.display };
+}
+// Rewinding a chat cannot undo input already delivered to another program.
+const desktopObservations = new Set(['list_windows', 'list_displays', 'ui_tree', 'screenshot', 'read_screen',
+    'cursor_position', 'clipboard_get', 'wait', 'wait_for']);
+function interruptedDesktopInput(turn) {
+    if (!turn.some(m => m.kind === 'interrupt')) return false;
+    return turn.some(m => m.role === 'assistant' && m.content.some(b => {
+        if (b.type !== 'tool_use' || b.name !== 'Computer') return false;
+        const steps = b.input?.action === 'sequence' && Array.isArray(b.input.steps) ? b.input.steps : [b.input];
+        return steps.some(step => !desktopObservations.has(step?.action));
+    }));
 }
 function reserveInput(l) {
     if (l.inputController)
@@ -395,7 +406,7 @@ export class DesktopUI {
         it.progress = ((it.progress ?? '') + chunk).slice(-60_000);
         this.delta(call.id, 'progress', chunk, stream);
     }
-    toolEnd(_name, out, ms, call) {
+    toolEnd(name, out, ms, call) {
         if (!call)
             return;
         const { output, images } = previewOutput(out.content);
@@ -404,7 +415,9 @@ export class DesktopUI {
         const it = this.live.byId.get(call.id);
         if (it && 'progress' in it)
             delete it.progress;
-        this.patch(call.id, { status, display: out.display, output, progress: undefined, images: images.length ? images : undefined, ms, ...(out.flag ? { flag: out.flag } : {}) });
+        const feedback = it?.name === 'Computer' ? computerFeedbackFields(name, out, out.display === '已中断') : {};
+        this.patch(call.id, { status, display: out.display, output, progress: undefined, images: images.length ? images : undefined,
+            ms, ...feedback, ...(out.flag ? { flag: out.flag } : {}) });
     }
     diff(p, before, after, call) {
         if (!call)
@@ -2039,6 +2052,10 @@ export class Manager {
         if (l.data.fgs && (typeof text !== 'string' || !Array.isArray(attachments)
             || attachments.some(att => !att || typeof att !== 'object' || (!att.image && typeof att.text !== 'string' && typeof att.path !== 'string'))))
             throw new Error('输入或附件格式无效；本次内容未保存');
+        // Only raw user chat qualifies. An explicit command must never become
+        // a workflow answer, an expanded prompt or a model fallback.
+        const command = o.directUser === true && !o.internal && !o.step && o.display == null && chatInstant(text, attachments);
+        if (command && (this.isBusy(l) || l.permissions?.size || l.questions?.size)) throw new Error(INSTANT_BUSY);
         if (!o.internal && l.wf?.running) {
             const q = [...l.questions.values()][0];
             if (q && text.trim())
@@ -2048,7 +2065,7 @@ export class Manager {
         const a = l.agent;
         if (this.isBusy(l, { allowWorkflow: Boolean(o.internal) }))
             throw new Error('这条会话还在运行，等它结束或先停止');
-        const instant = instantComputer(l, text, attachments, o);
+        const instant = command ? instantComputer(l, command) : undefined;
         if (!instant && !l.data.fgs && needsSetup(a.provider.r))
             throw new Error('还没有配置模型服务的 API Key：打开 设置 → 模型服务');
         const workflow = l.wf;
@@ -2153,6 +2170,7 @@ export class Manager {
      * 返回 false 表示这条会话没在运行（或者在跑工作流），调用方改用普通发送。
      */
     async steer(id, text, attachments = []) {
+        if (chatInstant(text, attachments)) return false;
         const l = await this.ensure(id);
         const a = l.agent;
         if (l.data.fgs || !a.running || l.wf?.running)
@@ -2481,7 +2499,7 @@ export class Manager {
         if (!instant) assertImageCapability(a.provider.r, [a.messages, blocks]);
         l.lastError = undefined;
         // 你主动发话了（不是处理后台结果的内部轮）：解除上一次“停止”对自动续轮的抑制，自动续轮计数也清零
-        if (kind !== 'task') {
+        if (kind !== 'task' && !instant) {
             l.suppressAutoResume = false;
             l.autoTurns = 0;
             l.autoTurnsWarned = false;
@@ -2535,7 +2553,7 @@ export class Manager {
                 l.ui.add({ kind: 'changes', id: uid('c'), ts: cp.ts ?? msg.ts ?? 0, files: [...cp.changes.keys()].map(p => l.host.display(l.cwd, p)), restorable: cp.turn >= 0 });
             }
             const last = a.messages[a.messages.length - 1];
-            if (a.mode === 'plan' && last?.role === 'assistant' && last.content.some(b => b.type === 'text')) {
+            if (!instant && a.mode === 'plan' && last?.role === 'assistant' && last.content.some(b => b.type === 'text')) {
                 l.ui.add({ kind: 'plan', id: uid('l'), ts: msg.ts });
             }
             l.status = null;
@@ -2543,7 +2561,7 @@ export class Manager {
             this.save(l);
             this.hooks.emit({ type: 'sessions' });
             const waitingGoalBg = a.goal?.status === 'active' && Boolean(a.hasPendingBackgroundWork?.());
-            if (!l.wf?.running && !resend && !waitingGoalBg)
+            if (!l.wf?.running && !resend && !waitingGoalBg && (!instant || a.lastOutcome?.status === 'done'))
                 this.hooks.notify(l.lastError ? 'JANUS 出错了' : 'JANUS 完成了', l.lastError?.slice(0, 120) ?? this.stateOf(l).title, l.id);
         });
     }
@@ -2565,6 +2583,8 @@ export class Manager {
         const msg = a.messages[idx];
         if (msg.meta?.computerInstant)
             throw new Error('即时操作不会自动重放，请确认目标窗口后重新发送口令。');
+        if (interruptedDesktopInput(a.messages.slice(idx + 1)))
+            throw new Error('这轮电脑操作已中断，部分步骤可能已经执行。请核对当前窗口，再说明要继续的步骤。');
         const blocks = msg.content.filter(b => !(b.type === 'text' && NOTE.test(b.text)));
         assertImageCapability(a.provider.r, [a.messages.slice(0, idx), blocks]);
         await a.rewind(idx, false);

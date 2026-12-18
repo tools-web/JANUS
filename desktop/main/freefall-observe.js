@@ -1,6 +1,6 @@
 // A probe never activates a window or performs input. The default result
 // contains no image. Explicit frame requests reuse the verified crop.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { inspectImageIntegrity } from '../../src/image-fit.js';
 
 const positive = n => Number.isSafeInteger(n) && n > 0;
@@ -80,16 +80,24 @@ function cropClient(image, d, client) {
 }
 
 function tiles(crop) {
-    // Quantized 4×4 tile averages suppress small raster, caret and color
-    // fluctuations. The only JS bitmap is a 12 KiB client thumbnail.
-    const pixels = crop.resize({ width:64, height:48, quality:'good' }).toBitmap();
-    if (pixels.length !== 64 * 48 * 4) return;
-    const sums = new Uint16Array(16 * 12 * 3);
-    for (let row = 0; row < 48; row++) for (let col = 0; col < 64; col++) {
-        const from = (row * 64 + col) * 4, to = ((row >> 2) * 16 + (col >> 2)) * 3;
-        for (let c = 0; c < 3; c++) sums[to + c] += pixels[from + c];
+    // Retain small glyph changes that disappear in a 16×12 grid of means.
+    // Quantize local contrast as well as color, without hashing raw pixels.
+    const width = 128, height = 96, stride = width * 4;
+    const pixels = crop.resize({ width, height, quality:'good' }).toBitmap();
+    if (pixels.length !== stride * height) return;
+    const values = Buffer.alloc(width * height);
+    let i = 0;
+    for (let row = 0; row < height; row += 2) for (let col = 0; col < width; col += 2) {
+        let contrast = 0;
+        for (let channel = 0; channel < 3; channel++) {
+            const p = row * stride + col * 4 + channel;
+            const a = pixels[p], b = pixels[p + 4], c = pixels[p + stride], d = pixels[p + stride + 4];
+            values[i++] = (a + b + c + d + 32) >> 6;
+            contrast = Math.max(contrast, Math.max(a,b,c,d) - Math.min(a,b,c,d));
+        }
+        values[i++] = contrast >> 4;
     }
-    return Buffer.from(sums.map(n => Math.round(n / (16 * 32))));
+    return values;
 }
 
 function encodeFrame(crop, display, { x, y, w, h }) {
@@ -111,6 +119,7 @@ function encodeFrame(crop, display, { x, y, w, h }) {
 }
 
 export function createWindowProbe({ runUia, getDisplays, displayImage, screenEnabled = () => false, now = Date.now }) {
+    const key = randomBytes(32);
     return async function observe(target, signal, options = {}) {
         const check = () => signal?.throwIfAborted();
         check();
@@ -145,17 +154,21 @@ export function createWindowProbe({ runUia, getDisplays, displayImage, screenEna
             }
         }
         async function tree({ hwnd, pid }) {
-            // All observation modes skip ValuePattern. Without explicit
-            // labels we suppress UIA Name too, including on legacy edits.
-            const subAction = visual ? (labels ? 'observe' : 'observe_edit') : (labels ? 'observe_controls' : 'edit');
-            const result = await read({ action:'ui_tree', hwnd, pid, maxElements:40, maxDepth:5, subAction });
+            const subAction = visual ? (labels ? 'observe' : 'observe_edit') : (labels ? 'observe_controls' : 'observe_state');
+            const request = { action:'ui_tree', hwnd, pid, maxElements:40, maxDepth:5, subAction };
+            // The subprocess receives a temporary copy through its environment,
+            // never argv or an enumerable tool/request field.
+            if (!quick) Object.defineProperty(request, 'observeKey', { value:Buffer.from(key) });
+            let result;
+            try { result = await read(request); }
+            finally { request.observeKey?.fill(0); }
             if (result && (!matches(result.window, { hwnd, pid }) || !matches(result.window, target))) throw missing();
             return result;
         }
-        // A handle-bound ui_tree already enumerates windows and verifies PID.
-        // Do not start a separate PowerShell process to repeat that work.
-        const direct = !geometryOnly && !!target?.hwnd;
-        let info = direct ? await tree(target) : null;
+        // Native UIA already checks unique PID/handle or foreground. Only a
+        // title-only search needs our exact match before any controls are read.
+        const direct = !geometryOnly && (!!target?.hwnd || !target?.title);
+        let info = direct ? await tree(target ?? {}) : null;
         const selected = info?.window ?? await list();
         if (!direct && (!geometryOnly || !rect(selected))) info = await tree(selected);
         const window = windowInfo(info?.window ?? selected);
@@ -189,23 +202,31 @@ export function createWindowProbe({ runUia, getDisplays, displayImage, screenEna
             const crop = cropClient(image, d, client);
             if (!crop) return;
             const pixels = tiles(crop);
-            if (pixels && includeFrame && d.index === after.index && allowed()) {
-                try { frame = encodeFrame(crop, d.index, client); }
-                catch { /* Keep the signature. Never retry with the display image. */ }
-            }
+            if (pixels && includeFrame && d.index === after.index) candidate = { crop, display:d.index, client };
             return pixels;
         }
-        let pixels, frame;
+        let pixels, candidate;
         if (allowed()) {
             try { pixels = await sample(); }
             catch { /* Unavailable or invalid screen data falls back to local UIA. */ }
         }
         check();
+        // Only a keyed aggregate, never a control's raw text, reaches this
+        // process. It is consumed here and omitted from the observation.
+        const tag = !quick && window.fg && !window.minimized && typeof info?.observedText === 'string' &&
+            /^[A-Za-z0-9+/]{43}=$/.test(info.observedText) ? info.observedText : null;
         let signature = null;
-        if (!geometryOnly && (pixels || layout.length)) {
+        if (!geometryOnly && (pixels || layout.length || tag)) {
             const hash = createHash('sha256').update(JSON.stringify([window, layout]));
+            if (tag) hash.update(tag);
             if (pixels) hash.update(pixels);
             signature = hash.digest('hex');
+        }
+        let frame;
+        if (candidate && signature !== options.previousSignature && allowed()) {
+            try { frame = encodeFrame(candidate.crop, candidate.display, candidate.client); }
+            catch { /* Keep the signature. Never retry with the display image. */ }
+            check();
         }
         const result = { window, signature, time:now(), controls, visual:!!pixels };
         if (pixels && frame && allowed()) result.frame = frame;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -58,10 +59,10 @@ test('a loaded package alone does not mark the mouse, screen or UIA as available
     assert.ok(computerCapabilities().every(c => !c.ready));
 });
 
-test('the input helper is UTF-8 with BOM and fits Windows PowerShell command length', () => {
+test('the input source remains a bounded UTF-8 resource with a BOM', () => {
     const text = input.toString('utf8');
     assert.equal(text.charCodeAt(0), 0xfeff);
-    assert.ok(Buffer.from(text.slice(1), 'utf16le').toString('base64').length < 30000);
+    assert.ok(input.length <= 32768);
 });
 
 test('concurrent offline setup verifies content and repairs a same-length corrupted copy', async t => {
@@ -101,4 +102,20 @@ test('the installed Windows input helper accepts a check on stdin', { skip: proc
         if (previous === undefined) delete process.env.SOLO_HOME;
         else process.env.SOLO_HOME = previous;
     }
+});
+
+// The caller can cancel before Add-Type completes. An already closed pipe
+// must stop the helper itself, even when the request is valid and read in full.
+test('a closed input pipe cancels a queued check before dispatch', {skip:process.platform !== 'win32'}, async t => {
+    const home = temporaryHome(t);
+    await ensureHelper('input', home);
+    const shell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const script = path.join(home, 'helpers', 'v1', filename);
+    const child = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
+        '-File', script, '-Cooperative'], {
+        windowsHide:true, timeout:15000, encoding:'utf8',
+        input:Buffer.from(JSON.stringify({action:'check'})).toString('base64') + '\n',
+    });
+    assert.equal(child.status, 0);
+    assert.equal(JSON.parse(child.stdout).ok, false);
 });

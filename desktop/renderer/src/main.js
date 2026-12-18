@@ -5,7 +5,7 @@ import { sessionProgress, mergeLiveProgress } from './session-progress.js';
 import { createSessionToolbar } from './session-toolbar.js';
 import { call, onEvent } from './api.js';
 import { currentRunTool, recordVisibleUpdate, runObservation } from './run-observation.js';
-import { activeComputer, computerAction, computerFeedback } from './computer-status.js';
+import { activeComputer, computerAction, computerStep } from './computer-status.js';
 import { S, currentLoc, currentView, emit, makeView, on } from './state.js';
 import { ago, clear, debounce, dismiss, enter, fmtElapsed, fmtTokens, h, icon, iconBtn, isRemote, locLabel, locName, modelLabel } from './dom.js';
 import { Transcript, TRANSCRIPT_FILTERS, draftVerb, renderDiff, toolName, toolVerb } from './transcript.js';
@@ -45,6 +45,7 @@ import { ChatFlagTicker } from './chat-flag-ticker.js';
 import { TurnNavigator } from './turn-navigator.js';
 import { openRunSetup } from './run-setup.js';
 import { queueTransition } from './run-policy.js';
+import { chatInstant, INSTANT_BUSY } from './freefall-instant.js';
 import { createInputQueue } from './input-queue.js';
 import { createHeldMessages, pendingInputs } from './held-messages.js';
 import { openHeldDialog } from './held-dialog.js';
@@ -243,8 +244,9 @@ const runObservationStop = h('button', {type:'button',class:'btn sm ghost run-ob
     const v = currentView();
     if (!runObservationEl.hidden && v?.sid === runObservationEl.dataset.sid && busy(v)) stopCurrent();
 }}, '停止本轮');
+const computerPhase = h('span', { class:'computer-phase', hidden:true });
 const runObservationEl = h('div', {class:'offline-bar run-observation',hidden:true,'aria-label':'运行观察'},
-    icon('clock', 'run-observation-clock'), icon('monitor', 'computer-indicator'), runObservationCopy,
+    icon('clock', 'run-observation-clock'), icon('monitor', 'computer-indicator'), computerPhase, runObservationCopy,
     h('kbd', { class:'computer-shortcut' }, 'Ctrl+.'), runObservationStop);
 // 目标模式：输入框上方的目标栏
 const goalEl = h('div', { class: 'goal-bar', hidden: true });
@@ -1365,9 +1367,13 @@ function renderTopForPage(title) {
 function paintRunObservation(v) {
     const computer = activeComputer(v);
     const stopping = stoppingSids.has(v?.sid);
+    const step = computer && !stopping ? computerStep(computer) : null;
+    const phase = step?.index >= 0 ? (step.index + 1) + '/' + step.steps.length : '';
+    computerPhase.hidden = !phase;
+    if (computerPhase.textContent !== phase) computerPhase.textContent = phase;
     const info = computer ? {
         text: stopping ? '正在停止电脑操作 · 消息队列已暂停' :
-            computerAction(computer) + ' · ' + computerFeedback(computer).split('\n').at(-1),
+            computerAction(computer) + ' · ' + step.text.replace(/^Freefall · /, ''),
         detail: '接管会中断当前运行并暂停消息队列。在 JANUS 中也可按 Ctrl+.',
     } : runObservation(v);
     runObservationEl.hidden = !info;
@@ -2566,13 +2572,15 @@ async function newWorktree(loc, branchArg) {
 const BUILTIN_LOCAL = new Set(['prune', 'compact', 'context', 'handoff', 'lesson', 'worktree', 'diff', 'forensics', 'ir', 'mode', 'scope', 'ctf', 'addchal', 'wp', 'writeup', 'undo', 'clear', 'memory', 'plan', 'agents', 'workflows', 'workflow', 'wf', 'agent', 'goal', 'tries', 'learn']);
 // A renderer command or project note must go through the local dispatcher.
 function needsLocalDispatch(item) {
-    return !item.atts?.length && /^#\s+[^\n]+$/.test(item.text)
+    return !!chatInstant(item.text, item.atts) || (!item.atts?.length && /^#\s+[^\n]+$/.test(item.text))
         || BUILTIN_LOCAL.has(/^\/([\w.-]+)/.exec(item.text)?.[1]);
 }
 /** 运行中 Enter 把消息放进消息队列，这一轮结束后自动按顺序发送（参考 Codex）；若其实已空闲就直接发 */
 async function enqueue(text, atts) {
     const owner = inputOwner();
     try {
+        // Don't bind a queued operation to whichever window is active later.
+        if (busy(currentView()) && chatInstant(text, atts)) throw new Error(INSTANT_BUSY);
         const id = await ensureSession();
         if (owner.key === 'home')
             owner.key = id;
@@ -2887,6 +2895,7 @@ async function send(text, atts) {
             return toast('工作流正在运行，等它跑完或先停止工作流');
         }
         if (v.state.running) {
+            if (chatInstant(text, atts)) throw new Error(INSTANT_BUSY);
             // 运行中：直接插进这一轮，下一步就交给模型；插不进的（/命令、Skill）才排队到这一轮结束
             if (await call('chat.steer', id, text, atts).catch(() => false)) {
                 if ((stopEpochs.get(id) ?? 0) === owner.stopEpoch)

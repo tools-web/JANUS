@@ -68,6 +68,7 @@ function desktop(t) {
             signal.throwIfAborted();
             env.trace.push(req.action);
             env.probes.push(req);
+            env.onProbe?.(req);
             switch (req.action) {
                 case 'ui_tree': return {ok:true, window:{...win}, elements:env.elements.map(el => ({...el}))};
                 case 'list_windows': return {ok:true, windows:[{...win}]};
@@ -94,6 +95,73 @@ function desktop(t) {
     t.after(() => tool.dispose());
     return env;
 }
+
+test('an expected control is checked after the only input and the final observation is pinned', async t => {
+    const e = desktop(t);
+    const r = await e.run({ ...scroll, expect:{name:button.name,role:'Button'} });
+    assert.equal(r.computerFeedback.reason, 'verified');
+    assert.equal(e.input.length, 1);
+    assert.deepEqual(e.trace, ['observe','scroll','list_windows','ui_tree','observe']);
+    assert.equal(e.probes.at(-1).pid, win.pid);
+    assert.equal(e.probes.at(-1).hwnd, win.hwnd);
+    assert.ok(e.progress.some(line => line.includes('验证预期')));
+    assert.match(r.content, /仍请核对任务结果/);
+    assert.equal(e.captures, 0);
+});
+
+test('verification tolerates delayed native state without replay, but never switches targets', async t => {
+    const e = desktop(t);
+    e.elements = [];
+    const later = setTimeout(() => e.elements.push(button), 45);
+    t.after(() => clearTimeout(later));
+    const first = { ...scroll, expect: {name:button.name}, expect_timeout_ms:2000, screen_fallback:false };
+    const r = await e.run({action:'sequence', steps:[first, scroll]});
+    assert.ok(!r.isError);
+    assert.equal(e.input.length, 2);
+    assert.ok(e.probes.filter(p => p.action === 'ui_tree').length >= 2);
+    await assert.rejects(e.run({action:'sequence', steps:[first, {...scroll,hwnd:73}]}), /同一个窗口/);
+    assert.equal(e.input.length, 2);
+});
+
+test('a missing or ambiguous result stops the sequence, suppresses screenshots and preserves the receipt', async t => {
+    for (const duplicate of [false, true]) {
+        const e = desktop(t);
+        e.elements = duplicate ? [button, button] : [];
+        const first = { ...scroll, expect:{name:button.name}, expect_timeout_ms:70, screen_fallback:false };
+        const result = await e.run({action:'sequence', steps:[first, scroll], screenshot_after:true}, {vision:true});
+        assert.equal(result.isError, true);
+        assert.equal(result.computerFeedback.reason, 'mismatch');
+        assert.match(result.content, /原动作已发出/);
+        assert.match(result.content, /剩余 1 步未执行/);
+        assert.equal(e.input.length, 1);
+        assert.equal(e.captures + e.scans, 0);
+        assert.equal(e.tool.instant('下一页'), null);
+    }
+});
+
+test('invalid postconditions in a batch are rejected before any input, including outer options', async t => {
+    const e = desktop(t);
+    for (const bad of [{expect:{}}, {expect:{role:'Button'}}, {expect_timeout_ms:100},
+            {expect:{id:'x'},expect_timeout_ms:0}, {expect:{name:'x', value:'x'}}]) {
+        await assert.rejects(e.run({action:'sequence',steps:[scroll,wait,{...scroll,...bad}]}));
+    }
+    await assert.rejects(e.run({action:'sequence',steps:[scroll],expect:{id:'x'}}));
+    assert.equal(e.input.length + e.trace.length, 0);
+});
+
+test('if focus moves while locating a selector, do not refocus during resolution', async t => {
+    const e = desktop(t);
+    await e.run(named);
+    assert.equal(e.probes.find(p => p.action === 'resolve_element')?.focus, undefined);
+    const focus = win.fg;
+    try {
+        e.onObserve = () => { win.fg = true; };
+        e.onProbe = req => { if (req.action === 'ui_tree') win.fg = false; };
+        await assert.rejects(e.run(named), /前台/);
+    } finally { win.fg = focus; }
+    assert.equal(e.input.length, 1);
+    assert.equal(e.scans, 0);
+});
 
 test('Computer re-resolves the UIA ref before clicking and reports fresh feedback to text models', async t => {
     const e = desktop(t);

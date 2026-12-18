@@ -6,7 +6,7 @@ import { agentChip, agentInfo, workflowCard } from './workflows.js';
 import { addChildToIndex, indexChildrenByParent } from './task-index.js';
 import { attachmentLabel } from './attachment-display.js';
 import { appendRoutineNotice, replaceNoticeNode, routineNotice } from './notice-bundle.js';
-import { computerAction, computerFeedback } from './computer-status.js';
+import { computerAction, computerStep, computerStepDetail } from './computer-status.js';
 const NAMES = {
     Read: '读取', Edit: '编辑', Write: '写入', Bash: '命令', PowerShell: '命令', Grep: '搜索', Glob: '查找文件', RepoMap: '代码地图',
     WebFetch: '抓取网页', WebSearch: '联网搜索', Task: '子 Agent', TodoWrite: '任务清单', AskUserQuestion: '提问', Browser: '浏览器', Skill: 'Skill',
@@ -759,6 +759,16 @@ export class Transcript {
         if (!it)
             return;
         if (field === 'progress' && it.kind === 'tool') {
+            if (it.name === 'Computer' && !it.parentId) {
+                // A phase change updates the track and its caption together.
+                // Closed rows use the current item when the user reopens them.
+                const detail = this.els.get(id)?.querySelector('.act-detail');
+                if (detail && it.status === 'running') {
+                    if (detail.hidden) detail.textContent = '';
+                    else this.fillDetail(detail, it);
+                }
+                return;
+            }
             // 命令输出：最多每 100ms 刷新一次（大段输出时每帧重排很费）
             this.pendingOut.add(id);
             if (!this.outTimer) {
@@ -829,7 +839,7 @@ export class Transcript {
             const out = this.els.get(id)?.querySelector('.live-out');
             if (!out || it?.kind !== 'tool')
                 continue;
-            const text = it.name === 'Computer' ? computerFeedback(it) : (it.progress ?? '').slice(-20000);
+            const text = it.name === 'Computer' ? computerStep(it).text : (it.progress ?? '').slice(-20000);
             const before = out.textContent;
             if (text !== before)
                 changes.push({ out, text, before, follow: out.scrollHeight - out.clientHeight - out.scrollTop <= 6 });
@@ -1192,7 +1202,8 @@ export class Transcript {
         }
     }
     autoOpen(it) {
-        if (it.name === 'Computer') return it.status === 'running' || this.view === 'verbose';
+        if (it.name === 'Computer')
+            return it.status === 'running' || this.view === 'verbose' || computerStep(it).tone === 'attention';
         // 详细视图：命令输出、子 Agent、目标检查、200 行以内的改动都展开
         if (this.view === 'verbose' && it.status !== 'running') {
             if ((it.name === 'Bash' || it.name === 'PowerShell') && (it.output || it.progress))
@@ -1308,8 +1319,15 @@ export class Transcript {
                 }, icon('stop'), '停止'));
             }
         }
-        if (it.name === 'Computer' && it.status !== 'running')
-            meta.append(h('span', { class: 'computer-receipt' + (it.status === 'error' ? ' err' : '') }, computerFeedback(it)));
+        const feedback = it.name === 'Computer' && it.status !== 'running' ? computerStep(it) : null;
+        if (feedback) {
+            const timings = feedback.steps.filter(s => s.duration).map(s => s.label + ' ' + s.duration).join(' · ');
+            meta.append(h('span', { class: 'computer-receipt' + (it.status === 'error' ? ' err' : ''),
+                'data-tone': feedback.tone, title: timings || feedback.text }, feedback.text));
+            const [, action, review] = feedback.steps;
+            if (action?.duration && review?.duration)
+                meta.append(h('span', { class: 'computer-times' }, '动作 ' + action.duration + ' · 回看 ' + review.duration));
+        }
         else if (it.diff)
             meta.append(h('span', { class: 'add' }, `+${it.diff.added}`), h('span', { class: 'del' }, `-${it.diff.removed}`));
         else if (it.name !== 'Computer' && it.display && it.status !== 'denied' && !(it.name === 'Task' && it.status === 'running'))
@@ -1318,7 +1336,9 @@ export class Transcript {
         const ms = Number.isFinite(it.ms) && it.ms >= 0 ? (it.ms === 0 ? '0ms' : it.ms < 1000 ? `${Math.max(1, Math.round(it.ms))}ms` : fmtMs(it.ms)) : '';
         if (ms)
             meta.append(h('span', { class: 'ms' }, ms));
-        if (it.status === 'done' && !it.approval?.denied)
+        if (feedback?.tone === 'attention')
+            meta.append(h('span', { class: 'computer-attention', title: '需核对结果' }, icon('alert')));
+        else if (it.status === 'done' && !it.approval?.denied && feedback?.tone !== 'observed')
             meta.append(h('span', { class: 'st-ok' }, icon('check')));
         return meta;
     }
@@ -1368,11 +1388,9 @@ export class Transcript {
         const input = (it.input ?? {});
         const err = it.status === 'error' || it.status === 'denied';
         switch (it.name) {
-            case 'Computer': {
-                const live = it.status === 'running';
-                body.append(io(live ? '电脑操作进度' : '电脑操作回执', computerFeedback(it), { err, live }));
+            case 'Computer':
+                body.append(computerStepDetail(it));
                 break;
-            }
             case 'Bash':
             case 'PowerShell': {
                 body.append(io('请求', String(input.command ?? '')));
@@ -1455,7 +1473,7 @@ export class Transcript {
         if (it.name === 'Computer')
             return h('div', { class: 'sub ' + it.status, 'data-id': it.id }, st, h('b', null, '电脑'),
                 h('span', { class: 'label' }, computerAction(it)),
-                h('span', { class: it.status === 'running' ? 'live-out' : '' }, computerFeedback(it)));
+                h('span', { class: it.status === 'running' ? 'live-out' : '' }, computerStep(it).text));
         return h('div', { class: `sub ${it.status}`, 'data-id': it.id }, st, h('b', null, toolName(it.name)), h('span', { class: 'label', title: it.label }, relPaths(it.label, this.a.cwd?.())), it.display ? h('span', null, it.display) : null);
     }
     /** 0.32：从活动面板跳回对话——展开所在的工具组 / 子 Agent 卡片，滚到这一行并闪一下。找不到返回 false */

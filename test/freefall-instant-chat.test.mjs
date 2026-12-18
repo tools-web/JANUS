@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import { Agent } from '../src/agent.js';
 import { readRecentAuditEntries } from '../src/audit-ledger.js';
 import { Manager, DesktopUI } from '../desktop/main/manager.js';
 import { buildItems } from '../desktop/main/transcript.js';
 import { makeComputerTool } from '../desktop/main/computer.js';
-import { parseInstant } from '../desktop/main/freefall-instant.js';
+import { chatInstant, parseInstant, INSTANT_BUSY } from '../desktop/main/freefall-instant.js';
+import { subagentTools } from '../src/tools/index.js';
 
 // Isolate the real audit writer even when the test runner inherits a custom home.
 const parent = fs.realpathSync(os.tmpdir());
@@ -143,6 +145,9 @@ test('a real Freefall ticket survives approval, expires during a delayed prompt 
     assert.deepEqual(events.map(e => [e.action, e.hwnd, e.pid, e.direction, e.amount]), [
         ['scroll', 89, 95, 'down', 6], ['scroll', 89, 95, 'down', 3],
     ]);
+    now += 15001;
+    await assert.rejects(f.send('电脑：再来一点'), /15 秒/);
+    assert.equal(f.model, 0);
     f.answer = null;
     const pending = f.send('电脑：下一页');
     await new Promise(resolve => setImmediate(resolve));
@@ -154,31 +159,129 @@ test('a real Freefall ticket survives approval, expires during a delayed prompt 
     assert.equal(f.agent.lastOutcome.status, 'halt');
     assert.equal(f.model, 0);
     assert.equal(tool.instant('next tab'), null);
+    await assert.rejects(f.send('Freefall: next tab'), /过期/);
+    assert.equal(f.model, 0);
 });
 
-test('ordinary text, questions, chains, unbound targets and non-chat sources retain the model path', async () => {
+test('ordinary text, questions, chains and non-chat sources retain the model path', async () => {
     const f = fixture();
     f.agent.provider.r.baseURL = 'http://localhost:50900';
     const text = '电脑：放大';
     for (const s of ['向下滚动', 'Freefall scroll down', '他说电脑：放大', '电脑：放大吗？',
         '电脑：点击保存然后退出', '电脑：下一页\n继续翻页', 'Freefall: copy and zoom in']) await f.send(s);
     f.unbound = true;
-    await f.send(text);
+    await f.send('帮我看看电脑怎么了');
     f.unbound = false;
     const prior = f.lookups.length;
     for (const opts of [{ directUser: false }, { display: '/expanded' }, { internal: true }, { step: { display: 'test' } }])
         await f.send(text, opts);
     await f.send(text, {}, [{ text: 'attachment' }]);
-    f.live.host.kind = 'ssh';
-    await f.send(text);
     assert.equal(f.lookups.length, prior);
-    assert.equal(f.model, 14);
+    assert.equal(f.model, 13);
     assert.equal(f.calls.length, 0);
+});
+
+test('unbound, disabled, remote and busy commands stop before a model or workflow can consume them', async () => {
+    const f = fixture();
+    f.agent.provider.r.baseURL = 'http://localhost:50900';
+    f.unbound = true;
+    await assert.rejects(f.send('电脑：放大'), /确认目标窗口/);
+    await assert.rejects(f.send('Freefall: again'), /15 秒/);
+    f.live.host.kind = 'ssh';
+    await assert.rejects(f.send('电脑：放大'), /主会话/);
     f.live.host.kind = 'local';
     f.live.interactive = false;
-    await f.send(text);
-    assert.equal(f.lookups.length, prior);
-    assert.equal(f.model, 15);
+    await assert.rejects(f.send('电脑：下一页'), /主会话/);
+    f.live.interactive = true;
+    f.live.data.fgs = {};
+    await assert.rejects(f.send('电脑：放大'), /主会话/);
+    f.live.data.fgs = undefined;
+    f.agent.tools = [];
+    await assert.rejects(f.send('电脑：下一页'), /开启电脑操作/);
+    f.live.wf = { running: true };
+    f.live.questions.set('qid', { view: { qid: 'qid' }, resolve: () => assert.fail('answered workflow') });
+    await assert.rejects(f.send('电脑：下一页'), /本轮结束/);
+    f.live.wf = undefined;
+    f.live.questions.clear();
+    f.agent.abort = new AbortController();
+    await assert.rejects(f.send('Freefall: next tab'), /本轮结束/);
+    assert.equal(await f.manager.steer(f.id, '电脑：下一页'), false);
+    assert.equal(f.agent.steerQueue.length, 0);
+    assert.equal(f.model, 0);
+    assert.deepEqual(f.agent.messages, []);
+});
+
+test('busy composer preserves instant commands without steering, auto-queuing or swallowing regular messages', async () => {
+    const source = fs.readFileSync(new URL('../desktop/renderer/src/main.js', import.meta.url), 'utf8');
+    const first = source.indexOf('const BUILTIN_LOCAL =');
+    const last = source.indexOf('\n}', source.indexOf('async function enqueue(', first));
+    assert.ok(first > 0 && last > first);
+    const saved = [], messages = [], view = { queue: [] };
+    const ctx = {
+        chatInstant, INSTANT_BUSY, currentView: () => view, S: { views: new Map([['test', view]]) },
+        inputOwner: () => ({ key: 'test' }), ensureSession: async () => 'test', busy: () => true,
+        preserveUnsent: (_, text) => saved.push(text), errorToast: err => messages.push(err.message),
+        draftKey: 'test',
+    };
+    vm.runInNewContext(source.slice(first, last + 2), ctx);
+    for (const text of ['电脑：下一页', 'Freefall: again']) {
+        assert.equal(ctx.needsLocalDispatch({ text }), true);
+        await ctx.enqueue(text, []);
+    }
+    assert.deepEqual(saved, ['电脑：下一页', 'Freefall: again']);
+    assert.deepEqual(messages, [INSTANT_BUSY, INSTANT_BUSY]);
+    assert.equal(ctx.needsLocalDispatch({ text: '电脑：能放大吗？' }), false);
+    await ctx.enqueue('电脑：能放大吗？', []);
+    assert.deepEqual(view.queue.map(q => q.text), ['电脑：能放大吗？']);
+});
+
+test('local actions preserve a prior stop and cannot retry an interrupted desktop sequence', async () => {
+    const f = fixture();
+    f.live.suppressAutoResume = true;
+    f.live.autoTurns = 3;
+    f.agent.taskNotes.push('unrelated pending work');
+    f.agent.onBackgroundDone = () => f.manager.backgroundDone(f.live);
+    await f.send('电脑：复制');
+    assert.equal(f.live.suppressAutoResume, true);
+    assert.equal(f.live.autoTurns, 3);
+    assert.equal(f.model, 0);
+    f.agent.messages.push(
+        { role: 'user', content: [{ type: 'text', text: '操作窗口' }] },
+        { role: 'assistant', content: [{ type: 'tool_use', name: 'Computer',
+            input: { action: 'sequence', steps: [{ action: 'ui_tree' }, { action: 'click_element' }] } }] },
+        { role: 'user', kind: 'interrupt', content: [] });
+    f.agent.rewind = () => assert.fail('rewound an interrupted desktop action');
+    await assert.rejects(f.manager.retry(f.id), /已中断/);
+    assert.equal(f.model, 0);
+});
+
+test('an interrupted observation-only turn can still use ordinary retry', async () => {
+    const f = fixture();
+    f.agent.messages.push(
+        { role: 'user', ts: 1, content: [{ type: 'text', text: '界面上有什么' }] },
+        { role: 'assistant', content: [{ type: 'tool_use', name: 'Computer', input: { action: 'ui_tree' } }] },
+        { role: 'user', kind: 'interrupt', content: [] });
+    f.live.rt = { tools: [f.tool] };
+    f.live.setItems = items => { f.live.items = items; };
+    f.agent.rewind = async idx => { f.agent.messages.splice(idx); };
+    await f.manager.retry(f.id);
+    await f.manager.whenIdle(f.id);
+    assert.equal(f.model, 1);
+    assert.equal(f.calls.length, 0);
+});
+
+test('a child cannot inherit Computer through custom tools, a stale reference or an explicit request', async () => {
+    const f = fixture({ isSubagent: true });
+    const read = { name: 'Read' };
+    for (const def of [undefined, {}, { tools: ['Read', 'Computer'] }])
+        assert.deepEqual(subagentTools([read, f.tool], def), [read]);
+    assert.equal(f.agent.findTool('Computer'), undefined);
+    const use = { type: 'tool_use', id: 'child', name: 'Computer', input: { action: 'scroll', direction: 'down' } };
+    const result = await f.agent.runOne(use, f.tool, new AbortController().signal, false);
+    assert.equal(result.is_error, true);
+    assert.match(result.content, /parent agent/);
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.live.permissions.size, 0);
 });
 
 test('permission denial, policy blocks and tool errors never retry through the model', async () => {
@@ -198,6 +301,8 @@ test('permission denial, policy blocks and tool errors never retry through the m
         assert.equal(f.ended.length, 1);
         assert.ok(f.agent.messages[2].content[0].is_error, kind);
         assert.notEqual(f.agent.lastOutcome.status, 'done');
+        assert.ok(!f.live.items.some(item => item.kind === 'plan'));
+        if (kind === 'plan') assert.match(f.live.items.at(-1).text, /计划模式/);
         const audit = readRecentAuditEntries({ sessionId: f.id });
         assert.equal(audit[0].outcome, kind === 'failed' ? 'error' : 'blocked');
     }

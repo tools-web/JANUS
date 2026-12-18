@@ -175,6 +175,26 @@ export function renameArgSynonyms(schema, input) {
     }
     return done;
 }
+// Only these machine-readable fields may travel with a desktop receipt.
+// Never copy arbitrary properties from an Error, tool result or window.
+const computerReasons = new Set(['verified', 'changed', 'unchanged', 'switched', 'mismatch',
+    'unavailable', 'stalled', 'stale', 'blocked', 'interrupted']);
+export function computerFeedbackFields(name, source, interrupted = false) {
+    if (name !== 'Computer') return {};
+    const data = source?.computerFeedback;
+    const feedback = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+    const reason = interrupted ? 'interrupted' : feedback?.reason;
+    if (!computerReasons.has(reason)) return {};
+    const safe = { reason };
+    const phase = feedback?.phase;
+    if (['target', 'action', 'review'].includes(phase)) safe.phase = phase;
+    for (const key of ['targetMs', 'actionMs', 'reviewMs']) {
+        const ms = feedback?.[key];
+        if (Number.isSafeInteger(ms) && ms >= 0 && ms <= 3600000) safe[key] = ms;
+    }
+    return { computerFeedback: safe };
+}
+
 export function unknownToolMessage(name, offered = [], all = offered) {
     const norm = normToolName;
     const n = norm(name);
@@ -1275,6 +1295,7 @@ export class Agent {
         return defs;
     }
     findTool(name) {
+        if (name === 'Computer' && (this.parent || this.o.isSubagent)) return undefined;
         if (this.o.phasePolicy && !(this.o.phasePolicy.allowedTools ?? []).includes(name))
             return undefined;
         if (name === TOOL_SEARCH)
@@ -1462,8 +1483,9 @@ export class Agent {
         this.turnTools++;
         if (signal.aborted) return; // send() records the interruption in finally
         this.lastOutcome = result.is_error ? { status: 'halt', reason: '电脑口令未完成' } : { status: 'done' };
-        const text = result.is_error ? '电脑口令未完成，请查看上方工具记录。' :
-            feedback?.(use.id) || '已执行电脑口令。';
+        const text = !result.is_error ? feedback?.(use.id) || '已执行电脑口令。' :
+            this.mode === 'plan' ? '当前处于计划模式，未执行电脑操作。' :
+            '电脑口令未完成，请核对目标窗口和上方工具记录。';
         this.messages.push({ role: 'assistant', content: [{ type: 'text', text }], ts: Date.now() });
         this.ui.text(text);
         this.ui.endStream();
@@ -2842,6 +2864,8 @@ export class Agent {
             this.ui.toolEnd(u.name, { content: msg, isError: true, display }, 0, call);
             return fail(msg);
         };
+        if ((this.parent || this.o.isSubagent) && (u.name === 'Computer' || tool?.name === 'Computer'))
+            return reject('Computer is available only in the main session. Return the pending desktop step to the parent agent. No desktop action was taken.', '电脑操作请交回主会话');
         if (this.o.phasePolicy && !(this.o.phasePolicy.allowedTools ?? []).includes(u.name))
             return reject(`Tool is not allowed in this phase: ${u.name}`, '当前阶段不可用');
         if (!tool)
@@ -3046,7 +3070,9 @@ export class Agent {
                 // 2.6.79（对齐 dsh-v0.2.3-alpha.4）：取消/抛错对象缺少 message 时不再显示 [object Object]，并展开嵌套 cause
                 const stopped = signal.aborted ? (tool.name === 'Task' ? this.interruptedTaskText(call.id) : 'Interrupted by user.') : '';
                 const errDetail = formatFailureDetail(e, { aborted: signal.aborted, defaultAbort: 'tool call aborted' });
-                out = { content: signal.aborted ? stopped : `Error: ${errDetail}`, isError: true, display: signal.aborted ? '已中断' : undefined };
+                const interrupted = signal.aborted || (tool.name === 'Computer' && (e?.name === 'AbortError' || e?.code === 'ABORT_ERR'));
+                out = { content: signal.aborted ? stopped : `Error: ${errDetail}`, isError: true,
+                    display: interrupted ? '已中断' : undefined, ...computerFeedbackFields(tool.name, e, interrupted) };
             }
             // 2.6.24：第三方 / 配置注入的工具直接返回字符串或没有 content 时统一成 { content }——以前外部来源的工具（MCP、联网）
             // 在下面的注入检测处抛 "Cannot read properties of undefined (reading 'filter')"，结果整个变成报错
@@ -3054,6 +3080,9 @@ export class Agent {
                 out = { content: out == null ? '' : String(out) };
             else if (out.content == null && !out.pending)
                 out = { ...out, content: '' };
+            // A tool can return an error during abort cleanup instead of throwing.
+            if (tool.name === 'Computer' && out.isError && (signal.aborted || out.display === '已中断'))
+                out = { ...out, display: '已中断', ...computerFeedbackFields(tool.name, out, true) };
             // 来自外部的内容（网页、MCP、浏览器、联网命令，以及全链哨兵的抓包记录 / 重放响应）像是在给 agent 下指令：界面上标出来，结果后面提醒模型
             let injected = [];
             let ctfTraps = [];
@@ -3268,7 +3297,8 @@ export class Agent {
             const msg = signal.aborted ? 'Interrupted by user.' : `Error: ${e?.message ?? e}`;
             if (started && !ended) {
                 ended = true;
-                base.toolEnd(tool.name, { content: msg, isError: true, display: signal.aborted ? '已中断' : '出错' }, Date.now() - t0, call);
+                base.toolEnd(tool.name, { content: msg, isError: true, display: signal.aborted ? '已中断' : '出错',
+                    ...computerFeedbackFields(tool.name, e, signal.aborted) }, Date.now() - t0, call);
             }
             return fail(msg);
         }

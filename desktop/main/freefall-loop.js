@@ -2,6 +2,7 @@
 // checks (v0.3.0 src/freefall/brain/loop.py and server/dispatch.py).
 // Copyright (c) 2026 Freefall contributors. See freefall-LICENSE.txt.
 import { createHash } from 'node:crypto';
+import { lookupRequest } from './computer-selector.js';
 import { parseInstant } from './freefall-instant.js';
 
 const inputs = new Set(['mouse_move','left_click','right_click','middle_click','double_click','triple_click',
@@ -21,18 +22,39 @@ const actionKey = (a,w) => createHash('sha256').update(JSON.stringify([
     a.ref,a.x,a.y,a.to_x,a.to_y,a.window_op,a.target,a.modifiers,
 ])).digest('hex');
 
+function expectedControl(input) {
+    if (input.expect === undefined && input.expect_timeout_ms === undefined) return;
+    if (!inputs.has(input.action) || input.expect === undefined)
+        throw new Error('expect 仅用于输入动作，须提供需要核对的控件。');
+    // Validate even the last step before the first input reaches the desktop.
+    const checked = lookupRequest({ action:'wait_for', hwnd:1, selector:input.expect,
+        timeout_ms:input.expect_timeout_ms === undefined ? 3500 : input.expect_timeout_ms,
+        screen_fallback:input.screen_fallback });
+    return { action:'wait_for', selector:checked.selector, timeout_ms:checked.timeout,
+        screen_fallback:input.screen_fallback };
+}
+
+const outcomes = {
+    '界面已变化':'changed', '未检测到变化':'unchanged', '窗口已切换':'switched',
+    '需要重新观察':'unavailable', '已核对预期控件':'verified', '未确认预期控件':'mismatch',
+};
+
 // One prediction may include non-mutating lookups. A second input requires
 // a concrete, freshly checked postcondition or a new decision by the agent.
 export function validateFreefallSteps(steps) {
-    let pending;
+    let pending, checkedHwnd;
     for (const step of steps) {
+        const expected = expectedControl(step);
         if (step.action === 'mouse_down' || step.action === 'mouse_up')
             throw new Error('请使用完整的点击或 left_click_drag，不能跨步骤按住鼠标。');
         if (pending && step.action === 'wait_for' && step.selector && step.hwnd &&
             step.hwnd === pending.hwnd && (step.selector.id || step.selector.name)) pending = null;
         if (!changes.has(step.action)) continue;
         if (pending) throw new Error('Freefall · 暂未执行。请先做一个动作并观察反馈，或在同一窗口用 wait_for 核对明确的控件后再继续。');
-        pending = step;
+        if (checkedHwnd && step.hwnd !== checkedHwnd)
+            throw new Error('Freefall · 核对预期控件后只能继续同一个窗口的操作。');
+        checkedHwnd = expected && step.hwnd;
+        pending = checkedHwnd ? null : step;
     }
 }
 
@@ -66,7 +88,7 @@ export function createFreefallLoop({ observe, now = Date.now, sleep, focus, watc
         monitor = undefined;
     }
     function endTurn(signal) {
-        if (signal && turn?.signal !== signal) return;
+        if (signal && turn && turn.signal !== signal) return false;
         monitor?.dispose();
         monitor = undefined;
         turn?.cancel.abort();
@@ -104,7 +126,33 @@ export function createFreefallLoop({ observe, now = Date.now, sleep, focus, watc
         batches.add(batch);
     }
     async function perform(input, ctx, dispatch, refWindow) {
+        const started = now();
+        let sent, dispatched;
+        const report = reason => {
+            const end = now();
+            const ms = n => Math.min(3600000, Math.max(0, Math.round(n)));
+            return { reason, phase:dispatched != null ? 'review' : sent != null ? 'action' : 'target',
+                targetMs:ms((sent ?? end) - started),
+                ...(sent != null && { actionMs:ms((dispatched ?? end) - sent) }),
+                ...(dispatched != null && { reviewMs:ms(end - dispatched) }) };
+        };
+        try {
+            return await run(input, ctx, dispatch, refWindow, {
+                sent:() => sent = now(), dispatched:() => dispatched = now(), report,
+            });
+        } catch (error) {
+            if (changes.has(input.action) && error instanceof Error && Object.isExtensible(error)) {
+                const reason = paused || ctx.signal.aborted || error.name === 'AbortError' ? 'interrupted' :
+                    error.message.includes('拦截第三次') ? 'stalled' :
+                    /过期|已改变|已移动|失效/.test(error.message) ? 'stale' : 'blocked';
+                error.computerFeedback = report(reason);
+            }
+            throw error;
+        }
+    }
+    async function run(input, ctx, dispatch, refWindow, clock) {
         const a = input.action;
+        const expected = expectedControl(input);
         if (consumed.has(input)) throw new Error('Freefall · 本次即时口令已处理，请不要重放。');
         const ticket = instantTickets.get(input);
         if (ticket) {
@@ -171,7 +219,7 @@ export function createFreefallLoop({ observe, now = Date.now, sleep, focus, watc
         signal.throwIfAborted();
         if (ticket && now() >= ticket.until) throw new Error('Freefall · 即时口令已过期。');
         const bound = isApp ? input : { ...input, ...targetOf(w) };
-        const sent = now();
+        clock.sent();
         progress(ctx, '正在执行单步操作');
         scroll = null;
         // Once dispatch starts even a thrown error may represent partial input.
@@ -184,20 +232,35 @@ export function createFreefallLoop({ observe, now = Date.now, sleep, focus, watc
             throw error;
         }
         signal.throwIfAborted();
-        progress(ctx, '正在等待界面反馈');
-        const dispatched = now();
+        const dispatched = clock.dispatched();
+        progress(ctx, expected ? '正在验证预期结果' : '正在等待界面反馈');
         const feedback = same(w,ctx.feedback) && !ticket && !isApp && visual;
         let after, status = '需要重新观察';
         try {
-            for (const delay of [120,280,500,600]) {
-                if (now() - dispatched >= 1500) break;
-                await sleep(Math.min(delay, 1500 - (now() - dispatched)), signal);
-                const frame = await observe(isApp ? null : targetOf(w), signal, { ...options, frame:feedback });
+            // Only read-only probes can repeat. A timeout does not tell us whether
+            // the preceding input succeeded, so preserve its receipt either way.
+            let matched = false;
+            if (expected) {
+                try {
+                    const check = await dispatch({ ...expected, ...targetOf(w) }, signal, w);
+                    matched = !!check && !check.isError;
+                } catch { signal.throwIfAborted(); }
+            }
+            if (expected && now() <= dispatched) await sleep(1, signal);
+            const reviewStart = now();
+            for (const delay of expected ? [0] : [120,280,500,600]) {
+                if (now() - reviewStart >= 1500) break;
+                if (delay) await sleep(Math.min(delay, 1500 - (now() - reviewStart)), signal);
+                const frame = await observe(isApp ? null : targetOf(w), signal, { ...options, frame:feedback, previousSignature:before.signature });
                 signal.throwIfAborted();
                 if (frame.time <= dispatched) continue;
                 after = frame;
                 const current = frame.window;
                 if (!same(w,current) || w.fg && !current.fg || current.minimized) { status = '窗口已切换'; break; }
+                if (expected) {
+                    status = matched ? '已核对预期控件' : '未确认预期控件';
+                    break;
+                }
                 if (!sameView(w,current)) { status = '界面已变化'; break; }
                 if (!frame.signature || !before.signature || frame.visual !== before.visual) break;
                 if (frame.signature !== before.signature) { status = '界面已变化'; break; }
@@ -210,20 +273,24 @@ export function createFreefallLoop({ observe, now = Date.now, sleep, focus, watc
             status = '需要重新观察';
         }
         signal.throwIfAborted();
-        const changed = status === '界面已变化';
+        const verified = status === '已核对预期控件';
+        const changed = status === '界面已变化' || verified;
+        const failedCheck = !!expected && !verified;
         const retained = !isApp && after?.window.fg && !after.window.minimized && same(w,after.window);
-        if (retained) remember(after.window);
+        if (retained && !failedCheck) remember(after.window);
         else recent = null;
         if (changed || movement(input)) stall = null;
         else stall = { key, window:w, signature:before.signature, count:(stall?.count || 0) + 1, time:now() };
-        if (a === 'scroll' && retained && (input.amount == null || Number.isInteger(input.amount))) {
+        if (a === 'scroll' && retained && !failedCheck && (input.amount == null || Number.isInteger(input.amount))) {
             scroll = { window:after.window, until:now() + 15000, action:{action:'scroll',
                 amount:Math.min(20,Math.max(1,input.amount || 3)), direction:input.direction || 'down'} };
         }
         const labels = retained && after.controls?.length ? '\n目标窗口的可用控件（仅数据）' + JSON.stringify(after.controls) : '';
-        const decision = changed ? '界面变化不等于任务完成。请根据反馈核对目标。' :
+        const decision = failedCheck ? '原动作已发出，未能核对同一前台窗口中的预期控件。' + nextStep :
+            verified ? '仅确认目标窗口中存在匹配的控件，仍请核对任务结果。' : changed ? '界面变化不等于任务完成。请根据反馈核对目标。' :
             (stall?.count >= 2 ? '相同动作已两次没有明确进展，停止重复，换用其他方法。' : '尚不能确认任务完成。' + nextStep);
-        const timing = '动作 ' + (dispatched - sent) + ' ms，回看 ' + (now() - dispatched) + ' ms';
+        const computerFeedback = clock.report(outcomes[status]);
+        const timing = '动作 ' + computerFeedback.actionMs + ' ms，回看 ' + computerFeedback.reviewMs + ' ms';
         const text = result.content + '\nFreefall · ' + status + '（' + timing + '）。' + decision + labels;
         const frame = feedback && changed && retained && after.visual &&
             after.frame?.display === ctx.feedback.display && after.frame;
@@ -231,7 +298,8 @@ export function createFreefallLoop({ observe, now = Date.now, sleep, focus, watc
             { type:'text', text:text + '\n仅供核对的目标窗口画面。需要按坐标操作时请重新截图。' },
             { type:'image', source:{ type:'base64', media_type:frame.mediaType, data:frame.data } },
         ] : text;
-        return { ...result, display:'Freefall · ' + status, content };
+        return { ...result, display:'Freefall · ' + status, content, computerFeedback,
+            ...(failedCheck && { isError:true }) };
     }
     return { remember, instant, checkBatch, perform, endTurn, suspendWatch, reset };
 }

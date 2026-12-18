@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseInstant } from '../desktop/main/freefall-instant.js';
+import { chatInstant, parseInstant } from '../desktop/main/freefall-instant.js';
+import { chatInstant as composerInstant } from '../desktop/renderer/src/freefall-instant.js';
 import { makeComputerTool } from '../desktop/main/computer.js';
 
 function match(text, action, previous) {
@@ -9,6 +10,17 @@ function match(text, action, previous) {
     assert.ok(result.summary && result.summary.length <= 90);
     return result;
 }
+
+test('chat and composer share a complete prefix grammar even without a remembered window', () => {
+    assert.equal(composerInstant, chatInstant);
+    assert.deepEqual(chatInstant(' 电脑： 向下滚动 '), { text: '向下滚动', repeat: false });
+    assert.deepEqual(chatInstant('Freefall: again'), { text: 'again', repeat: true });
+    assert.deepEqual(chatInstant('电脑: 再来一点'), { text: '再来一点', repeat: true });
+    assert.equal(chatInstant('电脑：复制', [{ text: 'attachment' }]), null);
+    for (const text of ['电脑', '电脑：', '再来一点', '请电脑：下一页', 'Freefall, again', '电脑：放大吗？',
+        'Freefall: click Preview and copy', '电脑：点击预览然后查找', '电脑：下一页\n', '电脑：下一页\r\n上一页',
+        '电脑：滚动', 'Freefall: type hello']) assert.equal(chatInstant(text), null, text);
+});
 
 test('Freefall scroll commands use bounded Windows wheel amounts and exact phrases', () => {
     for (const [direction, amount, ...commands] of [

@@ -18,13 +18,33 @@
 )
 
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+# Only the observation subprocess receives a short-lived key. Clear it before
+# Add-Type starts any compiler. A normal ui_tree never gets a content tag.
+$observing = $Action -eq 'ui_tree' -and $SubAction -in 'observe','observe_edit','observe_controls','observe_state'
+$observation = $null
 
 function Write-Result($result) {
     $result | ConvertTo-Json -Depth 6 -Compress
 }
 
 try {
+    if ($env:JANUS_OBSERVE_KEY) {
+        $keyBytes = $null
+        try {
+            if ($observing -and !$Selector -and !$Query -and $env:JANUS_OBSERVE_KEY.Length -eq 44) {
+                $keyBytes = [Convert]::FromBase64String($env:JANUS_OBSERVE_KEY)
+                if ($keyBytes.Length -eq 32) {
+                    $observation = @{ mac=[Security.Cryptography.HMACSHA256]::new($keyBytes); labels=0; edit=$false }
+                }
+            }
+        } catch { $observation = $null }
+        finally {
+            $env:JANUS_OBSERVE_KEY = $null
+            if ($keyBytes) { [Array]::Clear($keyBytes,0,$keyBytes.Length) }
+        }
+    }
     # Window enumeration and focus should still work if the UIA assemblies are missing.
     if ($Action -in 'check','ui_tree','resolve_element','screen_target') {
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
@@ -150,6 +170,27 @@ public static class SoloWin32 {
         return GetGUIThreadInfo(tid, ref info) && info.active == root && info.focus == child;
     }
 
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true)]
+    static extern IntPtr EditQuery(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out UIntPtr result);
+
+    // Legacy WinForms may expose neither UIA text pattern. In that case
+    // measure selection, length and modified state without requesting text.
+    public static string EditMarker(IntPtr root, int pid, IntPtr child, string cls) {
+        if (String.IsNullOrEmpty(cls) || !(cls.Equals("Edit", StringComparison.OrdinalIgnoreCase) ||
+            cls.StartsWith("WindowsForms10.EDIT.app.", StringComparison.OrdinalIgnoreCase))) return null;
+        int style = EditStyle(root, pid, child, cls);
+        if ((style & 0x48000020) != 0x40000000 || !EditFocused(root, pid, child)) return null;
+        UIntPtr mask, length, selection, modified;
+        const uint flags = 0x22; // SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT
+        IntPtr zero = IntPtr.Zero;
+        if (EditQuery(child, 0xD2, zero, zero, flags, 50, out mask) == zero || mask != UIntPtr.Zero ||
+            EditQuery(child, 0x0E, zero, zero, flags, 50, out length) == zero ||
+            EditQuery(child, 0xB0, zero, zero, flags, 50, out selection) == zero ||
+            EditQuery(child, 0xB8, zero, zero, flags, 50, out modified) == zero ||
+            EditStyle(root, pid, child, cls) != style || !EditFocused(root, pid, child)) return null;
+        return length.ToUInt64() + "/" + selection.ToUInt64() + "/" + modified.ToUInt64();
+    }
+
     public static bool HitTest(IntPtr h, int expectedPid, int x, int y) {
         var hit = WindowFromPoint(new POINT { X = x, Y = y });
         return hit != IntPtr.Zero && GetAncestor(hit, 2) == h && IsWindowEnabled(h) && OnTop(h, expectedPid);
@@ -262,10 +303,11 @@ public static class SoloWin32 {
 }
 "@
 
-Add-Type -TypeDefinition $win32 -Language CSharp
+if (!('SoloWin32' -as [type])) { Add-Type -TypeDefinition $win32 -Language CSharp }
 } catch {
     Write-Result @{ ok = $false; error = "无法加载 Windows 窗口或 UI Automation 组件。" }
-    exit 0
+    if ($observation) { $observation.mac.Dispose() }
+    return
 }
 
 # PowerShell variables are case-insensitive. In particular $W remains a width,
@@ -335,6 +377,76 @@ function Test-ReadOnlyEdit($Element) {
     return $readOnly -is [bool] -and $readOnly
 }
 
+# Measure only verified native controls belonging to the foreground window.
+# Never put the text, its length, or a per-control digest into the UIA tree.
+function Add-ObservedText($Element, $Properties, $Target, $Kind) {
+    $bytes = $null
+    try {
+        if (!$observation -or !$Target.fg -or $Target.minimized -or $Properties.IsOffscreen -or
+            !$Properties.IsEnabled -or $Properties.IsPassword -isnot [bool] -or $Properties.IsPassword) { return }
+        $class = $Properties.ClassName
+        $label = $Kind -eq 'Text'
+        if ($label) {
+            if ($observation.labels -ge 6 -or ($class -ne 'Static' -and (Get-WinFormsKind $Properties) -ne 'Text')) { return }
+        } else {
+            $notepad = $Target.process -eq 'notepad' -and $class -match '^RichEdit(?:D2D(?:PT)?|[0-9]+W)$'
+            if ($observation.edit -or ($Kind -ne 'Edit' -and !($Kind -eq 'Document' -and $notepad)) -or
+                (!$notepad -and $class -ne 'Edit' -and (Get-WinFormsKind $Properties) -ne 'Edit')) { return }
+        }
+        $root = [IntPtr]$Target.hwnd
+        $child = [IntPtr]$Properties.NativeWindowHandle
+        $style = [SoloWin32]::EditStyle($root,$Target.pid,$child,$class)
+        if (!($style -band 0x40000000) -or ($style -band 0x08000000)) { return }
+        if ($label) {
+            if (![SoloWin32]::OnTop($root,$Target.pid)) { return }
+            $sample = [string]$Element.Current.Name
+            if ($sample.Length -gt 256) { $sample = $sample.Substring(0,256) }
+        } else {
+            # Independently check ES_PASSWORD, current UIA classification,
+            # native ownership and keyboard focus before requesting any text.
+            if (($style -band 0x20) -or ![SoloWin32]::EditFocused($root,$Target.pid,$child)) { return }
+            $secret = $Element.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::IsPasswordProperty, $true)
+            $pattern = $null
+            if ($secret -isnot [bool]) {
+                # No text access for an indeterminate provider. The native
+                # fallback independently checks the style and password mask.
+                $sample = [SoloWin32]::EditMarker($root,$Target.pid,$child,$class)
+            } elseif ($secret) { return }
+            elseif ($Element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
+                $sample = $pattern.DocumentRange.GetText(1024)
+                if ($sample.Length -ge 1024) {
+                    # For longer Notepad documents also sample around the caret.
+                    $selection = $pattern.GetSelection()
+                    if ($selection.Length) {
+                        $part = $selection[0].Clone()
+                        $start = [System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start
+                        $end = [System.Windows.Automation.Text.TextPatternRangeEndpoint]::End
+                        $unit = [System.Windows.Automation.Text.TextUnit]::Character
+                        $part.MoveEndpointByRange($start,$part,$end)
+                        [void]$part.MoveEndpointByUnit($start,$unit,-256)
+                        [void]$part.MoveEndpointByUnit($end,$unit,256)
+                        $sample += $part.GetText(512)
+                    }
+                }
+            } elseif ($Kind -eq 'Edit' -and $Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)) {
+                $sample = $pattern.Current.Value
+                if ($sample.Length -gt 2048) { $sample = $sample.Substring(0,1024) + $sample.Substring($sample.Length-1024) }
+            } else { $sample = [SoloWin32]::EditMarker($root,$Target.pid,$child,$class) }
+        }
+        if ($null -eq $sample) { return }
+        $bytes = [Text.Encoding]::Unicode.GetBytes($sample)
+        $prefix = [BitConverter]::GetBytes([int]$bytes.Length)
+        [void]$observation.mac.TransformBlock($prefix,0,$prefix.Length,$prefix,0)
+        if ($bytes.Length) { [void]$observation.mac.TransformBlock($bytes,0,$bytes.Length,$bytes,0) }
+        if ($label) { $observation.labels++ } else { $observation.edit = $true }
+    } catch {
+        # An unavailable provider must not surface the text through an error.
+    } finally {
+        if ($bytes) { [Array]::Clear($bytes,0,$bytes.Length) }
+        $sample = $null
+    }
+}
+
 function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
     $box = $Properties.BoundingRectangle
     if ($Properties.IsOffscreen -or $box.IsEmpty -or $box.Width -lt 4 -or $box.Height -lt 4 -or
@@ -355,11 +467,13 @@ function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
         $focused = $enabled -and [SoloWin32]::EditFocused([IntPtr]$Target.hwnd, $Target.pid, $handle)
     }
     $allowText = !$password -and $nativeKind -ne 'Edit' -and $SubAction -ne 'edit'
-    # Observation never needs ValuePattern. Only read a caption for
-    # actionable controls when the caller specifically requested labels.
-    if ($Action -eq 'ui_tree' -and $SubAction -in 'observe','observe_edit','observe_controls') {
+    # The normal UIA output must never include edit values during observation.
+    if ($observing) {
         $IncludeValue = $false
-        $allowText = $allowText -and $SubAction -ne 'observe_edit' -and $enabled -and
+        if ($observation -and $enabled -and !$password -and $kind -in 'Edit','Document') {
+            Add-ObservedText $Element $Properties $Target $kind
+        }
+        $allowText = $allowText -and $SubAction -in 'observe','observe_controls' -and $enabled -and
             $kind -in 'Button','SplitButton','MenuItem','CheckBox','RadioButton','TabItem'
     }
     $name = if ($allowText) { ([string]$Element.Current.Name).Trim() } else { '' }
@@ -439,6 +553,9 @@ function Read-WindowTree($Target, [string]$Identity = '') {
                     # Legacy WinForms labels are exposed as Pane. Include them
                     # only in explicit static text lookups, never as click targets.
                     $native = if ($kind -eq 'Pane') { Get-WinFormsKind $props } else { '' }
+                    if ($observation -and $observation.labels -lt 6 -and ($native -eq 'Text' -or $kind -eq 'Text')) {
+                        Add-ObservedText $el $props $Target 'Text'
+                    }
                     if ($interactive.Contains($kind) -or $native -in 'Edit','Button' -or
                         ($native -eq 'Text' -and $matchFilter.role -eq 'Text' -and !$Identity) -or
                         ($kind -eq 'Text' -and $matchFilter.role -eq 'Text') -or
@@ -706,6 +823,11 @@ try {
             if (![SoloWin32]::Matches([IntPtr]$targetWindow.hwnd, $targetWindow.pid)) {
                 throw '读取期间目标窗口已关闭或改变。'
             }
+            if ($tree.ok -and $observation -and ($observation.edit -or $observation.labels) -and
+                [SoloWin32]::OnTop([IntPtr]$targetWindow.hwnd,$targetWindow.pid)) {
+                [void]$observation.mac.TransformFinalBlock([byte[]]@(),0,0)
+                $tree['observedText'] = [Convert]::ToBase64String($observation.mac.Hash)
+            }
             # Reuse this helper for the pre-capture check. Explicit null means
             # the current frame is unsafe; the caller must skip the capture.
             if ($tree.ok -and $SubAction -in 'observe','observe_edit') {
@@ -735,4 +857,6 @@ try {
                    $_.FullyQualifiedErrorId -ceq $_.Exception.Message) { $_.Exception.Message }
                else { 'Windows 无法核对窗口或控件状态，请刷新后重试。' }
     Write-Result @{ ok = $false; activated = $false; error = $message }
+} finally {
+    if ($observation) { $observation.mac.Dispose() }
 }

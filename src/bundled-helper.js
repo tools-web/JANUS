@@ -53,27 +53,53 @@ export function ensureHelper(name, home = resolveSoloHome()) {
 }
 
 // Run the verified bytes, never a path that could change between check and use.
-// Only the input travels on stdin. Keep it out of process arguments and errors.
+// Input helper source travels as a separate hash-pinned line to keep the
+// PowerShell command short. The second line is JSON data, never parsed as code.
+// Keep stdin open until the action ends. Closing it signals cooperative abort
+// even while PowerShell is compiling, without killing a held key or button.
+function inputBootstrap(bytes) {
+    return `$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true)
+$script = [Convert]::FromBase64String([Console]::In.ReadLine())
+$hash = [Security.Cryptography.SHA256]::Create().ComputeHash($script)
+if ([BitConverter]::ToString($hash).Replace('-','') -ne '${digest(bytes)}') { exit 1 }
+& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($script).TrimStart([char]65279))) -Cooperative`;
+}
+
 export async function runHelper(name, payload, signal, { layout = false } = {}) {
     if (process.platform !== 'win32') throw new Error('此组件仅支持 Windows');
     signal?.throwIfAborted();
     const bytes = await ensureHelper(name);
     signal?.throwIfAborted();
-    const source = bytes.toString('utf8').replace(/^\uFEFF/, '');
+    const input = name === 'input';
+    const source = input ? inputBootstrap(bytes) : bytes.toString('utf8').replace(/^\uFEFF/, '');
     const encoded = Buffer.from(source, 'utf16le').toString('base64');
     const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const maxBuffer = name === 'image' ? 4 * 1024 * 1024 : name === 'ocr' ? (layout ? 512 : 64) * 1024 : 8192;
     return new Promise((resolve, reject) => {
+        let cutoff, timedOut = false;
+        const cancelInput = () => child.stdin.destroy();
         const child = execFile(exe, ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded], {
             windowsHide: true, encoding: 'buffer', maxBuffer, timeout: 20000,
             env: name === 'ocr' ? { ...process.env, JANUS_OCR_LAYOUT: layout ? '1' : '0' } : undefined,
-            signal: name === 'input' ? undefined : signal,
+            signal: input ? undefined : signal,
         }, (error, output) => {
+            if (input) {
+                clearTimeout(cutoff);
+                signal?.removeEventListener('abort', cancelInput);
+                cancelInput();
+            }
             if (signal?.aborted) return reject(new Error('Interrupted'));
-            if (error) return reject(new Error(error.killed ? '本地组件超时，请核对操作结果' : '本地组件运行失败'));
+            if (error || timedOut) return reject(new Error(timedOut || error.killed ? '本地组件超时，请核对操作结果' : '本地组件运行失败'));
             resolve(output);
         });
         child.stdin.on('error', () => {});
-        child.stdin.end(payload);
+        if (!input) return child.stdin.end(payload);
+        signal?.addEventListener('abort', cancelInput, {once:true});
+        if (signal?.aborted) return cancelInput();
+        // Give the helper time to run its release handlers before the 20s backstop.
+        cutoff = setTimeout(() => { timedOut = true; cancelInput(); }, 18000);
+        cutoff.unref();
+        child.stdin.write(bytes.toString('base64') + '\n' + Buffer.from(payload).toString('base64') + '\n');
     });
 }
