@@ -92,7 +92,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.31.0';
+const VERSION = '2.32.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -792,7 +792,13 @@ async function start() {
             }
             // 电脑操作只在本机桌面有意义：本机会话 + Windows + 设置里开了
             if (prefs.computer && process.platform === 'win32' && live.host?.kind !== 'ssh') {
-                const c = makeComputerTool({ soloWindow: () => win,
+                const c = makeComputerTool({ freefall:true, soloWindow: () => win,
+                    onTakeover: reason => {
+                        const current = manager.live.get(live.id);
+                        if (!current?.agent?.running || current.agent.findTool('Computer') !== c) return;
+                        emit({ type:'computer.takeover', sid:live.id, reason });
+                        void manager.stop(live.id).catch(() => {});
+                    },
                     screenEnabled: () => Boolean(prefs.computer) && prefs.computerScreenFallback !== false });
                 tools.push(c);
                 disposers.push(() => c.dispose());
@@ -1513,7 +1519,7 @@ async function start() {
                     }
                 }
             }
-            await manager.send(id, text, atts, { display });
+            await manager.send(id, text, atts, { display, directUser:display === undefined });
         },
         // 运行中插话：/命令 和 Skill 不在这里展开（它们是新的一轮任务），交给界面按普通消息排队
         'chat.steer': (id, text, atts) => (/^[/$][\w.-]+/.test(text) ? false : manager.steer(id, text, atts)),

@@ -5,6 +5,51 @@ export function remoteComputerSession(state, loc) {
     return Boolean(state?.remote || isRemote(state?.cwd || loc || ''));
 }
 
+// Session snapshots can contain typed text, clipboard content, window
+// titles and screenshots. Use only known operation names and status lines.
+const actions = {
+    screenshot: '截取屏幕', read_screen: '识别文字', list_displays: '查看显示器', cursor_position: '查看指针位置',
+    mouse_move: '移动指针', left_click: '单击', right_click: '右击', middle_click: '中键单击', double_click: '双击',
+    triple_click: '三击', mouse_down: '按下鼠标', mouse_up: '松开鼠标', left_click_drag: '拖动', scroll: '滚动',
+    type: '输入文字', key: '键盘操作', wait: '等待', wait_for: '等待目标', clipboard_get: '读取剪贴板',
+    clipboard_set: '写入剪贴板', list_windows: '查看窗口', focus_window: '切换窗口', window_action: '调整窗口',
+    open_app: '打开应用', ui_tree: '查找控件', click_element: '点击控件', type_element: '在控件中输入',
+    sequence: '连续操作',
+};
+const phases = new Set(['正在确认目标窗口', '正在执行单步操作', '正在等待界面反馈', '正在核对点击区域', '用户已接管']
+    .map(text => 'Freefall · ' + text));
+phases.add('未找到原生控件，正在本机识别窗口文字…');
+const receipts = new Set(['界面已变化', '未检测到变化', '窗口已切换', '需要重新观察', '已确认目标窗口', '已核对步骤']
+    .map(text => 'Freefall · ' + text));
+
+export function computerAction(it) {
+    const key = it?.input?.action;
+    return typeof key === 'string' && Object.hasOwn(actions, key) ? actions[key] : '电脑操作';
+}
+
+export function computerFeedback(it) {
+    if (it.status === 'running') {
+        const text = typeof it.progress === 'string' ? it.progress.slice(-4096) : '';
+        const lines = text.split(/\r?\n/).filter(line => phases.has(line));
+        return lines.slice(-12).join('\n') || '正在准备电脑操作';
+    }
+    const value = typeof it.display === 'string' ? it.display : '';
+    if (receipts.has(value) || /^(?:\d{1,5} (?:个窗口|个控件|块屏幕)|已中断|已拒绝|控件已就绪|窗口已就绪|已通过屏幕识别找到文字)$/.test(value))
+        return value;
+    return it.status === 'done' ? '步骤已结束' : it.status === 'denied' ? '已拒绝' : '步骤未完成';
+}
+
+export function activeComputer(view) {
+    if (!Array.isArray(view?.items) || view.offline || view.connecting || !(view.state?.running || view.state?.workflow?.active))
+        return null;
+    for (let i = view.items.length - 1; i >= 0; i--) {
+        const it = view.items[i];
+        if (it.kind === 'user' && !it.step) break;
+        if (it.kind === 'tool' && it.name === 'Computer' && it.status === 'running') return it;
+    }
+    return null;
+}
+
 function screenLabel(d) {
     if (!d || !Number.isSafeInteger(d.width) || !Number.isSafeInteger(d.height) ||
         d.width <= 0 || d.height <= 0) return '';
@@ -149,6 +194,11 @@ export function mountComputerStatus(el, { windows, remote, plan, enabled, save, 
         h('div', { class: 'group computer-access' },
             h('div', { class: 'computer-line' }, h('b', null, '允许操作本机电脑'), scope, toggle),
             h('p', null, '所有本机 Windows 会话共用此开关。SSH 会话无法使用此工具。'),
+            windows ? h('div', { class: 'computer-steps' },
+                h('b', null, 'Freefall 逐步操作'),
+                h('p', null, '操作前核对窗口，执行一步后等待界面反馈。目标变化时重新观察，连续没有进展时会阻止重复操作。'),
+                h('p', null, '操作期间，快速连按两次 Esc，或直接点击、滚动、明显移动鼠标即可接管。部分触控板可能无法触发。'),
+                h('p', null, '点输入框上方的「接管」或在 JANUS 中按 ', h('kbd', null, 'Ctrl+.'), '，可中断本轮并暂停消息队列。')) : null,
             windows && screenEnabled && saveScreen ? h('div', { class:'computer-fallback' },
                 h('div', { class:'computer-line' }, h('b', null, '找不到控件时自动识别屏幕文字'), autoScope, auto),
                 h('p', null, '开启电脑操作后生效。先查找原生控件，再用本机文字识别定位前台窗口。两次识别都找到唯一目标才会继续，输入前还会核对真实输入框。'),

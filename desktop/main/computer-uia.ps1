@@ -355,6 +355,13 @@ function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
         $focused = $enabled -and [SoloWin32]::EditFocused([IntPtr]$Target.hwnd, $Target.pid, $handle)
     }
     $allowText = !$password -and $nativeKind -ne 'Edit' -and $SubAction -ne 'edit'
+    # Observation never needs ValuePattern. Only read a caption for
+    # actionable controls when the caller specifically requested labels.
+    if ($Action -eq 'ui_tree' -and $SubAction -in 'observe','observe_edit','observe_controls') {
+        $IncludeValue = $false
+        $allowText = $allowText -and $SubAction -ne 'observe_edit' -and $enabled -and
+            $kind -in 'Button','SplitButton','MenuItem','CheckBox','RadioButton','TabItem'
+    }
     $name = if ($allowText) { ([string]$Element.Current.Name).Trim() } else { '' }
     $aid = if ($Properties.AutomationId) { $Properties.AutomationId.Trim() } else { '' }
     $value = ''
@@ -680,7 +687,7 @@ try {
         'list_windows' {
             $wins = [SoloWin32]::ListWindows()
             if ($AllWindows) {
-                Write-Result @{ ok = $true; windows = @($wins | Select-Object hwnd,pid,title) }
+                Write-Result @{ ok = $true; windows = @($wins | Select-Object hwnd,pid,title,process,fg,minimized) }
             } else {
                 Write-Result @{ ok = $true; windows = @($wins | Select-Object -First 50) }
             }
@@ -698,6 +705,18 @@ try {
             $tree = Read-WindowTree $targetWindow
             if (![SoloWin32]::Matches([IntPtr]$targetWindow.hwnd, $targetWindow.pid)) {
                 throw '读取期间目标窗口已关闭或改变。'
+            }
+            # Reuse this helper for the pre-capture check. Explicit null means
+            # the current frame is unsafe; the caller must skip the capture.
+            if ($tree.ok -and $SubAction -in 'observe','observe_edit') {
+                $tree['observedClient'] = $null
+                if ($targetWindow.fg -and !$targetWindow.minimized -and $targetWindow.title.Length -le 510) {
+                    $bounds = [SoloWin32]::ScreenArea([IntPtr]$targetWindow.hwnd,$targetWindow.pid,$targetWindow.title)
+                    if ($bounds -and $bounds[0] -eq $targetWindow.x -and $bounds[1] -eq $targetWindow.y -and
+                        $bounds[2] -eq $targetWindow.w -and $bounds[3] -eq $targetWindow.h) {
+                        $tree['observedClient'] = @{ x=$bounds[4]; y=$bounds[5]; w=$bounds[6]; h=$bounds[7] }
+                    }
+                }
             }
             Write-Result $tree
         }

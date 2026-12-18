@@ -30,7 +30,7 @@ try {
         Assert-Integer $q.hwnd
         Assert-Integer $q.pid
         if ($q.hwnd -le 0 -or $q.pid -le 0 -or
-            ($action -ne 'left_click' -and $action -ne 'type') -or ($click -and !$position)) { throw 'target' }
+            (!$click -and $action -cnotin 'type','key','scroll') -or ($action -ne 'type' -and !$position)) { throw 'target' }
     }
     if ($drag) {
         Assert-Integer $q.to_x
@@ -93,6 +93,7 @@ public static class JanusInput {
         if (GetForegroundWindow()!=root || !IsWindowEnabled(root) ||
                 GetWindowThreadProcessId(root,out process)==0 || process!=pid) throw new InvalidOperationException();
         if (atPoint) {
+            Validate(x,y);
             IntPtr hit=WindowFromPhysicalPoint(new Point(x,y));
             if (hit==IntPtr.Zero || GetAncestor(hit,2)!=root || !IsWindowEnabled(hit) ||
                 GetWindowThreadProcessId(hit,out process)==0 || process!=pid) throw new InvalidOperationException();
@@ -196,7 +197,7 @@ public static class JanusInput {
     $failure = '无法操作当前桌面。请解锁 Windows 并检查目标窗口。'
     if ($guard) {
         $failure = '目标窗口或焦点已改变，操作已停止，请核对当前界面。'
-        [JanusInput]::Guard($q.hwnd,$q.pid,$click,$q.x,$q.y)
+        [JanusInput]::Guard($q.hwnd,$q.pid,($action -ne 'type'),$q.x,$q.y)
     }
     if ($action -eq 'cursor_position') {
         $p = [JanusInput]::Cursor()
@@ -220,8 +221,10 @@ public static class JanusInput {
             if ($drag) { [JanusInput]::Validate($q.to_x,$q.to_y) }
             [JanusInput]::Move($q.x,$q.y)
             if ($guard) {
-                $failure = '指针移动后目标窗口或焦点已改变，已停止点击。'
+                $failure = '指针移动后目标窗口或焦点已改变，已停止操作。'
                 [JanusInput]::Guard($q.hwnd,$q.pid,$true,$q.x,$q.y)
+                $p = [JanusInput]::Cursor()
+                if ($p.x -ne $q.x -or $p.y -ne $q.y) { throw 'cursor' }
             }
         }
         if ($action -ne 'mouse_move') {
