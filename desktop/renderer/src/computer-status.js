@@ -16,11 +16,42 @@ const actions = {
     open_app: '打开应用', ui_tree: '查找控件', click_element: '点击控件', type_element: '在控件中输入',
     sequence: '连续操作',
 };
-const phases = new Set(['正在确认目标窗口', '正在执行单步操作', '正在等待界面反馈', '正在核对点击区域', '用户已接管']
-    .map(text => 'Freefall · ' + text));
-phases.add('未找到原生控件，正在本机识别窗口文字…');
-const receipts = new Set(['界面已变化', '未检测到变化', '窗口已切换', '需要重新观察', '已确认目标窗口', '已核对步骤']
-    .map(text => 'Freefall · ' + text));
+const phases = new Map([
+    ['Freefall · 正在确认目标窗口', 'target'], ['Freefall · 正在核对点击区域', 'target'],
+    ['Freefall · 正在执行单步操作', 'action'], ['未找到原生控件，正在本机识别窗口文字…', 'action'],
+    ['Freefall · 正在等待界面反馈', 'review'], ['Freefall · 正在验证预期结果', 'review'],
+    ['Freefall · 用户已接管', null],
+]);
+const steps = [['target', '确认目标'], ['action', '执行动作'], ['review', '回看界面']];
+const outcomes = {
+    verified: { text: '已核对预期控件', tone: 'verified', phase: 'review' },
+    changed: { text: '界面已变化', tone: 'observed', phase: 'review',
+        hint: '已看到界面变化。请核对目标状态，再决定下一步。' },
+    unchanged: { text: '未检测到变化', phase: 'review',
+        hint: '先等窗口响应，再检查目标控件。已经提交的操作请勿重复。' },
+    switched: { text: '窗口已切换', phase: 'review',
+        hint: '确认新窗口是否符合预期。若要继续原任务，请切回原窗口并重新定位。' },
+    mismatch: { text: '未确认预期控件', phase: 'review',
+        hint: '动作已发出。先检查目标控件和提示信息，确认结果后再继续。' },
+    unavailable: { text: '需要重新观察', phase: 'review',
+        hint: '请让目标窗口保持可见，重新读取控件或截取目标区域，核对上一步的结果。' },
+    stalled: { text: '已阻止重复操作', phase: 'target',
+        hint: '相同操作未取得进展。请检查是否有弹窗或禁用的控件，改用其他入口。' },
+    stale: { text: '目标已变化', phase: 'target',
+        hint: '先重新读取窗口。按坐标操作时，请根据新截图重新定位。' },
+    blocked: { text: '操作已暂停', hint: '请先核对目标窗口和操作权限，再从当前状态继续。' },
+    interrupted: { text: '已中断', hint: '继续前请先检查当前窗口，确认已完成的步骤。' },
+};
+const receipts = new Map(Object.entries(outcomes).map(([key, item]) => ['Freefall · ' + item.text, key]));
+
+function resultCode(it) {
+    if (it.status === 'denied') return undefined;
+    if (it.display === '已中断') return 'interrupted';
+    const code = it.computerFeedback?.reason;
+    const result = typeof code === 'string' && Object.hasOwn(outcomes, code) ? code : receipts.get(it.display);
+    if (it.status === 'error' && (result === 'verified' || result === 'changed')) return undefined;
+    return result;
+}
 
 export function computerAction(it) {
     const key = it?.input?.action;
@@ -34,9 +65,52 @@ export function computerFeedback(it) {
         return lines.slice(-12).join('\n') || '正在准备电脑操作';
     }
     const value = typeof it.display === 'string' ? it.display : '';
-    if (receipts.has(value) || /^(?:\d{1,5} (?:个窗口|个控件|块屏幕)|已中断|已拒绝|控件已就绪|窗口已就绪|已通过屏幕识别找到文字)$/.test(value))
+    const code = resultCode(it);
+    if (code && value !== '已中断') return 'Freefall · ' + outcomes[code].text;
+    if (/^(?:Freefall · (?:已确认目标窗口|已核对步骤)|\d{1,5} (?:个窗口|个控件|块屏幕)|已中断|已拒绝|控件已就绪|窗口已就绪|已通过屏幕识别找到文字)$/.test(value))
         return value;
     return it.status === 'done' ? '步骤已结束' : it.status === 'denied' ? '已拒绝' : '步骤未完成';
+}
+
+// Only the structured receipt may supply timings. The model's text and
+// the native tool output can contain lookalike status lines and user data.
+export function computerStep(it) {
+    const live = it.status === 'running';
+    const history = computerFeedback(it);
+    const text = history.split('\n').at(-1);
+    const data = live ? null : it.computerFeedback;
+    const code = live ? null : resultCode(it);
+    const result = outcomes[code];
+    // Read-only searches can emit just the OCR notice without any action.
+    const phase = live ? (history.includes('Freefall · ') ? phases.get(text) : null) : data?.phase ?? result?.phase;
+    const index = steps.findIndex(([key]) => key === phase);
+    const tone = live ? 'running' : result?.tone ?? (result || it.status === 'error' ? 'attention' : 'idle');
+    const hint = result?.hint ?? (it.status === 'error' ? '请先检查窗口和控件状态，确认哪些操作已经生效。' : '');
+    return { live, text, index, tone, hint,
+        steps: index < 0 ? [] : steps.map(([key, label], i) => {
+            const ms = data?.[key + 'Ms'];
+            const state = i < index ? 'done' : i > index ? 'pending' : tone;
+            return { key, label, state, duration: i <= index && Number.isSafeInteger(ms) && ms >= 0 && ms <= 3600000
+                ? (ms < 10000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s') : '' };
+        }) };
+}
+
+export function computerStepDetail(it) {
+    const step = computerStep(it);
+    const labels = { running: '进行中', done: '已完成', pending: '未执行', attention: '需核对',
+        verified: '已验证', observed: '已观察', idle: '已结束' };
+    return h('div', { class: 'io computer-step', 'data-tone': step.tone },
+        step.steps.length ? h('ol', { class: 'computer-track', 'aria-label': '电脑操作阶段' },
+            step.steps.map(({ key, label, duration, state }, i) => h('li',
+                { 'data-stage': key, 'data-state': state, 'aria-current': state === 'running' ? 'step' : null,
+                    'aria-label': [label, labels[state], duration].filter(Boolean).join('，') },
+                h('span', { class: 'step-indicator' },
+                    state === 'done' || state === 'verified' ? icon('check') : state === 'attention' ? icon('alert') : i + 1),
+                h('span', { class: 'step-name' }, label),
+                duration ? h('span', { class: 'step-duration' }, duration) : null))) : null,
+        h('div', { class: 'computer-result' },
+            h('span', { class: step.live ? 'live-out' : 'result-label' }, step.text),
+            step.hint ? h('span', { class: 'recovery' }, step.hint) : null));
 }
 
 export function activeComputer(view) {
@@ -197,6 +271,7 @@ export function mountComputerStatus(el, { windows, remote, plan, enabled, save, 
             windows ? h('div', { class: 'computer-steps' },
                 h('b', null, 'Freefall 逐步操作'),
                 h('p', null, '操作前核对窗口，执行一步后等待界面反馈。目标变化时重新观察，连续没有进展时会阻止重复操作。'),
+                h('p', null, '展开电脑步骤可查看各阶段耗时。看到「界面已变化」时，还需核对目标状态。「已核对预期控件」仅表示找到了指定控件。'),
                 h('p', null, '操作期间，快速连按两次 Esc，或直接点击、滚动、明显移动鼠标即可接管。部分触控板可能无法触发。'),
                 h('p', null, '点输入框上方的「接管」或在 JANUS 中按 ', h('kbd', null, 'Ctrl+.'), '，可中断本轮并暂停消息队列。')) : null,
             windows && screenEnabled && saveScreen ? h('div', { class:'computer-fallback' },

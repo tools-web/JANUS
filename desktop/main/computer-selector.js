@@ -54,12 +54,16 @@ export function matchesControl(el, selector) {
 // requested window exists. A replacement with the same caption cannot take over.
 export async function waitForTarget(request, runUia, signal, matchScreen) {
     const { selector, timeout } = request;
+    const requireFront = w => {
+        if (request.requireForeground && (!w?.fg || w.minimized))
+            throw new Error('核对时目标窗口已不在前台。');
+    };
     const end = performance.now() + timeout;
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), timeout);
     const stop = AbortSignal.any([signal, deadline.signal]);
     let waiting = '没有找到指定窗口';
-    let target, nativeSeen = false;
+    let target, selectedWindow, nativeSeen = false;
     const check = () => {
         if (signal.aborted) throw new Error('Interrupted');
         if (stop.aborted || performance.now() >= end)
@@ -89,7 +93,7 @@ export async function waitForTarget(request, runUia, signal, matchScreen) {
     const probe = async params => {
         const result = await bounded(() => runUia(params, stop, Math.max(1, Math.ceil(end - performance.now()))));
         if (result?.ok === false && result.unavailable === true && params.action === 'ui_tree' && matchScreen && !nativeSeen)
-            return { window: target, elements: [] };
+            return { window: selectedWindow, elements: [] };
         if (!result?.ok) throw new Error(result?.error || '无法核实目标窗口或控件，请检查 Windows 自动化组件。');
         return result;
     };
@@ -101,6 +105,8 @@ export async function waitForTarget(request, runUia, signal, matchScreen) {
                 if (found.length > 1) throw new Error('有多个匹配窗口，请用 list_windows 中的 hwnd 指定一个窗口。');
                 if (result.truncated) throw new Error('窗口列表不完整，无法确认唯一目标。');
                 if (found.length) {
+                    selectedWindow = found[0];
+                    requireFront(selectedWindow);
                     const { hwnd, pid } = found[0];
                     if (!identifier(hwnd) || !identifier(pid)) throw new Error('无法核实窗口句柄与进程。');
                     target = { hwnd, pid, title: request.title };
@@ -112,6 +118,7 @@ export async function waitForTarget(request, runUia, signal, matchScreen) {
                 const result = await probe({ action: 'ui_tree', hwnd: target.hwnd, pid: target.pid,
                     selector, maxElements: 2, maxDepth: 12 });
                 if (!matchesWindow(result.window, target)) throw new Error('目标窗口已经改变，请重新选择。');
+                requireFront(result.window);
                 if (!Array.isArray(result.elements)) throw new Error('控件树格式无效，无法确认目标。');
                 const found = result.elements.filter(el => matchesControl(el, selector));
                 if (found.length > 1) throw new Error('有多个匹配控件，请补充 name、id 或 role，或用 ui_tree 核对控件编号。');

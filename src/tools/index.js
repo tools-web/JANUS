@@ -60,14 +60,17 @@ export function buildTools(host, cwd, extra = [], agents = [], localRoots = []) 
         ...extra,
     ];
 }
-/** 子 agent 的工具：默认只读；自定义 agent 按定义里的 tools 过滤（不写则拿全部，但不能再派子 agent） */
+// Computer tracks one verified window and takeover observer per main session.
+// Children return pending desktop steps to the parent, even with an explicit tools list.
+const parentOnly = new Set(['Task', 'AskUserQuestion', 'TodoWrite', 'Blocked', 'Interactive', 'Workflow', 'AgentDoctor', 'Computer']);
+/** 子 agent 的工具：默认只读，自定义 agent 可以从可委派的工具中选择。 */
 export function subagentTools(all, def) {
     if (!def)
         return all.filter(t => ['Read', 'LocalRead', 'Glob', 'Grep', 'RepoMap', 'FastScan', 'BinaryTriage', 'CyberDecode', 'CryptoSolve', 'StegoMedia', 'CrsLedger', 'AdGraph', 'WebFetch', 'WebSearch', 'Skill', 'Recall', 'ToolCheck', 'WslAnalyzeFile', 'WslDiscoverTools', 'OcrRead', 'Pcap', 'Memory', 'Disk', 'ForensicsIndex', 'MobileForensics'].includes(t.name));
     // 子 agent 不能再派子 agent，也不能直接向用户提问；任务清单是主 agent 的。
     // 0.28：Notes 对子 agent 开放——子 agent 查到的证据也要记进共享的证据板。
     // 发起工作流（会开新会话）只给主 agent，子 agent 不能起
-    const usable = all.filter(t => t.name !== 'Task' && t.name !== 'AskUserQuestion' && t.name !== 'TodoWrite' && t.name !== 'Blocked' && t.name !== 'Interactive' && t.name !== 'Workflow' && t.name !== 'AgentDoctor');
+    const usable = all.filter(t => !parentOnly.has(t.name));
     if (!def.tools?.length)
         return usable;
     const want = new Set(def.tools.map(t => t.trim()));

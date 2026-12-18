@@ -1,7 +1,8 @@
 ﻿# Single, bounded Windows input request. No input data goes into the C# source or argv.
+param([switch]$Cooperative)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-[Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true)
+if (!$Cooperative) { [Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true) }
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $failure = '电脑操作参数无效。'
 
@@ -10,7 +11,9 @@ function Assert-Integer($value) {
     if ($value -lt [int]::MinValue -or $value -gt [int]::MaxValue) { throw 'range' }
 }
 try {
-    $raw = [Console]::In.ReadToEnd()
+    $raw = if ($Cooperative) {
+        [Console]::InputEncoding.GetString([Convert]::FromBase64String([Console]::In.ReadLine()))
+    } else { [Console]::In.ReadToEnd() }
     if ($raw.Length -gt 262144 -or !$raw.TrimStart().StartsWith('{')) { throw 'size' }
     $q = ConvertFrom-Json -InputObject $raw
     $action = $q.action
@@ -30,11 +33,17 @@ try {
         Assert-Integer $q.hwnd
         Assert-Integer $q.pid
         if ($q.hwnd -le 0 -or $q.pid -le 0 -or
-            (!$click -and $action -cnotin 'type','key','scroll') -or ($action -ne 'type' -and !$position)) { throw 'target' }
+            (!$click -and !$drag -and $action -cnotin 'type','key','scroll','mouse_move') -or ($action -ne 'type' -and !$position)) { throw 'target' }
     }
     if ($drag) {
         Assert-Integer $q.to_x
         Assert-Integer $q.to_y
+        $steps = 20
+        if ($null -ne $q.drag_steps) {
+            Assert-Integer $q.drag_steps
+            if ($q.drag_steps -lt 4 -or $q.drag_steps -gt 40) { throw 'steps' }
+            $steps = $q.drag_steps
+        }
     }
     $keys = @()
     if ($null -ne $q.keys) {
@@ -87,11 +96,58 @@ public static class JanusInput {
     [DllImport("user32.dll")] static extern IntPtr WindowFromPhysicalPoint(Point p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Gui {
+        public uint size, flags;
+        public IntPtr active, focus, capture, menu, moving, caret;
+        public int left, top, right, bottom;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint id, ref Gui info);
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int id);
+    [DllImport("kernel32.dll")] static extern bool PeekNamedPipe(IntPtr pipe, IntPtr buf, uint size, IntPtr read, out uint available, IntPtr rest);
+    static IntPtr pipe, focus;
+    static long owner;
+    static uint processId;
+    static bool typing;
+    public static void Begin(bool cooperative, long hwnd, uint pid, bool text) {
+        pipe = cooperative ? GetStdHandle(-10) : IntPtr.Zero;
+        if (cooperative && pipe == IntPtr.Zero) throw new InvalidOperationException();
+        owner = hwnd;
+        processId = pid;
+        focus = IntPtr.Zero;
+        typing = text;
+        Check();
+    }
+    static void Check() {
+        uint available;
+        if (pipe != IntPtr.Zero && (!PeekNamedPipe(pipe,IntPtr.Zero,0,IntPtr.Zero,out available,IntPtr.Zero) ||
+                available != 0)) throw new OperationCanceledException();
+        if (owner != 0) Guard(owner,processId,false,0,0);
+    }
+    static void CheckPoint(int x, int y) {
+        Check();
+        if (owner != 0) Guard(owner,processId,true,x,y);
+    }
+    static void CheckPointer(int x, int y) {
+        CheckPoint(x,y);
+        if (owner == 0) return;
+        Point p = Cursor();
+        Require(p.x == x && p.y == y);
+    }
     public static void Guard(long hwnd, uint pid, bool atPoint, int x, int y) {
         IntPtr root = new IntPtr(hwnd);
         uint process;
         if (GetForegroundWindow()!=root || !IsWindowEnabled(root) ||
                 GetWindowThreadProcessId(root,out process)==0 || process!=pid) throw new InvalidOperationException();
+        // A user can change edit controls without switching the top-level window.
+        if (typing) {
+            var gui = new Gui { size = (uint)Marshal.SizeOf(typeof(Gui)) };
+            if (!GetGUIThreadInfo(0, ref gui) || gui.active != root || gui.focus == IntPtr.Zero ||
+                gui.menu != IntPtr.Zero || !IsWindowEnabled(gui.focus) || GetAncestor(gui.focus,2) != root ||
+                GetWindowThreadProcessId(gui.focus,out process)==0 || process!=pid ||
+                (focus != IntPtr.Zero && gui.focus != focus)) throw new InvalidOperationException();
+            focus = gui.focus;
+        }
         if (atPoint) {
             Validate(x,y);
             IntPtr hit=WindowFromPhysicalPoint(new Point(x,y));
@@ -117,6 +173,7 @@ public static class JanusInput {
     }
     public static void Move(int x, int y) {
         Validate(x,y);
+        CheckPoint(x,y);
         if (!SetPhysicalCursorPos(x,y)) throw new InvalidOperationException();
         Point p = Cursor();
         if (p.x != x || p.y != y) throw new InvalidOperationException();
@@ -142,7 +199,7 @@ public static class JanusInput {
     public static void TypeText(string text) {
         text = text.Replace("\r\n","\r").Replace("\n","\r");
         for (int pos=0; pos<text.Length;) {
-            int n = Math.Min(text.Length-pos,256);
+            int n = Math.Min(text.Length-pos,64);
             if (n>1 && Char.IsHighSurrogate(text[pos+n-1])) n--;
             Input[] stream = new Input[n*2];
             for (int j=0;j<n;j++) {
@@ -150,6 +207,7 @@ public static class JanusInput {
                 stream[j*2] = KeyEvent(0,4,c);
                 stream[j*2+1] = KeyEvent(0,6,c);
             }
+            Check();
             uint sent=0;
             try { sent=SendInput((uint)stream.Length,stream,size); }
             finally { if (sent%2==1) Require(Send(stream[sent])); }
@@ -159,11 +217,15 @@ public static class JanusInput {
     public static void Act(string action, ushort[] keys, int x, int y, int tx, int ty, string direction, int amount) {
         int down=0;
         try {
-            for (;down<keys.Length;down++) Require(Send(KeyEvent(keys[down],0,0)));
+            for (;down<keys.Length;down++) {
+                Check();
+                Require(Send(KeyEvent(keys[down],0,0)));
+            }
             if (action == "key") return;
             if (action == "scroll") {
                 bool horizontal = direction=="right" || direction=="left";
                 int sign = direction=="right" || direction=="up" ? 1 : -1;
+                CheckPointer(x,y);
                 Require(Send(MouseEvent(horizontal ? 4096u : 2048u,120*sign*amount)));
                 return;
             }
@@ -171,15 +233,22 @@ public static class JanusInput {
             int count = action=="double_click" ? 2 : action=="triple_click" ? 3 : 1;
             for (int k=0;k<count;k++) {
                 if (k>0) Thread.Sleep(50);
+                CheckPointer(x,y);
                 Require(Send(MouseEvent(button,0)));
                 try {
                     if (action=="left_click_drag") {
-                        for (int step=1;step<=20;step++) {
+                        int lastX = x, lastY = y;
+                        int steps=Math.Max(4,Math.Min(amount,40));
+                        for (int step=1;step<=steps;step++) {
                             Thread.Sleep(10);
-                            int px = x+(int)Math.Round((tx-(double)x)*step/20);
-                            int py = y+(int)Math.Round((ty-(double)y)*step/20);
-                            if (step==20 || MonitorFromPoint(new Point(px,py),0)!=IntPtr.Zero)
+                            if (owner != 0) CheckPointer(lastX,lastY);
+                            int px = x+(int)Math.Round((tx-(double)x)*step/steps);
+                            int py = y+(int)Math.Round((ty-(double)y)*step/steps);
+                            if (owner != 0 || step==steps || MonitorFromPoint(new Point(px,py),0)!=IntPtr.Zero) {
                                 Move(px,py);
+                                lastX = px;
+                                lastY = py;
+                            } else Check();
                         }
                     }
                 } finally { Require(Send(MouseEvent(button<<1,0))); }
@@ -195,9 +264,11 @@ public static class JanusInput {
     [JanusInput]::Initialize()
     $result = @{ok=$true}
     $failure = '无法操作当前桌面。请解锁 Windows 并检查目标窗口。'
-    if ($guard) {
-        $failure = '目标窗口或焦点已改变，操作已停止，请核对当前界面。'
-        [JanusInput]::Guard($q.hwnd,$q.pid,($action -ne 'type'),$q.x,$q.y)
+    if ($guard) { $failure = '目标窗口或输入焦点已改变，操作已停止，请核对当前界面。' }
+    [JanusInput]::Begin([bool]$Cooperative,$q.hwnd,$q.pid,($action -eq 'type'))
+    if ($guard -and $action -ne 'type') {
+        [JanusInput]::Guard($q.hwnd,$q.pid,$true,$q.x,$q.y)
+        if ($drag) { [JanusInput]::Guard($q.hwnd,$q.pid,$true,$q.to_x,$q.to_y) }
     }
     if ($action -eq 'cursor_position') {
         $p = [JanusInput]::Cursor()
@@ -206,12 +277,15 @@ public static class JanusInput {
     } elseif ($action -eq 'type') {
         if ($guard -and $q.clear -eq $true) {
             [JanusInput]::Act('key',@(162,65),0,0,0,0,'',0)
-            [JanusInput]::Guard($q.hwnd,$q.pid,$false,0,0)
-            [JanusInput]::Act('key',@(8),0,0,0,0,'',0)
+            # Let the target process Ctrl+A. New text replaces the selection
+            # directly, avoiding a destructive Backspace if the action stops.
+            [Threading.Thread]::Sleep(35)
+            if (!$q.text.Length) { [JanusInput]::Act('key',@(8),0,0,0,0,'',0) }
         }
         if ($guard) { [JanusInput]::Guard($q.hwnd,$q.pid,$false,0,0) }
         [JanusInput]::TypeText($q.text)
         if ($guard -and $q.submit -eq $true) {
+            [Threading.Thread]::Sleep(35)
             [JanusInput]::Guard($q.hwnd,$q.pid,$false,0,0)
             [JanusInput]::Act('key',@(13),0,0,0,0,'',0)
         }
@@ -229,7 +303,8 @@ public static class JanusInput {
         }
         if ($action -ne 'mouse_move') {
             $failure = 'Windows 未完成输入。请核对目标窗口及其权限。'
-            [JanusInput]::Act($action,$keys,$q.x,$q.y,$q.to_x,$q.to_y,$q.direction,$q.amount)
+            $amount = if ($drag) { $steps } else { $q.amount }
+            [JanusInput]::Act($action,$keys,$q.x,$q.y,$q.to_x,$q.to_y,$q.direction,$amount)
         }
     }
 } catch {

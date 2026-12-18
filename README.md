@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.32.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.33.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -21,7 +21,7 @@
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
 
-**v2.32.0**　原有「电脑」改用 Freefall 的逐步反馈方式。先核对窗口，执行一步后观察变化，再决定下一步。重复无进展会暂停，用户可随时接管。[使用示例](docs/computer-control.md)
+**v2.33.0**　电脑操作沿用 Freefall 的逐步反馈方式。点一次保存后可以等「已保存」出现，再继续下一步。展开步骤可查看定位、操作和回看的耗时。[使用示例](docs/computer-control.md)
 
 **v2.31.0**　找不到原生控件时，JANUS 可以自动识别前台窗口的文字再操作。小工具增至 13 项，支持搜索、筛选、批量下载和修复。[电脑操作](docs/computer-control.md) · [小工具清单](docs/desktop-utilities.md)
 
@@ -64,7 +64,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
-| **Freefall 逐步操作（v2.32.0）** | 核对窗口和落点，单步执行并回看变化，拦截重复输入，支持本地口令与鼠标接管。[操作说明](docs/computer-control.md) |
+| **Freefall 逐步操作（v2.33.0）** | 核对窗口和落点，单步执行并回看变化，拦截重复输入，支持本地口令与鼠标接管。[操作说明](docs/computer-control.md) |
 | **屏幕文字定位与工具管理（v2.31.0）** | 纯文字模型也能按画面文字定位按钮，新增 8 个文件、表格和统计工具。[使用说明](docs/computer-control.md) |
 | **电脑操作与小工具（v2.30.0）** | 等待窗口和控件，自动准备 jq、yq、dasel 和 shfmt。[查看用法](docs/desktop-utilities.md) |
 | **本地文字识别与通知折叠（v2.29.0）** | 图片转文字，按区域读屏，合并连续的常规通知。[查看用法](docs/desktop-ocr.md) |
