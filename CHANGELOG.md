@@ -1,5 +1,15 @@
 # 版本说明
 
+## 2.35.0 · 2026-12-19 · WSL Python 安全库自动回退 · GPU/WSL 代理智诊 · 输入框粘贴即诊 · `/codec` 随手编解码台
+
+围绕 Windows + WSL2 + 独立 GPU 实战环境与日常零摩擦桌面体验，零外部依赖新增 4 项能力：
+
+- **WSL Python 安全库自动回退与混跑报错智诊**（`src/wsl-env.js`、`src/tools/bash.js`）：Windows Python 报 `ModuleNotFoundError` 且 `pwn`/`Crypto`/`z3`/`angr`/`capstone`/`unicorn`/`scapy`/`volatility3`/`sympy`/`gmpy2` 已装在 WSL 时直接附加 `[WSL Python Fallback]` 改走 `wsl python3`；同步识别 ELF 误在 Windows 运行、WSL CRLF `\r\n` 换行报错与 WSL NAT 代理受限并给出一键修复思路。
+- **`/env` 新增 GPU 显存 Sizing 与 WSL2 代理智诊**（`src/env-cockpit.js`、`desktop/renderer/src/env-cockpit-modal.js`）：只读读取 NVIDIA GPU 型号/总显存/空闲显存并给出 Basalt / Strata / Ollama 本地模型量化与 `hashcat` 建议；只读检测 Windows 回环代理与 `~/.wslconfig` `networkingMode` 冲突，提供一键复制 `mirrored` 配置段或 NAT 网关导出命令（不私改系统文件）。
+- **输入框智能粘贴即诊（0ms 本地零 LLM）**（新增 `desktop/renderer/src/input-triage.js`，接入 `composer.js`、`composer-layout.js`）：识别 JWT（本地解码预览）、Base64/Hex（0ms 秒解预览）、`nc` TCP 靶机、Web 靶机 URL、MD5/SHA/bcrypt 哈希、CVE/GHSA 与 Windows/WSL 路径，浮现快捷复制 / 打开 `/codec` / 填入提示词芯片（绝不自动发送）。
+- **`/codec` 随手编解码与哈希工作台**（新增 `desktop/renderer/src/codec-lab.js`、`desktop/renderer/src/codec-modal.js`，支持 `/codec` `/cyber` `/jwt` 与 `Ctrl+K`）：纯本地零 LLM 多层 Magic 自动剥离、JWT 无联网解析与风险提醒、单字节 XOR 255 键爆破、双向编解码、时间戳互转与 Web Crypto SHA 摘要。
+- **测试**：新增 `test/janus-2350.test.mjs`（5 项）；公开仓库 673 项与本机全量门禁构建前全部通过。
+
 ## 2.34.0 · 2026-12-19 · 本机融合环境驾驶舱（`/env`）· Windows↔WSL2 深度联动 · 附件即拖即诊 · 浏览器与窗体隐私加固
 
 面向 Windows + WSL2 混合逆向/Pwn/取证/开发实战环境与日常桌面体验，合入浏览器隐私脱敏与静态窗体文字读取，并新增三项零 LLM 消耗的环境与交互升级：

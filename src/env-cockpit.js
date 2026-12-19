@@ -1,12 +1,16 @@
 // 2.34.0：本机融合环境驾驶舱（Windows 工具链 × WSL2 联合工具 × 逆向/调试 MCP 本机回环发现与安全桥接）
 // 纯本地零 LLM 依赖；绝不硬编码个人用户名或私有路径；不主动冷启动已停止的 WSL；仅探测本机 127.0.0.1 回环端口。
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { resolveForensicsTools } from './forensics-env.js';
 import { BUILTIN_MCP } from './mcp.js';
 import { convertWindowsWslPath, readWslEnvCache, refreshWslEnv } from './wsl-env.js';
+
+const execFileAsync = promisify(execFile);
 
 export const ALLOWED_REVERSE_MCP_IDS = Object.freeze(['gdb-mdb-mcp', 'ghidra-mcp', 'ida-pro-mcp']);
 
@@ -246,6 +250,172 @@ export function groupWindowsToolchain(tools = []) {
     return [...buckets.values()];
 }
 
+/** 按显存容量给出 Basalt / Strata / Ollama 本地模型量化档位与 hashcat GPU 加速建议 */
+export function recommendLocalModelTier(totalMiB, freeMiB = totalMiB) {
+    const tot = Number(totalMiB) || 0;
+    const free = Number(freeMiB) || 0;
+    if (tot >= 22_000) {
+        return {
+            tier: '24GB+',
+            recommended: '27B–32B (Q4_K_M) 或 14B (Q8_0) · 建议上下文 32k–64k',
+            hashcatGpu: true,
+            note: free >= 16_000
+                ? '当前空闲显存充裕，适合在 Basalt / Strata / Ollama 直跑大窗主力模型并支持 hashcat GPU 加速'
+                : '总显存充裕但当前空闲显存偏低，跑大模型前建议关闭多余占显存进程',
+        };
+    }
+    if (tot >= 14_000) {
+        return {
+            tier: '16GB',
+            recommended: '14B–24B (Q4_K_M) 或 9B (Q8_0) · 建议上下文 16k–32k',
+            hashcatGpu: true,
+            note: '适合单槽本地主力推理与 hashcat GPU 加速',
+        };
+    }
+    if (tot >= 10_000) {
+        return {
+            tier: '12GB',
+            recommended: '7B–14B (Q4_K_M) · 建议上下文 8k–16k',
+            hashcatGpu: true,
+            note: '适合轻量代码/辅助推理与 GPU 哈希破解',
+        };
+    }
+    if (tot >= 6_000) {
+        return {
+            tier: '8GB',
+            recommended: '7B–9B (Q4_K_M) · 建议上下文 8k',
+            hashcatGpu: true,
+            note: '建议开启 KV 量化或使用云端模型处理复杂长任务',
+        };
+    }
+    return {
+        tier: 'cpu-or-entry',
+        recommended: '3B–4B 轻量量化，复杂攻防/编程任务建议优先使用云端模型',
+        hashcatGpu: false,
+        note: '未检测到独立大显存 NVIDIA GPU',
+    };
+}
+
+/** 只读探测本机 NVIDIA GPU 型号、总显存、空闲显存与驱动版本（无 NVIDIA 驱动时平滑降级） */
+export async function probeGpuHardware({ execFileImpl = execFileAsync } = {}) {
+    try {
+        const { stdout } = await execFileImpl('nvidia-smi', [
+            '--query-gpu=name,memory.total,memory.free,driver_version',
+            '--format=csv,noheader,nounits',
+        ], { timeout: 1500, windowsHide: true });
+        const gpus = [];
+        for (const raw of String(stdout ?? '').split(/\r?\n/)) {
+            const line = raw.trim();
+            if (!line) continue;
+            const parts = line.split(',').map(s => s.trim());
+            if (parts.length < 3) continue;
+            const totalMiB = Number(parts[1]);
+            const freeMiB = Number(parts[2]);
+            if (!Number.isFinite(totalMiB) || totalMiB <= 0) continue;
+            gpus.push({
+                name: parts[0],
+                totalMiB,
+                freeMiB: Number.isFinite(freeMiB) ? freeMiB : 0,
+                usedMiB: Number.isFinite(freeMiB) ? Math.max(0, totalMiB - freeMiB) : 0,
+                driver: parts[3] || '',
+            });
+        }
+        if (!gpus.length)
+            return { available: false, gpus: [], recommendation: recommendLocalModelTier(0, 0) };
+        const primary = gpus[0];
+        return {
+            available: true,
+            gpus,
+            primary,
+            recommendation: recommendLocalModelTier(primary.totalMiB, primary.freeMiB),
+        };
+    }
+    catch {
+        return { available: false, gpus: [], recommendation: recommendLocalModelTier(0, 0) };
+    }
+}
+
+/** 解析 Windows Internet Settings ProxyServer 字符串，仅提取安全 host:port，不保留任何凭据 */
+export function parseWindowsProxyServer(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return null;
+    // 可能形如 "127.0.0.1:7897" 或 "http=127.0.0.1:7897;https=127.0.0.1:7897"
+    const segs = s.split(';').map(x => x.trim()).filter(Boolean);
+    const chosen = segs.find(x => /^https?=/i.test(x)) || segs[0];
+    const clean = chosen.replace(/^[a-z]+=/i, '').replace(/^https?:\/\//i, '').replace(/^[^@]+@/, '');
+    const m = /^(\[[^\]]+\]|[^:/\s]+):(\d{1,5})(?:\/.*)?$/.exec(clean);
+    if (!m) return null;
+    const host = m[1].toLowerCase();
+    const port = Number(m[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    const isLoopback = ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(host);
+    return {
+        host: isLoopback ? host : '<external-proxy>',
+        port,
+        isLoopback,
+        display: `${isLoopback ? host : '<external-proxy>'}:${port}`,
+    };
+}
+
+/** 只读诊断 Windows 回环代理与 WSL2 NAT / Mirrored 网络模式冲突（绝不修改注册表或 .wslconfig） */
+export async function probeWslNetworkProxy({
+    platform = process.platform,
+    execFileImpl = execFileAsync,
+    readFileImpl = (p) => fs.readFileSync(p, 'utf8'),
+    existsSync = fs.existsSync,
+    wslConfigPath = path.join(os.homedir(), '.wslconfig'),
+} = {}) {
+    if (platform !== 'win32')
+        return { applicable: false, proxyEnabled: false, proxyMismatch: false };
+
+    let proxyEnabled = false;
+    let proxy = null;
+    try {
+        const { stdout } = await execFileImpl('reg.exe', [
+            'query',
+            'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
+        ], { timeout: 1200, windowsHide: true });
+        const text = String(stdout ?? '');
+        const en = /^\s*ProxyEnable\s+REG_DWORD\s+0x([0-9a-f]+)/im.exec(text);
+        proxyEnabled = Boolean(en && parseInt(en[1], 16) === 1);
+        const srv = /^\s*ProxyServer\s+REG_SZ\s+(.+)$/im.exec(text);
+        if (srv)
+            proxy = parseWindowsProxyServer(srv[1]);
+    }
+    catch { }
+
+    let hasWslConfig = false;
+    let mirrored = false;
+    let autoProxy = false;
+    try {
+        if (existsSync(wslConfigPath)) {
+            hasWslConfig = true;
+            const raw = readFileImpl(wslConfigPath);
+            mirrored = /^\s*networkingMode\s*=\s*mirrored\b/im.test(raw);
+            autoProxy = /^\s*autoProxy\s*=\s*true\b/im.test(raw);
+        }
+    }
+    catch { }
+
+    const proxyMismatch = Boolean(proxyEnabled && proxy?.isLoopback && !mirrored);
+    const port = proxy?.port || 7890;
+    return {
+        applicable: true,
+        proxyEnabled,
+        proxyDisplay: proxy?.display || '',
+        isLoopbackProxy: Boolean(proxy?.isLoopback),
+        loopbackPort: proxy?.isLoopback ? proxy.port : null,
+        hasWslConfig,
+        networkingMode: mirrored ? 'mirrored' : 'nat',
+        autoProxy,
+        proxyMismatch,
+        mirroredSnippet: '[wsl2]\nnetworkingMode=mirrored\nautoProxy=true',
+        natExportCmd: proxy?.isLoopback
+            ? `WIN_HOST=$(ip route show default | awk '{print $3}') && export http_proxy="http://$WIN_HOST:${port}" https_proxy="http://$WIN_HOST:${port}"`
+            : '',
+    };
+}
+
 /** 采集本机融合环境驾驶舱完整只读快照 */
 export async function collectEnvCockpitSnapshot({
     cfg = {},
@@ -256,6 +426,8 @@ export async function collectEnvCockpitSnapshot({
     const readWslImpl = deps.readWslEnvCache ?? readWslEnvCache;
     const refreshWslImpl = deps.refreshWslEnv ?? refreshWslEnv;
     const probePort = deps.probePort ?? probeLoopbackPort;
+    const probeGpuImpl = deps.probeGpu ?? probeGpuHardware;
+    const probeProxyImpl = deps.probeWslProxy ?? probeWslNetworkProxy;
 
     const tools = resolveToolsImpl();
     const domains = groupWindowsToolchain(tools);
@@ -271,14 +443,18 @@ export async function collectEnvCockpitSnapshot({
     const distros = Array.isArray(wslCache?.distros) ? wslCache.distros : [];
     const defDistro = distros.find(d => d.isDefault) ?? distros[0] ?? null;
     const wslTools = Array.isArray(wslCache?.tools) ? wslCache.tools : [];
-    const reverseMcps = await discoverLocalReverseMcps({
-        wslCache,
-        tools,
-        existingMcpServers: cfg?.mcpServers || {},
-        probePort,
-        existsSync: deps.existsSync,
-        readdirSync: deps.readdirSync,
-    });
+    const [reverseMcps, gpu, wslProxy] = await Promise.all([
+        discoverLocalReverseMcps({
+            wslCache,
+            tools,
+            existingMcpServers: cfg?.mcpServers || {},
+            probePort,
+            existsSync: deps.existsSync,
+            readdirSync: deps.readdirSync,
+        }),
+        probeGpuImpl(),
+        probeProxyImpl(),
+    ]);
 
     const builtinMcps = BUILTIN_MCP.map(b => ({
         name: b.name,
@@ -298,6 +474,8 @@ export async function collectEnvCockpitSnapshot({
         arch: process.arch,
         nodeVersion: process.version,
         readinessScore,
+        gpu,
+        wslProxy,
         windows: {
             ready: readyTools,
             total: totalTools,
