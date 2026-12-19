@@ -18,28 +18,54 @@ test('native input rechecks the target, aborts on focus change and releases held
         MonitorFromPoint: 'return new IntPtr(p.x == -2 ? 0 : 1);',
         SetThreadDpiAwarenessContext: 'return new IntPtr(1);',
         SetProcessDpiAwareness: 'return 0;',
-        GetForegroundWindow: 'return new IntPtr(72);',
-        GetWindowThreadProcessId: 'process = h.ToInt32() == 96 ? 82u : 81u; return 1;',
-        WindowFromPhysicalPoint: 'return new IntPtr(p.x == -4 ? 96 : 94);',
-        GetAncestor: 'if (moved && position.x == -5) position.y++; return new IntPtr(moved && position.x == -3 ? 73 : 72);',
-        IsWindowEnabled: 'return true;',
+        GetForegroundWindow: 'return new IntPtr(moved && scenario == "app-lost" ? 73 : 72);',
+        GetWindowThreadProcessId: `process = h.ToInt32() >= 96 ? 82u : 81u;
+            if (h.ToInt32() == 96 && moved && scenario == "app-pid") process++;
+            return 1;`,
+        WindowFromPhysicalPoint: `if (moved && scenario == "app-swap") return new IntPtr(97);
+            if (moved && scenario == "app-frame") return new IntPtr(94);
+            if (!moved && scenario == "app-appears") return new IntPtr(94);
+            return new IntPtr(p.x == -4 || isApp ? 96 : 94);`,
+        GetAncestor: `if (moved && position.x == -5) position.y++;
+            if (flags == 1 && scenario == "app-nested") return new IntPtr(74);
+            return new IntPtr((moved && position.x == -3) || scenario == "app-orphan" ? 73 : 72);`,
+        IsWindowEnabled: 'return h.ToInt32() != 96 || scenario != "app-disabled";',
+        IsWindowVisible: 'return h.ToInt32() != 96 || scenario != "app-hidden";',
+        GetClassNameW: `if (!isApp) return 0;
+            if (h.ToInt32() == 72)
+                value.Append(scenario == "app-wrong-root" ? "OtherFrame" : "ApplicationFrameWindow");
+            else value.Append(scenario == "app-wrong-child" ? "OtherView" : "Windows.UI.Core.CoreWindow");
+            return value.Length;`,
+        OpenProcess: `if (inherit || access != 0x1000 || scenario == "app-denied") return IntPtr.Zero;
+            handles++; return new IntPtr(pid);`,
+        CloseHandle: 'handles--; return true;',
+        QueryFullProcessImageNameW: `if (h.ToInt32()!=81 || flags!=0) return false;
+            path.Append(System.IO.Path.Combine(scenario == "app-wrong-exe" ? "Other" : Environment.SystemDirectory,
+                "ApplicationFrameHost.exe"));
+            count = (uint)path.Length;
+            return true;`,
+        GetPackageFamilyName: `if (h.ToInt32()!=82 || scenario == "app-unpackaged") return 15700;
+            if (scenario != "app-empty-package") value.Append("Example_123456789abcd");
+            count = (uint)value.Length+1;
+            return 0;`,
         GetGUIThreadInfo: `info.active = new IntPtr(72);
-            info.focus = new IntPtr(total >= 4 && scenario == "blur" ? 95 : 94);
+            info.focus = new IntPtr(isApp ? (scenario == "app-key-focus" || (scenario == "app-blur" && total >= 4) ? 97 : 96) :
+                (total >= 4 && scenario == "blur" ? 95 : 94));
             return true;`,
         GetStdHandle: 'return new IntPtr(1);',
         PeekNamedPipe: `available = 0;
-            if (scenario == "cancel") return false;
+            if (scenario == "cancel" || (scenario == "app-cancel" && moved)) return false;
             if (scenario == "key-down" && total >= 1) return false;
             if (scenario == "dragging" && moves >= 3) return false;
             return true;`,
     };
     const helper = readFileSync(new URL('../desktop/main/computer-input.ps1', import.meta.url), 'utf8').slice(1);
-    const mocked = helper.replace(/\[DllImport\("[^"]+"\)\] static extern (\w+ (\w+)\(.*?\));/g,
+    const mocked = helper.replace(/\[DllImport\("[^"]+"(?:, CharSet=CharSet.Unicode, ExactSpelling=true)?\)\] static extern (\w+ (\w+)\(.*?\));/g,
         (_, signature, name) => {
             assert.ok(Object.hasOwn(fixtures, name));
             return 'static ' + signature + '{' + fixtures[name] + '}';
         })
-        .replace('public static class JanusInput {', 'public static class JanusInput { public static uint total; public static bool moved; static Point position; public static string scenario; public static int moves, held, reads;')
+        .replace('public static class JanusInput {', 'public static class JanusInput { public static uint total; public static bool moved; static Point position; public static string scenario; public static int moves, held, reads, handles; static bool isApp { get { return scenario != null && scenario.StartsWith("app-"); } }')
         .replace('[Console]::In.ReadToEnd()', '$json')
         .replace('Add-Type -TypeDefinition', "if (!('JanusInput' -as [type])) { Add-Type -TypeDefinition")
         .replace('[JanusInput]::Initialize()', '}\n    [JanusInput]::Initialize()\n    [JanusInput]::scenario = $q.scenario')
@@ -53,6 +79,7 @@ test('native input rechecks the target, aborts on focus change and releases held
         'foreach ($json in $fixture.requests) {',
         '    & $act',
         '    [Console]::WriteLine("$([JanusInput]::total) $([JanusInput]::moved)")',
+        '    if ([JanusInput]::handles -ne 0) {throw "unclosed process handles"}',
         '    if ([JanusInput]::held -ne 0) {throw "unreleased input"}',
         '    if ([JanusInput]::scenario -eq "moved" -and [JanusInput]::moves -ne 3) {throw "pointer overridden"}',
         '    [JanusInput]::moves = 0',
@@ -66,6 +93,7 @@ test('native input rechecks the target, aborts on focus change and releases held
     const move = { action:'mouse_move', hwnd:72, pid:81, x:120, y:160 };
     const drag = { ...move, action:'left_click_drag', to_x:240, to_y:260 };
     const type = { action:'type', hwnd:72, pid:81, text:'示例' };
+    const click = { ...move, action:'left_click' };
     const cases = [
         [key, true, '4 False'], [scroll, true, '1 True'],
         [{ ...key, pid: 82 }, false, '0 False'], [{ ...scroll, hwnd: 73 }, false, '0 False'],
@@ -93,6 +121,16 @@ test('native input rechecks the target, aborts on focus change and releases held
         [{...type, clear:true, text:'', scenario:'blur'}, false, '4 False'],
         [{...type, submit:true, scenario:'blur'}, false, '4 False'],
         [{...type, text:'x'.repeat(128), scenario:'blur'}, false, '128 False'],
+        [{...click, scenario:'app-valid'}, true, '2 True'],
+        [{...key, scenario:'app-valid'}, true, '4 False'],
+        [{...key, scenario:'app-key-focus'}, false, '0 False'],
+        [{...scroll, scenario:'app-valid'}, true, '1 True'],
+        [{...type, scenario:'app-valid'}, true, '4 False'],
+        [{...type, scenario:'app-blur', clear:true}, false, '4 False'],
+        ...['wrong-root','wrong-child','wrong-exe','unpackaged','empty-package','denied','orphan',
+            'nested','disabled','hidden'].map(s => [{...click, scenario:'app-'+s}, false, '0 False']),
+        ...['pid','swap','frame','appears','lost','cancel'].map(s => [{...click, scenario:'app-'+s}, false, '0 True']),
+        [click, true, '2 True'], // hosted binding must not carry over to the next operation
     ];
     const res = spawnSync('powershell.exe', ['-NonInteractive', '-NoProfile', '-EncodedCommand',
         Buffer.from(testScript, 'utf16le').toString('base64')], {

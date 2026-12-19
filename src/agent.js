@@ -4,6 +4,7 @@ import nodePath from 'node:path';
 import os from 'node:os';
 import { emptyUsage, formatFailureDetail, isInvalidToolArgsError, isRequestTooLarge, sleep } from './providers/common.js';
 import { PATHS, resolveContextProfile } from './config.js';
+import { isAstra63, supportsUltra } from './astra.js';
 import { catastrophicDangerReason, dangerReason, ruleMatches, shellRuleAllows, shellRuleDenies, shellWriteTargets, suggestRule, writeDenied } from './permissions.js';
 import { LoopGuard, SUMMARY_SYSTEM, archivePathsIn, archiveText, auditSummaryEpistemicClaims, clearCandidates, escapeSystemReminder, estimateTokens, evictImagesForSize, evictOldToolImages, slimArchivedToolResults, extractEpistemicWarnings, extractPinnedConstraints, findFlags, unobservedFlags, maskCandidates, maskObservations, prefixCompactionRequest, serializeTranscript, toolInputs, fitTranscript, formatSummary, isContextOverflow, isServiceUnavailable, isUserTurn, keepRecent, lastTodos, loopReminder, microcompact, summaryMessageText, summaryOf, summaryRequest, tailStart, trackFiles, userWords, flagStatuses } from './context.js';
 import { hookNote } from './hooks.js';
@@ -179,6 +180,7 @@ export function renameArgSynonyms(schema, input) {
 // Never copy arbitrary properties from an Error, tool result or window.
 const computerReasons = new Set(['verified', 'changed', 'unchanged', 'switched', 'mismatch',
     'unavailable', 'stalled', 'stale', 'blocked', 'interrupted']);
+const computerApps = new Set(['browser','editor','calculator','spreadsheet','files','presentation','other']);
 export function computerFeedbackFields(name, source, interrupted = false) {
     if (name !== 'Computer') return {};
     const data = source?.computerFeedback;
@@ -186,6 +188,7 @@ export function computerFeedbackFields(name, source, interrupted = false) {
     const reason = interrupted ? 'interrupted' : feedback?.reason;
     if (!computerReasons.has(reason)) return {};
     const safe = { reason };
+    if (computerApps.has(feedback?.app)) safe.app = feedback.app;
     const phase = feedback?.phase;
     if (['target', 'action', 'review'].includes(phase)) safe.phase = phase;
     for (const key of ['targetMs', 'actionMs', 'reviewMs']) {
@@ -274,7 +277,17 @@ export class Agent {
     host;
     ui;
     mode;
-    effort;
+    // A model switch, fallback or child can use a different service. Keep the
+    // selection for the original model without forwarding Ultra to that service.
+    _requestedEffort;
+    get effort() {
+        const selected = this._requestedEffort;
+        if (selected === 'ultra' && !supportsUltra(this.provider?.r)) return undefined;
+        // "off" in a child configuration clears the override on Astra.
+        if (selected === 'off' && isAstra63(this.provider?.r)) return undefined;
+        return selected;
+    }
+    set effort(value) { this._requestedEffort = value; }
     serviceTier = 'default';
     lastServiceTier = null;
     showThinking;
@@ -3004,6 +3017,9 @@ export class Agent {
                 turnSignal: this.abort?.signal,
                 batch,
                 ui,
+                ...(tool.name === 'Computer' && { onComputerApp:app => {
+                    if (!signal.aborted && computerApps.has(app)) base.toolPatch?.(call.id, { computerFeedback:{app} });
+                } }),
                 readState: this.readState,
                 readHashes: this.readHashes,
                 readCache: this.readCache,

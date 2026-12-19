@@ -751,7 +751,7 @@ function profileForm(cfg, p, done) {
         if (disposed) return;
         const generation = capsGeneration;
         try {
-            const value = await call('config.modelInfo', type.value, base.value.trim(), model.value.trim(), integration);
+            const value = await call('config.modelInfo', type.value, base.value.trim(), model.value.trim(), integration, p?.local);
             if (disposed || generation !== capsGeneration) return;
             caps = value;
             syncCaps();
@@ -2242,7 +2242,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.33.0（2026-12-18）'),
+        ...section('本版更新 · 2.34.0（2026-12-19）'),
+        group(
+            row('/env 本机融合环境驾驶舱与逆向/调试 MCP 一键桥接', '新增 src/env-cockpit.js 与 /env 弹窗（Ctrl+K 可达，零 LLM 消耗）：一屏展示 120+ Windows 安全/逆向/取证/编程工具就绪度、WSL2 联合工具与 Python 安全栈、实时 Windows↔WSL 路径互转器，并自动发现本机 WSL gdb-mdb-mcp、GhidraMCP 与 IDA Pro MCP（含标准用户插件目录），支持严格回环/WSL 校验后一键写入并重载 MCP 配置。'),
+            row('Windows ↔ WSL2 深度工具融合与缺命令零成本回退', '升级 src/wsl-env.js 与 src/tools/bash.js：WSL 探测扩展至 42 项（新增 ROPgadget / one_gadget / patchelf / seccomp-tools / readelf / objdump / nm / r2 / gdbserver / socat / uv / mdb-mcp）并补全 ~/.local/bin 路径发现（仍不主动冷启停着的 WSL）；Windows 本机 Bash 报「找不到程序」且该工具已装在 WSL 时，直接附带一行建议调用命令，避免浪费模型回合。'),
+            row('附件拖入即诊（零 LLM 快捷分诊芯片）', '新增 desktop/renderer/src/attachment-triage.js 并接入共享输入框：拖入 JAR/WAR/APK、ELF/PE 二进制、PCAP 流量包、磁盘/内存/EVTX 取证镜像或压缩隐写样本时，自动显示紧凑场景标签与一键填入提示词芯片（仅填入不自动发送，与图片 OCR 按钮互不干扰）。'),
+            row('浏览器快照隐私加固、静态窗体文字读取与 Astra 模型目录', '合入内置浏览器快照隐私脱敏（剥离展示 URL 凭据与查询参数、过滤表单值/密码框/验证码与可编辑子树）、电脑操作 read_window 静态 UIA 文字按阅读顺序读取与输入前焦点复核，以及 GPT-6 / GPT-6.3 Astra 模型与 ultra 思考档位配置。'),
+        ),
+        ...section('2.33.0（2026-12-18）'),
         group(
             row('等到指定结果再继续', '可以说「点一次保存，等已保存出现再继续」。找不到预期控件时，JANUS 会保留操作记录并停下。展开卡片可查看定位、输入和回看的耗时。'),
             row('更快的窗口定位与接管', '连续操作时复用控件查询进程。中文输入后再核对变化，取消时停止尚未发送的输入，拖动中途接管会释放鼠标。')),

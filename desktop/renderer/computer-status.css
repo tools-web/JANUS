@@ -78,11 +78,27 @@
     background: color-mix(in srgb, var(--primary) 88%, var(--bg));
 }
 .computer-active .run-observation-stop:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
-.act-row[data-name="Computer"] .act-line { container: computer-summary / inline-size; }
+.act-row[data-name="Computer"] .act-line { container: computer-summary / inline-size; flex-wrap: wrap; row-gap: 2px; }
 .act-row[data-name="Computer"] .act-line .meta { min-width: 0; flex-shrink: 1; }
 .computer-times { display: none; white-space: nowrap; color: var(--muted); }
 @container computer-summary (min-width: 590px) {
     .act-row:not(.open) .computer-times { display: inline; }
+}
+@container computer-summary (max-width: 430px) {
+    .act-row:is(.running,.done) > .act-line > .verb, .act-line .meta .ms { display: none; }
+    .act-line > .lbl { flex-shrink: 0; max-width: 56%; white-space: normal; }
+    .act-row[data-name="Computer"] .act-line .meta { padding-left: 0; }
+    .act-row.open .computer-receipt { display: none; }
+    .act-row:not(.open) .computer-receipt {
+        white-space: normal; text-wrap: balance; line-height: 1.4; text-align: right; overflow-wrap: anywhere;
+    }
+}
+@container computer-summary (max-width: 340px) {
+    .act-row[data-name="Computer"] > .act-line > .verb { display: none; }
+    .act-row:not(.open) .act-line > .meta:not(:empty) { order: 1; flex-basis: calc(100% - 24px); }
+    .act-row:not(.open) .act-line > .i.chev { margin-left: auto; }
+    .act-row:not(.open) .computer-receipt { text-align: left; }
+    .act-line > .lbl { max-width: calc(100% - 66px); }
 }
 .computer-receipt { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .computer-step {
@@ -120,11 +136,11 @@
 @container computer-run (max-width: 420px) {
     .computer-shortcut { display: none; }
 }
-@container computer-step (max-width: 485px) {
+@container computer-step (max-width: 535px) {
     .computer-track li { grid-template-columns: auto 1fr; padding: 0 7px; gap: 1px 5px; }
     .step-duration { grid-column: 2; }
 }
-@container computer-step (max-width: 290px) {
+@container computer-step (max-width: 325px) {
     .computer-track { grid-template-columns: 1fr; padding: 7px 3px; gap: 4px; }
     .computer-track li { grid-template-columns: auto 1fr auto; }
     .computer-track li + li { border: 0; }

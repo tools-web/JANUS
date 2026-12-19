@@ -1,3 +1,5 @@
+import { isAstra63 } from '../astra.js';
+
 const valid = (s, n) => typeof s === 'string' && s.length <= n && s.length > 0 &&
     s.trim() === s && !/[\u0000-\u001f\u007f]/.test(s);
 
@@ -34,7 +36,7 @@ function metadata(p, model) {
         u.username || u.password || u.search || u.hash) return null;
     const host = u.hostname.replace(/\.$/, '');
     const route = responseEndpoints.get(host);
-    const apiMode = p.apiMode ?? p.capabilities?.apiMode;
+    const apiMode = p.apiMode ?? p.capabilities?.apiMode ?? (isAstra63({ ...p, model }) ? 'responses' : undefined);
     if (hostedChat.has(host)) {
         // The hosted catalog also serves non-chat APIs. Neither a model name
         // nor an arbitrary path on this host identifies a text-chat endpoint.

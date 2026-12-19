@@ -2,6 +2,7 @@
 // 看当前模型能不能正常调用工具、并行调用、回传思考内容、主动派子 Agent / 加载 Skill、看图。
 import zlib from 'node:zlib';
 import { PRESETS } from './config.js';
+import { ASTRA_63, isStandardOpenAIBase } from './astra.js';
 import { createProvider, providerApiMode } from './providers/index.js';
 import { htmlErrorText } from './providers/common.js';
 import { isManagedLocalIntegration, localIntegrationLabel } from './local-provider.js';
@@ -14,6 +15,14 @@ export function presetByURL(baseURL, type) {
         return undefined;
     const same = PRESETS.filter(x => x.profile.baseURL && x.profile.baseURL.replace(/\/+$/, '').toLowerCase() === u);
     return same.find(x => !type || x.profile.type === type) ?? same[0];
+}
+// Shared fallback only. An explicit or remote model list takes precedence.
+export function presetModelsFor(r, name) {
+    if (isStandardOpenAIBase(r))
+        return PRESETS.find(p => p.name === 'openai')?.models ?? [];
+    const named = name && name !== 'openai' ? PRESETS.find(p => p.name === name) : undefined;
+    const preset = named ?? presetByURL(r.baseURL, r.type ?? 'openai');
+    return preset?.name === 'openai' ? [] : preset?.models ?? [];
 }
 /** Anthropic 兼容地址多半没有 /v1/models：换成同一家 OpenAI 协议的模型列表地址再试（同一个 Key 通用） */
 export function altModelEndpoints(baseURL) {
@@ -127,7 +136,6 @@ const errText = (e) => String(e?.cause?.code ?? e?.message ?? e);
  * extra（只在其他接口里、当前地址自己的列表里没有的型号）。
  */
 export async function listModels(r) {
-    const fallback = () => presetByURL(r.baseURL, r.type)?.models ?? [];
     const key = r.apiKey ?? r.authToken;
     const tries = [];
     if (r.type === 'anthropic') {
@@ -161,7 +169,7 @@ export async function listModels(r) {
         return { models: all, source: 'api', endpoints, ...(extra.length ? { extra } : {}) };
     }
     const lastErr = results.findLast(x => x.error)?.error ?? '服务商没有返回模型列表';
-    return { models: fallback(), source: 'preset', endpoints, error: `无法获取模型列表：${results.length > 1 ? results.map(x => `${x.label} ${x.error}`).join('；') : lastErr}` };
+    return { models: presetModelsFor(r), source: 'preset', endpoints, error: `无法获取模型列表：${results.length > 1 ? results.map(x => `${x.label} ${x.error}`).join('；') : lastErr}` };
 }
 /** 新版本排前面：数字大的在前，同系列里 pro / opus 在前 */
 function sortModels(a, b) {
@@ -234,8 +242,13 @@ export async function probeModel(r, onResult) {
     const err = (e) => String(e?.message ?? e).slice(0, 300);
     const managedLocal = isManagedLocalIntegration(r);
     const localLabel = localIntegrationLabel(r);
+    const source = managedLocal ? `${localLabel} 本地服务：以下为显式自检，未声明能力保持未知`
+        : r.capabilitySource === 'user-configured' ? '使用自定义能力配置'
+        : r.capabilitySource === ASTRA_63.source ? '参考 Codex 模型目录估算，实际限制以当前服务为准'
+        : r.capabilitySource === 'v058-plan-pending-revalidation' ? '沿用 0.58 计划档案，官方资料待复核'
+        : '使用已有模型家族默认值';
     push({ id: 'protocol', name: '接口与能力来源', status: 'warn', ms: 0,
-        detail: `${providerApiMode(r)} · ${managedLocal ? `${localLabel} 本地服务：以下为显式自检，未声明能力保持未知` : r.capabilitySource === 'user-configured' ? '使用自定义能力配置' : r.capabilitySource === 'v058-plan-pending-revalidation' ? '沿用 0.58 计划档案，官方资料待复核' : '使用已有模型家族默认值'}`,
+        detail: `${providerApiMode(r)} · ${source}`,
         advice: '以下调用自检仅验证当前服务可用性，不代表型号具有公开 API 资格或完整能力认证' });
     // 1. 对话
     let alive = false;

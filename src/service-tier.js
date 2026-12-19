@@ -1,14 +1,8 @@
-// Official API documentation checked 2026-11-10; account eligibility is never inferred.
-export const OFFICIAL_CAPABILITY_SOURCE = 'official-docs-2026-11-10';
-export function isOfficialOpenAI(r) {
-    try {
-        const u = new URL(r?.baseURL);
-        return r?.type !== 'anthropic' && u.protocol === 'https:' && u.hostname === 'api.openai.com'
-            && !u.username && !u.password && (!u.port || u.port === '443');
-    } catch { return false; }
-}
+import { ASTRA_6, isOfficialOpenAI, officialAstra } from './astra.js';
+export { isOfficialOpenAI };
+export const OFFICIAL_CAPABILITY_SOURCE = ASTRA_6.source;
 export function isOfficialAstra(r) {
-    return isOfficialOpenAI(r) && /^gpt-6-astra(?:$|-)/i.test(r?.model ?? '');
+    return Boolean(officialAstra(r));
 }
 export function validateServiceTier(value) {
     const tier = value ?? 'default';
@@ -20,7 +14,7 @@ export function serviceTierInfo(r) {
     const official = isOfficialOpenAI(r);
     const declared = r?.capabilities?.serviceTiers;
     const models = r?.capabilities?.priorityModels;
-    const knownOfficialModel = official && /^(?:gpt-6-astra|gpt-6\.1-sol)(?:$|-)/i.test(r?.model ?? '');
+    const knownOfficialModel = official && (officialAstra(r) === ASTRA_6 || /^gpt-6\.1-sol(?:$|-)/i.test(r?.model ?? ''));
     const explicitFast = Array.isArray(declared) && declared.includes('default') && declared.includes('priority') && Array.isArray(models) && models.includes(r?.model);
     return {
         parameterSupported: r?.type !== 'anthropic' && (official || Array.isArray(declared) && declared.includes('default')),

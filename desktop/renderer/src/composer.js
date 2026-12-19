@@ -4,6 +4,7 @@ import { call, pathForFile } from './api.js';
 import { attachmentLabel, attachmentOpenPath, pathAttachment } from './attachment-display.js';
 import { imageFromDataUrl } from './attachment-image.js';
 import { attachmentOcrButton } from './attachment-ocr.js';
+import { renderAttachmentTriageBar } from './attachment-triage.js';
 import { S, emit } from './state.js';
 import { effectiveHomeOptions } from './home-options.js';
 import { clear, fmtTokens, h, icon, imgSrc, modelLabel } from './dom.js';
@@ -36,6 +37,12 @@ const markAutoIntro = () => {
 const EFFORTS = [
     { id: null, label: '默认' }, { id: 'low', label: '低' }, { id: 'medium', label: '中' }, { id: 'high', label: '高' }, { id: 'xhigh', label: '极高' }, { id: 'max', label: '最大' },
 ];
+const EXTENDED_EFFORTS = [...EFFORTS.slice(0, -1), { id: 'max', label: 'Max' }, { id: 'ultra', label: 'Ultra' }];
+function sessionEfforts(options) {
+    const profile = S.config?.profiles?.find(p => p.name === (options?.provider ?? S.config.provider));
+    const model = options?.model || profile?.model;
+    return profile?.ultraModel && profile.ultraModel === model?.toLowerCase() ? EXTENDED_EFFORTS : EFFORTS;
+}
 /** 剩余额度：服务商在响应头里给了限流信息才显示（不返回限流头的服务不显示这一块） */
 function quotaRows(rl) {
     if (!rl || (!rl.requests && !rl.tokens))
@@ -119,28 +126,28 @@ function modePicker(getEffort, onPick) {
 /** 思考强度滑块（0.24 重写，参考 ZCode）：拖动时滑钮和渐变连续跟手，松手用弹簧吸附到最近一档。
  *  位置由 CSS 变量 --p（0~1，用 @property 注册，可以过渡）驱动，滑钮和填充永远同步；
  *  只在松手 / 键盘停下后才提交，拖动过程中不发请求。 */
-export function effortSlider(cur, onPick) {
-    const N = EFFORTS.length - 1;
-    let idx = Math.max(0, EFFORTS.findIndex(e => e.id === (cur ?? null)));
+export function effortSlider(cur, onPick, levels = EFFORTS) {
+    const N = levels.length - 1;
+    let idx = Math.max(0, levels.findIndex(e => e.id === (cur ?? null)));
     let committed = idx;
     let p = idx / N;
-    const val = h('b', { class: 'esl-val' }, EFFORTS[idx].label);
+    const val = h('b', { class: 'esl-val' }, levels[idx].label);
     const track = h('div', { class: 'esl-track', role: 'slider', tabindex: '0', 'aria-label': '思考强度', 'aria-valuemin': '0', 'aria-valuemax': String(N) }, h('span', { class: 'esl-fill' }), h('span', { class: 'esl-dots' }), h('span', { class: 'esl-thumb' }));
-    const marks = EFFORTS.map((e, i) => h('button', { class: 'esl-mark', style: `--i:${i / N}`, tabindex: '-1', title: e.id ?? '由模型决定' }, e.label));
+    const marks = levels.map((e, i) => h('button', { class: 'esl-mark', style: `--i:${i / N}`, tabindex: '-1', title: e.id ?? '由模型决定' }, e.label));
     const setP = (v) => {
         p = v;
         track.style.setProperty('--p', v.toFixed(4));
     };
     const show = (i) => {
-        if (val.textContent !== EFFORTS[i].label) {
-            val.textContent = EFFORTS[i].label;
+        if (val.textContent !== levels[i].label) {
+            val.textContent = levels[i].label;
             val.classList.remove('tick');
             void val.offsetWidth;
             val.classList.add('tick');
         }
         marks.forEach((m, j) => m.classList.toggle('on', j === i));
         track.setAttribute('aria-valuenow', String(i));
-        track.setAttribute('aria-valuetext', EFFORTS[i].label);
+        track.setAttribute('aria-valuetext', levels[i].label);
     };
     const go = (i) => {
         idx = Math.max(0, Math.min(N, i));
@@ -154,7 +161,7 @@ export function effortSlider(cur, onPick) {
         timer = setTimeout(() => {
             if (idx !== committed) {
                 committed = idx;
-                onPick(EFFORTS[idx].id);
+                onPick(levels[idx].id);
             }
         }, delay);
     };
@@ -233,7 +240,7 @@ export function effortSlider(cur, onPick) {
     const root = h('div', { class: 'esl' }, h('div', { class: 'esl-top' }, h('span', { class: 'esl-h' }, '思考强度'), val, h('span', { class: 'grow' }), h('span', { class: 'esl-kbd' }, 'Ctrl T')), track, h('div', { class: 'esl-scale' }, marks));
     /** 外部改了档位（Ctrl+T）：滑块用弹簧动画跟过去，不重复提交 */
     root._set = (id) => {
-        const i = EFFORTS.findIndex(e => e.id === (id ?? null));
+        const i = levels.findIndex(e => e.id === (id ?? null));
         if (i >= 0) {
             committed = i;
             go(i);
@@ -269,6 +276,7 @@ export class Composer {
     ta = h('textarea', { rows: 1, placeholder: '让 JANUS 帮你做点什么…', 'aria-label': '输入消息' });
     atts = [];
     attsEl = h('div', { class: 'atts', hidden: true, role: 'group', 'aria-label': '待发送附件' });
+    triageBarEl = h('div', { class: 'attachment-triage', hidden: true, role: 'region', 'aria-label': '附件智能分诊快捷建议', style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:4px 8px 6px' });
     wfHintEl = h('div', { class: 'wf-auto-hint', hidden: true, role: 'region', 'aria-label': '智能推荐工作流' });
     wfHintEpoch = 0;
     wfHintTimer = null;
@@ -820,6 +828,7 @@ export class Composer {
             { name: 'race', description: '同题多路/多模型并发竞速夺旗（首旗自动取消冗余轨道 · /race <目标>）' },
             { name: 'skill-doctor', description: '零开销静态体检全部 SKILL.md（缺头/重名/过长/断链/可疑指令）' },
             { name: 'java-audit', description: 'Java / Spring / MyBatis 白盒证据审计工作台（15 类预筛 · 锚点核验 · Gap 门禁 · 盲审）' },
+            { name: 'env', description: '本机融合环境驾驶舱（Windows 120+ 工具链 · WSL2 与路径互转 · GDB/Ghidra/IDA MCP 一键桥接）' },
         ];
         try {
             const list = await call('commands.list', cwd);
@@ -870,7 +879,7 @@ export class Composer {
         const running = Boolean(st?.running);
         const mode = MODES.find(m => m.id === (st?.mode ?? ho?.mode ?? S.config?.permissionMode ?? S.prefs.defaultMode)) ?? MODES[0];
         const def = S.config?.profiles.find(p => p.name === S.config?.provider)?.model;
-        const eff = EFFORTS.find(e => e.id === (st ? (st.effort ?? null) : (ho?.effort ?? null))) ?? EFFORTS[0];
+        const eff = sessionEfforts(st ?? ho).find(e => e.id === ((st ?? ho)?.effort ?? null)) ?? EFFORTS[0];
         // 0.80 UI：默认 Standard 档不再占位显示，只有 Fast 才单独标出（详情仍在悬停提示和模型菜单里）
         const fast = (st ? st.serviceTier : ho?.serviceTier) === 'priority';
         const webOn = st ? Boolean(st.web) : Boolean(ho?.web);
@@ -1094,12 +1103,12 @@ export class Composer {
             const st = this.hk.state();
             const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
             const cur = st ? st.effort ?? null : ho?.effort ?? null;
-            const pool = EFFORTS.filter(x => x.id);
+            const pool = sessionEfforts(st ?? ho).filter(x => x.id);
             const i = pool.findIndex(x => x.id === cur);
             const next = pool[(i + 1) % pool.length].id;
             void this.hk.setOptions({ effort: next }).catch(errorToast);
             document.querySelector('.esl')?._set?.(next);
-            toast(`思考强度：${EFFORTS.find(x => x.id === next).label}`);
+            toast(`思考强度：${pool.find(x => x.id === next).label}`);
             return;
         }
         const ctrlSend = S.prefs.sendKey === 'ctrl-enter';
@@ -1192,7 +1201,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts ', '/skill-doctor ', '/java-audit '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts ', '/skill-doctor ', '/java-audit ', '/env '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────
@@ -1221,6 +1230,15 @@ export class Composer {
                 ocr ? h('div', { class: 'attachment-caption' }, name, ocr) : name,
                 h('div', { class: 'attachment-actions' }, open, remove));
         }));
+        if (typeof renderAttachmentTriageBar === 'function') {
+            renderAttachmentTriageBar(this.triageBarEl, this.atts, (promptText) => {
+                const cur = this.ta.value.trim();
+                this.ta.value = cur ? `${cur}\n${promptText}` : promptText;
+                this.autosize();
+                this.updateSend();
+                this.ta.focus();
+            });
+        }
     }
     async pick() {
         return this.attachmentTask(async (state, batch) => {
@@ -1495,7 +1513,7 @@ export class Composer {
             effort = id;
             void this.hk.setOptions({ effort: id }).catch(errorToast);
             picker._sync();
-        });
+        }, sessionEfforts(st ?? ho));
         snapshot.menu = showMenu(this.ringBtn, [
             { node: card },
             { sep: true },
@@ -1519,7 +1537,7 @@ export class Composer {
             { node: effortSlider(effort, id => {
                     effort = id;
                     void this.hk.setOptions({ effort: id }).catch(errorToast);
-                }) },
+                }, sessionEfforts(st ?? ho)) },
             { sep: true },
             { header: '模型' },
         ];

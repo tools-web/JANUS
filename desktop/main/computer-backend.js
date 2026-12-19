@@ -41,7 +41,7 @@ export async function windowsInput(request, signal) {
 
 const common = new Set(['screenshot', 'read_screen', 'list_displays', 'list_windows', 'cursor_position', 'mouse_move',
     'left_click', 'middle_click', 'right_click', 'double_click', 'triple_click', 'left_click_drag',
-    'scroll', 'type', 'key', 'wait', 'wait_for', 'focus_window', 'ui_tree', 'click_element', 'type_element']);
+    'scroll', 'type', 'key', 'wait', 'wait_for', 'focus_window', 'ui_tree', 'read_window', 'click_element', 'type_element']);
 export function sessionAction(input) {
     if (input?.action !== 'sequence') return common.has(input?.action);
     return Array.isArray(input.steps) && input.steps.length >= 1 && input.steps.length <= 12 &&

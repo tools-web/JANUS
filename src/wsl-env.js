@@ -9,8 +9,8 @@ import path from 'node:path';
 import { PATHS } from './config.js';
 const FILE = () => path.join(PATHS.home, 'wsl-env.json');
 const MAX_AGE = 7 * 86_400_000;
-/** 值得告诉模型的 Linux 工具（按用途排；只列装了的） */
-export const WSL_TOOLS = ['python3', 'pip3', 'gcc', 'make', 'gdb', 'file', 'strings', 'xxd', 'binwalk', 'foremost', 'exiftool', 'tshark', 'tcpdump', 'nmap', 'john', 'hashcat', 'sqlmap', 'steghide', 'zsteg', 'vol', 'radare2', 'checksec', 'fls', 'mmls', 'ewfinfo', '7z', 'unzip', 'jq', 'openssl', 'sage'];
+/** 值得告诉模型的 Linux 工具（按用途排；只列装了的；含 Pwn/逆向/取证/Python 包管理与调试 MCP） */
+export const WSL_TOOLS = ['python3', 'pip3', 'uv', 'gcc', 'make', 'gdb', 'gdbserver', 'radare2', 'r2', 'objdump', 'readelf', 'nm', 'patchelf', 'checksec', 'ROPgadget', 'one_gadget', 'seccomp-tools', 'mdb-mcp', 'file', 'strings', 'xxd', 'binwalk', 'foremost', 'exiftool', 'tshark', 'tcpdump', 'nmap', 'john', 'hashcat', 'sqlmap', 'steghide', 'zsteg', 'vol', 'fls', 'mmls', 'ewfinfo', 'socat', '7z', 'unzip', 'jq', 'openssl', 'sage'];
 function readCache() {
     try {
         return JSON.parse(fs.readFileSync(FILE(), 'utf8'));
@@ -18,6 +18,82 @@ function readCache() {
     catch {
         return null;
     }
+}
+export function readWslEnvCache() {
+    return readCache();
+}
+/** 双向互转 Windows 路径 / WSL /mnt/<drive> / \\wsl.localhost\<distro> 路径（纯字符串转换，不启动 WSL） */
+export function convertWindowsWslPath(raw, distro = 'Ubuntu-24.04') {
+    const s = String(raw ?? '').trim().replace(/^['"]|['"]$/g, '');
+    if (!s)
+        return { kind: 'empty', input: '', converted: '', wslPath: '', winPath: '' };
+    const safeDistro = String(distro || 'Ubuntu-24.04').trim() || 'Ubuntu-24.04';
+    const unc = s.match(/^[\\/]{2}wsl(?:\.localhost|\$)[\\/]([^\\/]+)(?:[\\/](.*))?$/i);
+    if (unc) {
+        const rest = (unc[2] ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
+        const wslPath = rest ? `/${rest}` : '/';
+        return { kind: 'wsl-unc', input: s, distro: unc[1], converted: wslPath, wslPath, winPath: s };
+    }
+    const drive = s.match(/^([A-Za-z]):[\\/](.*)$/);
+    if (drive) {
+        const d = drive[1].toLowerCase();
+        const rest = drive[2].replace(/\\/g, '/').replace(/^\/+/, '');
+        const wslPath = rest ? `/mnt/${d}/${rest}` : `/mnt/${d}`;
+        const winPath = `${drive[1].toUpperCase()}:\\${rest.replace(/\//g, '\\')}`;
+        return { kind: 'windows-drive', input: s, converted: wslPath, wslPath, winPath };
+    }
+    const mnt = s.match(/^\/mnt\/([a-zA-Z])(?:\/(.*))?$/);
+    if (mnt) {
+        const rest = (mnt[2] ?? '').replace(/^\/+/, '');
+        const winPath = rest ? `${mnt[1].toUpperCase()}:\\${rest.replace(/\//g, '\\')}` : `${mnt[1].toUpperCase()}:\\`;
+        return { kind: 'wsl-mnt', input: s, converted: winPath, wslPath: s, winPath };
+    }
+    if (s.startsWith('/')) {
+        const rest = s.replace(/^\/+/, '');
+        const winPath = rest ? `\\\\wsl.localhost\\${safeDistro}\\${rest.replace(/\//g, '\\')}` : `\\\\wsl.localhost\\${safeDistro}`;
+        return { kind: 'wsl-posix', input: s, distro: safeDistro, converted: winPath, wslPath: s, winPath };
+    }
+    return { kind: 'relative', input: s, converted: s, wslPath: s.replace(/\\/g, '/'), winPath: s.replace(/\//g, '\\') };
+}
+/**
+ * 当 Windows 本机 Bash 报「找不到程序」时，零开销比对缓存的 WSL 工具表，
+ * 直接告诉模型和用户该工具已在 WSL 安装及建议调用方式（避免模型浪费 1-2 轮重新摸索）。
+ */
+export function findWslToolFallback(command, cacheOverride) {
+    const raw = String(command ?? '').trim();
+    if (!raw || /^(?:wsl(?:\.exe)?)\b/i.test(raw))
+        return null;
+    const c = cacheOverride ?? readCache();
+    if (!c?.distros?.length || !Array.isArray(c.tools) || !c.tools.length)
+        return null;
+    const def = c.distros.find(d => d.isDefault) ?? c.distros[0];
+    if (!def?.name)
+        return null;
+    const segments = raw.split(/\s*(?:&&|\|\||;|\|)\s*/).map(s => s.trim()).filter(Boolean);
+    const byLower = new Map(c.tools.map(t => [t.toLowerCase(), t]));
+    for (const seg of segments) {
+        let s = seg.replace(/^(?:&\s+)?(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S+)\s+)*/, '').trim();
+        if (!s || /^cd(?:\s|$)/i.test(s) || /^wsl(?:\.exe)?(?:\s|$)/i.test(s))
+            continue;
+        const m = /^['"]?([A-Za-z0-9_.-]+?)(?:\.exe)?['"]?(?=\s|$)/.exec(s);
+        if (!m)
+            continue;
+        const hit = byLower.get(m[1].toLowerCase());
+        if (!hit)
+            continue;
+        const linuxPath = typeof c.toolPaths?.[hit] === 'string' ? c.toolPaths[hit] : '';
+        const needsFullPath = Boolean(linuxPath && /\/\.local\/bin\/|\/\.cargo\/bin\/|\/go\/bin\//.test(linuxPath));
+        const invokeCmd = needsFullPath ? `wsl -d ${def.name} -- ${linuxPath}` : `wsl ${hit}`;
+        return {
+            distro: def.name,
+            tool: hit,
+            linuxPath,
+            invokeCmd,
+            zh: `Windows 未安装 · WSL(${def.name}) 可用`,
+            en: `[WSL Fallback] "${m[1]}" is not installed on Windows PATH, but "${hit}" IS installed in WSL (${def.name}${linuxPath ? ` at ${linuxPath}` : ''}). Re-run directly via \`${invokeCmd} ...\` (Windows drive paths are translated to /mnt/... automatically).`,
+        };
+    }
+    return null;
 }
 /** wsl -l -v（WSL_UTF8=1）→ [{ name, state, version, isDefault }] */
 export function parseWslList(text) {
@@ -48,7 +124,13 @@ export function wslSummary(c) {
     const pyExtra = c.wslPy?.version
         ? ` WSL Python: \`wsl python3\`=${c.wslPy.version}${c.wslPy.libs?.length ? ` [${c.wslPy.libs.join(', ')}]` : ''}.`
         : '';
-    return `WSL (Linux) is installed: ${def.name} (default)${others.length ? `, also ${others.join(', ')}` : ''}. Run Linux programs with \`wsl <command>\` from the shell tool (whole-argument Windows paths are translated to /mnt/c/… automatically).${tools ? ` Installed in ${def.name}: ${tools.join(', ')}.` : ' Check for a Linux tool with `wsl which <name>`.'}${pyExtra} Prefer these when a task needs Linux tooling that the Windows side lacks.`;
+    const localBinTools = c.toolPaths && typeof c.toolPaths === 'object'
+        ? Object.entries(c.toolPaths).filter(([, p]) => typeof p === 'string' && /\/\.local\/bin\/|\/\.cargo\/bin\/|\/go\/bin\//.test(p)).map(([k]) => k)
+        : [];
+    const localBinNote = localBinTools.length
+        ? ` User-bin WSL tools (${localBinTools.join(', ')}) live under ~/.local/bin — invoke via \`wsl bash -lc "<tool> ..."\` or full path.`
+        : '';
+    return `WSL (Linux) is installed: ${def.name} (default)${others.length ? `, also ${others.join(', ')}` : ''}. Run Linux programs with \`wsl <command>\` from the shell tool (whole-argument Windows paths are translated to /mnt/c/… automatically).${tools ? ` Installed in ${def.name}: ${tools.join(', ')}.` : ' Check for a Linux tool with `wsl which <name>`.'}${pyExtra}${localBinNote} Prefer these when a task needs Linux tooling that the Windows side lacks.`;
 }
 function run(args, timeoutMs) {
     return new Promise(resolve => {
@@ -96,11 +178,20 @@ export function refreshWslEnv({ force = false, afterUse = false, runImpl = run, 
         if (listText == null)
             return old;
         const distros = parseWslList(listText);
-        const next = { at: Date.now(), distros, tools: old?.tools ?? null, toolsAt: old?.toolsAt ?? null, toolsOf: old?.toolsOf ?? null, wslPy: old?.wslPy ?? null };
+        const next = {
+            at: Date.now(),
+            distros,
+            tools: old?.tools ?? null,
+            toolPaths: old?.toolPaths ?? null,
+            localBinCount: old?.localBinCount ?? null,
+            toolsAt: old?.toolsAt ?? null,
+            toolsOf: old?.toolsOf ?? null,
+            wslPy: old?.wslPy ?? null,
+        };
         const def = distros.find(d => d.isDefault) ?? distros[0];
         if (def && /^running$/i.test(def.state)) {
             const pyProbe = `command -v python3 >/dev/null 2>&1 && python3 -c "import sys,importlib.util as u;L=[m for m in ['pwn','Crypto','z3','angr','capstone','unicorn','scapy','volatility3','sympy','gmpy2'] if u.find_spec(m)];print('__WSL_PY__='+sys.version.split()[0]+':'+','.join(L))" 2>/dev/null`;
-            const script = `for t in ${WSL_TOOLS.join(' ')}; do command -v "$t" >/dev/null 2>&1 && printf '%s\\n' "$t"; done; ${pyProbe}; true`;
+            const script = `PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/bin:$PATH"; for t in ${WSL_TOOLS.join(' ')}; do p=$(command -v "$t" 2>/dev/null) && printf '%s\\n__WSL_PATH__=%s=%s\\n' "$t" "$t" "$p"; done; [ -d "$HOME/.local/bin" ] && printf '__WSL_LOCAL_BIN__=%s\\n' "$(ls -1 "$HOME/.local/bin" 2>/dev/null | wc -l | tr -d ' ')"; ${pyProbe}; true`;
             const found = await runImpl(['-d', def.name, '--exec', 'sh', '-c', script], 15_000);
             if (found != null) {
                 const lines = found.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -109,14 +200,39 @@ export function refreshWslEnv({ force = false, afterUse = false, runImpl = run, 
                     const m = /^__WSL_PY__=([^:]+):(.*)$/.exec(pyLine);
                     if (m) next.wslPy = { version: m[1], libs: m[2] ? m[2].split(',').filter(Boolean) : [] };
                 }
-                const have = new Set(lines.filter(l => !l.startsWith('__WSL_PY__=')));
+                const lbLine = lines.find(l => l.startsWith('__WSL_LOCAL_BIN__='));
+                if (lbLine) {
+                    const n = Number(lbLine.slice('__WSL_LOCAL_BIN__='.length));
+                    if (Number.isFinite(n) && n >= 0) next.localBinCount = n;
+                }
+                const toolPaths = {};
+                const have = new Set();
+                for (const line of lines) {
+                    if (line.startsWith('__WSL_PATH__=')) {
+                        const rest = line.slice('__WSL_PATH__='.length);
+                        const eq = rest.indexOf('=');
+                        if (eq > 0) {
+                            const name = rest.slice(0, eq);
+                            const loc = rest.slice(eq + 1);
+                            have.add(name);
+                            if (loc) toolPaths[name] = loc;
+                        }
+                        continue;
+                    }
+                    if (!line.startsWith('__WSL_'))
+                        have.add(line);
+                }
                 next.tools = WSL_TOOLS.filter(t => have.has(t));
+                if (Object.keys(toolPaths).length)
+                    next.toolPaths = toolPaths;
                 next.toolsAt = Date.now();
                 next.toolsOf = def.name;
             }
         }
         if (next.toolsOf && def && next.toolsOf !== def.name) {
             next.tools = null;
+            next.toolPaths = null;
+            next.localBinCount = null;
             next.wslPy = null;
         }
         try {

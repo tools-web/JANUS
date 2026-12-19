@@ -6,7 +6,7 @@ import path from 'node:path';
 import { PATHS, PRESETS, activeProviderName, allProfiles, loadConfig, localSubagentPolicy, modelFamily, needsSetup, parseModelSpec, readJSON, resolveProfile, resolveSecret, writeJSON, } from '../../src/config.js';
 import { isServiceUnavailable } from '../../src/context.js';
 import { BUILTIN_MCP, McpClient } from '../../src/mcp.js';
-import { listModels, presetByURL } from '../../src/probe.js';
+import { listModels, presetModelsFor } from '../../src/probe.js';
 import { createLocalCheckRegistry, inspectLocalProvider, isLoopbackURL, isManagedLocalIntegration, localIntegrationLabel, localProviderEndpoints } from '../../src/local-provider.js';
 import { StrataLauncher, detectStrata } from '../../src/strata-launcher.js';
 import { BasaltLauncher, detectBasalt } from '../../src/basalt-launcher.js';
@@ -15,6 +15,7 @@ import { estimateCost } from '../../src/agent.js';
 import { HOOK_EVENTS } from '../../src/hooks.js';
 import { createProvider, testProviderModel } from '../../src/providers/index.js';
 import { serviceTierInfo, validateServiceTier } from '../../src/service-tier.js';
+import { ASTRA_63, isStandardOpenAIBase, supportsUltra } from '../../src/astra.js';
 import { INIT_PROMPT, expandSkillInvocation, loadAgents, loadCommands, loadSkills } from '../../src/prompt.js';
 import { resolveForensicsTools } from '../../src/forensics-env.js';
 export { appendMemory } from '../../src/prompt.js';
@@ -147,17 +148,18 @@ export function configView(cfg = loadConfig()) {
         // 环境变量带来的内置 provider，没有 key 就不显示，免得列表里一堆不可用项
         if (!own && !key)
             continue;
-        // 预设：先按名字，再按地址（服务名是自己起的，比如「GLM」，按名字对不上；0.19.0）
-        const preset = PRESETS.find(x => x.name === name) ?? presetByURL(r?.baseURL ?? p.baseURL, p.type ?? 'openai');
         const group = r ? modelGroupKey(r) : `${name}|unresolved`;
         const fetched = r ? cache[group]?.models ?? [] : [];
         // 顺序：当前配置的 → 自己保存的 → 服务商接口返回的（拉到了就以它为准，不再混预设猜测）→ 预设候选
-        const models = [...new Set([r?.model ?? p.model, ...(Array.isArray(own?.models) ? own.models : []), ...fetched, ...(fetched.length ? [] : preset?.models ?? [])].filter(Boolean))];
+        const candidates = fetched.length ? fetched : presetModelsFor(r ?? p, name);
+        const models = [...new Set([r?.model ?? p.model, ...(Array.isArray(own?.models) ? own.models : []), ...candidates].filter(Boolean))];
         profiles.push({
             group,
             modelsFetched: fetched.length > 0,
             modelsError: r ? cache[group]?.error : undefined,
             name,
+            ...(typeof p.local === 'boolean' ? { local: p.local } : {}),
+            ...(isStandardOpenAIBase(r ?? p) && supportsUltra({ ...(r ?? p), model: ASTRA_63.id }) ? { ultraModel: ASTRA_63.id } : {}),
             type: p.type ?? 'openai',
             integration: r?.integration ?? p.integration,
             apiMode: r?.apiMode ?? p.apiMode ?? (['responses', 'chat-completions'].includes(p.capabilities?.apiMode) ? p.capabilities.apiMode : undefined),
