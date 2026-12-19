@@ -5,6 +5,8 @@ import { attachmentLabel, attachmentOpenPath, pathAttachment } from './attachmen
 import { imageFromDataUrl } from './attachment-image.js';
 import { attachmentOcrButton } from './attachment-ocr.js';
 import { renderAttachmentTriageBar } from './attachment-triage.js';
+import { renderInputTriageBar } from './input-triage.js';
+import { openCodecModal } from './codec-modal.js';
 import { S, emit } from './state.js';
 import { effectiveHomeOptions } from './home-options.js';
 import { clear, fmtTokens, h, icon, imgSrc, modelLabel } from './dom.js';
@@ -277,6 +279,8 @@ export class Composer {
     atts = [];
     attsEl = h('div', { class: 'atts', hidden: true, role: 'group', 'aria-label': '待发送附件' });
     triageBarEl = h('div', { class: 'attachment-triage', hidden: true, role: 'region', 'aria-label': '附件智能分诊快捷建议', style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:4px 8px 6px' });
+    inputTriageEl = h('div', { class: 'input-triage', hidden: true, role: 'region', 'aria-label': '输入内容本地即诊建议', style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:4px 8px 6px' });
+    inputTriageDismissed = '';
     wfHintEl = h('div', { class: 'wf-auto-hint', hidden: true, role: 'region', 'aria-label': '智能推荐工作流' });
     wfHintEpoch = 0;
     wfHintTimer = null;
@@ -314,6 +318,7 @@ export class Composer {
             this.updatePopup();
             this.updateSend();
             this.scheduleWfHint();
+            this.refreshInputTriage();
         });
         this.ta.addEventListener('keydown', e => this.onKey(e));
         this.ta.addEventListener('paste', e => this.onPaste(e));
@@ -437,15 +442,63 @@ export class Composer {
     }
     scheduleWfHint() {
         clearTimeout(this.wfHintTimer);
+        this.refreshInputTriage();
         if (!this.hk.runRecommendedWorkflow)
             return;
         this.wfHintTimer = setTimeout(() => void this.refreshWfHint(), 240);
+    }
+    refreshInputTriage() {
+        if (typeof renderInputTriageBar !== 'function' || !this.inputTriageEl)
+            return;
+        renderInputTriageBar(this.inputTriageEl, this.ta.value, {
+            dismissedText: this.inputTriageDismissed,
+            onDismiss: (txt) => {
+                this.inputTriageDismissed = txt;
+                this.inputTriageEl.hidden = true;
+                this.inputTriageEl.replaceChildren();
+            },
+            onReplace: (txt) => {
+                this.ta.value = txt;
+                this.autosize();
+                this.updateSend();
+                this.refreshInputTriage();
+                this.ta.focus();
+            },
+            onAppend: (txt) => {
+                const cur = this.ta.value.trim();
+                this.ta.value = cur ? `${cur}\n\n${txt}` : txt;
+                this.autosize();
+                this.updateSend();
+                this.refreshInputTriage();
+                this.ta.focus();
+            },
+            onCopy: (txt) => {
+                void navigator.clipboard?.writeText?.(txt).then(() => toast('已复制明文到剪贴板', 'ok')).catch(() => {});
+            },
+            onOpenCodec: (txt) => {
+                if (typeof openCodecModal === 'function') {
+                    openCodecModal(txt, {
+                        fillComposer: (val) => {
+                            const cur = this.ta.value.trim();
+                            this.ta.value = cur ? `${cur}\n${val}` : val;
+                            this.autosize();
+                            this.updateSend();
+                            this.ta.focus();
+                        },
+                    });
+                }
+            },
+        });
     }
     clearWfHint() {
         clearTimeout(this.wfHintTimer);
         this.wfHintEpoch++;
         this.wfHintEl.hidden = true;
         this.wfHintEl.replaceChildren();
+        if (!this.ta.value.trim()) {
+            this.inputTriageDismissed = '';
+            this.refreshInputTriage();
+        }
     }
     currentModelIsLocal() {
         const st = this.hk.state();
@@ -828,7 +881,8 @@ export class Composer {
             { name: 'race', description: '同题多路/多模型并发竞速夺旗（首旗自动取消冗余轨道 · /race <目标>）' },
             { name: 'skill-doctor', description: '零开销静态体检全部 SKILL.md（缺头/重名/过长/断链/可疑指令）' },
             { name: 'java-audit', description: 'Java / Spring / MyBatis 白盒证据审计工作台（15 类预筛 · 锚点核验 · Gap 门禁 · 盲审）' },
-            { name: 'env', description: '本机融合环境驾驶舱（Windows 120+ 工具链 · WSL2 与路径互转 · GDB/Ghidra/IDA MCP 一键桥接）' },
+            { name: 'env', description: '本机融合环境驾驶舱（Windows 120+ 工具链 · GPU/显存 · WSL2 代理与路径 · 逆向 MCP 一键桥接）' },
+            { name: 'codec', description: '随手编解码与哈希工作台（0ms 零 LLM · Magic 自动剥离 · JWT 解析 · 单字节 XOR · SHA/时间戳）' },
         ];
         try {
             const list = await call('commands.list', cwd);
@@ -1201,7 +1255,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts ', '/skill-doctor ', '/java-audit ', '/env '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts ', '/skill-doctor ', '/java-audit ', '/env ', '/codec '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────

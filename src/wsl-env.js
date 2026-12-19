@@ -95,6 +95,86 @@ export function findWslToolFallback(command, cacheOverride) {
     }
     return null;
 }
+
+const PY_MODULE_ALIASES = new Map([
+    ['pwn', 'pwn'],
+    ['pwntools', 'pwn'],
+    ['pwnlib', 'pwn'],
+    ['crypto', 'Crypto'],
+    ['cryptodome', 'Crypto'],
+    ['pycryptodome', 'Crypto'],
+    ['z3', 'z3'],
+    ['z3-solver', 'z3'],
+    ['angr', 'angr'],
+    ['capstone', 'capstone'],
+    ['unicorn', 'unicorn'],
+    ['scapy', 'scapy'],
+    ['volatility3', 'volatility3'],
+    ['sympy', 'sympy'],
+    ['gmpy2', 'gmpy2'],
+]);
+
+/**
+ * 当 Windows 本机 Python 报 ModuleNotFoundError / ImportError，而对应安全/数理库已装在 WSL Python 中时，
+ * 零开销给出直接切换 `wsl python3` 的回退建议（避免在 Windows 上折腾无法编译的 pwntools/angr 等库）。
+ */
+export function findWslPythonFallback(output, command = '', cacheOverride) {
+    if (/^(?:wsl(?:\.exe)?)\b/i.test(String(command ?? '').trim()))
+        return null;
+    const text = String(output ?? '');
+    const m = /No module named ['"]([A-Za-z0-9_.-]+)['"]/i.exec(text);
+    if (!m)
+        return null;
+    const rawMod = m[1].split('.')[0];
+    const canonical = PY_MODULE_ALIASES.get(rawMod.toLowerCase()) || rawMod;
+    const c = cacheOverride ?? readCache();
+    const libs = Array.isArray(c?.wslPy?.libs) ? c.wslPy.libs : [];
+    if (!libs.length || !c?.distros?.length)
+        return null;
+    const matchedLib = libs.find(l => l.toLowerCase() === canonical.toLowerCase());
+    if (!matchedLib)
+        return null;
+    const def = c.distros.find(d => d.isDefault) ?? c.distros[0];
+    if (!def?.name)
+        return null;
+    const pyVer = c.wslPy?.version ? ` Python ${c.wslPy.version}` : '';
+    return {
+        distro: def.name,
+        module: rawMod,
+        matchedLib,
+        zh: `Windows 缺库 · WSL Python 已装 ${matchedLib}`,
+        en: `[WSL Python Fallback] Windows Python lacks "${rawMod}", which IS ALREADY installed in WSL (${def.name}${pyVer}, libs: ${libs.join(', ')}). Re-run directly via \`wsl python3 ...\` instead of pip-installing on Windows (Windows paths are translated to /mnt/... automatically).`,
+    };
+}
+
+/** 识别 Windows ↔ WSL 混跑时最常见的 3 类确定性故障（ELF 误在 Win 跑 / CRLF 脚本换行 / WSL NAT 代理连不上） */
+export function diagnoseWslRuntimeFailure(output, { isWslCmd = false, platform = process.platform } = {}) {
+    if (platform !== 'win32')
+        return null;
+    const s = String(output ?? '');
+    if (!isWslCmd && /(?:cannot execute binary file|Exec format error|不是有效的\s*Win32\s*应用程序|not a valid Win32 application)/i.test(s)) {
+        return {
+            code: 'elf-on-windows',
+            zh: 'Linux 二进制请在 WSL 运行',
+            en: '[WSL Runtime Hint] This looks like a Linux ELF binary executed directly on Windows. Run it inside WSL via `wsl ./<binary>` (make sure it is executable with `wsl chmod +x <binary>`).',
+        };
+    }
+    if (isWslCmd && /(?:\^M:\s*bad interpreter|bad interpreter:\s*No such file or directory|\$'\\r':\s*command not found|syntax error near unexpected token `\$'\\r'')/i.test(s)) {
+        return {
+            code: 'wsl-crlf',
+            zh: 'WSL 脚本含 Windows CRLF 换行',
+            en: "[WSL Runtime Hint] The script has Windows CRLF (\\r\\n) line endings which break Linux shebangs/shell parsing. Strip CR before running in WSL: `wsl sed -i 's/\\r$//' <script>`.",
+        };
+    }
+    if (isWslCmd && /(?:Failed to connect to 127\.0\.0\.1|Could not resolve host|Temporary failure in name resolution|ProxyError|Connection refused)/i.test(s) && /127\.0\.0\.1|localhost|proxy|resolve|name resolution/i.test(s)) {
+        return {
+            code: 'wsl-nat-proxy',
+            zh: 'WSL 网络/代理受限（查 /env 代理诊断）',
+            en: '[WSL Runtime Hint] Network access failed inside WSL (common when Windows uses a localhost proxy while WSL2 is in NAT mode). Open `/env` -> WSL2 tab for the host-gateway proxy export or mirrored networking snippet.',
+        };
+    }
+    return null;
+}
 /** wsl -l -v（WSL_UTF8=1）→ [{ name, state, version, isDefault }] */
 export function parseWslList(text) {
     const out = [];

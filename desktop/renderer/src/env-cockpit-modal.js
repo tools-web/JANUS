@@ -4,9 +4,9 @@ import { clear, h } from './dom.js';
 import { copyText, errorToast, openDialog, toast } from './ui.js';
 
 const TABS = [
-    ['overview', '总览与逆向 MCP 桥接'],
+    ['overview', '总览 · 硬件 · MCP'],
     ['windows', 'Windows 工具链'],
-    ['wsl', 'WSL2 与路径互转'],
+    ['wsl', 'WSL2 · 代理 · 路径'],
 ];
 
 function badge(text, tone = '') {
@@ -137,9 +137,23 @@ export function openEnvCockpitModal(initialTab = 'overview') {
             h('div', { style: 'font-size:11.5px;font-weight:600' }, d.label),
             h('div', { style: 'font-size:11px;color:var(--fg-muted, #8b949e);margin-top:2px' }, `就绪 ${d.ready} / ${d.total}`))));
 
+        const gpu = snap.gpu || { available: false };
+        const gpuCard = gpu.available && gpu.primary
+            ? h('div', { style: 'padding:9px 11px;border-radius:8px;border:1px solid var(--border, #30363d);background:rgba(63,185,80,.06);display:flex;flex-direction:column;gap:4px;font-size:12px' },
+                h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' },
+                    h('strong', null, `GPU 硬件：${gpu.primary.name}`),
+                    badge(`${(gpu.primary.totalMiB / 1024).toFixed(1)} GB 显存（空闲 ${(gpu.primary.freeMiB / 1024).toFixed(1)} GB）`, 'ok'),
+                    gpu.primary.driver ? badge(`Driver ${gpu.primary.driver}`) : null,
+                    gpu.recommendation?.hashcatGpu ? badge('hashcat GPU 就绪', 'info') : null,
+                ),
+                h('div', { style: 'font-size:11.5px;color:var(--fg-muted, #8b949e)' },
+                    `本地模型建议（Basalt / Strata / Ollama）：${gpu.recommendation?.recommended || ''} — ${gpu.recommendation?.note || ''}`))
+            : null;
+
         clear(panel,
             topBar,
             actions,
+            gpuCard,
             h('strong', { style: 'font-size:12.5px' }, '本机逆向与调试 MCP 一键桥接（仅限 127.0.0.1 回环 / WSL stdio）'),
             ...mcpCards,
             h('strong', { style: 'font-size:12.5px;margin-top:2px' }, '四大场景工具就绪概览（点击直达明细）'),
@@ -258,12 +272,35 @@ export function openEnvCockpitModal(initialTab = 'overview') {
                 (wsl.wslPy.libs || []).length ? wsl.wslPy.libs.join(' · ') : '未检测到常用安全扩展库')
             : null;
 
+        const proxy = snap.wslProxy || {};
+        const proxyCard = proxy.applicable
+            ? h('div', {
+                style: `padding:10px;border-radius:8px;border:1px solid ${proxy.proxyMismatch ? '#d29922' : 'var(--border, #30363d)'};background:${proxy.proxyMismatch ? 'rgba(210,153,34,.08)' : 'rgba(127,127,127,.04)'};display:flex;flex-direction:column;gap:6px;font-size:12px`,
+            },
+            h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' },
+                h('strong', null, 'WSL2 网络与 Windows 代理智诊'),
+                badge(`网络模式：${proxy.networkingMode || 'nat'}`, proxy.networkingMode === 'mirrored' ? 'ok' : 'info'),
+                proxy.proxyEnabled ? badge(`系统代理：${proxy.proxyDisplay || '已启用'}`, proxy.proxyMismatch ? 'warn' : 'ok') : badge('系统代理未开启'),
+                proxy.proxyMismatch ? badge('NAT 未镜像 localhost 代理', 'warn') : null,
+            ),
+            proxy.proxyMismatch
+                ? h('div', { style: 'font-size:11.5px;color:var(--fg-muted, #8b949e)' },
+                    '检测到 Windows 启用了本机回环代理但 ~/.wslconfig 未设为 mirrored，WSL 内 curl / pip / uv 联网可能失败且每次 wsl 调用都会输出代理警告。以下提供两种只读复制方案（绝不私改你的系统配置）：')
+                : h('div', { style: 'font-size:11.5px;color:var(--fg-muted, #8b949e)' },
+                    proxy.networkingMode === 'mirrored' ? '已启用 WSL2 mirrored 镜像网络，与 Windows 代理兼容。' : '未发现回环代理冲突。'),
+            proxy.proxyMismatch ? h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+                h('button', { class: 'btn sm primary', onClick: () => void copyText(proxy.mirroredSnippet).then(() => toast('已复制 .wslconfig mirrored 配置，粘贴到 %USERPROFILE%\\.wslconfig 后执行 wsl --shutdown 生效', 'ok')) }, '复制 .wslconfig mirrored 配置'),
+                proxy.natExportCmd ? h('button', { class: 'btn sm', onClick: () => void copyText(proxy.natExportCmd).then(() => toast('已复制 WSL NAT 网关代理命令（需代理客户端开启「允许局域网连接」）', 'ok')) }, '复制 NAT 临时代理命令') : null,
+            ) : null)
+            : null;
+
         clear(panel,
             h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
                 badge(wsl.available ? `默认发行版：${wsl.defaultDistro} (${wsl.state || 'cached'})` : '未检测到 WSL', wsl.available ? 'ok' : 'warn'),
                 wsl.localBinCount != null ? badge(`~/.local/bin 共 ${wsl.localBinCount} 个程序`, 'info') : null,
                 h('button', { class: 'btn primary sm', style: 'margin-left:auto', disabled: busy, onClick: () => void load(true) }, busy ? '刷新中…' : '刷新 WSL 工具与 Python 库'),
             ),
+            proxyCard,
             pyInfo,
             h('strong', { style: 'font-size:12px' }, `已识别 Linux 工具（${wslTools.length}，Windows 缺命令时自动提示回退到 WSL）`),
             toolChips,

@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.34.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.35.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.35.0**　新增 **WSL Python 安全库自动回退与 ELF/CRLF/代理报错智诊**、`/env` **GPU 显存本地模型建议与 WSL2 代理智诊**、**输入框 0ms 粘贴即诊条**（JWT / Base64 秒解 / `nc` 靶机 / 哈希 / CVE），以及内置零 LLM **`/codec` 随手编解码与哈希工作台**（Magic 剥离 · JWT · 单字节 XOR · SHA）。
 
 **v2.34.0**　新增 **`/env` 本机融合环境驾驶舱**（120+ Windows 工具链 × WSL2 联合工具与路径互转 × GDB/Ghidra/IDA MCP 本机回环一键桥接）、WSL `~/.local/bin` 与缺命令零成本回退、**附件拖入即诊**快捷芯片，并合入浏览器快照隐私脱敏与 `read_window` 静态窗体文字读取。
 
@@ -66,6 +68,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **WSL Python 回退 · GPU/代理智诊 · 粘贴即诊 · `/codec` 编解码台（v2.35.0）** | Windows Python 缺 `pwn`/`angr`/`z3`/`Crypto`/`volatility3` 自动提示改走已装库的 `wsl python3`，同步智诊 ELF/CRLF/NAT 代理报错；`/env` 接入只读 GPU 显存本地模型建议与 WSL2 代理冲突检测；输入框粘贴 JWT/Base64/Hex/`nc`/Web URL/哈希/CVE 时 0ms 本地预览并给出快捷芯片；内置 `/codec` 零 LLM CyberChef-Lite（Magic 自动剥离 · JWT · 单字节 XOR 爆破 · 时间戳与 SHA 哈希） |
 | **融合环境驾驶舱 `/env` · WSL2 联动 · 附件即拖即诊 · 隐私加固（v2.34.0）** | 输入 `/env` 一屏查看 120+ Windows 工具链与 WSL2 42 项 Linux 工具（含 `~/.local/bin` 发现与路径互转），自动发现并一键桥接本机 `gdb-mdb-mcp` / `ghidra-mcp` / `ida-pro-mcp`；Windows 缺命令自动提示 WSL 回退；拖入 JAR/ELF/PCAP/镜像自动浮现一键提示词芯片；同步合入浏览器快照密码/OTP 脱敏、`read_window` 静态控件文字读取与 Astra 模型配置 |
 | **Freefall 逐步操作（v2.33.0）** | 核对窗口和落点，单步执行并回看变化，拦截重复输入，支持本地口令与鼠标接管。[操作说明](docs/computer-control.md) |
 | **屏幕文字定位与工具管理（v2.31.0）** | 纯文字模型也能按画面文字定位按钮，新增 8 个文件、表格和统计工具。[使用说明](docs/computer-control.md) |

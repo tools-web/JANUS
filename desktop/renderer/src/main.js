@@ -60,6 +60,7 @@ import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
 import { openDefenseLabModal } from './defense-lab-modal.js';
 import { openJavaAuditModal } from './java-audit-modal.js';
 import { openEnvCockpitModal } from './env-cockpit-modal.js';
+import { openCodecModal } from './codec-modal.js';
 import { installMotionPause } from './motion-pause.js';
 const app = document.getElementById('app');
 const layout = h('div', { class: 'layout' });
@@ -2799,6 +2800,17 @@ async function send(text, atts) {
             const tab = cmd[1] === 'wsl' ? 'wsl' : (arg.trim() === 'windows' || arg.trim() === 'wsl' ? arg.trim() : 'overview');
             return void openEnvCockpitModal(tab);
         }
+        if (cmd[1] === 'codec' || cmd[1] === 'cyber' || cmd[1] === 'jwt') {
+            return void openCodecModal(arg.trim(), {
+                fillComposer: (val) => {
+                    const cur = composer.ta.value.trim();
+                    composer.ta.value = cur ? `${cur}\n${val}` : val;
+                    composer.autosize();
+                    composer.updateSend();
+                    composer.ta.focus();
+                },
+            });
+        }
         if (cmd[1] === 'race') {
             const target = arg.trim();
             if (!target) {
@@ -3600,7 +3612,8 @@ function paletteCommands() {
         { label: 'AgentShield 安全姿态与 MCP 指纹钉扎…', icon: 'shield-check', hint: '/shield · 0–100 评分与重钉', run: () => openInsightsModal('shield') },
         { label: '双层抗 AI 渗透防御台（欺骗 · 自适应 WAF · 覆盖率）…', icon: 'shield', hint: '/defense · 零 LLM 反代 / ModSecurity', run: () => openDefenseModal('deception') },
         { label: 'Java 白盒代码审计工作台（15 类 · Gap 门禁 · 盲审）…', icon: 'search', hint: '/java-audit · 零编译索引 / SHA-256 锚点', run: () => openJavaAuditModal(currentLoc()) },
-        { label: '本机融合环境驾驶舱（Windows · WSL2 · 逆向 MCP）…', icon: 'terminal', hint: '/env · 120+ 工具链 / GDB·Ghidra·IDA MCP 一键桥接', run: () => openEnvCockpitModal('overview') },
+        { label: '本机融合环境驾驶舱（Windows · GPU · WSL2 代理 · 逆向 MCP）…', icon: 'terminal', hint: '/env · 120+ 工具链 / 显存建议 / MCP 桥接', run: () => openEnvCockpitModal('overview') },
+        { label: '随手编解码与哈希工作台（Magic 剥离 · JWT · XOR）…', icon: 'code', hint: '/codec · 0ms 零 LLM 本地 CyberChef-Lite', run: () => openCodecModal('', { fillComposer: (val) => { const cur = composer.ta.value.trim(); composer.ta.value = cur ? `${cur}\n${val}` : val; composer.autosize(); composer.updateSend(); composer.ta.focus(); } }) },
         { label: '程序性本能记忆（Instincts）管理…', icon: 'spark', hint: '/instincts · 置信度强化与清理', run: () => openInsightsModal('instincts') },
         { label: '技能库健康体检（Skill Doctor）…', icon: 'check', hint: '/skill-doctor · 缺头/重名/断链/注入静态检查', run: () => openSkillDoctorModal(currentLoc()) },
         { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 70+ 条实战卡与现成命令', run: () => openSapperModal('kb') },

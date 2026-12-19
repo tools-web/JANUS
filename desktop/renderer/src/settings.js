@@ -2242,7 +2242,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.34.0（2026-12-19）'),
+        ...section('本版更新 · 2.35.0（2026-12-19）'),
+        group(
+            row('WSL Python 安全库自动回退与运行报错智诊', 'src/wsl-env.js 与 src/tools/bash.js 新增零开销回退识别：Windows Python 报 ModuleNotFoundError 且对应库（pwn / angr / z3 / Crypto / capstone / unicorn / scapy / volatility3 / sympy / gmpy2）已装在 WSL 时直接提示改走 wsl python3；同步识别 Linux ELF 误在 Windows 运行、WSL 脚本含 CRLF 换行与 WSL NAT 代理连不上等高频报错并给出一步修复建议。'),
+            row('/env 硬件显存 Sizing 与 WSL2 代理智诊', 'src/env-cockpit.js 与 /env 驾驶舱新增只读 GPU/显存探测（支持按总/空闲显存为 Basalt / Strata / Ollama 给出量化与上下文档位及 hashcat GPU 就绪提示）与 Windows 回环代理 × ~/.wslconfig networkingMode 冲突检测，提供一键复制 mirrored 配置或 NAT 网关代理命令（绝不私改系统配置）。'),
+            row('输入框智能粘贴即诊（0ms 本地零 LLM 预览）', '新增 desktop/renderer/src/input-triage.js：粘贴或输入 JWT、Base64/Hex 编码串、nc 远程 TCP 靶机、Web 靶机 URL、MD5/SHA/bcrypt 哈希、CVE/GHSA 编号或 Windows/WSL 路径时，0ms 本地即时解码预览或浮现一键填入芯片（点击不自动发送，可随时一键忽略）。'),
+            row('/codec 随手编解码与哈希工作台（CyberChef-Lite）', '新增 desktop/renderer/src/codec-lab.js 与 /codec 弹窗（别名 /cyber、/jwt，支持 Ctrl+K）：纯本地零 LLM 多层 Magic 自动剥离（URL/Base64/Hex/Base32/Binary/Unicode）、JWT 无联网结构解析与风险提醒、单字节 XOR 全 255 键评分爆破、Unix 时间戳互转与 Web Crypto SHA-1/256/384/512 哈希。'),
+        ),
+        ...section('2.34.0（2026-12-19）'),
         group(
             row('/env 本机融合环境驾驶舱与逆向/调试 MCP 一键桥接', '新增 src/env-cockpit.js 与 /env 弹窗（Ctrl+K 可达，零 LLM 消耗）：一屏展示 120+ Windows 安全/逆向/取证/编程工具就绪度、WSL2 联合工具与 Python 安全栈、实时 Windows↔WSL 路径互转器，并自动发现本机 WSL gdb-mdb-mcp、GhidraMCP 与 IDA Pro MCP（含标准用户插件目录），支持严格回环/WSL 校验后一键写入并重载 MCP 配置。'),
             row('Windows ↔ WSL2 深度工具融合与缺命令零成本回退', '升级 src/wsl-env.js 与 src/tools/bash.js：WSL 探测扩展至 42 项（新增 ROPgadget / one_gadget / patchelf / seccomp-tools / readelf / objdump / nm / r2 / gdbserver / socat / uv / mdb-mcp）并补全 ~/.local/bin 路径发现（仍不主动冷启停着的 WSL）；Windows 本机 Bash 报「找不到程序」且该工具已装在 WSL 时，直接附带一行建议调用命令，避免浪费模型回合。'),
