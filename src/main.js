@@ -6,6 +6,7 @@ import { expandMentions } from './mentions.js';
 import { PATHS, PRESETS, activeProviderName, allProfiles, isTrusted, loadConfig, needsSetup, readJSON, resolveSecret, resolveProfile, saveConfig, setTrusted, } from './config.js';
 import { sshHost, closeAllSsh } from './ssh.js';
 import { createProvider } from './providers/index.js';
+import { supportsUltra } from './astra.js';
 import { builtinMcpConfigs, connectMcp, isBuiltinMcp } from './mcp.js';
 import { INIT_PROMPT, appendMemory, expandSkillInvocation, loadCommands } from './prompt.js';
 import { installSkillsFromGithub } from './skillinstall.js';
@@ -20,7 +21,7 @@ import { makeAgentDoctorTool } from './tools/agent-doctor.js';
 import { runEval, formatResults, TASKS } from './eval.js';
 import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
-const VERSION = '2.33.0';
+const VERSION = '2.34.0';
 /** /tries：让主 agent 并行试 N 条路再核验的指令（参考 VeriHarness 的证据核验、测试时并行扩展）。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：
@@ -56,7 +57,7 @@ const HELP = `solo ${VERSION} — 简洁好用的终端编程 Agent
   -m, --model <名称>         指定模型（默认 claude-opus-5-5）
       --provider <名称>      指定 provider（claude / openai / 你在配置里定义的名字）
       --mode <模式>          ask | edits | plan | auto | yolo；--yolo / --auto 是简写
-      --effort <级别>        Claude 思考力度：low | medium | high | xhigh | max
+      --effort <级别>        思考力度 low | medium | high | xhigh | max | ultra（仅支持的模型）
       --setup                重新运行配置向导
 
   子命令：
@@ -74,7 +75,7 @@ const SLASH_HELP = [
     ['/model [名称]', '查看或切换模型'],
     ['/provider [名称]', '查看或切换 provider'],
     ['/mode [ask|edits|plan|auto|yolo]', '切换权限模式（不带参数则循环切换）'],
-    ['/effort [级别|off]', 'Claude 思考力度'],
+    ['/effort [级别|off]', '调整当前模型的思考力度'],
     ['/thinking', '显示/隐藏思考过程'],
     ['/cost', 'token 用量与费用'],
     ['/resume', '恢复历史会话'],
@@ -656,10 +657,11 @@ async function main() {
                 return;
             }
             case 'effort': {
+                const levels = supportsUltra(agent.provider.r) ? [...EFFORTS, 'ultra'] : EFFORTS;
                 if (!arg)
-                    return void say(`思考力度：${agent.effort ?? '默认'} ${c.dim(`（可选 ${EFFORTS.join(' / ')} / off）`)}`);
-                if (arg !== 'off' && !EFFORTS.includes(arg))
-                    return void say(c.red(`可选：${EFFORTS.join(' / ')} / off`));
+                    return void say(`思考力度：${agent.effort ?? '默认'} ${c.dim(`（可选 ${levels.join(' / ')} / off）`)}`);
+                if (arg !== 'off' && !levels.includes(arg))
+                    return void say(c.red(`可选：${levels.join(' / ')} / off`));
                 agent.effort = arg === 'off' ? undefined : arg;
                 say(c.green(`✓ 思考力度：${agent.effort ?? '默认'}`));
                 return;

@@ -386,13 +386,22 @@ function Add-ObservedText($Element, $Properties, $Target, $Kind) {
             !$Properties.IsEnabled -or $Properties.IsPassword -isnot [bool] -or $Properties.IsPassword) { return }
         $class = $Properties.ClassName
         $label = $Kind -eq 'Text'
-        if ($label) {
+        $calcOutput = $label -and $Properties.AutomationId -ceq 'CalculatorResults' -and
+            $Target.process -in 'ApplicationFrameHost','CalculatorApp','Calculator' -and $Target.title -match '^(计算器|計算機|Calculator)$'
+        if ($calcOutput) {
+            # A UIA result may be virtual with no child HWND. Only its keyed
+            # digest is needed for change detection, never the value or history.
+            if (![SoloWin32]::OnTop([IntPtr]$Target.hwnd,$Target.pid)) { return }
+            $sample = [string]$Element.Current.Name
+            if (!$sample -or $sample.Length -gt 128) { return }
+        } elseif ($label) {
             if ($observation.labels -ge 6 -or ($class -ne 'Static' -and (Get-WinFormsKind $Properties) -ne 'Text')) { return }
         } else {
             $notepad = $Target.process -eq 'notepad' -and $class -match '^RichEdit(?:D2D(?:PT)?|[0-9]+W)$'
             if ($observation.edit -or ($Kind -ne 'Edit' -and !($Kind -eq 'Document' -and $notepad)) -or
                 (!$notepad -and $class -ne 'Edit' -and (Get-WinFormsKind $Properties) -ne 'Edit')) { return }
         }
+        if (!$calcOutput) {
         $root = [IntPtr]$Target.hwnd
         $child = [IntPtr]$Properties.NativeWindowHandle
         $style = [SoloWin32]::EditStyle($root,$Target.pid,$child,$class)
@@ -432,6 +441,7 @@ function Add-ObservedText($Element, $Properties, $Target, $Kind) {
                 $sample = $pattern.Current.Value
                 if ($sample.Length -gt 2048) { $sample = $sample.Substring(0,1024) + $sample.Substring($sample.Length-1024) }
             } else { $sample = [SoloWin32]::EditMarker($root,$Target.pid,$child,$class) }
+        }
         }
         if ($null -eq $sample) { return }
         $bytes = [Text.Encoding]::Unicode.GetBytes($sample)
@@ -507,6 +517,11 @@ function Get-ControlInfo($Element, $Properties, [bool]$IncludeValue, $Target) {
 }
 
 function Read-WindowTree($Target, [string]$Identity = '') {
+    $calculator = $Target.process -in 'ApplicationFrameHost','CalculatorApp','Calculator' -and $Target.title -match '^(计算器|計算機|Calculator)$'
+    $staticOnly = $Action -eq 'ui_tree' -and $SubAction -eq 'visible_text'
+    if ($staticOnly -and ($Identity -or $Selector -or !$Target.fg -or $Target.minimized)) {
+        throw '读取窗口文字需要唯一的前台窗口。'
+    }
     $matchFilter = $null
     if ($Selector) {
         $matchFilter = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Selector)) | ConvertFrom-Json
@@ -535,7 +550,7 @@ function Read-WindowTree($Target, [string]$Identity = '') {
     $items = [System.Collections.Generic.List[object]]::new()
     $limit = [Math]::Max(1, [Math]::Min(200, $MaxElements))
     if ($matchFilter) { $limit = 2 }
-    $depthLimit = if ($Identity) { 12 } else { [Math]::Max(1, [Math]::Min(12, $MaxDepth)) }
+    $depthLimit = if ($staticOnly) { 20 } elseif ($Identity) { 12 } else { [Math]::Max(1, [Math]::Min(12, $MaxDepth)) }
     $visited = 0
     $truncated = $false
     while ($queue.Count -gt 0 -and $items.Count -lt $limit -and $visited -lt 1400) {
@@ -556,7 +571,25 @@ function Read-WindowTree($Target, [string]$Identity = '') {
                     if ($observation -and $observation.labels -lt 6 -and ($native -eq 'Text' -or $kind -eq 'Text')) {
                         Add-ObservedText $el $props $Target 'Text'
                     }
-                    if ($interactive.Contains($kind) -or $native -in 'Edit','Button' -or
+                    if ($staticOnly) {
+                        # Exclude complete edit subtrees. Never request ValuePattern, document
+                        # contents, or clickable identities in this read-only projection.
+                        if ($props.IsPassword -or $kind -in 'Edit','ComboBox','Spinner' -or $native -eq 'Edit') { continue }
+                        if (($kind -eq 'Text' -or $native -eq 'Text') -and !$props.IsOffscreen -and
+                            (!$calculator -or $props.AutomationId -ceq 'CalculatorResults')) {
+                            $box = $props.BoundingRectangle
+                            if ($box.IsEmpty -or $box.Width -lt 1 -or $box.Height -lt 1 -or
+                                $box.Right -le $Target.x -or $box.Bottom -le $Target.y -or
+                                $box.Left -ge ($Target.x+$Target.w) -or $box.Top -ge ($Target.y+$Target.h)) { continue }
+                            $name = ([string]$el.Current.Name).Trim()
+                            if ($name -and (!$search -or $name.ToLowerInvariant().Contains($search))) {
+                                $items.Add([PSCustomObject]@{ type='Text'; name=$name.Substring(0,[Math]::Min(360,$name.Length))
+                                    nameTruncated=$name.Length -gt 360; password=$false; x=[int]$box.X; y=[int]$box.Y
+                                    id=$(if ($calculator) { 'CalculatorResults' } else { '' })
+                                    w=[int]$box.Width; h=[int]$box.Height })
+                            }
+                        }
+                    } elseif ($interactive.Contains($kind) -or $native -in 'Edit','Button' -or
                         ($native -eq 'Text' -and $matchFilter.role -eq 'Text' -and !$Identity) -or
                         ($kind -eq 'Text' -and $matchFilter.role -eq 'Text') -or
                         ($kind -in 'Text','Custom','Group' -and $props.IsKeyboardFocusable)) {
@@ -580,7 +613,7 @@ function Read-WindowTree($Target, [string]$Identity = '') {
                 }
             }
         }
-        if ($depth -ge $depthLimit -and !$matchFilter) { continue }
+        if ($depth -ge $depthLimit -and !$matchFilter -and !$staticOnly) { continue }
         try {
             $child = $walker.GetFirstChild($el, $cache)
             if ($depth -ge $depthLimit) {
@@ -752,7 +785,21 @@ function Invoke-WindowChange($Target, $Parameters) {
     $ptr = [IntPtr]$Target.hwnd
     if (![SoloWin32]::Matches($ptr, $Target.pid)) { throw '目标窗口已经关闭或改变。' }
     switch ($SubAction) {
-        'minimize' { [void][SoloWin32]::ShowWindow($ptr, 6) }
+        'minimize' {
+            if ($Target.process -eq 'ApplicationFrameHost' -and $Target.fg -and !$Target.minimized) {
+                # Let the frame process the standard minimize command. A direct
+                # ShowWindow can leave an iconic frame owning the foreground.
+                if (![SoloWin32]::PostMessage($ptr, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero)) {
+                    throw '目标应用未接受最小化请求。'
+                }
+                for ($i=0; $i -lt 20; $i++) {
+                    Start-Sleep -Milliseconds 50
+                    $state = Get-CurrentWindow $Target
+                    if ($state.minimized -and !$state.fg) { break }
+                }
+                if ($state.fg) { throw '窗口仍占用前台，请先核对焦点。' }
+            } else { [void][SoloWin32]::ShowWindow($ptr, 6) }
+        }
         'maximize' { [void][SoloWin32]::ShowWindow($ptr, 3) }
         'restore'  { [void][SoloWin32]::ShowWindow($ptr, 9) }
         'close' {
@@ -820,6 +867,14 @@ try {
         'ui_tree' {
             $targetWindow = Get-TargetWindow
             $tree = Read-WindowTree $targetWindow
+            if ($SubAction -eq 'visible_text') {
+                $again = Get-CurrentWindow $targetWindow
+                if (!$again.fg -or $again.minimized -or $again.title -cne $targetWindow.title -or
+                    $again.x -ne $targetWindow.x -or $again.y -ne $targetWindow.y -or
+                    $again.w -ne $targetWindow.w -or $again.h -ne $targetWindow.h) {
+                    throw '文字读取期间窗口发生变化，请重新确认。'
+                }
+            }
             if (![SoloWin32]::Matches([IntPtr]$targetWindow.hwnd, $targetWindow.pid)) {
                 throw '读取期间目标窗口已关闭或改变。'
             }

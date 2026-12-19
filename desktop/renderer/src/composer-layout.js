@@ -53,7 +53,7 @@ export function createComposerLayout(editor) {
         h('div', { class: 'cm-runtime', role: 'group', 'aria-label': '上下文与模型' }, ringBtn, modelBtn),
         stopBtn, sendBtn);
     // Draft conflict/recovery notices insert immediately before the textarea.
-    const root = h('div', { class: 'composer compose-frame' }, editor.wfHintEl, editor.enhanceNote,
+    const root = h('div', { class: 'composer compose-frame' }, editor.wfHintEl, editor.enhanceNote, editor.triageBarEl,
         editor.attsEl, editor.attachmentStatus, ta, bar);
 
     // The same editor moves between home and chat, and wraps again when a

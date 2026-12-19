@@ -2,7 +2,7 @@ import { prepareCommand } from '../utility-runtime.js';
 import { backgroundLog } from '../host.js';
 import { isReadOnlyCommand } from '../permissions.js';
 import { WSL_PROXY_NOTICE, cleanOutput, createStreamDecoder, decodeOutput, usesWsl } from '../shell.js';
-import { refreshWslEnv } from '../wsl-env.js';
+import { findWslToolFallback, refreshWslEnv } from '../wsl-env.js';
 import { noteWslUse } from '../wsl-paths.js';
 import { forensicsToolEnv } from '../forensics-env.js';
 import { truncateMiddle } from './fsutil.js';
@@ -308,14 +308,19 @@ export function makeShellTool(host, cwd, { localUtilities = true } = {}) {
             else if (r.signal)
                 notes.push(`The process was killed by ${r.signal} before it finished${r.signal === 'SIGKILL' ? ' (often the out-of-memory killer, or someone ran kill -9)' : ''}; the output above may be incomplete.`);
             const reason = code && !r.timedOut && !r.aborted ? failureReason(out) : null;
+            const wslFallback = reason?.zh === '找不到程序' && host.kind === 'local' && host.platform === 'win32' && !usesWsl(runCmd)
+                ? findWslToolFallback(runCmd)
+                : null;
             if (code && !r.timedOut && !r.aborted)
                 notes.push(`Exit code: ${code}${reason ? `. Likely cause: ${reason.en}` : ''}`);
+            if (wslFallback)
+                notes.push(wslFallback.en);
             const content = [...(wake ? [wake.note] : []), out || '(no output)', ...notes].join('\n\n');
             const failed = r.timedOut || r.aborted || r.lost || Boolean(r.signal) || (code ?? 0) !== 0;
             // 2.6.25：刚跑完 wsl 命令、WSL 一定在运行——缓存里还没有 Linux 工具清单就趁机补上（后台，不阻塞；给之后的会话的系统提示用）
             if (!failed && host.kind === 'local' && host.platform === 'win32' && usesWsl(runCmd))
                 void refreshWslEnv({ afterUse: true }).catch(() => { });
-            const display = r.timedOut ? '超时' : r.aborted ? '已中断' : r.lost ? '连接中断 · 输出不完整' : r.signal ? `被 ${r.signal} 终止` : code ? `退出码 ${code}${reason ? ` · ${reason.zh}` : ''}` : `${out ? out.split('\n').length : 0} 行输出`;
+            const display = r.timedOut ? '超时' : r.aborted ? '已中断' : r.lost ? '连接中断 · 输出不完整' : r.signal ? `被 ${r.signal} 终止` : code ? `退出码 ${code}${wslFallback ? ` · ${wslFallback.zh}` : reason ? ` · ${reason.zh}` : ''}` : `${out ? out.split('\n').length : 0} 行输出`;
             return {
                 content,
                 isError: failed,

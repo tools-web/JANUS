@@ -126,7 +126,7 @@ function instantComputer(l, command) {
     return { tool, input, feedback: id => l.byId.get(id)?.display };
 }
 // Rewinding a chat cannot undo input already delivered to another program.
-const desktopObservations = new Set(['list_windows', 'list_displays', 'ui_tree', 'screenshot', 'read_screen',
+const desktopObservations = new Set(['list_windows', 'list_displays', 'ui_tree', 'read_window', 'screenshot', 'read_screen',
     'cursor_position', 'clipboard_get', 'wait', 'wait_for']);
 function interruptedDesktopInput(turn) {
     if (!turn.some(m => m.kind === 'interrupt')) return false;

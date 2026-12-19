@@ -82,6 +82,7 @@ import { analyzeSessionTrajectory } from '../../src/trajectory-doctor.js';
 import { auditSkills, scanSkillEntries } from '../../src/skill-doctor.js';
 import { JAVA_AUDIT_CATEGORIES, discoverJdks, queryJavaCallTrace } from '../../src/java-audit-index.js';
 import { buildBlindChallengePrompt, buildUnitAuditPrompt, exportJavaAuditReport, loadJavaAuditState, mergeRootCauseFindings, recordBlindChallenge, recordJavaHypothesis, resetJavaAuditState, resolveJavaGap, scanAndSaveJavaAudit, setJavaHypothesisVerdict, verifyEvidenceAnchor } from '../../src/java-audit-ledger.js';
+import { collectEnvCockpitSnapshot, convertWindowsWslPath, validateLocalBridgeConfig } from '../../src/env-cockpit.js';
 import { exportCrsSarifFile, summarizeCrsLedger } from '../../src/crs-ledger.js';
 import { BUILTIN_MCP } from '../../src/mcp.js';
 import { restoreWindowBounds } from './window-bounds.js';
@@ -92,7 +93,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.33.0';
+const VERSION = '2.34.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -1676,10 +1677,10 @@ async function start() {
         'accel.status': () => nativeStackStatus(),
         'accel.bench': loc => runAccelBench(loc && !isRemoteLoc(loc) ? loc : undefined),
         'config.get': () => cfgView(),
-        'config.modelInfo': (type, baseURL, model, integration) => {
+        'config.modelInfo': (type, baseURL, model, integration, local) => {
             const family = modelFamily(baseURL, model);
             if (isManagedLocalIntegration(integration)) return { family, contextWindow: LOCAL_CONTEXT_ESTIMATE, vision: null, contextSource: 'unknown', visionSource: 'unknown' };
-            return { family, contextWindow: defaultContextWindow(type === 'anthropic' ? 'anthropic' : 'openai', model, family), vision: defaultVision(family, model) };
+            return { family, contextWindow: defaultContextWindow(type === 'anthropic' ? 'anthropic' : 'openai', model, family, {type, baseURL, integration, local}), vision: defaultVision(family, model) };
         },
         'config.save': input => {
             if (saveConfigInput(input) === false) return reload();
@@ -2153,7 +2154,7 @@ async function start() {
             let defaultWin = 128_000;
             try {
                 const prof = resolveProfile(cfg, activeProviderName(cfg));
-                defaultWin = prof?.contextWindow || defaultContextWindow(prof.type || 'openai', prof.model || '', modelFamily(prof.baseURL, prof.model)) || 128_000;
+                defaultWin = prof?.contextWindow || defaultContextWindow(prof.type || 'openai', prof.model || '', prof.family, prof) || 128_000;
             } catch { }
             const targetId = sid || lastOpenedSession || listAll()[0]?.id || '';
             if (!targetId) {
@@ -2209,7 +2210,7 @@ async function start() {
             const cfg = manager.cfg || {};
             let prof = null;
             try { prof = resolveProfile(cfg, activeProviderName(cfg)); } catch { }
-            const winSize = prof?.contextWindow || (prof ? defaultContextWindow(prof.type || 'openai', prof.model || '', modelFamily(prof.baseURL, prof.model)) : 0) || 128_000;
+            const winSize = prof?.contextWindow || (prof ? defaultContextWindow(prof.type || 'openai', prof.model || '', prof.family, prof) : 0) || 128_000;
             const builtinOn = BUILTIN_MCP.filter(b => cfg.builtinMcp?.[b.name]?.enabled ?? b.defaultOn).length;
             const skList = listSkills(loc || '');
             const disabledCount = skList.filter(s => !s.enabled).length;
@@ -2295,6 +2296,18 @@ async function start() {
         },
         'javaAudit.discoverJdks': () => ({ jdks: discoverJdks() }),
         'javaAudit.reset': (loc = '') => ({ reset: resetJavaAuditState(loc) }),
+        // 2.34.0：本机融合环境驾驶舱（Windows 工具链 × WSL2 联合工具 × 逆向/调试 MCP 本机回环一键桥接）
+        'envCockpit.snapshot': async ({ refreshWsl = false } = {}) => collectEnvCockpitSnapshot({
+            cfg: manager.cfg || {},
+            refreshWsl: Boolean(refreshWsl),
+        }),
+        'envCockpit.convertPath': ({ input = '', distro = 'Ubuntu-24.04' } = {}) => convertWindowsWslPath(input, distro),
+        'envCockpit.wireMcp': ({ name = '', config = null } = {}) => {
+            const safeCfg = validateLocalBridgeConfig(String(name).trim(), config);
+            addMcpServer(String(name).trim(), safeCfg);
+            reload();
+            return { ok: true, name: String(name).trim(), config: safeCfg };
+        },
         'bg.list': () => listBackground(),
         'bg.stop': id => void stopBackground(id),
         'bg.log': id => backgroundLog(id),

@@ -1,5 +1,15 @@
 # 版本说明
 
+## 2.34.0 · 2026-12-19 · 本机融合环境驾驶舱（`/env`）· Windows↔WSL2 深度联动 · 附件即拖即诊 · 浏览器与窗体隐私加固
+
+面向 Windows + WSL2 混合逆向/Pwn/取证/开发实战环境与日常桌面体验，合入浏览器隐私脱敏与静态窗体文字读取，并新增三项零 LLM 消耗的环境与交互升级：
+
+- **`/env` 本机融合环境驾驶舱与逆向/调试 MCP 一键桥接**（新增 `src/env-cockpit.js`、`desktop/renderer/src/env-cockpit-modal.js`，接入 `desktop/main/main.js`、`composer.js`、`main.js`）：输入 `/env`（或按 `Ctrl+K`）打开三标签驾驶舱——按四大场景查看 120+ Windows 工具链就绪度；自动发现本机 WSL `gdb-mdb-mcp`、`ghidra-mcp`（127.0.0.1:8080 / Ghidra 扩展目录）与 `ida-pro-mcp`（127.0.0.1:13337·8744 / IDA 与用户插件目录），经严格回环与 WSL 参数校验后支持一键写入并重载 MCP；内置 Windows ↔ WSL 实时路径互转器。
+- **Windows ↔ WSL2 联合工具链升级与缺命令零成本回退**（`src/wsl-env.js`、`src/tools/bash.js`）：`WSL_TOOLS` 扩展至 42 项（补齐 `ROPgadget`、`one_gadget`、`patchelf`、`seccomp-tools`、`readelf`、`objdump`、`nm`、`r2`、`gdbserver`、`socat`、`uv`、`mdb-mcp` 等）并补全 `~/.local/bin` 探测（不冷启停着的 WSL）；Windows 本机 Bash 报「找不到程序」且工具在 WSL 可用时，自动给出 `[WSL Fallback]` 调用提示。
+- **附件拖入即诊（零 LLM 快捷分诊芯片）**（新增 `desktop/renderer/src/attachment-triage.js`，接入 `composer.js`、`composer-layout.js`）：拖入 JAR/APK、ELF/PE、PCAP、取证镜像/日志或压缩隐写样本时展示场景标签与一键填入提示词芯片（绝不自动发送，与图片 OCR 按钮互不干扰）。
+- **浏览器快照隐私加固、静态窗体文字读取与 Astra 模型目录**（`desktop/main/browser.js`、`desktop/main/computer-text.js`、`computer-uia.ps1`、`computer-input.ps1`、`computer.js`、`freefall-loop.js`、`computer-status.*`、`src/agent.js`、`src/astra.js` 等）：浏览器快照剥离 URL 凭据与查询串并隐藏表单值/密码框/OTP 验证码；新增 `read_window` 按阅读顺序读取静态 UIA 文本并强化输入前焦点复核；新增 GPT-6 / GPT-6.3 Astra 模型与 `ultra` 思考档位默认能力配置。
+- **测试**：新增 `test/janus-2340.test.mjs`（5 项）与 `test/browser-privacy.test.mjs`（6 项）；公开仓库 668 项：`662` 通过 / `0` 失败 / `6` 跳过（5.16 s）；打包前本机全量单元测试门禁全部通过。
+
 ## 2.33.0 · 2026-12-18 · 电脑操作提速与结果核对
 
 用原来的「电脑」就能操作。试试让 JANUS 在测试窗口点一次保存，等「已保存」出现再继续。

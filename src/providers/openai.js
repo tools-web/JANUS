@@ -11,10 +11,10 @@ export function textToolProtocol(tools) {
 }
 /** 各家对“正常结束”的叫法（TGI：eos_token；部分转发服务沿用 Anthropic 的 end_turn / tool_use）→ OpenAI 的标准值 */
 const FINISH_ALIAS = { eos: 'stop', eos_token: 'stop', end_turn: 'stop', stop_sequence: 'stop', tool_use: 'tool_calls', max_tokens: 'length' };
-import { isOfficialAstra, requestedServiceTier, serviceTierResult } from '../service-tier.js';
+import { requestedServiceTier, serviceTierResult } from '../service-tier.js';
+import { isAstra63, officialAstra, usesAstraResponses } from '../astra.js';
 import { assertImageCapability, assertImageFallbackAllowed } from '../image-policy.js';
 import { ensureLocalEngine, isLocalRuntime, isManagedLocalIntegration } from '../local-provider.js';
-const ASTRA_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 function finalizeRequest(body, r, req, selection, responses) {
     if (body.model !== r.model)
         throw new ApiError('extraBody 不能替换已选择的模型；请在模型设置中切换模型。', 0, false);
@@ -22,12 +22,13 @@ function finalizeRequest(body, r, req, selection, responses) {
         throw new ApiError('extraBody 不能覆盖已选择的处理档位；请显式选择 Standard 或 Fast。', 0, false);
     if (selection.applied) body.service_tier = selection.tier;
     else delete body.service_tier;
-    if (isOfficialAstra(r)) {
+    const astra = officialAstra(r);
+    if (astra) {
         if (!responses && body.tools?.length)
-            throw new ApiError('GPT-6 Astra 的工具调用必须使用 Responses API，请更改该模型的 API 模式。', 0, false);
+            throw new ApiError(`${astra.label} 的工具调用必须使用 Responses API，请更改该模型的 API 模式。`, 0, false);
         const effort = responses ? body.reasoning?.effort : body.reasoning_effort;
-        if ((req.effort != null && !ASTRA_EFFORTS.includes(req.effort)) || (effort != null && !ASTRA_EFFORTS.includes(effort)))
-            throw new ApiError('GPT-6 Astra 思考力度仅支持 low、medium、high、xhigh、max，不支持 none。', 0, false);
+        if ([req.effort, effort].some(value => value != null && !astra.efforts.includes(value)))
+            throw new ApiError(`${astra.label} 思考力度仅支持 ${astra.efforts.join('、')}，不支持 none。`, 0, false);
         for (const key of ['temperature', 'top_p', 'top_logprobs', 'logprobs']) delete body[key];
         if (Array.isArray(body.include)) body.include = body.include.filter(x => x !== 'message.output_text.logprobs');
     }
@@ -181,7 +182,7 @@ function responseEffort(r, effort) {
         return undefined;
     if (r.capabilities?.reasoning === true || Array.isArray(r.capabilities?.reasoningEfforts))
         return configuredEffort(r, effort);
-    if (r.family === 'openai' && /^gpt-6-astra(?:$|[-/])/i.test(r.model))
+    if (usesAstraResponses(r))
         return effort; // Retain the existing Astra effort; do not silently downgrade xhigh/max.
     if (r.family === 'openai' && /^(o[1-9]|gpt-5)/i.test(r.model))
         return mapEffort('openai', effort);
@@ -233,7 +234,7 @@ export function requestExtras(r, req) {
             out.tool_stream = true;
     }
     else if (r.family === 'openai') {
-        if (req.effort && r.capabilities?.reasoning !== false && (r.capabilities?.reasoning === true || Array.isArray(r.capabilities?.reasoningEfforts)))
+        if (req.effort && r.capabilities?.reasoning !== false && (isAstra63(r) || r.capabilities?.reasoning === true || Array.isArray(r.capabilities?.reasoningEfforts)))
             out.reasoning_effort = configuredEffort(r, req.effort);
         else if (req.effort && r.capabilities?.reasoning !== false && /^(o[1-9]|gpt-5)/.test(m))
             out.reasoning_effort = mapEffort('openai', req.effort);

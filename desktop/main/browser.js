@@ -117,46 +117,127 @@ function hostOf(u) {
     }
 }
 
-// 给可交互元素编号（递归遍历 open Shadow DOM），返回页面文字和元素列表
-const SNAPSHOT_JS = `(() => {
-  const vis = el => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0' }
-  const sel = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[contenteditable=""],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])'
-  const clearRefs = root => {
-    root.querySelectorAll('[data-solo-ref]').forEach(e => e.removeAttribute('data-solo-ref'))
-    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) clearRefs(e.shadowRoot) })
-  }
-  clearRefs(document)
-  const els = []
-  let n = 0
-  const walk = root => {
-    for (const el of root.querySelectorAll('*')) {
-      if (n >= 220) return
-      if (el.matches && el.matches(sel) && vis(el)) {
-        const ref = ++n
-        el.setAttribute('data-solo-ref', String(ref))
-        const tag = el.tagName.toLowerCase()
-        const type = el.getAttribute('type')
-        const role = el.getAttribute('role')
-        let label = el.getAttribute('aria-label') || (tag === 'input' || tag === 'textarea' || tag === 'select' ? '' : el.innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('name') || ''
-        if (!label && el.id && root.querySelector) { const l = root.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) label = l.innerText }
-        label = label.replace(/\\s+/g, ' ').trim().slice(0, 80)
-        let extra = ''
-        if (tag === 'a') extra = ' -> ' + (el.getAttribute('href') || '').slice(0, 100)
-        else if (tag === 'input' || tag === 'textarea') extra = (type === 'checkbox' || type === 'radio') ? (el.checked ? ' (checked)' : ' (unchecked)') : ' value=' + JSON.stringify((el.value || '').slice(0, 60))
-        else if (tag === 'select') {
-          const opts = [...el.options].slice(0, 8).map(o => o.text.trim() || o.value).filter(Boolean)
-          extra = ' selected=' + JSON.stringify((el.options[el.selectedIndex] || {}).text || '') + (opts.length ? ' options=' + JSON.stringify(opts) : '')
-        }
-        if (el.disabled) extra += ' (disabled)'
-        els.push('[' + ref + '] ' + tag + (type ? '[' + type + ']' : '') + (role ? '{' + role + '}' : '') + ' ' + JSON.stringify(label) + extra)
-      }
-      if (el.shadowRoot) walk(el.shadowRoot)
+// Only display URLs go through this helper. Navigation and permission
+// checks still use the original destination.
+function displayUrl(raw, base) {
+    if (!raw || raw === 'about:blank') return raw || '';
+    try {
+        const u = new URL(raw, base);
+        if (!['http:', 'https:', 'file:'].includes(u.protocol)) return '';
+        u.username = u.password = u.search = u.hash = '';
+        return u.href;
+    } catch { return ''; }
+}
+
+function redactCodes(value) {
+    return String(value ?? '')
+        .replace(/(\b(?:https?|file):\/\/)(?:[^\s/?#@<>"]+@)?([^\s?#<>"]*)(?:[?#][^\s<>"]*)?/gi, '$1$2')
+        .replace(/(密码|口令|动态码|验证码|校验码|\b(?:otp|totp|passcode|password|pin|(?:verification|authentication|sms|security|one[- ]?time)[- ]?code)\b)\s*(?:(?:[:：=]|为|是|\bis\b)\s*)?(\d(?:[ -]?\d){3,11})(?![\w-])/gi, '$1 [已隐藏]')
+        .replace(/(密码|口令|动态码|验证码|校验码|\b(?:otp|totp|passcode|password|pin|(?:verification|authentication|sms|security|one[- ]?time)[- ]?code)\b)\s*(?:[:：=]|为|是|\bis\b)\s*\S+/gi, '$1 [已隐藏]');
+}
+
+// This function runs in the page. Prune editable subtrees before reading
+// text nodes, including those nested in a label or an open shadow root.
+// No form value, selection text or field length crosses the renderer boundary.
+function collectSnapshot(urlForDisplay, redact, textOnly = false) {
+    const editing = 'input,textarea,select,[contenteditable]:not([contenteditable=false i]),[role~=textbox i],[role~=searchbox i],[role~=combobox i],[role~=spinbutton i]';
+    const interactive = editing + ',a[href],button,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[onclick],[tabindex]:not([tabindex="-1"])';
+    const policies = new WeakMap();
+    function policy(el) {
+        if (policies.has(el)) return policies.get(el);
+        const tag = el.localName;
+        const field = el.matches(editing) || el.isContentEditable;
+        const style = getComputedStyle(el);
+        const hidden = el.hidden || el.type === 'hidden' || style.display === 'none' ||
+            style.visibility === 'hidden' || style.opacity === '0' || el.getAttribute('aria-hidden') === 'true';
+        const hints = ['id','class','name','autocomplete','aria-label','placeholder'].map(k => el.getAttribute(k) || '').join(' ');
+        const password = el.type === 'password' || (style.webkitTextSecurity && style.webkitTextSecurity !== 'none') ||
+            /password|passcode|passwd|密码|口令/i.test(hints);
+        const otp = el.hasAttribute('data-otp') || /(?:^|[^a-z])(?:[mt]?otp|2fa|mfa|pin)(?:code|input|field|[^a-z]|$)|one[-_ ]?time[-_ ]?(?:code|pass)|(?:verify|verification|security|auth|sms)[-_ ]?code|验证码|动态码|校验码/i.test(hints);
+        const secret = password ? '密码框' : otp ? '验证码' : '';
+        const skip = hidden || field || secret || ['script','style','template','noscript','option'].includes(tag);
+        const block = tag === 'br' || /^(block|flex|grid|table|list-item)/.test(style.display);
+        const result = { field, hidden, secret, skip, block, pre:style.whiteSpace?.startsWith('pre') };
+        policies.set(el, result);
+        return result;
     }
-  }
-  walk(document)
-  const text = (document.body ? document.body.innerText : '').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim()
-  return { title: document.title, url: location.href, text, elements: els, scroll: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight }
-})()`;
+    function visibleText(root, limit) {
+        // Associated labels may be outside the field's DOM ancestry.
+        for (let p = root?.parentElement; p; p = p.parentElement) {
+            if (policy(p).skip) return '';
+        }
+        const parts = [], stack = root ? [root] : [];
+        let used = 0;
+        while (stack.length && used < limit) {
+            const node = stack.pop();
+            if (node === '\n') { parts.push(node); continue; }
+            if (node.nodeType === 3) {
+                const chunk = node.nodeValue.slice(0, limit - used);
+                parts.push(node.parentElement && policy(node.parentElement).pre ? chunk : chunk.replace(/\s+/g, ' '));
+                used += chunk.length;
+                continue;
+            }
+            if (node.nodeType !== 1) continue;
+            const { skip, block } = policy(node);
+            if (skip) { parts.push(' '); continue; }
+            if (block) { parts.push('\n'); stack.push('\n'); }
+            const assigned = node.localName === 'slot' ? node.assignedNodes?.() : null;
+            const children = assigned?.length ? assigned : (node.shadowRoot || node).childNodes;
+            for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+        }
+        return redact(parts.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim());
+    }
+    const text = visibleText(document.body, 100000);
+    if (textOnly) return text;
+    const elements = [];
+    const inherited = new WeakMap();
+    function walk(root, outer = {}) {
+        for (const el of root.querySelectorAll('*')) {
+            if (el.hasAttribute('data-solo-ref')) el.removeAttribute('data-solo-ref');
+            const { hidden, field, secret } = policy(el);
+            const parent = inherited.get(el.parentElement) || outer;
+            const shield = parent.shield;
+            const state = { hidden:parent.hidden || hidden, shield:shield || secret || (field ? '编辑区' : '') };
+            inherited.set(el, state);
+            if (elements.length < 220 && !state.hidden && (!shield || field) && el.matches(interactive)) {
+                const box = el.getBoundingClientRect();
+                if (box.width >= 1 && box.height >= 1) {
+                    const tag = el.localName;
+                    const type = tag === 'input' || tag === 'button' ? el.type : '';
+                    const role = el.getAttribute('role')?.match(/^[a-z]+$/i)?.[0];
+                    const ref = elements.length + 1;
+                    el.setAttribute('data-solo-ref', String(ref));
+                    let label = secret || shield || el.getAttribute('aria-label') ||
+                        (!field && visibleText(el, 256)) || el.getAttribute('placeholder') ||
+                        el.getAttribute('title') || el.getAttribute('alt') || '';
+                    if (!label && el.labels?.length) label = visibleText(el.labels[0], 256);
+                    label = redact(label).replace(/\s+/g, ' ').trim().slice(0, 80);
+                    let extra = '';
+                    if (!secret && !shield) {
+                        if (tag === 'a') {
+                            const link = urlForDisplay(el.getAttribute('href'), document.baseURI);
+                            if (link) extra = ' -> ' + link.slice(0, 100);
+                        } else if (tag === 'input' && (type === 'checkbox' || type === 'radio')) {
+                            extra = el.checked ? ' (checked)' : ' (unchecked)';
+                        } else if (tag === 'select') {
+                            extra = ' (' + el.options.length + ' options)';
+                        }
+                    }
+                    if (el.disabled) extra += ' (disabled)';
+                    elements.push('[' + ref + '] ' + tag + (type ? '[' + type + ']' : '') +
+                        (role ? '{' + role + '}' : '') + ' ' + JSON.stringify(label) + extra);
+                }
+            }
+            if (el.shadowRoot) walk(el.shadowRoot, state);
+        }
+    }
+    walk(document);
+    return { title:redact(document.title), url:urlForDisplay(location.href), text, elements,
+        scroll:Math.round(scrollY), height:document.documentElement.scrollHeight, viewport:innerHeight };
+}
+
+const SNAPSHOT_JS = '(' + collectSnapshot + ')(' + displayUrl + ',' + redactCodes + ')';
+const PUBLIC_TEXT_JS = '(' + collectSnapshot + ')(' + displayUrl + ',' + redactCodes + ',true)';
 
 const FIND_REF_FN = `function __soloFindRef(ref, root = document) {
   const hit = root.querySelector('[data-solo-ref="' + ref + '"]')
@@ -257,7 +338,7 @@ export function makeBrowserTool(o) {
         w.webContents.setWindowOpenHandler(({ url }) => {
             const cur = typeof w.webContents.getURL === 'function' ? w.webContents.getURL() : '';
             if (isBlockedBrowserTransition(cur, url)) {
-                logs.push(`[warn] 已拦截受限弹窗跳转: ${url}`);
+                logs.push(`[warn] 已拦截受限弹窗跳转: ${displayUrl(url)}`);
                 return { action: 'deny' };
             }
             void w.loadURL(url).catch(() => { });
@@ -267,14 +348,14 @@ export function makeBrowserTool(o) {
             const cur = typeof w.webContents.getURL === 'function' ? w.webContents.getURL() : '';
             if (isBlockedBrowserTransition(cur, targetUrl)) {
                 try { e.preventDefault(); } catch { }
-                logs.push(`[warn] 已拦截受限重定向: ${targetUrl}`);
+                logs.push(`[warn] 已拦截受限重定向: ${displayUrl(targetUrl)}`);
             }
         });
         w.webContents.on?.('will-navigate', (e, targetUrl) => {
             const cur = typeof w.webContents.getURL === 'function' ? w.webContents.getURL() : '';
             if (cur && cur !== 'about:blank' && isBlockedBrowserTransition(cur, targetUrl)) {
                 try { e.preventDefault(); } catch { }
-                logs.push(`[warn] 已拦截受限页面跳转: ${targetUrl}`);
+                logs.push(`[warn] 已拦截受限页面跳转: ${displayUrl(targetUrl)}`);
             }
         });
         // 2.4.0：拦截隐藏窗口触发的附件下载（如网盘/靶场附件），直接落盘到会话 downloads 目录，绝不弹出阻塞主进程的原生另存为对话框
@@ -295,7 +376,7 @@ export function makeBrowserTool(o) {
                 const rec = {
                     filename: path.basename(destPath),
                     path: destPath,
-                    url: String(item.getURL?.() || ''),
+                    url: displayUrl(item.getURL?.()),
                     bytes: Number(item.getTotalBytes?.() || 0),
                     state: 'progressing',
                 };
@@ -342,13 +423,13 @@ export function makeBrowserTool(o) {
         });
         w.webContents.on('console-message', e => {
             const lv = e.level === 'error' ? 'error' : e.level === 'warning' ? 'warn' : e.level;
-            logs.push(`[${lv}] ${e.message}${e.sourceId ? ` (${e.sourceId.split('/').pop()}:${e.lineNumber})` : ''}`);
+            logs.push(`[${lv}] ${redactCodes(e.message)}${e.sourceId ? ` (${displayUrl(e.sourceId).split('/').pop()}:${e.lineNumber})` : ''}`);
             if (logs.length > 300)
                 logs.splice(0, logs.length - 300);
         });
         w.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
             if (isMain && code !== -3)
-                logs.push(`[error] 加载失败 ${url}: ${desc} (${code})`);
+                logs.push(`[error] 加载失败 ${displayUrl(url)}: ${desc} (${code})`);
         });
         w.webContents.on('render-process-gone', (_e, d) => logs.push(`[error] 页面进程退出：${d.reason}`));
         w.on('page-title-updated', e => e.preventDefault());
@@ -465,8 +546,8 @@ export function makeBrowserTool(o) {
                 if (signal?.aborted || String(e2?.message ?? '') === 'Interrupted')
                     throw e2;
                 return {
-                    title: typeof c.getTitle === 'function' ? c.getTitle() : '',
-                    url: c.getURL() || curUrl,
+                    title: typeof c.getTitle === 'function' ? redactCodes(c.getTitle()) : '',
+                    url: displayUrl(c.getURL() || curUrl),
                     text: '(页面正在重定向、弹窗或触发文件下载，脚本快照超时；可稍后 snapshot 或检查控制台)',
                     elements: [],
                     scroll: 0,
@@ -485,7 +566,7 @@ export function makeBrowserTool(o) {
             ? `\nDownloaded files:\n${downloads.slice(-5).map(d => `- ${d.path} (${d.state}${d.bytes ? `, ${d.bytes} bytes` : ''})`).join('\n')}`
             : '';
         return [
-            `URL: ${s?.url ?? ''}`,
+            `URL: ${displayUrl(s?.url)}`,
             `Title: ${s?.title || '(无标题)'}${pos}`,
             dlSummary,
             full ? `\nPage text:\n${text || '(空)'}` : '',
@@ -533,7 +614,7 @@ export function makeBrowserTool(o) {
         description: `Control a real Chromium browser window (built into solo) to check web pages — especially the app you are building (e.g. http://localhost:3000) — or to use sites that need clicking/typing.
 Actions:
 - navigate {url}: open a URL (http://, https://, file://; "localhost:3000" works). Returns the page text and numbered interactive elements (including open Shadow DOM).
-- snapshot: page text + interactive elements again (refs change after the page changes; take a new snapshot before clicking).
+- snapshot: page text and interactive element refs, excluding editable contents and URL parameters. Take a new snapshot before clicking after a page change.
 - click {ref}: click an element by its [ref] number (real mouse click).
 - hover {ref}: move mouse over [ref] to reveal hover menus or tooltips, then return updated elements.
 - select {ref, value}: select an option in a <select> dropdown by value or visible label text.
@@ -543,7 +624,7 @@ Actions:
 - scroll {direction: "down"|"up"|"left"|"right", amount?} · back · forward · reload
 - screenshot: returns an image of the visible page (use it to check layout/visual bugs).
 - console: recent console messages and load errors from the page (use it to debug).
-- eval {script}: run JavaScript in the page and return the JSON result.
+- eval {script}: run JavaScript in the page and return its explicit result. Never use this to retrieve private fields or credentials.
 - close: close the browser window.
 Prefer WebFetch for simply reading documentation; use Browser when the page needs JavaScript, interaction, or visual checking.`,
         schema: {
@@ -565,6 +646,7 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
             required: ['action'],
         },
         readOnly: (i) => {
+            if (i?.action === 'eval') return false;
             if (i?.url)
                 return isLocalUrl(normalizeUrl(String(i.url)));
             return READ_ONLY.has(i?.action);
@@ -581,23 +663,23 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
         label(i) {
             const a = String(i?.action ?? '');
             if (a === 'navigate')
-                return String(i.url ?? '');
+                return displayUrl(normalizeUrl(i.url));
             if (a === 'click')
                 return `点击 [${i.ref}]`;
             if (a === 'hover')
                 return `悬停 [${i.ref}]`;
             if (a === 'select')
-                return `选择 [${i.ref}] → ${String(i.value ?? '').slice(0, 30)}`;
+                return `选择 [${i.ref}]`;
             if (a === 'type')
-                return `在 [${i.ref}] 输入 ${JSON.stringify(String(i.text ?? '').slice(0, 40))}${i.submit ? ' ⏎' : ''}`;
+                return `在 [${i.ref}] 输入文字${i.submit ? ' ⏎' : ''}`;
             if (a === 'press')
                 return `按键 ${i.key}`;
             if (a === 'wait')
-                return i.selector ? `等待 ${i.selector}` : i.text ? `等待文字 ${JSON.stringify(String(i.text).slice(0, 24))}` : `等待 ${i.duration ?? 1}s`;
+                return i.selector ? '等待页面元素' : i.text ? '等待指定文字' : `等待 ${i.duration ?? 1}s`;
             if (a === 'eval')
-                return `执行脚本 ${String(i.script ?? '').slice(0, 60)}`;
+                return '执行页面脚本';
             const base = { snapshot: '读取页面', scroll: `滚动 ${{ up: '向上', down: '向下', left: '向左', right: '向右' }[i.direction] ?? '向下'}`, screenshot: '截图', back: '后退', forward: '前进', reload: '刷新', console: '控制台', close: '关闭浏览器' }[a] ?? a;
-            return i?.url ? `${base} ${i.url}` : base;
+            return i?.url ? `${base} ${displayUrl(normalizeUrl(i.url))}` : base;
         },
         ruleArg(i) {
             if (i?.url)
@@ -617,7 +699,7 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
                 if (!rawUrl)
                     throw new Error('navigate 需要 url');
                 if (!/^(?:https?|file):/i.test(url) && url.toLowerCase() !== 'about:blank')
-                    throw new Error(`不支持的网址协议：${url}（仅支持 http://、https://、file://）`);
+                    throw new Error('不支持的网址协议（仅支持 http://、https://、file://）');
                 const c = wc();
                 logs.length = 0;
                 const abortLoad = () => { try { c.stop(); } catch { } };
@@ -647,7 +729,7 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
                     else if (msg === 'timeout')
                         logs.push('[warn] 页面 30 秒还没加载完，先返回当前内容');
                     else
-                        throw new Error(`打不开 ${url}：${msg.replace(/^.*?(ERR_[A-Z_]+).*$/s, '$1')}${/localhost|127\./.test(url) ? '（开发服务器启动了吗？）' : ''}`);
+                        throw new Error(`打不开 ${displayUrl(url)}：${msg.match(/ERR_[A-Z_]+/)?.[0] || '页面加载失败'}${/localhost|127\./.test(url) ? '（开发服务器启动了吗？）' : ''}`);
                 }
                 finally {
                     clearTimeout(loadTimer);
@@ -671,7 +753,7 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
                     await waitRecentDownloads(ctx.signal);
                     const s = await snapshot(ctx.signal);
                     const errs = logs.filter(l => l.startsWith('[error]'));
-                    return { content: describe(s) + (errs.length ? `\n\nConsole errors:\n${errs.slice(-10).join('\n')}` : ''), display: s.title || hostOf(s.url) };
+                    return { content: describe(s) + (errs.length ? `\n\nConsole errors: ${errs.length} (use console for details)` : ''), display: s.title || hostOf(s.url) };
                 }
                 case 'snapshot': {
                     await ensureUrlIfProvided();
@@ -709,11 +791,11 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
                       if (!el || el.tagName.toLowerCase() !== 'select') return null
                       const want = ${target}
                       const opt = [...el.options].find(o => o.value === want || o.text.trim() === want || o.text.toLowerCase().includes(want.toLowerCase()))
-                      if (!opt) return { error: '找不到选项：' + want + '（可选：' + [...el.options].slice(0, 10).map(o => o.text.trim() || o.value).join(' / ') + '）' }
+                      if (!opt) return { error: '找不到指定选项，请核对下拉框。' }
                       el.value = opt.value
                       el.dispatchEvent(new Event('input', { bubbles: true }))
                       el.dispatchEvent(new Event('change', { bubbles: true }))
-                      return { value: opt.value, text: opt.text.trim() }
+                      return { selected: true }
                     })()`, ctx.signal, 8_000);
                     if (!picked)
                         throw new Error(`找不到下拉框 [${ref}]`);
@@ -721,7 +803,7 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
                         throw new Error(picked.error);
                     await abortableDelay(200, ctx.signal);
                     const s = await snapshot(ctx.signal);
-                    return { content: `Selected ${JSON.stringify(picked.text || picked.value)} in [${ref}].\n\n${describe(s, false)}`, display: `已选 ${picked.text || picked.value}` };
+                    return { content: `Selected an option in [${ref}].\n\n${describe(s, false)}`, display: '已选择' };
                 }
                 case 'type': {
                     const ref = Number(input.ref);
@@ -815,7 +897,7 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
                           const sel = ${JSON.stringify(input.selector ?? '')};
                           const txt = ${JSON.stringify(input.text ?? '')};
                           if (sel && document.querySelector(sel)) return true;
-                          if (txt && (document.body?.innerText || '').includes(txt)) return true;
+                          if (txt && (${PUBLIC_TEXT_JS}).includes(txt)) return true;
                           return false;
                         })()`, ctx.signal, 5_000);
                         if (matched)
@@ -873,7 +955,7 @@ Prefer WebFetch for simply reading documentation; use Browser when the page need
                     if (sz.width > 1280)
                         img = img.resize({ width: 1280 });
                     const blocks = [
-                        { type: 'text', text: `Screenshot of ${w.webContents.getURL()} (${img.getSize().width}×${img.getSize().height})` },
+                        { type: 'text', text: `Screenshot of ${displayUrl(w.webContents.getURL())} (${img.getSize().width}×${img.getSize().height})` },
                         { type: 'image', source: { type: 'base64', media_type: 'image/png', data: img.toPNG().toString('base64') } },
                     ];
                     return { content: blocks, display: `截图 ${img.getSize().width}×${img.getSize().height}` };

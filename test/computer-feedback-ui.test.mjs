@@ -42,6 +42,60 @@ test('Computer transcript accepts only known phases, actions and receipts', () =
     assert.equal(computerFeedback({ ...tool, status: 'denied' }), '已拒绝');
 });
 
+test('each step uses only its own application category, including a switch between applications', () => {
+    const categories = [
+        ['browser', '浏览器'], ['editor', '编辑器'], ['calculator', '计算器'], ['spreadsheet', '电子表格'],
+        ['files', '文件管理器'], ['presentation', '演示文稿'], ['other', '其他应用'],
+    ];
+    const malicious = { title: 'synthetic-title', app: 'browser', target: 'synthetic-file', action: 'left_click' };
+    for (const [app, label] of categories) {
+        const item = { ...tool, status: 'done', input: malicious, computerFeedback: { app, reason: 'switched' } };
+        assert.equal(computerAction(item), label + ' · 单击');
+        assert.equal(computerStep(item).app, label);
+        assert.equal(computerStep(item).steps[2].label, '结果待核对');
+    }
+    for (const app of [undefined, 'synthetic-title', 'Browser', 'browser\nsynthetic', '__proto__', ['files'], {}]) {
+        const item = { ...tool, input: malicious, computerFeedback: { app } };
+        assert.equal(computerAction(item), '单击');
+        assert.equal(computerStep(item).app, undefined);
+    }
+    assert.equal(computerAction({ ...tool, input: malicious }), '单击');
+    assert.equal(computerAction({ ...tool, computerFeedback: Object.create({ app: 'editor' }) }), '在控件中输入');
+});
+
+test('read_window shows the safe action label without reproducing window contents', () => {
+    const item = { ...tool, input: { action: 'read_window', title: 'synthetic-title' } };
+    assert.equal(computerAction(item), '读取窗口文字');
+    const done = { ...item, status: 'done', computerFeedback: { app: 'browser' },
+        display: 'synthetic-window-text', output: 'synthetic-screen' };
+    assert.equal(computerAction(done), '浏览器 · 读取窗口文字');
+    assert.equal(computerStep(done).steps.length, 0);
+    assert.doesNotMatch(JSON.stringify(computerStep(done)), /synthetic-/);
+});
+
+test('the cross-application track distinguishes a planned action, a dispatch and a control check', () => {
+    const item = { ...tool, computerFeedback: { app: 'spreadsheet' } };
+    const state = (reason, phase) => computerStep({
+        ...tool, status: reason === 'verified' || reason === 'changed' ? 'done' : 'error',
+        computerFeedback: { app: 'spreadsheet', reason, phase, title: 'synthetic-title' },
+        output: '已保存 synthetic-input', display: '已保存 synthetic-file',
+    });
+    const running = message => computerStep({ ...item, progress: 'Freefall · ' + message + '\n' });
+    assert.equal(computerAction(item), '电子表格 · 在控件中输入');
+    assert.equal(running('正在确认目标窗口').steps[1].state, 'pending');
+    assert.equal(running('正在执行单步操作').steps[1].state, 'running');
+    assert.equal(running('正在验证预期结果').steps[1].label, '动作已发出');
+    assert.equal(state('stale', 'target').steps[1].label, '尚未执行');
+    assert.equal(state('interrupted', 'action').steps[1].label, '执行待核对');
+    for (const reason of ['changed', 'unchanged', 'mismatch', 'unavailable', 'interrupted', 'verified']) {
+        const model = state(reason, 'review');
+        assert.equal(model.steps[1].label, '动作已发出');
+        assert.equal(model.steps[2].label, reason === 'verified' ? '已核对控件' : '结果待核对');
+        assert.doesNotMatch(JSON.stringify(model), /synthetic|已保存|保存成功/);
+    }
+    assert.match(state('verified', 'review').hint, /单元格.*保存状态/);
+});
+
 test('Computer separates the current stage from earlier progress and distinguishes changed from verified', () => {
     let progress = '';
     for (const [message, index] of [
@@ -145,5 +199,10 @@ test('Computer detail follows toolProgress deltas, then shows the receipt and re
     view.fillDetail(detail, done);
     assert.equal(detail.querySelector('.result-label').textContent, done.display);
     assert.match(detail.textContent, /确认目标543 ms.*执行动作111 ms.*回看界面1678 ms/);
+    const multi = view.renderRow({ ...done, computerFeedback: { ...done.computerFeedback, app: 'editor' } });
+    assert.equal(multi.querySelector('.lbl').textContent, '编辑器 · 在控件中输入');
+    assert.match(multi.querySelector('.computer-track').textContent, /动作已发出.*结果待核对/);
+    assert.match(multi.querySelector('.recovery').textContent, /文档内容和保存状态/);
+    assert.doesNotMatch(JSON.stringify(multi), /synthetic-|已保存/);
     for (const item of [receipt, detail, view.subLine(done)]) assert.doesNotMatch(JSON.stringify(item), /synthetic-/);
 });

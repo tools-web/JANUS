@@ -9,6 +9,18 @@ const inputs = new Set(['mouse_move','left_click','right_click','middle_click','
     'left_click_drag','scroll','type','key','click_element','type_element']);
 const changes = new Set([...inputs, 'window_action','open_app']);
 const copyApps = /^(?:notepad|notepad\+\+|wordpad|winword|excel|powerpnt|chrome|msedge|firefox|brave|opera|vivaldi|acrord32|acrobat|sumatrapdf)$/i;
+// Classify only locally verified window metadata. Never pass a file name,
+// process string or title to the timeline in a feedback field.
+export function applicationKind(w) {
+    const exe = String(w?.process ?? '').toLowerCase().replace(/\.exe$/, '');
+    if (/^(?:chrome|msedge|firefox|opera|brave|vivaldi)$/.test(exe)) return 'browser';
+    if (/^(?:notepad|notepad\+\+|wordpad|winword|code|wps)$/.test(exe)) return 'editor';
+    if (/^(?:excel|et)$/.test(exe)) return 'spreadsheet';
+    if (/^(?:powerpnt|wpp)$/.test(exe)) return 'presentation';
+    if (exe === 'explorer') return 'files';
+    if (/^(?:calculatorapp|calculator|calc)$/.test(exe) ||
+        exe === 'applicationframehost' && /^(?:计算器|計算機|Calculator)$/.test(w.title)) return 'calculator';
+}
 const same = (a,b) => !!a && !!b && a.hwnd === b.hwnd && a.pid === b.pid && a.process === b.process;
 const sameView = (a,b) => same(a,b) && a.title === b.title && ['x','y','w','h'].every(k => a[k] === b[k]);
 const targetOf = w => ({ hwnd:w.hwnd, pid:w.pid });
@@ -127,17 +139,21 @@ export function createFreefallLoop({ observe, now = Date.now, sleep, focus, watc
     }
     async function perform(input, ctx, dispatch, refWindow) {
         const started = now();
-        let sent, dispatched;
+        let sent, dispatched, app;
         const report = reason => {
             const end = now();
             const ms = n => Math.min(3600000, Math.max(0, Math.round(n)));
-            return { reason, phase:dispatched != null ? 'review' : sent != null ? 'action' : 'target',
+            return { reason, ...(app && {app}), phase:dispatched != null ? 'review' : sent != null ? 'action' : 'target',
                 targetMs:ms((sent ?? end) - started),
                 ...(sent != null && { actionMs:ms((dispatched ?? end) - sent) }),
                 ...(dispatched != null && { reviewMs:ms(end - dispatched) }) };
         };
         try {
             return await run(input, ctx, dispatch, refWindow, {
+                target:w => {
+                    app = applicationKind(w);
+                    if (app) ctx.onComputerApp?.(app);
+                },
                 sent:() => sent = now(), dispatched:() => dispatched = now(), report,
             });
         } catch (error) {
@@ -206,6 +222,7 @@ export function createFreefallLoop({ observe, now = Date.now, sleep, focus, watc
                 w = before.window;
             }
         }
+        if (!isApp) clock.target(w);
         const key = actionKey(input,w);
         const sameState = stall && sameView(w, stall.window) &&
             (!before.signature || !stall.signature || before.signature === stall.signature);

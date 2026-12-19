@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { renameSyncRetry } from './fsretry.js';
-import { isOfficialAstra, OFFICIAL_CAPABILITY_SOURCE, validateServiceTier } from './service-tier.js';
+import { validateServiceTier } from './service-tier.js';
+import { ASTRA_6, ASTRA_63, isStandardOpenAIBase, isLegacyAstra, officialAstra } from './astra.js';
 import { isLocalRuntime, isLoopbackURL, isManagedLocalIntegration, localIntegrationLabel, localProviderEndpoints, LOCAL_CONTEXT_ESTIMATE, LOCAL_OUTPUT_ESTIMATE } from './local-provider.js';
 import { learnedContextLimit } from './context-limits.js';
 import { resolveSoloHome } from './solo-home.js';
@@ -66,7 +67,7 @@ export const PRESETS = [
     { group: 'GLM', label: 'Z.ai API（GLM 国际版）', name: 'zai', profile: { type: 'openai', baseURL: 'https://api.z.ai/api/paas/v4' }, modelHint: 'glm-5.3', models: ['glm-5.3', 'glm-5.3-flash', 'glm-5v-turbo', 'glm-5.1', 'glm-4.7'], keyUrl: 'https://z.ai/manage-apikey/apikey-list' },
     { group: 'Grok', label: 'xAI Grok', name: 'xai', profile: { type: 'openai', baseURL: 'https://api.x.ai/v1' }, modelHint: 'grok-4', models: ['grok-4', 'grok-4-fast-reasoning', 'grok-4-fast-non-reasoning', 'grok-code-fast-1', 'grok-3-mini'], note: 'grok-4 固定思考（不接受思考力度）、能看图；grok-code-fast-1 写代码快。点「获取模型列表」拿最新型号', keyUrl: 'https://console.x.ai' },
     { group: 'Gemini', label: 'Google Gemini（OpenAI 兼容）', name: 'gemini', profile: { type: 'openai', baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai' }, modelHint: 'gemini-2.5-pro', models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'], note: '1M 上下文、能看图；国内一般需要代理。点「获取模型列表」拿最新型号', keyUrl: 'https://aistudio.google.com/apikey' },
-    { group: 'OpenAI', label: 'OpenAI 官方', name: 'openai', profile: { type: 'openai', baseURL: 'https://api.openai.com/v1' }, modelHint: 'gpt-5', models: ['gpt-6-astra', 'gpt-5', 'gpt-5-mini', 'gpt-4.1'], note: 'GPT-6 Astra 使用 Responses API；未选择时仍保留 gpt-5 作为默认型号', keyUrl: 'https://platform.openai.com/api-keys' },
+    { group: 'OpenAI', label: 'OpenAI 官方', name: 'openai', profile: { type: 'openai', baseURL: 'https://api.openai.com/v1' }, modelHint: 'gpt-5', models: [ASTRA_63.id, ASTRA_6.id, 'gpt-5', 'gpt-5-mini', 'gpt-4.1'], note: 'GPT-6.3 Astra 和 GPT-6 Astra 默认使用 Responses API。可用型号以账户权限为准，未选时沿用 gpt-5。', keyUrl: 'https://platform.openai.com/api-keys' },
     { group: '其他', label: 'Kimi（Anthropic 协议）', name: 'kimi-anthropic', profile: { type: 'anthropic', baseURL: 'https://api.moonshot.cn/anthropic' }, modelHint: 'kimi-k3', models: ['kimi-k3', 'kimi-k2.7-code', 'kimi-k2.6'], note: 'Kimi K3：1M 上下文、能看图', keyUrl: 'https://platform.moonshot.cn/console/api-keys' },
     { group: '其他', label: 'Kimi（Moonshot）', name: 'kimi', profile: { type: 'openai', baseURL: 'https://api.moonshot.cn/v1' }, modelHint: 'kimi-k3', models: ['kimi-k3', 'kimi-k2.7-code', 'kimi-k2.6'], keyUrl: 'https://platform.moonshot.cn/console/api-keys' },
     { group: '其他', label: '通义千问（百炼，Anthropic 协议）', name: 'qwen-anthropic', profile: { type: 'anthropic', baseURL: 'https://dashscope.aliyuncs.com/apps/anthropic' }, modelHint: 'qwen3.8-max', models: ['qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-max'], keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1' },
@@ -308,8 +309,6 @@ export function modelFamily(baseURL, model) {
  * 数据参考 ZCode 内置的模型表（2026-09）；没列到的模型按下面的家族规则推断。
  */
 const MODEL_RULES = [
-    // Retained from the 0.58 plan (2026-11-09); public model-card revalidation is pending.
-    { re: /^gpt-6-astra(?:$|[-/])/, ctx: 1_050_000, out: 128_000, vision: true },
     { re: /grok-4[.\d]*-fast/, ctx: 2_000_000, vision: true },
     { re: /grok-code-fast/, ctx: 256_000, vision: false },
     { re: /grok-4/, ctx: 256_000, vision: true },
@@ -339,8 +338,11 @@ const knownModel = (model) => {
     return MODEL_RULES.find(r => r.re.test(m));
 };
 /** 默认上下文窗口（可以在设置里打开「1M 上下文」或手动填） */
-export function defaultContextWindow(type, model, family = modelFamily('', model)) {
+export function defaultContextWindow(type, model, family = modelFamily('', model), service) {
     const m = model.toLowerCase();
+    if (m === ASTRA_63.id && type === 'openai' && (!service || isStandardOpenAIBase(service)))
+        return ASTRA_63.contextWindow;
+    if (isLegacyAstra(m)) return ASTRA_6.contextWindow;
     const known = knownModel(m);
     if (known)
         return known.ctx;
@@ -357,7 +359,7 @@ export function defaultContextWindow(type, model, family = modelFamily('', model
     if (family === 'qwen')
         return /coder|qwen3\.[5-9]|qwen[4-9]/.test(m) ? 1_000_000 : 128_000;
     if (family === 'openai')
-        return /gpt-6-astra/.test(m) ? 1_050_000 : /gpt-4\.1/.test(m) ? 1_000_000 : /gpt-5|o[3-9]/.test(m) ? 400_000 : 128_000;
+        return /gpt-6-astra/.test(m) ? ASTRA_6.contextWindow : /gpt-4\.1/.test(m) ? 1_000_000 : /gpt-5|o[3-9]/.test(m) ? 400_000 : 128_000;
     if (family === 'grok')
         return 256_000;
     if (family === 'gemini')
@@ -370,8 +372,8 @@ export function defaultContextWindow(type, model, family = modelFamily('', model
 function defaultMaxTokens(type, family, model) {
     // 模型支持的上限可能很大（38 万），但请求时给 64K 就够写大文件了，再大只会占上下文
     const known = knownModel(model);
-    if (/^gpt-6-astra(?:$|[-/])/i.test(model))
-        return 128_000;
+    if (isLegacyAstra(model))
+        return ASTRA_6.maxTokens;
     // DeepSeek 的输出上限按 64000 算更稳（文档写的是“64K”）
     if (known?.out)
         return Math.min(known.out, family === 'deepseek' ? 64000 : 65_536);
@@ -390,6 +392,7 @@ function defaultMaxTokens(type, family, model) {
 /** 能不能看图（拿不准的当作能看，用户可以在设置里关掉） */
 export function defaultVision(family, model) {
     const m = model.toLowerCase();
+    if (isLegacyAstra(m)) return ASTRA_6.vision;
     const known = knownModel(m);
     if (known)
         return known.vision;
@@ -470,7 +473,8 @@ export function resolveProfile(cfg, name, modelOverride) {
     if (capabilities.priorityModels != null && (!Array.isArray(capabilities.priorityModels) || capabilities.priorityModels.some(x => typeof x !== 'string' || !x.trim())))
         throw new Error(`provider「${name}」的 capabilities.priorityModels 必须是明确模型名称数组`);
     validateServiceTier(cfg.serviceTier);
-    const officialAstra = isOfficialAstra({type, baseURL, model});
+    const service = {type, baseURL, model, local: p.local, integration: p.integration};
+    const astra = officialAstra(service);
     const apiMode = p.apiMode ?? capabilities.apiMode ?? (managedLocal ? 'chat-completions' : undefined);
     if (apiMode != null && !['responses', 'chat-completions'].includes(apiMode))
         throw new Error(`provider「${name}」的 apiMode 只能是 responses 或 chat-completions`);
@@ -484,7 +488,7 @@ export function resolveProfile(cfg, name, modelOverride) {
     // Keep the user's ceiling distinct from the mutable runtime budget.
     const configured = p.contextWindow ?? capabilities.contextWindow ?? null;
     const learned = configured == null && !managedLocal ? learnedContextLimit(baseURL, model) : undefined;
-    const contextWindow = configured ?? (managedLocal ? LOCAL_CONTEXT_ESTIMATE : learned ?? defaultContextWindow(type, model, family));
+    const contextWindow = configured ?? (managedLocal ? LOCAL_CONTEXT_ESTIMATE : learned ?? defaultContextWindow(type, model, family, service));
     const maxTokens = p.maxTokens ?? capabilities.maxOutputTokens ?? (managedLocal ? localMaxTokens(contextWindow) : defaultMaxTokens(type, family, model));
     return {
         name,
@@ -495,10 +499,10 @@ export function resolveProfile(cfg, name, modelOverride) {
         ...(typeof p.local === 'boolean' ? { local: p.local } : {}),
         apiMode,
         capabilities,
-        capabilitySource: managedLocal ? 'local-unknown' : Object.keys(capabilities).length || apiMode ? 'user-configured' : officialAstra ? OFFICIAL_CAPABILITY_SOURCE : /^gpt-6-astra(?:$|[-/])/i.test(model) ? 'v058-plan-pending-revalidation' : 'family-default',
+        capabilitySource: managedLocal ? 'local-unknown' : Object.keys(capabilities).length || apiMode ? 'user-configured' : astra?.source ?? (isLegacyAstra(model) ? 'v058-plan-pending-revalidation' : 'family-default'),
         visionSource: managedLocal ? typeof (p.vision ?? capabilities.vision) === 'boolean' ? 'user-configured' : 'unknown' : undefined,
         contextSource: managedLocal ? (p.contextWindow ?? capabilities.contextWindow) ? 'user-configured' : 'unknown' : undefined,
-        vision: p.vision ?? capabilities.vision ?? (managedLocal ? undefined : defaultVision(family, model)),
+        vision: p.vision ?? capabilities.vision ?? (managedLocal ? undefined : astra?.vision ?? defaultVision(family, model)),
         // 2.6.30：看图是你手动设的（不是按型号猜的）→ 不让 LM Studio 报告的能力覆盖
         ...(typeof (p.vision ?? capabilities.vision) === 'boolean' ? { visionConfigured: true } : {}),
         thinking: p.thinking,

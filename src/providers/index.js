@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { usesAstraResponses } from '../astra.js';
 import { AnthropicProvider } from './anthropic.js';
 import { OpenAIProvider, OpenAIResponsesProvider } from './openai.js';
 import { isLocalRuntime, withLocalSlot } from '../local-provider.js';
@@ -88,8 +89,7 @@ export function providerApiMode(r) {
             throw new Error(`未知的 OpenAI API 模式：${explicit}`);
         return explicit;
     }
-    // Preserve the existing Astra route; unverified/custom model names need an explicit override.
-    return r.family === 'openai' && /^gpt-6-astra(?:$|[-/])/.test(r.model.toLowerCase()) ? 'responses' : 'chat-completions';
+    return usesAstraResponses(r) ? 'responses' : 'chat-completions';
 }
 export function createProvider(r) {
     const local = isLocalRuntime(r);

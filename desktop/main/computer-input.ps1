@@ -68,6 +68,7 @@ try {
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Text;
 
 public static class JanusInput {
     [StructLayout(LayoutKind.Sequential)]
@@ -105,17 +106,74 @@ public static class JanusInput {
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint id, ref Gui info);
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int id);
     [DllImport("kernel32.dll")] static extern bool PeekNamedPipe(IntPtr pipe, IntPtr buf, uint size, IntPtr read, out uint available, IntPtr rest);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] static extern int GetClassNameW(IntPtr h, StringBuilder value, int count);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] static extern bool QueryFullProcessImageNameW(IntPtr h, uint flags, StringBuilder path, ref uint count);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] static extern int GetPackageFamilyName(IntPtr h, ref uint count, StringBuilder value);
+
+    // A packaged CoreWindow can be owned by a different process than its
+    // system frame. Pin the exact child for this action, never a process name.
+    static IntPtr hosted;
+    static uint hostedPid;
+    static bool nativeTarget;
+    static bool HasClass(IntPtr h, string expected) {
+        var value = new StringBuilder(256);
+        return GetClassNameW(h,value,value.Capacity) == expected.Length && value.ToString() == expected;
+    }
+    static bool IsSystemFrame(uint pid) {
+        IntPtr h = OpenProcess(0x1000,false,pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (h == IntPtr.Zero) return false;
+        try {
+            var value = new StringBuilder(1024);
+            uint n = (uint)value.Capacity;
+            string expected = System.IO.Path.Combine(Environment.SystemDirectory,"ApplicationFrameHost.exe");
+            return QueryFullProcessImageNameW(h,0,value,ref n) && n == expected.Length &&
+                String.Equals(value.ToString(),expected,StringComparison.OrdinalIgnoreCase);
+        } finally { CloseHandle(h); }
+    }
+    static bool IsPackaged(uint pid) {
+        IntPtr h = OpenProcess(0x1000,false,pid);
+        if (h == IntPtr.Zero) return false;
+        try {
+            var value = new StringBuilder(128);
+            uint n = (uint)value.Capacity;
+            return GetPackageFamilyName(h,ref n,value)==0 && n>1 && n==value.Length+1;
+        } finally { CloseHandle(h); }
+    }
+    static void CheckTarget(IntPtr root, uint pid, IntPtr hit) {
+        uint child = 0;
+        Require(hit!=IntPtr.Zero && GetAncestor(hit,2)==root && IsWindowEnabled(hit) &&
+            GetWindowThreadProcessId(hit,out child)!=0);
+        if (child == pid) {
+            Require(hosted==IntPtr.Zero);
+            nativeTarget = true;
+            return;
+        }
+        Require(!nativeTarget && child!=0 && (hosted==IntPtr.Zero || (hosted==hit && hostedPid==child)) &&
+            IsWindowVisible(root) && IsWindowVisible(hit) && GetAncestor(hit,1)==root &&
+            HasClass(root,"ApplicationFrameWindow") && HasClass(hit,"Windows.UI.Core.CoreWindow") &&
+            IsSystemFrame(pid) && IsPackaged(child));
+        uint current;
+        Require(GetForegroundWindow()==root && GetWindowThreadProcessId(root,out current)!=0 && current==pid &&
+            GetAncestor(hit,2)==root && GetWindowThreadProcessId(hit,out current)!=0 && current==child);
+        hosted = hit;
+        hostedPid = child;
+    }
     static IntPtr pipe, focus;
     static long owner;
     static uint processId;
-    static bool typing;
-    public static void Begin(bool cooperative, long hwnd, uint pid, bool text) {
+    static bool pinFocus;
+    public static void Begin(bool cooperative, long hwnd, uint pid, bool text, bool key) {
         pipe = cooperative ? GetStdHandle(-10) : IntPtr.Zero;
         if (cooperative && pipe == IntPtr.Zero) throw new InvalidOperationException();
         owner = hwnd;
         processId = pid;
-        focus = IntPtr.Zero;
-        typing = text;
+        focus = hosted = IntPtr.Zero;
+        hostedPid = 0;
+        nativeTarget = false;
+        pinFocus = text || (key && hwnd!=0 && HasClass(new IntPtr(hwnd),"ApplicationFrameWindow"));
         Check();
     }
     static void Check() {
@@ -140,19 +198,18 @@ public static class JanusInput {
         if (GetForegroundWindow()!=root || !IsWindowEnabled(root) ||
                 GetWindowThreadProcessId(root,out process)==0 || process!=pid) throw new InvalidOperationException();
         // A user can change edit controls without switching the top-level window.
-        if (typing) {
+        if (pinFocus) {
             var gui = new Gui { size = (uint)Marshal.SizeOf(typeof(Gui)) };
             if (!GetGUIThreadInfo(0, ref gui) || gui.active != root || gui.focus == IntPtr.Zero ||
-                gui.menu != IntPtr.Zero || !IsWindowEnabled(gui.focus) || GetAncestor(gui.focus,2) != root ||
-                GetWindowThreadProcessId(gui.focus,out process)==0 || process!=pid ||
+                gui.menu != IntPtr.Zero ||
                 (focus != IntPtr.Zero && gui.focus != focus)) throw new InvalidOperationException();
+            CheckTarget(root,pid,gui.focus);
             focus = gui.focus;
-        }
+        } else if (!atPoint && hosted != IntPtr.Zero) CheckTarget(root,pid,hosted);
         if (atPoint) {
             Validate(x,y);
             IntPtr hit=WindowFromPhysicalPoint(new Point(x,y));
-            if (hit==IntPtr.Zero || GetAncestor(hit,2)!=root || !IsWindowEnabled(hit) ||
-                GetWindowThreadProcessId(hit,out process)==0 || process!=pid) throw new InvalidOperationException();
+            CheckTarget(root,pid,hit);
         }
     }
     public static void Initialize() {
@@ -265,7 +322,7 @@ public static class JanusInput {
     $result = @{ok=$true}
     $failure = '无法操作当前桌面。请解锁 Windows 并检查目标窗口。'
     if ($guard) { $failure = '目标窗口或输入焦点已改变，操作已停止，请核对当前界面。' }
-    [JanusInput]::Begin([bool]$Cooperative,$q.hwnd,$q.pid,($action -eq 'type'))
+    [JanusInput]::Begin([bool]$Cooperative,$q.hwnd,$q.pid,($action -eq 'type'),($action -eq 'key'))
     if ($guard -and $action -ne 'type') {
         [JanusInput]::Guard($q.hwnd,$q.pid,$true,$q.x,$q.y)
         if ($drag) { [JanusInput]::Guard($q.hwnd,$q.pid,$true,$q.to_x,$q.to_y) }

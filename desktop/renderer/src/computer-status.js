@@ -8,7 +8,7 @@ export function remoteComputerSession(state, loc) {
 // Session snapshots can contain typed text, clipboard content, window
 // titles and screenshots. Use only known operation names and status lines.
 const actions = {
-    screenshot: '截取屏幕', read_screen: '识别文字', list_displays: '查看显示器', cursor_position: '查看指针位置',
+    screenshot: '截取屏幕', read_screen: '识别文字', read_window: '读取窗口文字', list_displays: '查看显示器', cursor_position: '查看指针位置',
     mouse_move: '移动指针', left_click: '单击', right_click: '右击', middle_click: '中键单击', double_click: '双击',
     triple_click: '三击', mouse_down: '按下鼠标', mouse_up: '松开鼠标', left_click_drag: '拖动', scroll: '滚动',
     type: '输入文字', key: '键盘操作', wait: '等待', wait_for: '等待目标', clipboard_get: '读取剪贴板',
@@ -16,6 +16,22 @@ const actions = {
     open_app: '打开应用', ui_tree: '查找控件', click_element: '点击控件', type_element: '在控件中输入',
     sequence: '连续操作',
 };
+// An application category belongs to one step only. A window switch never
+// identifies the next target. Avoid inferring it from paths, titles or hints.
+const applications = {
+    browser: { label: '浏览器', check: '请核对目标标签页和页面提示。' },
+    editor: { label: '编辑器', check: '请核对文档内容和保存状态。' },
+    calculator: { label: '计算器', check: '请核对输入的算式和计算结果。' },
+    spreadsheet: { label: '电子表格', check: '请核对目标工作表、单元格和保存状态。' },
+    files: { label: '文件管理器', check: '请核对目标文件夹和文件列表。' },
+    presentation: { label: '演示文稿', check: '请核对幻灯片页码、所选对象和保存状态。' },
+    other: { label: '其他应用', check: '请核对目标窗口中的实际结果。' },
+};
+function application(it) {
+    const data = it?.computerFeedback;
+    const key = data && Object.hasOwn(data, 'app') ? data.app : null;
+    return typeof key === 'string' && Object.hasOwn(applications, key) ? applications[key] : null;
+}
 const phases = new Map([
     ['Freefall · 正在确认目标窗口', 'target'], ['Freefall · 正在核对点击区域', 'target'],
     ['Freefall · 正在执行单步操作', 'action'], ['未找到原生控件，正在本机识别窗口文字…', 'action'],
@@ -55,7 +71,9 @@ function resultCode(it) {
 
 export function computerAction(it) {
     const key = it?.input?.action;
-    return typeof key === 'string' && Object.hasOwn(actions, key) ? actions[key] : '电脑操作';
+    const action = typeof key === 'string' && Object.hasOwn(actions, key) ? actions[key] : '电脑操作';
+    const app = application(it);
+    return app ? app.label + ' · ' + action : action;
 }
 
 export function computerFeedback(it) {
@@ -85,11 +103,23 @@ export function computerStep(it) {
     const phase = live ? (history.includes('Freefall · ') ? phases.get(text) : null) : data?.phase ?? result?.phase;
     const index = steps.findIndex(([key]) => key === phase);
     const tone = live ? 'running' : result?.tone ?? (result || it.status === 'error' ? 'attention' : 'idle');
-    const hint = result?.hint ?? (it.status === 'error' ? '请先检查窗口和控件状态，确认哪些操作已经生效。' : '');
-    return { live, text, index, tone, hint,
+    const app = application(it);
+    // Reaching review proves the action was dispatched. Neither a changed
+    // window nor a matching control is proof of a save or submission.
+    const sent = index === 2;
+    const reviewed = app && sent && !live;
+    let hint = result?.hint ?? (it.status === 'error' ? '请先检查窗口和控件状态，确认哪些操作已经生效。' : '');
+    if (reviewed && (code === 'verified' || code === 'changed')) hint = app.check;
+    if (reviewed && (code === 'unchanged' || code === 'mismatch')) hint = app.check + '先不要重复操作。';
+    return { live, text, index, tone, hint, app: app?.label,
         steps: index < 0 ? [] : steps.map(([key, label], i) => {
             const ms = data?.[key + 'Ms'];
             const state = i < index ? 'done' : i > index ? 'pending' : tone;
+            if (app && key === 'action') {
+                if (sent) label = '动作已发出';
+                else if (!live) label = index === 0 ? '尚未执行' : '执行待核对';
+            }
+            if (reviewed && key === 'review') label = code === 'verified' ? '已核对控件' : '结果待核对';
             return { key, label, state, duration: i <= index && Number.isSafeInteger(ms) && ms >= 0 && ms <= 3600000
                 ? (ms < 10000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s') : '' };
         }) };
@@ -103,7 +133,7 @@ export function computerStepDetail(it) {
         step.steps.length ? h('ol', { class: 'computer-track', 'aria-label': '电脑操作阶段' },
             step.steps.map(({ key, label, duration, state }, i) => h('li',
                 { 'data-stage': key, 'data-state': state, 'aria-current': state === 'running' ? 'step' : null,
-                    'aria-label': [label, labels[state], duration].filter(Boolean).join('，') },
+                    'aria-label': [key === 'target' && step.app, label, labels[state], duration].filter(Boolean).join('，') },
                 h('span', { class: 'step-indicator' },
                     state === 'done' || state === 'verified' ? icon('check') : state === 'attention' ? icon('alert') : i + 1),
                 h('span', { class: 'step-name' }, label),
