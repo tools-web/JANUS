@@ -18,7 +18,7 @@ const WORLD_TOOLS = new Set([
     'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'PowerShell',
     'LocalRead', 'LocalEdit', 'LocalWrite', 'LocalBash', 'LocalPowerShell',
     'WebFetch', 'WebSearch', 'Transfer', 'Evidence', 'OcrRead',
-    'WslAnalyzeFile', 'WslDiscoverTools', 'ToolCheck',
+    'WslAnalyzeFile', 'WslDiscoverTools', 'WslEnvironment', 'WslPath', 'ToolCheck', 'MutekiBridge',
     'SentinelVulnReport', 'SentinelTrafficQuery', 'SentinelReplay', 'SentinelBizModel',
     'WebFingerprint', 'BinaryTriage', 'CyberDecode', 'CryptoSolve', 'StegoMedia', 'FastScan',
     'Pcap', 'Memory', 'Disk', 'ForensicsIndex', 'MobileForensics', 'AdGraph', 'CrsLedger',
@@ -47,6 +47,7 @@ function expandAllowedWorldToolNames(declaredTools) {
     if (allowed.has('Bash') || allowed.has('Shell') || allowed.has('PowerShell')) {
         allowed.add('Bash'); allowed.add('PowerShell'); allowed.add('LocalBash'); allowed.add('LocalPowerShell');
         allowed.add('ToolCheck'); allowed.add('WslAnalyzeFile'); allowed.add('WslDiscoverTools');
+        allowed.add('WslEnvironment'); allowed.add('WslPath');
     }
     return allowed;
 }
