@@ -243,11 +243,16 @@ export function createWslBackend({ platform = process.platform, spawnImpl = node
     }
     function release() { runningCount--; queue.shift()?.start(); }
 
-    async function ubuntu(signal) {
+    // Prefer Ubuntu for compatibility with the reviewed helper, then fall back
+    // to the default non-internal distribution. WSL installations commonly use
+    // Debian, Kali, or a renamed Ubuntu image, so hard-coding Ubuntu made a
+    // healthy WSL installation appear unavailable.
+    async function distribution(signal) {
         const output = await run(['--list', '--quiet'], { signal });
         const distributions = decodeWslOutput(output).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-        const name = distributions.find(item => /^Ubuntu(?:[-\s].*)?$/i.test(item));
-        if (!name) throw new Error('未检测到已安装的 Ubuntu WSL 发行版；仍可使用 Windows 分析');
+        const usable = distributions.filter(item => !/^docker-desktop(?:-data)?$/i.test(item));
+        const name = usable.find(item => /^Ubuntu(?:[-\s].*)?$/i.test(item)) ?? usable[0];
+        if (!name) throw new Error('未检测到可用的 WSL 发行版；仍可使用 Windows 分析');
         return name;
     }
 
@@ -262,7 +267,7 @@ export function createWslBackend({ platform = process.platform, spawnImpl = node
         let releaseSlot;
         try {
             releaseSlot = await acquire(controller.signal);
-            const distro = await ubuntu(controller.signal);
+            const distro = await distribution(controller.signal);
             return await callback(distro, controller.signal);
         } finally {
             releaseSlot?.();
@@ -280,7 +285,7 @@ export function createWslBackend({ platform = process.platform, spawnImpl = node
     return {
         async status({ signal } = {}) {
             if (platform !== 'win32') return { available: false, distro: null, reason: 'WSL 后端仅在 Windows 上可用' };
-            try { return { available: true, distro: await ubuntu(signal) }; }
+            try { return { available: true, distro: await distribution(signal) }; }
             catch (error) { return { available: false, distro: null, reason: error?.message ?? String(error) }; }
         },
         async discoverTools(options = {}) {

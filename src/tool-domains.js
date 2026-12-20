@@ -35,7 +35,7 @@ export const SENTINEL_TOOL_NAMES = new Set(['SentinelVulnReport', 'SentinelTraff
 /** 只在取证 / 攻防 / 应急场景用得上的内置工具 */
 export const DOMAIN_TOOL_NAMES = new Set([
     'Case', 'Pcap', 'Memory', 'Disk', 'ForensicsIndex', 'MobileForensics', 'Evidence',
-    'WslAnalyzeFile', 'WslDiscoverTools', 'AwdpPatch', 'Competition', 'PortableCheck', 'CrsLedger', 'AdGraph', 'BinaryTriage', 'CyberDecode', 'WebFingerprint', 'CryptoSolve', 'StegoMedia',
+    'WslAnalyzeFile', 'WslDiscoverTools', 'WslEnvironment', 'WslPath', 'MutekiBridge', 'AwdpPatch', 'Competition', 'PortableCheck', 'CrsLedger', 'AdGraph', 'BinaryTriage', 'CyberDecode', 'WebFingerprint', 'CryptoSolve', 'StegoMedia',
     // 2.6.25：痕迹台账只用于授权 AWD / 渗透作业——写代码、日常会话里每次请求白带 ~730 token（本机模型约占工具定义的 1/10）
     'Trace',
     // 全链哨兵安全交付工具（漏洞中枢 / 流量检索 / 授权重放 / 业务建模）：是领域工具，但还要再过一层 sentinel 门（见 wantsSentinelTools）

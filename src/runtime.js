@@ -20,6 +20,7 @@ import { listFiles } from './tools/search.js';
 import { isLocalRuntime } from './local-provider.js';
 import { normalizeWorkDomain, workDomainGuide } from './work-modes.js';
 import { refreshWslEnv, wslSummaryCached } from './wsl-env.js';
+import { capabilitySummary, refreshCapabilitySnapshot, readCapabilitySnapshot } from './capability-fusion.js';
 import { probePythonEnv, pySummaryCached } from './pyenv.js';
 import { bindInferredDomain, inferredDomainLock, inferWorkDomain, isSentinelTool } from './tool-domains.js';
 import { sentinelHandoffBlock } from './sentinel-supervisor.js';
@@ -77,6 +78,8 @@ export function delegationGuide(names = []) {
         has('reviewer') ? '- After a code change that touches 2+ files or roughly 40+ lines → Task "reviewer" on the change (start it together with the tests, in the same response) before you report done; fix what it confirms.' : '',
         has('tester') ? '- Writing or fixing more than one test → Task "tester".' : '',
         has('worker') ? '- An independent change that does not touch the files you are editing → Task "worker" with run_in_background: true, and keep working on your part.' : '',
+        has('fusion') ? '- A request that crosses attack-defense, forensics, incident response and programming, or mixes Windows/WSL/desktop control → Task "fusion" first to map boundaries, tools, evidence and parallel branches; run independent read-only branches in parallel, then let the main agent perform edits and UI actions.' : '',
+        has('ir') ? '- A live incident, containment, timeline or recovery request → Task "ir" for read-only evidence collection and a reversible response plan; keep containment and recovery actions under the main agent approval path.' : '',
     ].filter(Boolean);
     if (!lines.length)
         return '';
@@ -645,9 +648,10 @@ export async function createRuntime(o) {
         toolboxNote: local ? toolboxSummary() : '',
         // 2.6.25：告诉模型有 WSL 和里面装了什么（读缓存；后台探测给下一个会话用，不为探测启动 WSL）
         wslNote: local ? wslSummaryCached() : '',
+        capabilityNote: local ? capabilitySummary(readCapabilitySnapshot()) : '',
     });
     if (local && !o.isSubagent) {
-        void refreshWslEnv().catch(() => { });
+        void refreshWslEnv().then(() => refreshCapabilitySnapshot()).catch(() => { });
         // 2.6.32：只在攻防会话后台探测 Python 解释器（日常编程会话不跑 python 子进程），给下一个会话用
         const wd0 = normalizeWorkDomain(typeof o.workDomain === 'function' ? o.workDomain() : o.workDomain);
         if (wd0 === 'security')
@@ -861,6 +865,7 @@ export async function createRuntime(o) {
                     skills,
                     toolboxNote: local ? toolboxSummary() : '',
                     wslNote: local ? wslSummaryCached() : '',
+                    capabilityNote: local ? capabilitySummary(readCapabilitySnapshot()) : '',
                     toolNames: subToolList.map(t => t.name),
                 }),
                 cwd: o.cwd,
