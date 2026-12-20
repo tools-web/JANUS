@@ -23,5 +23,3 @@ test('Muteki health probe is local and returns an explicit unconfigured result',
     assert.equal(result.configured, false);
     assert.equal(result.available, false);
 });
-
-\n

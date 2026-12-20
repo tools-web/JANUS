@@ -127,5 +127,3 @@ export async function inspectMuteki(options = {}) {
         clearTimeout(timer);
     }
 }
-
-\n

@@ -24,5 +24,3 @@ Harness 中可以把 `MUTEKI_ENABLE`、`MUTEKI_BASE_URL`、`MUTEKI_WORKSPACE`、
 ## 边界
 
 适配器不内嵌 Muteki 的 AGPL 源码，也不上传凭据。Muteki 作为独立服务运行时，按其项目文档部署并单独维护版本。JANUS 只依赖公开的健康检查路径和本地 handoff 格式，Muteki 未启动时不会阻塞本机模式。
-
-\n
