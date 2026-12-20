@@ -27,6 +27,8 @@ import { makeCyberDecodeTool } from './cyber-decode.js';
 import { makeWebFingerprintTool } from './webfp.js';
 import { makeStegoMediaTool } from './stego-media.js';
 import { makeCryptoSolveTool } from './crypto-solve.js';
+import { makeLocalCapabilitiesTool } from './capabilities.js';
+import { makeMutekiBridgeTool } from './muteki.js';
 export { detectShell } from '../shell.js';
 /**
  * 某个 Host 上的全部工具。localRoots：远程会话里仍从本机读取的目录（Skills 等）。
@@ -55,6 +57,8 @@ export function buildTools(host, cwd, extra = [], agents = [], localRoots = []) 
         Recall,
         makeInteractiveTool(host, cwd),
         makeToolCheckTool(host),
+        makeMutekiBridgeTool(),
+        ...(host.kind === 'local' ? [makeLocalCapabilitiesTool({ platform: host.platform })] : []),
         BlockedTool,
         AskUserTool,
         ...extra,
@@ -66,7 +70,7 @@ const parentOnly = new Set(['Task', 'AskUserQuestion', 'TodoWrite', 'Blocked', '
 /** 子 agent 的工具：默认只读，自定义 agent 可以从可委派的工具中选择。 */
 export function subagentTools(all, def) {
     if (!def)
-        return all.filter(t => ['Read', 'LocalRead', 'Glob', 'Grep', 'RepoMap', 'FastScan', 'BinaryTriage', 'CyberDecode', 'CryptoSolve', 'StegoMedia', 'CrsLedger', 'AdGraph', 'WebFetch', 'WebSearch', 'Skill', 'Recall', 'ToolCheck', 'WslAnalyzeFile', 'WslDiscoverTools', 'OcrRead', 'Pcap', 'Memory', 'Disk', 'ForensicsIndex', 'MobileForensics'].includes(t.name));
+        return all.filter(t => ['Read', 'LocalRead', 'Glob', 'Grep', 'RepoMap', 'FastScan', 'BinaryTriage', 'CyberDecode', 'CryptoSolve', 'StegoMedia', 'CrsLedger', 'AdGraph', 'WebFetch', 'WebSearch', 'Skill', 'Recall', 'ToolCheck', 'LocalCapabilities', 'MutekiBridge', 'WslAnalyzeFile', 'WslDiscoverTools', 'WslEnvironment', 'WslPath', 'OcrRead', 'Pcap', 'Memory', 'Disk', 'ForensicsIndex', 'MobileForensics'].includes(t.name));
     // 子 agent 不能再派子 agent，也不能直接向用户提问；任务清单是主 agent 的。
     // 0.28：Notes 对子 agent 开放——子 agent 查到的证据也要记进共享的证据板。
     // 发起工作流（会开新会话）只给主 agent，子 agent 不能起

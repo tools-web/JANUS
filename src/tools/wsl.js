@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { convertWindowsWslPath, readWslEnvCache, wslSummary } from '../wsl-env.js';
 
 const filePathOf = input => String(input?.file_path ?? '').trim();
 const ANALYZERS = ['auto', 'inspect', 'file', 'strings', 'archive'];
@@ -90,6 +91,75 @@ export function makeWslDiscoverTool(backend) {
     };
 }
 
+/**
+ * Read-only environment context for attack-defense, DFIR, and programming
+ * tasks. The cache is populated in the background by the host and the live
+ * backend status confirms whether a WSL distribution can be reached now.
+ * Keeping this separate from WslDiscoverTools lets the model choose a Linux
+ * tool without starting a second probe for every turn.
+ */
+export function makeWslEnvironmentTool(backend, { platform = process.platform } = {}) {
+    return {
+        name: 'WslEnvironment',
+        description: 'Report the local WSL distribution, cached Linux toolchain, Python security libraries, and Windows↔WSL path rules. Read-only and local-only. Use this before attack-defense, DFIR, reverse engineering, or Linux build work when tool placement is unclear. The cache may be stale, so treat live availability and explicit command output as authoritative.',
+        schema: { type: 'object', properties: {}, additionalProperties: false },
+        readOnly: true,
+        label: () => '查看本机 WSL 工具环境',
+        async run(input = {}, ctx = {}) {
+            if (Object.keys(input).length) throw new Error('WSL environment accepts no parameters');
+            if (platform !== 'win32') {
+                return { content: JSON.stringify({ available: false, reason: 'WSL 环境工具仅在 Windows 主机上可用' }, null, 2), display: 'WSL · 非 Windows 主机' };
+            }
+            const [status, cache] = await Promise.all([
+                backend.status({ signal: ctx.signal }).catch(error => ({ available: false, reason: error?.message ?? String(error) })),
+                Promise.resolve(readWslEnvCache()),
+            ]);
+            const payload = {
+                available: status?.available === true,
+                distro: status?.distro ?? cache?.distros?.find(item => item?.isDefault)?.name ?? cache?.distros?.[0]?.name ?? null,
+                live: status,
+                cachedAt: cache?.at ? new Date(cache.at).toISOString() : null,
+                distros: Array.isArray(cache?.distros) ? cache.distros : [],
+                tools: Array.isArray(cache?.tools) ? cache.tools : [],
+                toolPaths: cache?.toolPaths && typeof cache.toolPaths === 'object' ? cache.toolPaths : {},
+                wslPython: cache?.wslPy ?? null,
+                summary: cache ? wslSummary(cache) : '',
+                pathExamples: {
+                    windows: 'C:\\case\\evidence\\sample.bin',
+                    wsl: convertWindowsWslPath('C:\\case\\evidence\\sample.bin').wslPath,
+                    rule: 'Windows drive paths map to /mnt/<drive>/... . Keep paths as individual arguments and do not interpolate untrusted names into shell source.',
+                },
+            };
+            return { content: JSON.stringify(payload, null, 2), display: payload.available ? `WSL · ${payload.distro ?? '可用'}` : 'WSL · 状态未知' };
+        },
+    };
+}
+
+/** Pure path conversion avoids opening a shell when a workflow only needs to
+ * hand an evidence path from Windows to a WSL command. */
+export function makeWslPathTool({ platform = process.platform } = {}) {
+    return {
+        name: 'WslPath',
+        description: 'Convert a Windows drive path, /mnt path, or \\wsl.localhost path without starting WSL or touching the filesystem. Use for composing a later command argument, then pass the converted path as one argument.',
+        schema: {
+            type: 'object',
+            properties: { path: { type: 'string', description: 'Windows, /mnt/<drive>, or WSL POSIX path' }, distro: { type: 'string', description: 'Distribution name for POSIX→UNC conversion' } },
+            required: ['path'],
+            additionalProperties: false,
+        },
+        readOnly: true,
+        label: input => `转换 WSL 路径 ${String(input?.path ?? '')}`,
+        async run(input = {}) {
+            if (platform !== 'win32') return { content: JSON.stringify({ kind: 'unsupported', input: input?.path ?? '' }, null, 2), display: 'WSL 路径 · 非 Windows 主机' };
+            if (Object.keys(input).some(key => !['path', 'distro'].includes(key))) throw new Error('Unexpected WSL path parameter');
+            const result = convertWindowsWslPath(input.path, input.distro);
+            return { content: JSON.stringify(result, null, 2), display: `WSL 路径 · ${result.kind}` };
+        },
+    };
+}
+
 export function makeWslLocalTools(backend, { platform = process.platform, hostKind = 'local' } = {}) {
-    return platform === 'win32' && hostKind === 'local' ? [makeWslAnalyzeTool(backend), makeWslDiscoverTool(backend)] : [];
+    return platform === 'win32' && hostKind === 'local'
+        ? [makeWslEnvironmentTool(backend, { platform }), makeWslPathTool({ platform }), makeWslAnalyzeTool(backend), makeWslDiscoverTool(backend)]
+        : [];
 }
