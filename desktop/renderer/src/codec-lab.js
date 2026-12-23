@@ -1,4 +1,4 @@
-// 2.35.0：纯本地零依赖编解码与哈希引擎（同时兼容 Electron 渲染进程与 Node 24，零外网、零 LLM）
+// 2.35.0–2.36.0：纯本地零依赖编解码、经典密码与熵值引擎（兼容 Electron 渲染进程与 Node 24，零外网、零 LLM）
 const TE = new TextEncoder();
 const TD_STRICT = new TextDecoder('utf-8', { fatal: true });
 
@@ -104,6 +104,135 @@ export function decodeBase32Smart(raw) {
     return { text, bytes: new Uint8Array(out) };
 }
 
+const B58_ALPHA = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const B58_MAP = new Map([...B58_ALPHA].map((ch, idx) => [ch, BigInt(idx)]));
+
+export function encodeBase58Utf8(str) {
+    const bytes = TE.encode(String(str ?? ''));
+    if (!bytes.length) return '';
+    let zeros = 0;
+    while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
+    let num = 0n;
+    for (let i = zeros; i < bytes.length; i++)
+        num = (num << 8n) | BigInt(bytes[i]);
+    let out = '';
+    while (num > 0n) {
+        const rem = Number(num % 58n);
+        out = B58_ALPHA[rem] + out;
+        num /= 58n;
+    }
+    return '1'.repeat(zeros) + out;
+}
+
+export function decodeBase58Smart(raw) {
+    const s = String(raw ?? '').trim();
+    if (s.length < 6 || s.length > 512 || !/^[1-9A-HJ-NP-Za-km-z]+$/.test(s))
+        return null;
+    let zeros = 0;
+    while (zeros < s.length && s[zeros] === '1') zeros++;
+    let num = 0n;
+    for (let i = zeros; i < s.length; i++) {
+        const digit = B58_MAP.get(s[i]);
+        if (digit === undefined) return null;
+        num = num * 58n + digit;
+    }
+    const body = [];
+    while (num > 0n) {
+        body.push(Number(num & 0xffn));
+        num >>= 8n;
+    }
+    body.reverse();
+    const bytes = new Uint8Array(zeros + body.length);
+    for (let i = 0; i < body.length; i++)
+        bytes[zeros + i] = body[i];
+    const text = bytesToUtf8Strict(bytes);
+    if (!text || text.length < 3 || printableRatio(text) < 0.9)
+        return null;
+    return { text, bytes };
+}
+
+export function decodeBase85Smart(raw) {
+    let s = String(raw ?? '').trim();
+    const wrapped = s.startsWith('<~') && s.endsWith('~>');
+    if (wrapped) s = s.slice(2, -2);
+    s = s.replace(/\s+/g, '');
+    if (s.length < 5 || (!wrapped && s.length < 10))
+        return null;
+    const out = [];
+    let i = 0;
+    while (i < s.length) {
+        if (s[i] === 'z') {
+            out.push(0, 0, 0, 0);
+            i++;
+            continue;
+        }
+        const chunk = s.slice(i, i + 5);
+        const len = chunk.length;
+        if (len === 1) return null;
+        let acc = 0;
+        for (let j = 0; j < 5; j++) {
+            const c = j < len ? chunk.charCodeAt(j) : 117; // 'u' padding
+            if (c < 33 || c > 117) return null;
+            acc = acc * 85 + (c - 33);
+        }
+        if (acc > 0xffffffff) return null;
+        const nBytes = len - 1;
+        for (let shift = 24, b = 0; b < nBytes; shift -= 8, b++)
+            out.push((acc >>> shift) & 0xff);
+        i += len;
+    }
+    const bytes = new Uint8Array(out);
+    const text = bytesToUtf8Strict(bytes);
+    if (!text || text.length < 3 || printableRatio(text) < 0.9)
+        return null;
+    return { text, bytes };
+}
+
+const MORSE_TO_CHAR = {
+    '.-': 'A', '-...': 'B', '-.-.': 'C', '-..': 'D', '.': 'E', '..-.': 'F', '--.': 'G', '....': 'H',
+    '..': 'I', '.---': 'J', '-.-': 'K', '.-..': 'L', '--': 'M', '-.': 'N', '---': 'O', '.--.': 'P',
+    '--.-': 'Q', '.-.': 'R', '...': 'S', '-': 'T', '..-': 'U', '...-': 'V', '.--': 'W', '-..-': 'X',
+    '-.--': 'Y', '--..': 'Z', '-----': '0', '.----': '1', '..---': '2', '...--': '3', '....-': '4',
+    '.....': '5', '-....': '6', '--...': '7', '---..': '8', '----.': '9', '..--.-': '_', '.-.-.-': '.',
+    '--..--': ',', '..--..': '?', '-.-.--': '!', '-..-.': '/', '-.--.': '{', '-.--.-': '}', '-....-': '-',
+};
+const CHAR_TO_MORSE = Object.fromEntries(Object.entries(MORSE_TO_CHAR).map(([k, v]) => [v, k]));
+
+export function encodeMorse(raw) {
+    return String(raw ?? '')
+        .toUpperCase()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(word => [...word].map(ch => CHAR_TO_MORSE[ch] ?? ch).join(' '))
+        .join(' / ');
+}
+
+export function decodeMorseSmart(raw) {
+    const s = String(raw ?? '').trim();
+    if (s.length < 5 || !/^[.\-\s/|]+$/.test(s) || !/[.-]{2}/.test(s))
+        return null;
+    const words = s.split(/\s*(?:\/|\||\s{3,})\s*/).filter(Boolean);
+    if (!words.length) return null;
+    let totalTokens = 0;
+    let decodedTokens = 0;
+    const outWords = [];
+    for (const w of words) {
+        const letters = w.trim().split(/\s+/).filter(Boolean);
+        let wordOut = '';
+        for (const tok of letters) {
+            totalTokens++;
+            const ch = MORSE_TO_CHAR[tok];
+            if (!ch) return null;
+            decodedTokens++;
+            wordOut += ch;
+        }
+        outWords.push(wordOut);
+    }
+    if (totalTokens < 3 || decodedTokens !== totalTokens)
+        return null;
+    return outWords.join(' ');
+}
+
 export function decodeBinary8Smart(raw) {
     const tokens = String(raw ?? '').trim().split(/\s+/).filter(Boolean);
     if (tokens.length < 3 || !tokens.every(t => /^[01]{8}$/.test(t)))
@@ -130,6 +259,13 @@ export function rot13(raw) {
     return String(raw ?? '').replace(/[A-Za-z]/g, ch => {
         const base = ch <= 'Z' ? 65 : 97;
         return String.fromCharCode(((ch.charCodeAt(0) - base + 13) % 26) + base);
+    });
+}
+
+export function atbash(raw) {
+    return String(raw ?? '').replace(/[A-Za-z]/g, ch => {
+        const base = ch <= 'Z' ? 65 : 97;
+        return String.fromCharCode(base + (25 - (ch.charCodeAt(0) - base)));
     });
 }
 
@@ -218,9 +354,140 @@ export function singleByteXorBruteforce(raw, { topN = 5 } = {}) {
     return results.slice(0, Math.max(1, Math.min(20, topN)));
 }
 
+/** 多字节重复键 XOR 加解密（支持 ASCII 键或 0x... 十六进制键；自动兼容 Hex 密文或原始文本） */
+export function repeatingKeyXor(raw, keyInput) {
+    const s = String(raw ?? '').trim();
+    const keyStr = String(keyInput ?? '').trim();
+    if (!s || !keyStr) return null;
+    const keyBytes = /^0x[0-9a-f\s:,-]+$/i.test(keyStr) ? parseHexBytes(keyStr) : TE.encode(keyStr);
+    if (!keyBytes || !keyBytes.length) return null;
+    const hexSrc = s.length >= 4 && /^(?:0x|\\x)?[0-9a-f\s:,-]+$/i.test(s) ? parseHexBytes(s) : null;
+    const srcBytes = hexSrc && hexSrc.length >= 2 ? hexSrc : TE.encode(s);
+    const out = new Uint8Array(srcBytes.length);
+    for (let i = 0; i < srcBytes.length; i++)
+        out[i] = srcBytes[i] ^ keyBytes[i % keyBytes.length];
+    const hex = [...out].map(b => b.toString(16).padStart(2, '0')).join('');
+    const utf8 = bytesToUtf8Strict(out);
+    const printable = utf8 != null && printableRatio(utf8) >= 0.8;
+    return {
+        keyLen: keyBytes.length,
+        keyHex: [...keyBytes].map(b => b.toString(16).padStart(2, '0')).join(''),
+        inputMode: hexSrc ? 'hex-bytes' : 'utf8-text',
+        hex,
+        text: printable ? utf8 : null,
+        printable,
+    };
+}
+
+/** Caesar 全 25 位移评分爆破 */
+export function caesarBruteforce(raw, { topN = 6 } = {}) {
+    const s = String(raw ?? '').trim();
+    if (!s || !/[A-Za-z]/.test(s)) return [];
+    const results = [];
+    for (let shift = 1; shift < 26; shift++) {
+        const text = s.replace(/[A-Za-z]/g, ch => {
+            const base = ch <= 'Z' ? 65 : 97;
+            return String.fromCharCode(((ch.charCodeAt(0) - base + shift) % 26) + base);
+        });
+        results.push({ shift, label: `ROT+${shift}`, score: scorePlaintext(text), text: text.slice(0, 400) });
+    }
+    results.sort((a, b) => b.score - a.score || a.shift - b.shift);
+    return results.slice(0, Math.max(1, Math.min(25, topN)));
+}
+
+/** Rail Fence（栅栏密码）单轨解密 */
+export function railFenceDecrypt(raw, rails) {
+    const s = String(raw ?? '');
+    const r = Number(rails);
+    if (!Number.isInteger(r) || r < 2 || r >= s.length) return s;
+    const n = s.length;
+    const pattern = new Array(n);
+    let row = 0;
+    let dir = 1;
+    for (let i = 0; i < n; i++) {
+        pattern[i] = row;
+        if (row === 0) dir = 1;
+        else if (row === r - 1) dir = -1;
+        row += dir;
+    }
+    const counts = new Array(r).fill(0);
+    for (const p of pattern) counts[p]++;
+    const slices = [];
+    let offset = 0;
+    for (let k = 0; k < r; k++) {
+        slices.push(s.slice(offset, offset + counts[k]));
+        offset += counts[k];
+    }
+    const pos = new Array(r).fill(0);
+    let out = '';
+    for (let i = 0; i < n; i++) {
+        const p = pattern[i];
+        out += slices[p][pos[p]++];
+    }
+    return out;
+}
+
+/** Rail Fence 多轨（2–8 轨）爆破评分 */
+export function railFenceBruteforce(raw, { minRails = 2, maxRails = 8, topN = 5 } = {}) {
+    const s = String(raw ?? '').trim();
+    if (s.length < 4) return [];
+    const results = [];
+    const lo = Math.max(2, Number(minRails) || 2);
+    const hi = Math.min(s.length - 1, Math.max(lo, Number(maxRails) || 8));
+    for (let rails = lo; rails <= hi; rails++) {
+        const text = railFenceDecrypt(s, rails);
+        results.push({ rails, score: scorePlaintext(text), text: text.slice(0, 400) });
+    }
+    results.sort((a, b) => b.score - a.score || a.rails - b.rails);
+    return results.slice(0, Math.max(1, Math.min(10, topN)));
+}
+
+/** 香农熵与字符集统计体检（纯本地 0ms，用于快速分辨明文 / 编码 / 高熵加密密文） */
+export function analyzeEntropyAndStats(raw) {
+    const s = String(raw ?? '');
+    const bytes = TE.encode(s);
+    if (!bytes.length) {
+        return { chars: 0, bytes: 0, uniqueBytes: 0, shannonEntropy: 0, printablePct: 100, verdict: '空输入', hint: '' };
+    }
+    const freq = new Map();
+    for (const b of bytes) freq.set(b, (freq.get(b) || 0) + 1);
+    let entropy = 0;
+    for (const count of freq.values()) {
+        const p = count / bytes.length;
+        entropy -= p * Math.log2(p);
+    }
+    const rounded = Number(entropy.toFixed(3));
+    const printablePct = Math.round(printableRatio(s) * 100);
+    const trimmed = s.trim();
+    let verdict = '常规文本';
+    let hint = '熵值正常，可直接分析或尝试古典替换';
+    if (/^[0-9a-f\s:,-]+$/i.test(trimmed) && trimmed.replace(/[\s:,-]/g, '').length >= 8) {
+        verdict = '十六进制 / 哈希特征';
+        hint = '可尝试 Hex 解码、单字节/多字节 XOR 或哈希识别';
+    } else if (/^[A-Za-z0-9+/_-]+=*$/.test(trimmed) && trimmed.length >= 16 && rounded >= 4.4) {
+        verdict = 'Base64 / Token 特征';
+        hint = '高概率为 Base64/JWT/密文编码，建议走 Magic 自动剥离';
+    } else if (rounded >= 5.6) {
+        verdict = '高熵串（加密/压缩/随机密钥）';
+        hint = '香农熵偏高，疑似加密密文、压缩流或高强度随机令牌';
+    } else if (rounded <= 2.5 && bytes.length >= 12) {
+        verdict = '低熵结构化数据';
+        hint = '字符集极窄（如二进制/Morse/重复掩码）';
+    }
+    return {
+        chars: s.length,
+        bytes: bytes.length,
+        uniqueBytes: freq.size,
+        shannonEntropy: rounded,
+        printablePct,
+        verdict,
+        hint,
+    };
+}
+
 const FLAG_HINT_RE = /\b[a-zA-Z][a-zA-Z0-9_-]{1,15}\{[^}\r\n]{3,160}\}/;
 
-/** 多层 Magic 自动剥洋葱解码（URL / Base64 / Hex / Base32 / Binary / Unicode·HTML） */
+/** 多层 Magic 自动剥洋葱解码（URL / Unicode·HTML / Morse / Binary / ASCII85 / Hex / Base64 / Base32 / Base58） */
 export function magicPeel(raw, maxDepth = 8) {
     let cur = String(raw ?? '').trim();
     const steps = [];
@@ -248,7 +515,15 @@ export function magicPeel(raw, maxDepth = 8) {
                 codec = 'Unicode / HTML Decode';
             }
         }
-        // 3. 8-bit binary
+        // 3. Morse code
+        if (!next) {
+            const morse = decodeMorseSmart(cur);
+            if (morse && morse !== cur) {
+                next = morse;
+                codec = 'Morse Decode';
+            }
+        }
+        // 4. 8-bit binary
         if (!next) {
             const b = decodeBinary8Smart(cur);
             if (b) {
@@ -256,7 +531,15 @@ export function magicPeel(raw, maxDepth = 8) {
                 codec = 'Binary (8-bit)';
             }
         }
-        // 4. Hex (only if >= 8 hex chars and not purely decimal digits that look like timestamp)
+        // 5. Explicit ASCII85 (<~...~>)
+        if (!next && cur.startsWith('<~') && cur.endsWith('~>')) {
+            const a85 = decodeBase85Smart(cur);
+            if (a85 && a85.text !== cur) {
+                next = a85.text;
+                codec = 'ASCII85 Decode';
+            }
+        }
+        // 6. Hex (only if >= 8 hex chars and not purely decimal digits that look like timestamp)
         if (!next && !/^\d{8,14}$/.test(cur)) {
             const hx = decodeHexSmart(cur);
             if (hx && hx.text.length >= 3 && hx.text !== cur) {
@@ -264,7 +547,7 @@ export function magicPeel(raw, maxDepth = 8) {
                 codec = 'Hex Decode';
             }
         }
-        // 5. Base64 / Base64URL (avoid triggering on short ordinary English words)
+        // 7. Base64 / Base64URL (avoid triggering on short ordinary English words)
         if (!next && cur.length >= 8 && !/\s/.test(cur) && !/^[a-z]+$/.test(cur)) {
             const b64 = decodeBase64Smart(cur);
             if (b64 && b64.text.length >= 3 && b64.text !== cur) {
@@ -272,12 +555,20 @@ export function magicPeel(raw, maxDepth = 8) {
                 codec = 'Base64 Decode';
             }
         }
-        // 6. Base32
+        // 8. Base32
         if (!next && cur.length >= 12 && /^[A-Z2-7=]+$/.test(cur)) {
             const b32 = decodeBase32Smart(cur);
             if (b32 && b32.text.length >= 3 && b32.text !== cur) {
                 next = b32.text;
                 codec = 'Base32 Decode';
+            }
+        }
+        // 9. Base58 (strictly gated: mixed alphanumeric without 0OIl, high plaintext score)
+        if (!next && cur.length >= 12 && /^[1-9A-HJ-NP-Za-km-z]+$/.test(cur) && /[a-z]/.test(cur) && /[A-Z]/.test(cur) && /[1-9]/.test(cur)) {
+            const b58 = decodeBase58Smart(cur);
+            if (b58 && b58.text !== cur && scorePlaintext(b58.text) >= 1.8) {
+                next = b58.text;
+                codec = 'Base58 Decode';
             }
         }
 

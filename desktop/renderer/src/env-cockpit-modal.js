@@ -1,4 +1,5 @@
-// 2.34.0：本机融合环境驾驶舱（/env）—— Windows 120+ 工具链 × WSL2 联合工具与路径互转 × 逆向/调试 MCP 一键桥接
+// 2.34.0–2.36.0：本机融合环境驾驶舱（/env · /muteki）
+// Windows 120+ 工具链 × WSL2 联合工具与路径互转 × 逆向/调试 MCP 一键桥接 × Muteki/Harness 编排与校验
 import { call } from './api.js';
 import { clear, h } from './dom.js';
 import { copyText, errorToast, openDialog, toast } from './ui.js';
@@ -7,6 +8,15 @@ const TABS = [
     ['overview', '总览 · 硬件 · MCP'],
     ['windows', 'Windows 工具链'],
     ['wsl', 'WSL2 · 代理 · 路径'],
+    ['muteki', '编排 · Muteki · Harness'],
+];
+
+const HANDOFF_DOMAINS = [
+    ['fusion', '跨域融合（fusion）'],
+    ['attack-defense', '攻防安全（attack-defense）'],
+    ['forensics', '数字取证（forensics）'],
+    ['incident-response', '应急响应（incident-response）'],
+    ['programming', '工程编程（programming）'],
 ];
 
 function badge(text, tone = '') {
@@ -31,7 +41,7 @@ function kpi(label, value, sub = '') {
     sub ? h('div', { style: 'font-size:10.5px;color:var(--fg-muted, #8b949e);margin-top:1px' }, sub) : null);
 }
 
-export function openEnvCockpitModal(initialTab = 'overview') {
+export function openEnvCockpitModal(initialTab = 'overview', { fillComposer } = {}) {
     let tab = TABS.some(([id]) => id === initialTab) ? initialTab : 'overview';
     let snap = null;
     let busy = false;
@@ -40,11 +50,17 @@ export function openEnvCockpitModal(initialTab = 'overview') {
     let winQuery = '';
     let pathInput = '';
     let pathResult = null;
+    let handoffDomain = 'fusion';
+    let handoffGoal = '完成当前授权任务并保留 SHA-256 证据链与独立复核记录';
+    let handoffParallelism = 4;
+    let handoffJson = '';
+    let handoffValidation = null;
+    let closeModal = null;
     const urlDrafts = new Map();
 
     const tabBar = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0 12px;border-bottom:1px solid var(--border, #30363d);padding-bottom:8px' });
     const panel = h('div', { style: 'max-height:66vh;overflow:auto;padding-right:2px;display:flex;flex-direction:column;gap:10px' });
-    const root = h('div', { style: 'display:flex;flex-direction:column;gap:4px;min-width:min(820px, 88vw)' }, tabBar, panel);
+    const root = h('div', { style: 'display:flex;flex-direction:column;gap:4px;min-width:min(840px, 88vw)' }, tabBar, panel);
 
     async function load(refreshWsl = false) {
         busy = true;
@@ -75,6 +91,45 @@ export function openEnvCockpitModal(initialTab = 'overview') {
         catch (e) { errorToast(e); }
     }
 
+    async function refreshCaps() {
+        busy = true;
+        render();
+        try {
+            await call('envCockpit.refreshCapabilities');
+            toast('已刷新本机能力融合快照（local-capabilities.json）', 'ok');
+            await load(false);
+        }
+        catch (e) {
+            errorToast(e);
+            busy = false;
+            render();
+        }
+    }
+
+    async function generateHandoff() {
+        try {
+            const res = await call('envCockpit.mutekiHandoff', {
+                domain: handoffDomain,
+                goal: handoffGoal,
+                parallelism: Number(handoffParallelism) || 4,
+            });
+            handoffJson = JSON.stringify(res.manifest, null, 2);
+            handoffValidation = res.validation;
+            render();
+        }
+        catch (e) { errorToast(e); }
+    }
+
+    async function validateCurrentHandoff() {
+        if (!handoffJson.trim())
+            return toast('请先生成或粘贴 handoff JSON', 'warn');
+        try {
+            handoffValidation = await call('envCockpit.validateHandoff', { manifest: handoffJson });
+            render();
+        }
+        catch (e) { errorToast(e); }
+    }
+
     function renderOverview() {
         if (!snap) {
             clear(panel, h('div', { style: 'font-size:12px;color:var(--fg-muted, #8b949e)' }, '正在读取本机融合环境快照…'));
@@ -82,18 +137,20 @@ export function openEnvCockpitModal(initialTab = 'overview') {
         }
         const win = snap.windows || { ready: 0, total: 0, domains: [] };
         const wsl = snap.wsl || {};
+        const muteki = snap.muteki || {};
         const scoreTone = snap.readinessScore >= 80 ? 'ok' : snap.readinessScore >= 55 ? 'info' : 'warn';
 
         const topBar = h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
             kpi('环境就绪分', `${snap.readinessScore}/100`, `${snap.platform} · ${snap.arch} · Node ${snap.nodeVersion}`),
             kpi('Windows 工具链', `${win.ready}/${win.total}`, '已自动注入 Bash PATH'),
             kpi('WSL2 联合工具', wsl.available ? `${wsl.tools?.length || 0} 项` : '未检测到', wsl.available ? `${wsl.defaultDistro} (${wsl.state || 'cached'})${wsl.localBinCount != null ? ` · ~/.local/bin ${wsl.localBinCount}` : ''}` : '不主动冷启'),
-            kpi('内置 MCP', `${(snap.builtinMcps || []).filter(m => m.enabled).length}/${(snap.builtinMcps || []).length}`, '含 JAR/Java 10 工具 · Sapper · 取证'),
+            kpi('内置 MCP / 编排', `${(snap.builtinMcps || []).filter(m => m.enabled).length}/${(snap.builtinMcps || []).length}`, muteki.available ? 'Muteki 控制面在线' : muteki.configured ? 'Muteki 已配置（离线）' : '本机融合模式就绪'),
         );
 
         const actions = h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
             h('button', { class: 'btn primary sm', disabled: busy, onClick: () => void load(true) }, busy ? '探测中…' : '刷新 WSL 探测（含 ~/.local/bin）'),
             h('button', { class: 'btn sm', disabled: busy, onClick: () => void load(false) }, '刷新端口与工具'),
+            h('button', { class: 'btn sm', disabled: busy, onClick: () => { tab = 'muteki'; render(); } }, '打开 Muteki / Harness 编排'),
             badge(`综合状态 ${snap.readinessScore >= 80 ? '高就绪' : '可增强'}`, scoreTone),
         );
 
@@ -308,6 +365,119 @@ export function openEnvCockpitModal(initialTab = 'overview') {
         );
     }
 
+    function renderMuteki() {
+        if (!snap) {
+            clear(panel, h('div', { style: 'font-size:12px;color:var(--fg-muted, #8b949e)' }, '正在读取 Muteki 与能力融合状态…'));
+            return;
+        }
+        const muteki = snap.muteki || {};
+        const caps = snap.capabilities || {};
+        const harness = snap.harness || {};
+
+        const statusCard = h('div', {
+            style: 'padding:10px;border-radius:8px;border:1px solid var(--border, #30363d);background:rgba(127,127,127,.04);display:flex;flex-direction:column;gap:6px;font-size:12px',
+        },
+        h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' },
+            h('strong', null, 'Muteki 控制面与本机能力融合状态'),
+            badge(muteki.available ? 'Muteki 在线' : muteki.configured ? 'Muteki 未连通' : 'Muteki 未配置（纯本机模式）', muteki.available ? 'ok' : muteki.configured ? 'warn' : 'info'),
+            badge(caps.cached ? (caps.stale ? '能力快照待刷新' : '能力快照有效') : '能力快照未生成', caps.cached && !caps.stale ? 'ok' : 'warn'),
+            badge('子 Agent：fusion · ir 就绪', 'info'),
+            h('button', { class: 'btn sm', style: 'margin-left:auto', disabled: busy, onClick: () => void refreshCaps() }, '刷新能力融合快照'),
+        ),
+        h('div', { style: 'font-size:11px;color:var(--fg-muted, #8b949e)' },
+            muteki.baseUrl
+                ? `控制面地址：${muteki.baseUrl}/api/health${muteki.status ? ` (HTTP ${muteki.status})` : ''}${muteki.reason ? ` · ${muteki.reason}` : ''}`
+                : '通过环境变量 MUTEKI_ENABLE=1 与 MUTEKI_BASE_URL=http://127.0.0.1:8100 启用；未配置时 JANUS 仍完整独立运行。'),
+        caps.cachedAt ? h('div', { style: 'font-size:11px;color:var(--fg-muted, #8b949e)' }, `最近能力融合快照：${caps.cachedAt}（v${caps.version ?? 1}）`) : null);
+
+        const valBox = handoffValidation
+            ? h('div', {
+                style: `padding:8px 10px;border-radius:7px;border:1px solid ${handoffValidation.valid ? '#3fb950' : '#f85149'};background:${handoffValidation.valid ? 'rgba(63,185,80,.07)' : 'rgba(248,81,73,.08)'};font-size:11.5px;display:flex;flex-direction:column;gap:3px`,
+            },
+            h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' },
+                badge(handoffValidation.valid ? '校验通过 · 零密钥泄露' : `校验失败（${handoffValidation.errors?.length || 0} 项）`, handoffValidation.valid ? 'ok' : 'bad'),
+                handoffValidation.summary?.runId ? badge(`run: ${handoffValidation.summary.runId}`, 'info') : null,
+                handoffValidation.summary?.workerCount ? badge(`${handoffValidation.summary.workerCount} workers`) : null,
+            ),
+            ...(handoffValidation.errors || []).map(err => h('div', { style: 'color:#ff7b72' }, `✗ ${err}`)),
+            ...(handoffValidation.warnings || []).map(warn => h('div', { style: 'color:#ffa657' }, `⚠ ${warn}`)))
+            : null;
+
+        const jsonArea = h('textarea', {
+            class: 'textarea',
+            rows: 8,
+            placeholder: '点击「生成 Handoff 清单」生成 janus.muteki.handoff/v1，或粘贴已有清单后点击「校验清单」检查不变量与密钥泄露…',
+            style: 'width:100%;font-family:ui-monospace,Consolas,monospace;font-size:11.5px',
+            onInput: (e) => { handoffJson = e.target.value; },
+        });
+        jsonArea.value = handoffJson;
+
+        const handoffCard = h('div', {
+            style: 'padding:10px;border-radius:8px;border:1px solid var(--border, #30363d);background:rgba(127,127,127,.04);display:flex;flex-direction:column;gap:7px;font-size:12px',
+        },
+        h('strong', null, 'Muteki Handoff 生成与合规审计（janus.muteki.handoff/v1）'),
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' },
+            h('select', {
+                class: 'input',
+                style: 'width:auto;min-width:190px',
+                onChange: (e) => { handoffDomain = e.target.value; },
+            }, ...HANDOFF_DOMAINS.map(([id, label]) => h('option', { value: id, selected: handoffDomain === id }, label))),
+            h('input', {
+                class: 'input',
+                value: handoffGoal,
+                placeholder: '任务目标（写入 handoff.goal，不含敏感密钥）',
+                style: 'flex:1 1 260px',
+                onInput: (e) => { handoffGoal = e.target.value; },
+            }),
+            h('input', {
+                class: 'input',
+                type: 'number',
+                min: 1,
+                max: 8,
+                value: String(handoffParallelism),
+                title: '并行度（1–8）',
+                style: 'width:68px',
+                onInput: (e) => { handoffParallelism = Math.max(1, Math.min(8, Number(e.target.value) || 4)); },
+            }),
+        ),
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' },
+            h('button', { class: 'btn primary sm', onClick: () => void generateHandoff() }, '生成 Handoff 清单'),
+            h('button', { class: 'btn sm', onClick: () => void validateCurrentHandoff() }, '校验当前 JSON'),
+            handoffJson ? h('button', { class: 'btn sm', onClick: () => void copyText(handoffJson).then(() => toast('已复制 Handoff JSON', 'ok')) }, '复制 JSON') : null,
+            handoffJson && fillComposer ? h('button', {
+                class: 'btn sm',
+                onClick: () => {
+                    fillComposer(`请按以下已核验的 Muteki handoff 契约启动融合编排，先确认环境与证据目录，严格遵守只追加证据链与独立复核：\n\`\`\`json\n${handoffJson}\n\`\`\``);
+                    closeModal?.();
+                    toast('已填入对话输入框', 'ok');
+                },
+            }, '填入对话') : null,
+        ),
+        valBox,
+        jsonArea);
+
+        const harnessCard = h('div', {
+            style: 'padding:10px;border-radius:8px;border:1px solid var(--border, #30363d);background:rgba(127,127,127,.04);display:flex;flex-direction:column;gap:6px;font-size:12px',
+        },
+        h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' },
+            h('strong', null, `JANUS Harness 竞赛镜像速查（${harness.imageTag || 'janus-harness:2.36.0'}）`),
+            badge(`入口：${harness.entrypoint || '/opt/janus/harness/run-agent.sh'}`, 'info'),
+        ),
+        ...[
+            ['构建镜像', harness.buildCmd],
+            ['导出压缩包', harness.exportCmd],
+            ['本地试跑', harness.runCmd],
+        ].filter(([, cmd]) => Boolean(cmd)).map(([label, cmd]) => h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' },
+            h('span', { style: 'min-width:74px;font-size:11px;color:var(--fg-muted, #8b949e)' }, label),
+            h('code', { style: 'flex:1;font-size:11px;padding:4px 7px;border-radius:5px;background:rgba(0,0,0,.22);word-break:break-all' }, cmd),
+            h('button', { class: 'btn sm', onClick: () => void copyText(cmd) }, '复制'))),
+        h('div', { style: 'display:flex;gap:4px;flex-wrap:wrap;align-items:center' },
+            h('span', { style: 'font-size:11px;color:var(--fg-muted, #8b949e)' }, '平台环境变量：'),
+            ...(harness.envKeys || []).map(k => badge(k))));
+
+        clear(panel, statusCard, handoffCard, harnessCard);
+    }
+
     function render() {
         clear(tabBar, ...TABS.map(([id, label]) => h('button', {
             class: `btn sm ${tab === id ? 'primary' : ''}`,
@@ -315,12 +485,13 @@ export function openEnvCockpitModal(initialTab = 'overview') {
         }, label)));
         if (tab === 'overview') renderOverview();
         else if (tab === 'windows') renderWindows();
-        else renderWsl();
+        else if (tab === 'wsl') renderWsl();
+        else renderMuteki();
     }
 
-    openDialog({
-        title: '本机融合环境驾驶舱（/env）',
-        message: 'Windows 120+ 安全/取证/编程工具 × WSL2 联合工具链 × 逆向/调试 MCP 一键桥接（纯本地零 LLM 消耗）',
+    closeModal = openDialog({
+        title: '本机融合环境驾驶舱（/env · /muteki）',
+        message: 'Windows 120+ 安全/取证/编程工具 × WSL2 联合工具链 × 逆向 MCP 一键桥接 × Muteki/Harness 编排审计（纯本地零 LLM）',
         wide: true,
         body: root,
     });

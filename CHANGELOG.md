@@ -1,5 +1,18 @@
 # 版本说明
 
+## 2.36.0 · 2026-12-23 · 跨域融合编排与 `/muteki` 工作台 · `/codec` 经典密码与熵值体检 · 0ms 私钥/API Key 防外泄脱敏
+
+整合跨环境能力融合、Muteki 控制面桥接与容器 Harness，并在纯本地零 LLM 桌面工作流上再升一档：
+
+- **跨域能力融合、Muteki 合规审计与 `/muteki` 工作台**（`src/capability-fusion.js`、`src/tools/capabilities.js`、`src/muteki-bridge.js`、`src/tools/muteki.js`、`src/tools/wsl.js`、`src/agents.js`、`src/env-cockpit.js`、`desktop/renderer/src/env-cockpit-modal.js`）：
+  - 完善 `LocalCapabilities`、`WslEnvironment`、`WslPath` 及 `fusion`/`ir` 跨领域子 Agent：`LocalCapabilities` 支持 `domain` 分域视图、`refresh` 刷新、过期检测与无缓存即时回退；
+  - `MutekiBridge` 新增只读 `validate` 动作，确定性审计 `janus.muteki.handoff/v1` 清单的 schema 不变量、只追加证据链与破坏性审批闸门，并拦截意外落入清单的 PEM 私钥 / API Key / GitHub Token / AWS Key / Bearer Token / URL 凭据；新增只读 `auditEvidenceManifest` 证据目录 SHA-256 盘点与 `buildHarnessRunSpec` 速查生成器；
+  - `/env` 新增第四标签 **「编排 · Muteki · Harness」**（支持 `/muteki`、`/fusion` 与 `Ctrl+K` 直达），可查看控制面健康状态、交互式生成与校验 Handoff JSON、一键填入对话并复制 Harness v2.36.0 镜像构建命令。
+- **`/codec` 编解码台 v2：经典密码 · 多字节 XOR · 香农熵体检**（`desktop/renderer/src/codec-lab.js`、`desktop/renderer/src/codec-modal.js`）：新增 Base58 双向编解码、ASCII85（`<~...~>`）、Morse 摩尔斯电码双向编解码、Atbash 镜像、Caesar 全 25 位移与 Rail Fence（2–8 轨）评分爆破、自定义 ASCII/Hex 密钥多字节重复键 XOR，以及输入框下方实时香农熵（0–8 bits/byte）与编码/密文特征判定条。
+- **输入框 0ms 粘贴即诊 v2：敏感凭据防外泄护栏**（`desktop/renderer/src/input-triage.js`）：最高优先级检测误贴的 PEM 私钥、API Key、GitHub Token 与 AWS Access Key，弹出预警并提供 **「一键就地脱敏替换」**（绝不自动发送）；同步扩展识别 cURL / 原始 HTTP 报文、SSH 目标与十六进制 Shellcode 字节流。
+- **JANUS Harness 镜像升级（v2.36.0）**（`Dockerfile.harness`、`harness/run-agent.sh`、`harness/README.md`、`docs/muteki-integration.md`）：新增 `HARNESS_WORK_DOMAIN` 环境变量支持与 Muteki `validate` 引导。
+- **测试**：新增 `test/janus-2360.test.mjs`（5 项），连同既有公开仓库与本机全量门禁测试全部通过。
+
 ## 2.35.0 · 2026-12-19 · WSL Python 安全库自动回退 · GPU/WSL 代理智诊 · 输入框粘贴即诊 · `/codec` 随手编解码台
 
 围绕 Windows + WSL2 + 独立 GPU 实战环境与日常零摩擦桌面体验，零外部依赖新增 4 项能力：
