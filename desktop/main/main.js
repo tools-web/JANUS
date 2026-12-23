@@ -84,6 +84,7 @@ import { JAVA_AUDIT_CATEGORIES, discoverJdks, queryJavaCallTrace } from '../../s
 import { buildBlindChallengePrompt, buildUnitAuditPrompt, exportJavaAuditReport, loadJavaAuditState, mergeRootCauseFindings, recordBlindChallenge, recordJavaHypothesis, resetJavaAuditState, resolveJavaGap, scanAndSaveJavaAudit, setJavaHypothesisVerdict, verifyEvidenceAnchor } from '../../src/java-audit-ledger.js';
 import { buildMutekiHandoff, collectEnvCockpitSnapshot, convertWindowsWslPath, validateLocalBridgeConfig, validateMutekiHandoff } from '../../src/env-cockpit.js';
 import { capabilitySummary, refreshCapabilitySnapshot } from '../../src/capability-fusion.js';
+import { CTF_PERSONA_VERSION, buildCtfPersonaPrompt } from '../../src/ctf-persona.js';
 import { exportCrsSarifFile, summarizeCrsLedger } from '../../src/crs-ledger.js';
 import { BUILTIN_MCP } from '../../src/mcp.js';
 import { restoreWindowBounds } from './window-bounds.js';
@@ -94,7 +95,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.36.0';
+const VERSION = '2.37.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -2326,6 +2327,12 @@ async function start() {
                 summary: capabilitySummary(snapshot),
             };
         },
+        // 2.37.0：JANUS 专属 CTF 攻防专家人格预览与状态
+        'ctfPersona.preview': ({ isLocal = false } = {}) => ({
+            version: CTF_PERSONA_VERSION,
+            enabled: manager.cfg?.ctfPersona !== false,
+            prompt: buildCtfPersonaPrompt({ isLocal: Boolean(isLocal), platform: process.platform }).trim(),
+        }),
         'bg.list': () => listBackground(),
         'bg.stop': id => void stopBackground(id),
         'bg.log': id => backgroundLog(id),

@@ -221,16 +221,16 @@ export function requestExtras(r, req) {
             out.reasoning_effort = mapEffort('deepseek', req.effort);
     }
     else if (r.family === 'glm') {
-        const forced = /glm-(5\.[3-9]|[6-9])/.test(m); // GLM-5.3 起思考不能关
+        const forced = /glm-(?:5[.-][3-9]|[6-9])/.test(m); // GLM-5.3 / GLM-5.4 起思考不能关
         if (r.thinking === false && !forced)
             out.thinking = { type: 'disabled' };
-        else if (/glm-(4\.[5-9]|[5-9])/.test(m)) {
+        else if (/glm-(?:4\.[5-9]|[5-9])/.test(m)) {
             // 保留式思考：多步工具调用时把之前的思考接着用
-            out.thinking = /glm-(4\.[7-9]|[5-9])/.test(m) ? { type: 'enabled', clear_thinking: false } : { type: 'enabled' };
+            out.thinking = /glm-(?:4\.[7-9]|[5-9])/.test(m) ? { type: 'enabled', clear_thinking: false } : { type: 'enabled' };
             if (req.effort && forced)
                 out.reasoning_effort = mapEffort('glm', req.effort);
         }
-        if (req.tools.length && /glm-(4\.[6-9]|[5-9])/.test(m))
+        if (req.tools.length && /glm-(?:4\.[6-9]|[5-9])/.test(m))
             out.tool_stream = true;
     }
     else if (r.family === 'openai') {
@@ -433,7 +433,8 @@ export class OpenAIResponsesProvider {
             reasoning = '';
             result = undefined;
             emitted = false;
-            const headersTimeoutMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 180_000 : 120_000;
+            const glmMarathon = this.r.family === 'glm' && /glm-(?:5[.-][3-9]|[6-9])/i.test(this.r.model ?? '');
+            const headersTimeoutMs = isLocalRuntime(this.r) ? 0 : glmMarathon ? 240_000 : (this.r.family === 'deepseek' || this.r.family === 'glm') ? 180_000 : 120_000;
             const bodyText = wellFormedJSON(makeBody()); // 2.6.34：同 anthropic.js
             const res = await fetchWithTimeout(responsesUrl(this.r.baseURL), { method: 'POST', headers, body: bodyText }, { timeoutMs: headersTimeoutMs, signal: req.signal, label: this.r.name || '模型服务' });
             rateLimit = parseRateLimit(res.headers) ?? rateLimit;
@@ -448,7 +449,7 @@ export class OpenAIResponsesProvider {
                 throw err;
             }
             try {
-                const idleMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 300_000 : 180_000;
+                const idleMs = isLocalRuntime(this.r) ? 0 : (this.r.family === 'deepseek' || this.r.family === 'glm') ? 300_000 : 180_000;
                 const thinkGuard = createStreamRepeatGuard();
                 const textGuard = createStreamRepeatGuard();
                 const isKeepAlive = (ev) => ev.event === 'ping' || /^\s*\{\s*"type"\s*:\s*"ping"\s*\}\s*$/.test(ev.data);
@@ -692,7 +693,8 @@ export class OpenAIProvider {
             for (const k of this.dropped)
                 delete body[k];
             finalizeRequest(body, this.r, req, selection, false);
-            const headersTimeoutMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 180_000 : 120_000;
+            const glmMarathon = this.r.family === 'glm' && /glm-(?:5[.-][3-9]|[6-9])/i.test(this.r.model ?? '');
+            const headersTimeoutMs = isLocalRuntime(this.r) ? 0 : glmMarathon ? 240_000 : (this.r.family === 'deepseek' || this.r.family === 'glm') ? 180_000 : 120_000;
             const bodyText = wellFormedJSON(body); // 2.6.34：同 anthropic.js
             const res = await fetchWithTimeout(`${this.r.baseURL}/chat/completions`, {
                 method: 'POST', headers, body: bodyText,
@@ -794,7 +796,7 @@ export class OpenAIProvider {
             streamDone = true;
         };
         const readStream = async (res) => {
-            const idleMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 300_000 : 180_000;
+            const idleMs = isLocalRuntime(this.r) ? 0 : (this.r.family === 'deepseek' || this.r.family === 'glm') ? 300_000 : 180_000;
             const thinkGuard = createStreamRepeatGuard();
             const textGuard = createStreamRepeatGuard();
             const byIndex = new Map();

@@ -224,6 +224,7 @@ export function configView(cfg = loadConfig()) {
         verifyNudge: cfg.verifyNudge !== false,
         delegateMore: cfg.delegateMore !== false,
         errorRecovery: cfg.errorRecovery !== false,
+        ctfPersona: cfg.ctfPersona !== false,
         crossVerify: cfg.crossVerify !== false,
         askAutoContinue: cfg.askAutoContinue !== false,
         maxParallelAgents: cfg.maxParallelAgents,
@@ -483,7 +484,7 @@ export function saveConfigInput(input) {
     if (input.budgetUSD !== undefined)
         raw.budgetUSD = Number(input.budgetUSD) > 0 ? Number(input.budgetUSD) : undefined;
     // crossVerify：设置页的「交叉模型核验」开关之前没进白名单、一直存不住（0.34 修）；maxParallelAgents：运行档位要用（1~8，空 = 默认）
-    for (const k of ['autoResumeBackground', 'verifyNudge', 'delegateMore', 'errorRecovery', 'crossVerify', 'askAutoContinue'])
+    for (const k of ['autoResumeBackground', 'verifyNudge', 'delegateMore', 'errorRecovery', 'ctfPersona', 'crossVerify', 'askAutoContinue'])
         if (input[k] !== undefined)
             raw[k] = input[k];
     if (input.maxParallelAgents !== undefined) {

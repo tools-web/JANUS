@@ -295,6 +295,7 @@ async function generalPage(el) {
             row('多派子 Agent', '用云端模型时更积极地派子 Agent：大范围查找交给 explore（几个方向一起并行），一轮里自己连着查了 6 步还没派就提醒一次；改了 2 个以上代码文件收尾前先让审查员看一遍。本地模型不开子 Agent，不受影响', toggle(cfg.delegateMore !== false, v => void save({ delegateMore: v }, true))),
             row('收尾前先验证', '改了代码却没运行过任何命令就要结束时，提醒 JANUS 先跑一下脚本 / 测试 / 编译确认能用；做不到的会在回复里说明哪些没验证', toggle(cfg.verifyNudge !== false, v => void save({ verifyNudge: v }, true))),
             row('出错时先找原因', '命令不存在、路径不对、编辑没匹配上等常见错误附上具体处理建议；连续 3 次失败时提醒 JANUS 停下来找原因、换个思路，而不是反复试同样的东西', toggle(cfg.errorRecovery !== false, v => void save({ errorRecovery: v }, true))),
+            row('攻防启用 JANUS CTF 专家人格', '进入 Work「攻防」模式（或自动模式识别为攻防/CTF/AWDP 场景）时，动态套用 JANUS 专属 CTF 攻防专家人格（v3.0）：原件只读、双环境分工、9 大题型策略、三轮止损、ECHO 复核并按标准 CTF 模板作答（输入 /persona 可预览全文）', toggle(cfg.ctfPersona !== false, v => void save({ ctfPersona: v }, true))),
             row('收尾前先核验 flag', '出现了 flag 样式的字符串、但一个都还没核验就要结束时，提醒 JANUS 先确认这个 flag 是不是真答案（格式对不对、来源对不对，能提交就提交），并把结果记进侦查笔记', toggle(cfg.flagVerify !== false, v => void save({ flagVerify: v }, true))),
         ),
         ...section('核验与识别'),
@@ -2242,7 +2243,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.36.0（2026-12-23）'),
+        ...section('本版更新 · 2.37.0（2026-12-23）'),
+        group(
+            row('JANUS 专属 CTF 攻防专家人格（v3.0 · /persona）', '新增 src/ctf-persona.js：在 Work 攻防领域（或自动模式识别为攻防/CTF/AWDP 时）动态注入全栈工程化 CTF 人格（0% 击穿静态前缀缓存，不影响编程/取证/应急与 Codex），覆盖原件只读、Windows+WSL 双环境分工、9 大题型策略、AWDP 极速 Fix+Break 同步交付、三轮止损、ECHO 独立复核与标准 CTF 回答模板；支持设置页开关与 /persona 弹窗预览。'),
+            row('智谱 GLM-5.4 全协议深度适配与长思考防断流', 'src/config.js、src/providers/anthropic.js、src/providers/openai.js 与 src/runtime.js 全面适配 GLM-5.4（含 glm-5-4 别名）：登记 1M 上下文、65K 输出上限与原生多模态看图能力，全系 GLM 预设首选 glm-5.4；Anthropic / OpenAI 双协议正确透传强制思考与 low/high/max 思考力度并支持 400 自动降级；响应头超时放宽至 240s、流空闲放宽至 300s 防止 Loop Transformer 深度思考中途超时；新增 401/1000 API Key 失效明确排查提示与 GLM-5.4 执行优化守则。'),
+        ),
+        ...section('2.36.0（2026-12-23）'),
         group(
             row('跨域融合编排 · Muteki 控制面与 Harness 工作台（/muteki）', '整合 CapabilityFusion 跨域能力快照（LocalCapabilities 支持按领域筛选、过期检测与无缓存即时回退）、WslEnvironment / WslPath、fusion / ir 跨领域子 Agent 与 MutekiBridge 控制面；新增 validate 清单合规审计（校验只追加证据链与破坏性审批闸门并阻断私钥/API Key 误入清单）、只读 SHA-256 证据目录盘点与 /env 第四标签「编排 · Muteki · Harness」（支持 /muteki、/fusion 与 Ctrl+K 直达）。'),
             row('/codec 随手编解码台 v2（经典密码 · 多字节 XOR · 香农熵体检）', 'desktop/renderer/src/codec-lab.js 与 /codec 弹窗零外部依赖扩容：新增 Base58 双向编解码、ASCII85（<~...~>）、Morse 摩尔斯电码、Atbash 镜像、Caesar 全 25 位移与 Rail Fence（2–8 轨）评分爆破、自定义 ASCII/Hex 多字节重复键 XOR，以及实时字节统计与香农熵（0–8 bits/byte）特征判定条。'),

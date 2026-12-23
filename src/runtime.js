@@ -19,6 +19,7 @@ import { PortableCheckTool } from './tools/portable.js';
 import { listFiles } from './tools/search.js';
 import { isLocalRuntime } from './local-provider.js';
 import { normalizeWorkDomain, workDomainGuide } from './work-modes.js';
+import { buildCtfPersonaPrompt } from './ctf-persona.js';
 import { refreshWslEnv, wslSummaryCached } from './wsl-env.js';
 import { capabilitySummary, refreshCapabilitySnapshot, readCapabilitySnapshot } from './capability-fusion.js';
 import { probePythonEnv, pySummaryCached } from './pyenv.js';
@@ -108,6 +109,25 @@ export function deepseekGuide(role = 'main') {
   - 遇到多文件调研、多检材取证、多角度攻防/逆向探索或独立子任务，可自由在同一轮回复中并发派出多个 \`Task\` 子 Agent（也可用 \`run_in_background: true\` 放后台），避免挤占主上下文并成倍提速；切勿让并行子 Agent 同时写同一个文件。
 - 自动工作流调度：遇到明显的多步骤 Work 任务（编程/审计/重构/取证/攻防/逆向/应急）或 Chat 任务（润色转 Word/PPT、视频/网页简报、规划与表格整理），优先调用 \`Workflow(action="recommend", query="...")\` 获取精准工作流 ID 与必填字段，高置信度匹配时直接 \`Workflow(action="run", id, inputs)\` 启动；简单单问直接回答。
 - 严守真实证据：涉及代码改动、取证结论或安全/CTF 核验，必须以工具真实返回为准，输出严格匹配格式要求。`;
+}
+
+/** 2.37.0：GLM-5.4（Loop Transformer 长思考旗舰）专属执行与工具调用守则 */
+export function isGlm54Plus(model) {
+    return /glm-(?:5[.-][4-9]|[6-9])/i.test(String(model ?? ''));
+}
+export function glm54Guide(role = 'main') {
+    if (role === 'sub')
+        return `
+
+# GLM-5.4 协同守则
+- 推理聚焦核心约束后立刻调用工具，避免在简单步骤上过度循环反思；互不依赖的只读探测合并在同一次 \`tool_calls\` 中并发发出。
+- 所有工具参数输出严格合法 JSON；汇报只给已验证的实证结论、文件路径、偏移与真实回显。`;
+    return `
+
+# GLM-5.4 执行优化守则（Loop Transformer 长思考适配）
+- 思考收敛即行动：明确关键路径后立刻发起 \`tool_calls\`，避免在常规读取或简单核查上做超长反思拖慢首字响应；复杂逆向、密码学或漏洞链推导时充分利用深度推理。
+- 批量并行提速：互不依赖的只读探测、文件清点与多路线验证尽量打包在同一轮并发发出；所有工具调用参数保持严格合法 JSON，不在正文里伪造 XML/文本工具标签。
+- 多模态原生直看：需要核对截图、二维码、验证码或页面结构时可直接结合图像输入与本地工具交叉验证，不凭空猜测。`;
 }
 
 /** Chat 日常模式动态切换守则（仅在顶部切换到 Chat 时追加，Work 模式不额外增加提示词开销） */
@@ -716,6 +736,8 @@ export async function createRuntime(o) {
             parts.push(localModelGuide(role, { hybrid: role === 'main' && r?.integration !== 'basalt' && !fastRunsLocal() }));
         else if (r?.family === 'deepseek')
             parts.push(deepseekGuide(role));
+        else if (r?.family === 'glm' && isGlm54Plus(r?.model))
+            parts.push(glm54Guide(role));
         // 0.99.14：能派子 Agent 的主会话，鼓励多派（本地模型下 Task 不给，这段也不加）
         if (role === 'main' && !isLocalRuntime(r) && cfg.delegateMore !== false && !subagentsRunLocal())
             parts.push(delegationGuide((agents ?? []).map(a => a.name)));
@@ -735,9 +757,13 @@ export async function createRuntime(o) {
                 const scope = typeof o.securityScope === 'function' ? o.securityScope() : o.securityScope;
                 // 2.6.35：自动模式下用按信号认出的领域（会话内定一次）；显式选了领域的照旧
                 const auto = wdom === 'auto' ? autoDomain() : null;
-                const dg = workDomainGuide(auto ?? wdom, { isLocal: isLocalRuntime(r), securityScope: scope, pyNote: pyNoteOnce() });
+                const effectiveDomain = auto ?? wdom;
+                const dg = workDomainGuide(effectiveDomain, { isLocal: isLocalRuntime(r), securityScope: scope, pyNote: pyNoteOnce() });
                 if (dg)
                     parts.push(auto ? `\n\n（自动模式：按对话内容识别为此领域，以下为该领域做法指引。）${dg}` : dg);
+                // 2.37.0：攻防领域启用 JANUS 专属 CTF 攻防专家人格（仅动态后缀，0% 击穿静态前缀缓存；可在设置中开关）
+                if (effectiveDomain === 'security' && cfg.ctfPersona !== false)
+                    parts.push(buildCtfPersonaPrompt({ isLocal: isLocalRuntime(r), platform: host.platform }));
             }
             let curMode;
             try {

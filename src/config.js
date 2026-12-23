@@ -60,11 +60,11 @@ export const PRESETS = [
     { group: 'Claude', label: 'Claude 中转站 / Anthropic 兼容服务', name: 'claude-relay', profile: { type: 'anthropic' }, modelHint: DEFAULT_MODEL, models: [DEFAULT_MODEL, 'claude-sonnet-5-5'] },
     { group: 'DeepSeek', label: 'DeepSeek（Messages 协议 · dsh 推荐）', name: 'deepseek-anthropic', profile: { type: 'anthropic', baseURL: 'https://api.deepseek.com/anthropic' }, modelHint: 'deepseek-v4-pro', models: ['deepseek-v4-pro', 'deepseek-flash', 'deepseek-reasoner', 'deepseek-chat'], note: '已按 DeepSeek 官方 dsh（deepseek-harness）最新协议适配：1M 上下文、原生思考与 low/high/max effort、前缀缓存复用压缩（省 90% 缓存费）、EMPTY_RESPONSE 透明重试、V4.1-Flash 看图与高并发子 Agent', keyUrl: 'https://platform.deepseek.com/api_keys' },
     { group: 'DeepSeek', label: 'DeepSeek（OpenAI 协议）', name: 'deepseek', profile: { type: 'openai', baseURL: 'https://api.deepseek.com' }, modelHint: 'deepseek-reasoner', models: ['deepseek-reasoner', 'deepseek-chat', 'deepseek-v4-pro', 'deepseek-flash', 'deepseek-v4.1-flash'], note: '已深度适配 DeepSeek OpenAI 协议：自动匹配 8K/64K 输出上限、仅当前轮回传 reasoning_content（高命中 Prefix Cache 省 90% 输入费）、5 分钟深度思考防断流与高并发子 Agent', keyUrl: 'https://platform.deepseek.com/api_keys' },
-    { group: 'GLM', label: '智谱 GLM（开放平台）', name: 'glm', profile: { type: 'openai', baseURL: 'https://open.bigmodel.cn/api/paas/v4' }, modelHint: 'glm-5.3', models: ['glm-5.3', 'glm-5.3-flash', 'glm-5v-turbo', 'glm-5.1', 'glm-5', 'glm-4.7', 'glm-4.6', 'glm-4.5-air'], note: '按量计费的 API Key；GLM-5.3-Flash 能看图', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
-    { group: 'GLM', label: '智谱 GLM Coding Plan（Anthropic 协议，推荐）', name: 'glm-anthropic', profile: { type: 'anthropic', baseURL: 'https://open.bigmodel.cn/api/anthropic' }, modelHint: 'glm-5.3', models: ['glm-5.3', 'glm-5.3-flash', 'glm-5.1', 'glm-4.7'], note: '智谱官方给编程工具的接入方式（ZCode 也用这个），用套餐额度', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
-    { group: 'GLM', label: '智谱 GLM Coding Plan（OpenAI 协议）', name: 'glm-coding', profile: { type: 'openai', baseURL: 'https://open.bigmodel.cn/api/coding/paas/v4' }, modelHint: 'glm-5.3', models: ['glm-5.3', 'glm-5.3-flash', 'glm-5.1', 'glm-5', 'glm-4.7', 'glm-4.6'], note: '编程套餐专用地址（用套餐额度）', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
-    { group: 'GLM', label: 'Z.ai Coding Plan（GLM 国际版）', name: 'zai-coding', profile: { type: 'anthropic', baseURL: 'https://api.z.ai/api/anthropic' }, modelHint: 'glm-5.3', models: ['glm-5.3', 'glm-5.3-flash'], keyUrl: 'https://z.ai/manage-apikey/apikey-list' },
-    { group: 'GLM', label: 'Z.ai API（GLM 国际版）', name: 'zai', profile: { type: 'openai', baseURL: 'https://api.z.ai/api/paas/v4' }, modelHint: 'glm-5.3', models: ['glm-5.3', 'glm-5.3-flash', 'glm-5v-turbo', 'glm-5.1', 'glm-4.7'], keyUrl: 'https://z.ai/manage-apikey/apikey-list' },
+    { group: 'GLM', label: '智谱 GLM（开放平台）', name: 'glm', profile: { type: 'openai', baseURL: 'https://open.bigmodel.cn/api/paas/v4' }, modelHint: 'glm-5.4', models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5v-turbo', 'glm-5.1', 'glm-5', 'glm-4.7', 'glm-4.6', 'glm-4.5-air'], note: '按量计费 API Key；GLM-5.4 支持 1M 上下文、多模态看图、Loop Transformer 深度思考与长思考防断流', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
+    { group: 'GLM', label: '智谱 GLM Coding Plan（Anthropic 协议，推荐）', name: 'glm-anthropic', profile: { type: 'anthropic', baseURL: 'https://open.bigmodel.cn/api/anthropic' }, modelHint: 'glm-5.4', models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.1', 'glm-4.7'], note: '智谱官方给编程工具的接入方式（用套餐额度）；已专项适配 GLM-5.4 1M 上下文、多模态看图、low/high/max 思考力度与 240s/300s 长思考防超时', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
+    { group: 'GLM', label: '智谱 GLM Coding Plan（OpenAI 协议）', name: 'glm-coding', profile: { type: 'openai', baseURL: 'https://open.bigmodel.cn/api/coding/paas/v4' }, modelHint: 'glm-5.4', models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.1', 'glm-5', 'glm-4.7', 'glm-4.6'], note: '编程套餐专用地址（用套餐额度）；GLM-5.4 自动启用保留式思考、tool_stream 与长思考防超时', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
+    { group: 'GLM', label: 'Z.ai Coding Plan（GLM 国际版）', name: 'zai-coding', profile: { type: 'anthropic', baseURL: 'https://api.z.ai/api/anthropic' }, modelHint: 'glm-5.4', models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash'], keyUrl: 'https://z.ai/manage-apikey/apikey-list' },
+    { group: 'GLM', label: 'Z.ai API（GLM 国际版）', name: 'zai', profile: { type: 'openai', baseURL: 'https://api.z.ai/api/paas/v4' }, modelHint: 'glm-5.4', models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5v-turbo', 'glm-5.1', 'glm-4.7'], keyUrl: 'https://z.ai/manage-apikey/apikey-list' },
     { group: 'Grok', label: 'xAI Grok', name: 'xai', profile: { type: 'openai', baseURL: 'https://api.x.ai/v1' }, modelHint: 'grok-4', models: ['grok-4', 'grok-4-fast-reasoning', 'grok-4-fast-non-reasoning', 'grok-code-fast-1', 'grok-3-mini'], note: 'grok-4 固定思考（不接受思考力度）、能看图；grok-code-fast-1 写代码快。点「获取模型列表」拿最新型号', keyUrl: 'https://console.x.ai' },
     { group: 'Gemini', label: 'Google Gemini（OpenAI 兼容）', name: 'gemini', profile: { type: 'openai', baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai' }, modelHint: 'gemini-2.5-pro', models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'], note: '1M 上下文、能看图；国内一般需要代理。点「获取模型列表」拿最新型号', keyUrl: 'https://aistudio.google.com/apikey' },
     { group: 'OpenAI', label: 'OpenAI 官方', name: 'openai', profile: { type: 'openai', baseURL: 'https://api.openai.com/v1' }, modelHint: 'gpt-5', models: [ASTRA_63.id, ASTRA_6.id, 'gpt-5', 'gpt-5-mini', 'gpt-4.1'], note: 'GPT-6.3 Astra 和 GPT-6 Astra 默认使用 Responses API。可用型号以账户权限为准，未选时沿用 gpt-5。', keyUrl: 'https://platform.openai.com/api-keys' },
@@ -314,6 +314,7 @@ const MODEL_RULES = [
     { re: /grok-4/, ctx: 256_000, vision: true },
     { re: /grok-3/, ctx: 131_072, vision: false },
     { re: /gemini-(2\.5|[3-9])/, ctx: 1_048_576, out: 65_536, vision: true },
+    { re: /glm-5[.-]4/, ctx: 1_000_000, out: 131_072, vision: true },
     { re: /glm-5\.3-flash/, ctx: 1_000_000, out: 128_000, vision: true },
     { re: /glm-5\.[23]/, ctx: 1_000_000, out: 128_000, vision: false },
     { re: /glm-5v-turbo/, ctx: 200_000, out: 131_072, vision: true },
@@ -353,7 +354,7 @@ export function defaultContextWindow(type, model, family = modelFamily('', model
     if (family === 'deepseek')
         return /v[4-9]|flash/.test(m) ? 1_000_000 : 128_000;
     if (family === 'glm')
-        return /glm-(5\.[3-9]|[6-9])/.test(m) ? 1_000_000 : /glm-(5|4\.[6-9])/.test(m) ? 200_000 : 128_000;
+        return /glm-(?:5[.-][3-9]|[6-9])/.test(m) ? 1_000_000 : /glm-(?:5|4\.[6-9])/.test(m) ? 200_000 : 128_000;
     if (family === 'kimi')
         return 256_000;
     if (family === 'qwen')
@@ -379,12 +380,12 @@ function defaultMaxTokens(type, family, model) {
         return Math.min(known.out, family === 'deepseek' ? 64000 : 65_536);
     if (known)
         return undefined;
+    if (family === 'glm')
+        return /glm-[5-9]/.test(model) ? 65536 : 32768;
     if (type === 'anthropic')
         return isClaude5(model) ? 64000 : 32000;
     if (family === 'deepseek')
         return 64000;
-    if (family === 'glm')
-        return /glm-[5-9]/.test(model) ? 65536 : 32768;
     if (family === 'kimi')
         return 32768;
     return undefined;
@@ -401,7 +402,7 @@ export function defaultVision(family, model) {
     if (family === 'deepseek')
         return /flash|vl|ocr|vision/.test(m);
     if (family === 'glm')
-        return /glm-[\d.]+v|glm-4v|vision/.test(m);
+        return /glm-(?:5[.-][4-9]|[6-9])|glm-[\d.]+v|glm-4v|vision/.test(m);
     if (family === 'kimi')
         return /vision|k2\.5|k[3-9]|latest/.test(m);
     if (family === 'qwen')

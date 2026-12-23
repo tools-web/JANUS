@@ -1,5 +1,20 @@
 # 版本说明
 
+## 2.37.0 · 2026-12-23 · JANUS 专属 CTF 攻防专家人格（v3.0）· 智谱 GLM-5.4 全协议深度适配与长思考防超时
+
+围绕实战 CTF / AWDP 攻防回答规范与智谱旗舰 GLM-5.4（Loop Transformer）高稳定性接入，新增 2 项核心升级：
+
+- **JANUS 专属「CTF 攻防专家人格」（v3.0 · `/persona`）**（新增 `src/ctf-persona.js`，接入 `src/runtime.js`、`desktop/main/main.js`、`desktop/main/services.js`、`desktop/renderer/src/main.js`、`composer.js`、`settings.js`）：
+  - 仅在 Work「攻防」模式或自动模式识别为攻防/CTF/AWDP 场景时动态追加到系统提示第二段（0% 击穿 10K+ 静态 KV 缓存前缀，不影响编程/取证/应急/日常聊天，不触碰外部工具配置）；
+  - 内置完整工程化 CTF 实战规范：原件只读与 `work/<题目名>/` 副本纪律、附件即题面与首轮即动手、上下文截断纪律、Windows 原生 + WSL 按需双环境分工（含 PowerShell→WSL 引号/CRLF 避坑）、9 大题型速战策略（Web/Pwn/Reverse/Crypto/Forensics/Misc-Stego/Malware/AI-ML/OSINT）、AWDP 极速 Fix+Break 同步交付、宽容多前缀 Flag 正则、三轮止损与多路假设并行、UTF-8/LF 单文件闭环脚本铁律、ECHO 独立复核与统一结构化 CTF 回答模板（结论 / 核心思路与证据链 / 复现命令与脚本）；本机小窗模型自动切换精简单流版；
+  - 桌面端新增 **`/persona`**（别名 `/ctf-persona`、`Ctrl+K`）实时预览与一键开关，并在「设置 → 常规」提供持久化 `ctfPersona` 开关（默认开启）。
+- **智谱 GLM-5.4 全协议深度适配与长思考防断流**（`src/config.js`、`src/providers/anthropic.js`、`src/providers/openai.js`、`src/providers/common.js`、`src/runtime.js`）：
+  - 在模型能力表登记 `glm-5.4` / `glm-5-4`：**1M（1,000,000）上下文窗口**、**128K（131,072，默认请求 65,536）输出上限**与**原生多模态看图（`vision: true`）**，不再因名称不含 `v` 误剥离截图/隐写图片；全部 5 个 GLM 预设将 `glm-5.4` 置顶为默认推荐型号；
+  - **Anthropic 协议（`open.bigmodel.cn/api/anthropic` / `api.z.ai/api/anthropic`）**：修复先前未透传 GLM-5.4 思考与力度参数的问题——对强制思考型号始终传 `thinking: { type: 'enabled' }`（绝不误传 `disabled`）并映射 `output_config.effort`（`low`/`high`/`max`），屏蔽自定义温度/top_p 冲突，若第三方中转不支持对应字段则由 `learnFrom()` 收到 400/422 自动降级重试；
+  - **OpenAI 协议（`paas/v4` / `coding/paas/v4`）**：兼容 `glm-5.4` 与 `glm-5-4` 连字符写法，自动启用保留式思考（`clear_thinking: false`）、`reasoning_effort` 与 `tool_stream: true`；
+  - **Loop Transformer 长思考防超时**：将 `glm-5.3+` / `glm-5.4` 的响应头等待超时由 120s 放宽至 **240s**（其他 GLM 180s），流空闲超时放宽至 **300s**，避免 `max` 思考力度在大工具 Schema 下首包超时中断；新增 `glm54Guide` 执行优化守则，并在智谱 `401 / code 1000` 鉴权失败时直接提示检查 Key 是否失效/被删（不白白重试）。
+- **测试**：新增 `test/janus-2370.test.mjs`（4 项），覆盖 CTF 人格完整性/隔离性/无私密路径、GLM-5.4 双协议能力表/Anthropic 思考与降级/240s 超时/401 诊断及桌面接线；公开仓库与本机全量门禁测试全部通过。
+
 ## 2.36.0 · 2026-12-23 · 跨域融合编排与 `/muteki` 工作台 · `/codec` 经典密码与熵值体检 · 0ms 私钥/API Key 防外泄脱敏
 
 整合跨环境能力融合、Muteki 控制面桥接与容器 Harness，并在纯本地零 LLM 桌面工作流上再升一档：
