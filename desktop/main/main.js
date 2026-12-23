@@ -82,7 +82,8 @@ import { analyzeSessionTrajectory } from '../../src/trajectory-doctor.js';
 import { auditSkills, scanSkillEntries } from '../../src/skill-doctor.js';
 import { JAVA_AUDIT_CATEGORIES, discoverJdks, queryJavaCallTrace } from '../../src/java-audit-index.js';
 import { buildBlindChallengePrompt, buildUnitAuditPrompt, exportJavaAuditReport, loadJavaAuditState, mergeRootCauseFindings, recordBlindChallenge, recordJavaHypothesis, resetJavaAuditState, resolveJavaGap, scanAndSaveJavaAudit, setJavaHypothesisVerdict, verifyEvidenceAnchor } from '../../src/java-audit-ledger.js';
-import { collectEnvCockpitSnapshot, convertWindowsWslPath, validateLocalBridgeConfig } from '../../src/env-cockpit.js';
+import { buildMutekiHandoff, collectEnvCockpitSnapshot, convertWindowsWslPath, validateLocalBridgeConfig, validateMutekiHandoff } from '../../src/env-cockpit.js';
+import { capabilitySummary, refreshCapabilitySnapshot } from '../../src/capability-fusion.js';
 import { exportCrsSarifFile, summarizeCrsLedger } from '../../src/crs-ledger.js';
 import { BUILTIN_MCP } from '../../src/mcp.js';
 import { restoreWindowBounds } from './window-bounds.js';
@@ -93,7 +94,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.35.0';
+const VERSION = '2.36.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -2307,6 +2308,23 @@ async function start() {
             addMcpServer(String(name).trim(), safeCfg);
             reload();
             return { ok: true, name: String(name).trim(), config: safeCfg };
+        },
+        // 2.36.0：Muteki handoff 生成/校验与本机能力融合快照刷新（纯本地无凭据）
+        'envCockpit.mutekiHandoff': (input = {}) => {
+            const manifest = buildMutekiHandoff(input && typeof input === 'object' ? input : {});
+            const validation = validateMutekiHandoff(manifest);
+            return { manifest, validation };
+        },
+        'envCockpit.validateHandoff': ({ manifest = '' } = {}) => validateMutekiHandoff(manifest),
+        'envCockpit.refreshCapabilities': async () => {
+            const snapshot = await refreshCapabilitySnapshot({ force: false });
+            return {
+                cached: true,
+                cachedAt: new Date(snapshot.at).toISOString(),
+                version: snapshot.version,
+                domains: snapshot.windows?.counts ?? {},
+                summary: capabilitySummary(snapshot),
+            };
         },
         'bg.list': () => listBackground(),
         'bg.stop': id => void stopBackground(id),

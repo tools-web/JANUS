@@ -9,6 +9,8 @@ import { promisify } from 'node:util';
 import { resolveForensicsTools } from './forensics-env.js';
 import { BUILTIN_MCP } from './mcp.js';
 import { convertWindowsWslPath, readWslEnvCache, refreshWslEnv } from './wsl-env.js';
+import { isSnapshotStale, readCapabilitySnapshot } from './capability-fusion.js';
+import { buildHarnessRunSpec, buildMutekiHandoff, inspectMuteki, validateMutekiHandoff } from './muteki-bridge.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -428,6 +430,8 @@ export async function collectEnvCockpitSnapshot({
     const probePort = deps.probePort ?? probeLoopbackPort;
     const probeGpuImpl = deps.probeGpu ?? probeGpuHardware;
     const probeProxyImpl = deps.probeWslProxy ?? probeWslNetworkProxy;
+    const inspectMutekiImpl = deps.inspectMuteki ?? inspectMuteki;
+    const readCapImpl = deps.readCapabilitySnapshot ?? readCapabilitySnapshot;
 
     const tools = resolveToolsImpl();
     const domains = groupWindowsToolchain(tools);
@@ -443,7 +447,7 @@ export async function collectEnvCockpitSnapshot({
     const distros = Array.isArray(wslCache?.distros) ? wslCache.distros : [];
     const defDistro = distros.find(d => d.isDefault) ?? distros[0] ?? null;
     const wslTools = Array.isArray(wslCache?.tools) ? wslCache.tools : [];
-    const [reverseMcps, gpu, wslProxy] = await Promise.all([
+    const [reverseMcps, gpu, wslProxy, muteki] = await Promise.all([
         discoverLocalReverseMcps({
             wslCache,
             tools,
@@ -454,7 +458,15 @@ export async function collectEnvCockpitSnapshot({
         }),
         probeGpuImpl(),
         probeProxyImpl(),
+        Promise.resolve().then(() => inspectMutekiImpl()).catch(err => ({
+            configured: false,
+            enabled: false,
+            available: false,
+            reason: err?.message ?? String(err),
+        })),
     ]);
+    const capSnap = readCapImpl();
+    const harness = buildHarnessRunSpec({ version: '2.36.0', enableMuteki: Boolean(muteki?.configured) });
 
     const builtinMcps = BUILTIN_MCP.map(b => ({
         name: b.name,
@@ -476,6 +488,15 @@ export async function collectEnvCockpitSnapshot({
         readinessScore,
         gpu,
         wslProxy,
+        muteki,
+        capabilities: {
+            cached: Boolean(capSnap),
+            stale: isSnapshotStale(capSnap),
+            cachedAt: capSnap?.at ? new Date(capSnap.at).toISOString() : null,
+            version: capSnap?.version ?? null,
+            domains: capSnap?.windows?.counts ?? {},
+        },
+        harness,
         windows: {
             ready: readyTools,
             total: totalTools,
@@ -497,4 +518,4 @@ export async function collectEnvCockpitSnapshot({
     };
 }
 
-export { convertWindowsWslPath };
+export { buildHarnessRunSpec, buildMutekiHandoff, convertWindowsWslPath, inspectMuteki, validateMutekiHandoff };

@@ -2242,7 +2242,14 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.35.0（2026-12-19）'),
+        ...section('本版更新 · 2.36.0（2026-12-23）'),
+        group(
+            row('跨域融合编排 · Muteki 控制面与 Harness 工作台（/muteki）', '整合 CapabilityFusion 跨域能力快照（LocalCapabilities 支持按领域筛选、过期检测与无缓存即时回退）、WslEnvironment / WslPath、fusion / ir 跨领域子 Agent 与 MutekiBridge 控制面；新增 validate 清单合规审计（校验只追加证据链与破坏性审批闸门并阻断私钥/API Key 误入清单）、只读 SHA-256 证据目录盘点与 /env 第四标签「编排 · Muteki · Harness」（支持 /muteki、/fusion 与 Ctrl+K 直达）。'),
+            row('/codec 随手编解码台 v2（经典密码 · 多字节 XOR · 香农熵体检）', 'desktop/renderer/src/codec-lab.js 与 /codec 弹窗零外部依赖扩容：新增 Base58 双向编解码、ASCII85（<~...~>）、Morse 摩尔斯电码、Atbash 镜像、Caesar 全 25 位移与 Rail Fence（2–8 轨）评分爆破、自定义 ASCII/Hex 多字节重复键 XOR，以及实时字节统计与香农熵（0–8 bits/byte）特征判定条。'),
+            row('输入框 0ms 粘贴即诊 v2（敏感凭据防外泄一键脱敏）', 'desktop/renderer/src/input-triage.js 新增最高优先级密钥防泄露护栏：误贴 PEM 私钥、API Key（sk-...）、GitHub Token（ghp_/github_pat_）或 AWS Key（AKIA...）时 0ms 本地弹出预警并提供「一键就地脱敏替换」；同步支持 cURL / 原始 HTTP 报文、SSH 目标与十六进制 Shellcode 字节流快捷分诊芯片。'),
+            row('JANUS Harness 参赛镜像支持工作域配置', 'Dockerfile.harness 与 harness/run-agent.sh 升级至 2.36.0，支持 HARNESS_WORK_DOMAIN 工作域参数与 Muteki handoff 校验流程。'),
+        ),
+        ...section('2.35.0（2026-12-19）'),
         group(
             row('WSL Python 安全库自动回退与运行报错智诊', 'src/wsl-env.js 与 src/tools/bash.js 新增零开销回退识别：Windows Python 报 ModuleNotFoundError 且对应库（pwn / angr / z3 / Crypto / capstone / unicorn / scapy / volatility3 / sympy / gmpy2）已装在 WSL 时直接提示改走 wsl python3；同步识别 Linux ELF 误在 Windows 运行、WSL 脚本含 CRLF 换行与 WSL NAT 代理连不上等高频报错并给出一步修复建议。'),
             row('/env 硬件显存 Sizing 与 WSL2 代理智诊', 'src/env-cockpit.js 与 /env 驾驶舱新增只读 GPU/显存探测（支持按总/空闲显存为 Basalt / Strata / Ollama 给出量化与上下文档位及 hashcat GPU 就绪提示）与 Windows 回环代理 × ~/.wslconfig networkingMode 冲突检测，提供一键复制 mirrored 配置或 NAT 网关代理命令（绝不私改系统配置）。'),

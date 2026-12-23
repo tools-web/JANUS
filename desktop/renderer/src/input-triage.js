@@ -1,6 +1,35 @@
-// 2.35.0：输入框智能文本/粘贴即诊（0ms 本地零 LLM：JWT/Base64/Hex 实时预览 + nc/Web 靶机/Hash/CVE/路径一键快捷芯片，绝不自动发送）
+// 2.35.0–2.36.0：输入框智能文本/粘贴即诊（0ms 本地零 LLM）
+// 私钥/API Key 外泄预警与一键脱敏 + JWT/Base64/Hex/Shellcode + nc/SSH/Curl/HTTP/Hash/CVE/路径快捷芯片（绝不自动发送）
 import { h } from './dom.js';
-import { decodeJwt, magicPeel } from './codec-lab.js';
+import { decodeJwt, magicPeel, parseHexBytes } from './codec-lab.js';
+
+const SECRET_RULES = [
+    [/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|$)/g, '<REDACTED_PRIVATE_KEY>', 'PEM 私钥'],
+    [/\bsk-(?:ant|proj|live|test)-[A-Za-z0-9_-]{16,}\b/g, '<REDACTED_API_KEY>', 'API Key'],
+    [/\bsk-[A-Za-z0-9]{24,}\b/g, '<REDACTED_API_KEY>', 'API Key'],
+    [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '<REDACTED_GH_TOKEN>', 'GitHub Token'],
+    [/\bgithub_pat_[A-Za-z0-9_]{24,}\b/g, '<REDACTED_GH_PAT>', 'GitHub PAT'],
+    [/\bAKIA[0-9A-Z]{16}\b/g, '<REDACTED_AWS_KEY>', 'AWS Access Key'],
+];
+
+/** 对草稿文本中的疑似私钥与云端凭据执行本地就地脱敏替换（纯函数，绝不外发） */
+export function redactInputSecrets(rawText) {
+    let text = String(rawText ?? '');
+    const matchedLabels = [];
+    for (const [re, placeholder, label] of SECRET_RULES) {
+        re.lastIndex = 0;
+        if (re.test(text)) {
+            matchedLabels.push(label);
+            re.lastIndex = 0;
+            text = text.replace(re, placeholder);
+        }
+    }
+    return {
+        redacted: text,
+        changed: matchedLabels.length > 0,
+        labels: [...new Set(matchedLabels)],
+    };
+}
 
 function convertPathLite(raw) {
     const s = raw.trim().replace(/^['"]|['"]$/g, '');
@@ -15,14 +44,56 @@ function convertPathLite(raw) {
 
 /**
  * 纯函数确定性文本特征识别（无 DOM、无网络、无 LLM）。
- * 仅对短中长度（6..1200 字符）非斜杠输入触发，命中高置信度安全/开发对象时返回紧凑建议。
+ * 优先拦截私钥/密钥误贴并提供一键脱敏；对短中长度非斜杠输入提供高置信度快捷芯片。
  */
 export function detectInputArtifact(rawText) {
     const raw = String(rawText ?? '').trim();
-    if (raw.length < 6 || raw.length > 1200 || raw.startsWith('/'))
+    if (raw.length < 6 || raw.length > 4000 || raw.startsWith('/'))
         return null;
 
-    // 1. JWT（最高优先级：直接本地解码预览 Header/Payload 核心字段）
+    // 0. 最高优先级安全护栏：检测疑似私钥 / 云端 API 凭据（防止发给外部模型）
+    const secretCheck = redactInputSecrets(raw);
+    if (secretCheck.changed) {
+        return {
+            kind: 'pem-secret',
+            tone: 'warn',
+            badge: `⚠ 疑似敏感凭据 · ${secretCheck.labels.join(' / ')}`,
+            preview: '发往外部模型前建议就地脱敏',
+            actions: [
+                { id: 'redact', label: '一键就地脱敏替换', mode: 'replace', value: secretCheck.redacted },
+            ],
+        };
+    }
+
+    // 1. Curl / 原始 HTTP 请求（允许较长粘贴，最多 4000 字符）
+    if (/^\s*curl\s+/i.test(raw) && /https?:\/\//i.test(raw)) {
+        return {
+            kind: 'http-raw',
+            badge: 'cURL 请求片段',
+            preview: raw.replace(/\s+/g, ' ').slice(0, 68),
+            actions: [
+                { id: 'audit-http', label: 'Web 漏洞与鉴权审计', mode: 'append', value: '请分析上面 cURL 请求的鉴权、头字段、参数与潜在注入/越权/SSRF 攻击面，并给出可复现的验证思路。' },
+                { id: 'to-py', label: '转 Python requests 脚本', mode: 'append', value: '请将上面的 cURL 请求转换为结构清晰、可直接运行的 Python requests 复现脚本（保留关键 Header 与参数）。' },
+            ],
+        };
+    }
+    if (/^(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+\/\S*\s+HTTP\/[12](?:\.\d)?\r?\n/i.test(raw)) {
+        const firstLine = raw.split(/\r?\n/, 1)[0];
+        return {
+            kind: 'http-raw',
+            badge: '原始 HTTP 报文',
+            preview: firstLine.slice(0, 68),
+            actions: [
+                { id: 'audit-raw', label: '审计该 HTTP 请求', mode: 'append', value: '请分析上面原始 HTTP 报文的路由、鉴权、参数及潜在 Web 漏洞面，并在授权范围内给出验证方案。' },
+                { id: 'to-py-raw', label: '转 Python 复现脚本', mode: 'append', value: '请把上面的原始 HTTP 请求转成可运行的 Python requests 复现脚本。' },
+            ],
+        };
+    }
+
+    if (raw.length > 1200)
+        return null;
+
+    // 2. JWT（本地解码预览 Header/Payload 核心字段）
     const jwt = decodeJwt(raw);
     if (jwt) {
         const who = jwt.payload.sub || jwt.payload.user || jwt.payload.username || jwt.payload.role || '';
@@ -39,7 +110,7 @@ export function detectInputArtifact(rawText) {
         };
     }
 
-    // 2. 常见哈希（独立粘贴或带简短前后缀）
+    // 3. 常见哈希
     const hashMatches = [
         [/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/, 'bcrypt (mode 3200)', 3200],
         [/^\$6\$[./A-Za-z0-9$]+$/, 'SHA-512 crypt (mode 1800)', 1800],
@@ -62,7 +133,7 @@ export function detectInputArtifact(rawText) {
         }
     }
 
-    // 3. 纯编码串（Base64 / Hex / URL / Base32 / Binary）—— 0ms 本地试解并内联展示明文
+    // 4. 纯编码串（Base64 / Base58 / ASCII85 / Hex / URL / Morse / Base32 / Binary）—— 0ms 本地试解
     if (!/\n/.test(raw) && !/^https?:\/\//i.test(raw)) {
         const peel = magicPeel(raw, 6);
         if (peel.steps.length && peel.final && peel.final !== raw) {
@@ -80,7 +151,37 @@ export function detectInputArtifact(rawText) {
         }
     }
 
-    // 4. Pwn / 远程 TCP 靶机 (`nc host port` / `ncat host port` / 独立 `ip:port`)
+    // 5. 原始十六进制字节流 / Shellcode（如 \x48\x31\xc0... 或 48 31 c0 50 ...）
+    if (!/\n/.test(raw) && (/^(?:\\x[0-9a-f]{2}){6,}$/i.test(raw) || /^(?:[0-9a-f]{2}[\s:,-]+){7,}[0-9a-f]{2}$/i.test(raw))) {
+        const bytes = parseHexBytes(raw);
+        if (bytes && bytes.length >= 6) {
+            return {
+                kind: 'hex-bytes',
+                badge: `十六进制字节流 · ${bytes.length} B`,
+                preview: '疑似机器码 / 密文字节',
+                actions: [
+                    { id: 'disasm', label: 'WSL capstone / objdump 反汇编', mode: 'append', value: '请将上面的字节流在 WSL 中使用 Python capstone 或 objdump 按 x86-64 / x86 / ARM 架构反汇编并分析功能。' },
+                    { id: 'codec-xor', label: '在 /codec XOR 爆破', mode: 'codec', value: raw },
+                ],
+            };
+        }
+    }
+
+    // 6. SSH 目标命令
+    const sshMatch = /^ssh\s+(?:-[A-Za-z0-9]+\s+(?:\S+\s+)?)*([A-Za-z0-9._-]+@[A-Za-z0-9.-]+)(?:\s+-p\s*(\d{2,5}))?/i.exec(raw);
+    if (sshMatch) {
+        const portPart = sshMatch[2] ? `:${sshMatch[2]}` : '';
+        return {
+            kind: 'ssh-target',
+            badge: `SSH 目标 · ${sshMatch[1]}${portPart}`,
+            preview: '',
+            actions: [
+                { id: 'ssh-triage', label: '授权只读环境与权限排查', mode: 'replace', value: `授权 SSH 目标：${raw}。请先说明连接与只读排查方案（系统版本、当前权限、运行服务与关键文件），不修改目标配置。` },
+            ],
+        };
+    }
+
+    // 7. Pwn / 远程 TCP 靶机 (`nc host port` / `ncat host port` / 独立 `ip:port`)
     const ncMatch = /\b(?:nc|ncat|netcat)\s+(?:-[a-z]+\s+)*([a-zA-Z0-9.-]+)\s+(\d{2,5})\b/i.exec(raw)
         || /^((?:\d{1,3}\.){3}\d{1,3}|[a-zA-Z0-9-]+\.(?:ctfplus\.cn|ichunqiu\.com|buuoj\.cn|nssctf\.cn|local|internal)):(\d{2,5})$/i.exec(raw);
     if (ncMatch) {
@@ -96,7 +197,7 @@ export function detectInputArtifact(rawText) {
         };
     }
 
-    // 5. Web 靶机 URL（仅当整条输入以单 URL 为主，避免干扰长段技术提问）
+    // 8. Web 靶机 URL（仅当整条输入以单 URL 为主）
     const urlOnly = /^(https?:\/\/[^\s"'<>]{4,240})$/i.exec(raw);
     if (urlOnly) {
         const u = urlOnly[1];
@@ -111,7 +212,7 @@ export function detectInputArtifact(rawText) {
         };
     }
 
-    // 6. CVE / GHSA 编号
+    // 9. CVE / GHSA 编号
     const cve = /\b(CVE-\d{4}-\d{4,7}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\b/i.exec(raw);
     if (cve && raw.length <= 160) {
         const id = cve[1].toUpperCase();
@@ -125,7 +226,7 @@ export function detectInputArtifact(rawText) {
         };
     }
 
-    // 7. 单行 Windows / WSL 绝对路径互转
+    // 10. 单行 Windows / WSL 绝对路径互转
     if (!/\n/.test(raw) && raw.length <= 260) {
         const conv = convertPathLite(raw);
         if (conv) {
@@ -158,10 +259,11 @@ export function renderInputTriageBar(hostEl, rawText, { dismissedText = '', onDi
         hostEl.replaceChildren();
         return;
     }
+    const badgeColor = hit.tone === 'warn' ? '#ff7b72' : '#79c0ff';
     hostEl.hidden = false;
     hostEl.replaceChildren(
         h('span', {
-            style: 'font-size:11px;font-weight:600;color:#79c0ff;white-space:nowrap',
+            style: `font-size:11px;font-weight:600;color:${badgeColor};white-space:nowrap`,
         }, hit.badge),
         hit.preview ? h('code', {
             style: 'font-size:11px;color:var(--fg-muted, #8b949e);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 5px;border-radius:4px;background:rgba(127,127,127,.1)',
@@ -169,7 +271,7 @@ export function renderInputTriageBar(hostEl, rawText, { dismissedText = '', onDi
         }, hit.preview) : null,
         ...hit.actions.map(act => h('button', {
             type: 'button',
-            class: 'btn sm',
+            class: `btn sm${hit.tone === 'warn' ? ' primary' : ''}`,
             style: 'font-size:11px;padding:2px 8px;border-radius:999px;line-height:1.4',
             title: act.mode === 'copy' ? '复制到剪贴板' : act.mode === 'codec' ? '在 /codec 随手编解码台打开' : '填入输入框（不会自动发送）',
             onclick: () => {
