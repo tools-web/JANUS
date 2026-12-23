@@ -129,13 +129,14 @@ export function errorFromProvider(detail, status = 0, { retryable = RETRY_STATUS
     const genericQuota = /(?:^|_)(?:quota_exceeded|quota_exhausted|usage_limit_reached)(?:_|$)/i.test(code);
     const longWindow = /\b(?:weekly|monthly|daily|annual|yearly|account|billing|subscription|plan)\b|(?:本|每|当)[周月年日天]/i.test(msg);
     const exhausted = /exceed|exhaust|reach|deplet|used[ _-]*up|用完|耗尽|用尽|超出|已达|不足/i.test(msg);
-    const quota = glm ? glm.kind !== 'balance' : accountQuota || (!shortWindow && (genericQuota || (longWindow && exhausted && /limit|quota|usage|配额|额度|用量|限额|上限/i.test(msg))
+    const auth = glm?.kind === 'auth';
+    const quota = glm ? glm.kind === 'quota' : accountQuota || (!shortWindow && (genericQuota || (longWindow && exhausted && /limit|quota|usage|配额|额度|用量|限额|上限/i.test(msg))
         || /quota.{0,80}(?:exceed|exhaust|deplet|insufficient|used[ _-]*up)|(?:exceed|exhaust|insufficient).{0,80}quota|(?:配额|额度).{0,30}(?:不足|用完|耗尽|用尽|超出|已达)/i.test(msg)));
     // 0.99.36（参考 Codex 0.172 “没有状态码的 bio / cyber 策略错误不再重试”）：补上 OpenAI 的 usage policy / invalid_prompt / cyber / bio 写法
     const sensitive = !glm && (/敏感|不安全|违规|系统检测到|风控|内容安全|审核不通过|content[_\s-]?(policy|filter|moderation|refused|safety)|safety[_\s-]?(filter|policy|system)|risk[_\s-]?control|(?<!fair )usage[_\s-]?polic|invalid_prompt|flagged as (?:potentially )?violating|unsafe or sensitive|(?:cyber|bio(?:logical)?)[_\s-]?(?:policy|safety|risk|misuse)/i.test(signature)
         || /(?:^|_)(?:cyber|bio)(?:_|$)/i.test(code)); // 错误码就是 cyber / bio（只看错误码，免得正文里的普通词误判）
     const providerTransient = /(?:^|_)(?:rate_limit_error|overloaded_error|api_error|server_error)(?:_|$)/i.test(code);
-    const blocked = balance || quota || sensitive;
+    const blocked = balance || quota || sensitive || auth;
     // 0.99.38：上下文超限重发多少次都一样（LM Studio 还会包成 HTTP 500）—— 不重试，交给上层压缩后再发
     const overflow = CONTEXT_OVERFLOW_RE.test(msg) && !/rate.?limit|too many requests/i.test(msg);
     const canRetry = !blocked && !overflow && (retryable || providerTransient) && (status === 0 || RETRY_STATUS.has(status) || providerTransient);
@@ -164,7 +165,7 @@ export function errorFromProvider(detail, status = 0, { retryable = RETRY_STATUS
                                         ? (canRetry ? '（模型服务端暂时过载或出错，会自动重试几次；持续失败时请检查服务状态）' : '（模型服务端出错；本次未自动重试）')
                                         : '';
     const result = new ApiError(`${prefix}${msg}${hint}`, status, canRetry, canRetry ? retryAfterMs : undefined);
-    result.category = balance ? 'balance' : quota ? 'quota' : sensitive ? 'policy' : undefined;
+    result.category = balance ? 'balance' : quota ? 'quota' : auth ? 'auth' : sensitive ? 'policy' : undefined;
     if (glm?.resetAt)
         result.resetAt = glm.resetAt;
     return result;
@@ -204,6 +205,11 @@ const GLM_TEXT_ONLY = [
 ];
 export function glmBusinessError(error, detail, msg) {
     const codes = [error?.code, error?.type, detail?.code].map(v => (typeof v === 'number' ? v : /^\d{4}$/.test(String(v ?? '')) ? Number(v) : NaN));
+    // 2.37.0：智谱 GLM API Key 失效/被删除（code/type=1000..1004 伴随身份验证失败提示）给出明确排查引导
+    const authCode = codes.find(c => c >= 1000 && c <= 1004);
+    if (authCode !== undefined && /身份验证失败|token|api.?key|auth|鉴权|密钥|过期/i.test(msg)) {
+        return { kind: 'auth', hint: '智谱 GLM API Key 身份验证失败（Key 可能已被删除、禁用、过期或填错），请前往 open.bigmodel.cn/usercenter/apikeys 核对并在「设置 → 模型服务」更新 Key' };
+    }
     const code = codes.find(c => GLM_CODES[c]);
     let row = code !== undefined && GLM_TEXT.test(msg) ? GLM_CODES[code] : undefined;
     if (!row && !codes.some(Number.isFinite))

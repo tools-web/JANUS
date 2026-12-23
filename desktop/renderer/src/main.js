@@ -62,6 +62,40 @@ import { openJavaAuditModal } from './java-audit-modal.js';
 import { openEnvCockpitModal } from './env-cockpit-modal.js';
 import { openCodecModal } from './codec-modal.js';
 import { installMotionPause } from './motion-pause.js';
+function openCtfPersonaModal() {
+    void call('ctfPersona.preview').then(info => {
+        let enabled = info.enabled !== false;
+        const statusBadge = h('span', { style: '' });
+        const toggleBtn = h('button', { class: 'btn sm', style: 'margin-left:auto' });
+        const paint = () => {
+            statusBadge.textContent = enabled ? '攻防模式已自动启用' : '已在设置中关闭';
+            statusBadge.style.cssText = `padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid ${enabled ? '#3fb950' : '#d29922'};color:${enabled ? '#3fb950' : '#ffa657'}`;
+            toggleBtn.textContent = enabled ? '暂时关闭此人格' : '重新启用此人格';
+        };
+        toggleBtn.onclick = () => void call('config.save', { ctfPersona: !enabled }).then(updated => {
+            S.config = updated;
+            enabled = updated?.ctfPersona !== false;
+            paint();
+            toast(enabled ? '已启用 JANUS CTF 攻防专家人格（下次攻防回复立即生效）' : '已关闭 JANUS CTF 攻防专家人格', 'ok');
+        }).catch(errorToast);
+        paint();
+        const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px;min-width:min(760px, 86vw)' },
+            h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px' },
+                h('strong', null, `JANUS CTF 攻防专家人格（${info.version}）`),
+                statusBadge,
+                toggleBtn,
+                h('button', { class: 'btn sm primary', onClick: () => void copyText(info.prompt).then(() => toast('已复制 CTF 攻防人格正文', 'ok')) }, '复制人格正文'),
+            ),
+            h('pre', { style: 'margin:0;max-height:58vh;overflow:auto;padding:10px;border-radius:8px;border:1px solid var(--border,#30363d);background:rgba(0,0,0,.22);font-size:11.5px;white-space:pre-wrap;word-break:break-word' }, info.prompt),
+        );
+        openDialog({
+            title: 'JANUS 专属 CTF 攻防专家人格（/persona）',
+            message: '仅在 Work 攻防场景（或自动模式识别为攻防时）动态注入，0% 击穿静态前缀缓存，不影响编程 / 取证 / 应急模式',
+            wide: true,
+            body,
+        });
+    }).catch(errorToast);
+}
 const app = document.getElementById('app');
 const layout = h('div', { class: 'layout' });
 const showSideBtn = iconBtn('sidebar', '显示侧边栏（Ctrl+B）', () => setSidebar(true));
@@ -2796,6 +2830,9 @@ async function send(text, atts) {
         if (cmd[1] === 'java-audit' || cmd[1] === 'javaaudit' || cmd[1] === 'corvus') {
             return void openJavaAuditModal(arg.trim() || currentLoc());
         }
+        if (cmd[1] === 'persona' || cmd[1] === 'ctf-persona') {
+            return void openCtfPersonaModal();
+        }
         if (cmd[1] === 'env' || cmd[1] === 'toolchain' || cmd[1] === 'wsl' || cmd[1] === 'muteki' || cmd[1] === 'fusion') {
             const sub = arg.trim();
             const tab = (cmd[1] === 'muteki' || cmd[1] === 'fusion')
@@ -3625,6 +3662,7 @@ function paletteCommands() {
         { label: 'AgentShield 安全姿态与 MCP 指纹钉扎…', icon: 'shield-check', hint: '/shield · 0–100 评分与重钉', run: () => openInsightsModal('shield') },
         { label: '双层抗 AI 渗透防御台（欺骗 · 自适应 WAF · 覆盖率）…', icon: 'shield', hint: '/defense · 零 LLM 反代 / ModSecurity', run: () => openDefenseModal('deception') },
         { label: 'Java 白盒代码审计工作台（15 类 · Gap 门禁 · 盲审）…', icon: 'search', hint: '/java-audit · 零编译索引 / SHA-256 锚点', run: () => openJavaAuditModal(currentLoc()) },
+        { label: 'JANUS 专属 CTF 攻防专家人格预览与开关…', icon: 'target', hint: '/persona · /ctf-persona · 攻防时按 CTF 工程化模板作答', run: () => openCtfPersonaModal() },
         { label: '本机融合环境驾驶舱（Windows · GPU · WSL2 代理 · 逆向 MCP · Muteki）…', icon: 'terminal', hint: '/env · 120+ 工具链 / 显存建议 / MCP 桥接', run: () => openEnvCockpitModal('overview', { fillComposer: (val) => { const cur = composer.ta.value.trim(); composer.ta.value = cur ? `${cur}\n${val}` : val; composer.autosize(); composer.updateSend(); composer.ta.focus(); } }) },
         { label: 'Muteki 编排清单与 Harness 竞赛镜像工作台…', icon: 'spark', hint: '/muteki · /fusion · Handoff 生成/零密钥校验 / Docker 速查', run: () => openEnvCockpitModal('muteki', { fillComposer: (val) => { const cur = composer.ta.value.trim(); composer.ta.value = cur ? `${cur}\n${val}` : val; composer.autosize(); composer.updateSend(); composer.ta.focus(); } }) },
         { label: '随手编解码、经典密码与熵值工作台（Magic · JWT · XOR · Caesar）…', icon: 'code', hint: '/codec · 0ms 零 LLM 本地 CyberChef-Lite', run: () => openCodecModal('', { fillComposer: (val) => { const cur = composer.ta.value.trim(); composer.ta.value = cur ? `${cur}\n${val}` : val; composer.autosize(); composer.updateSend(); composer.ta.focus(); } }) },

@@ -881,6 +881,7 @@ export class Composer {
             { name: 'race', description: '同题多路/多模型并发竞速夺旗（首旗自动取消冗余轨道 · /race <目标>）' },
             { name: 'skill-doctor', description: '零开销静态体检全部 SKILL.md（缺头/重名/过长/断链/可疑指令）' },
             { name: 'java-audit', description: 'Java / Spring / MyBatis 白盒证据审计工作台（15 类预筛 · 锚点核验 · Gap 门禁 · 盲审）' },
+            { name: 'persona', description: '查看或开关 JANUS 专属 CTF 攻防专家人格（攻防场景自动套用 v3.0 工程化总控与答题模板）' },
             { name: 'env', description: '本机融合环境驾驶舱（Windows 120+ 工具链 · GPU/显存 · WSL2 代理 · 逆向 MCP · Muteki）' },
             { name: 'muteki', description: 'Muteki 编排与 Harness 工作台（janus.muteki.handoff/v1 生成 · 零密钥合规校验 · Docker 速查）' },
             { name: 'codec', description: '随手编解码、经典密码与熵值工作台（0ms 零 LLM · Magic · Base58/Morse · 单/多字节 XOR · Caesar · 香农熵）' },
@@ -1256,7 +1257,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts ', '/skill-doctor ', '/java-audit ', '/env ', '/muteki ', '/codec '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts ', '/skill-doctor ', '/java-audit ', '/persona ', '/env ', '/muteki ', '/codec '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────

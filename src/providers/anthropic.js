@@ -33,6 +33,31 @@ export function mapDeepSeekEffort(effort) {
         return 'max';
     return 'high';
 }
+/** 2.37.0：GLM-5.3+ / GLM-5.4（含 glm-5-4 别名）固定思考模式与 Anthropic 思考力度映射 */
+export function isGlmForcedThinking(model) {
+    return /glm-(?:5[.-][3-9]|[6-9])/i.test(String(model ?? ''));
+}
+export function mapGlmAnthropicEffort(effort) {
+    if (!effort || effort === 'off')
+        return undefined;
+    if (effort === 'low')
+        return 'low';
+    if (effort === 'xhigh' || effort === 'max' || effort === 'ultra')
+        return 'max';
+    return 'high';
+}
+/** 按模型家族与思考架构计算响应头超时和流空闲超时（GLM-5.4 Loop Transformer 深度思考需放宽首包等待） */
+export function anthropicProviderTimeouts(r) {
+    if (isLocalRuntime(r))
+        return { headersTimeoutMs: 0, idleMs: 0 };
+    if (r.family === 'glm') {
+        const marathon = isGlmForcedThinking(r.model);
+        return { headersTimeoutMs: marathon ? 240_000 : 180_000, idleMs: 300_000 };
+    }
+    if (r.family === 'deepseek')
+        return { headersTimeoutMs: 180_000, idleMs: 300_000 };
+    return { headersTimeoutMs: 120_000, idleMs: 180_000 };
+}
 export class AnthropicProvider {
     r;
     maxTokensCap = null;
@@ -116,13 +141,28 @@ export class AnthropicProvider {
                     body.output_config = { effort: eff };
             }
         }
+        else if (this.r.family === 'glm') {
+            // 2.37.0：适配智谱 GLM-5.4 / GLM-5.3+（Loop Transformer 强制思考，不能传 disabled；支持 low/high/max，
+            // 若个别中转网关不支持 output_config 或 thinking，learnFrom() 收到 400/422 会自动降级重试）
+            const glmForced = isGlmForcedThinking(mLow);
+            if (!glmForced && (this.r.thinking === false || req.effort === 'off'))
+                body.thinking = { type: 'disabled' };
+            else if (glmForced || this.r.thinking === true || /glm-(?:4\.[5-9]|[5-9])/.test(mLow))
+                body.thinking = { type: 'enabled' };
+            if (body.thinking?.type !== 'disabled' && req.effort && glmForced) {
+                const eff = mapGlmAnthropicEffort(req.effort);
+                if (eff)
+                    body.output_config = { effort: eff };
+            }
+        }
         else if (req.effort && this.r.family === 'claude') {
             body.output_config = { effort: req.effort };
         }
-        // 0.18.0 采样档：思考开启时 Anthropic / DeepSeek 推理模型不传自定义温度
+        // 0.18.0 采样档：思考开启时 Anthropic / DeepSeek / GLM 推理模型不传自定义温度
         const samp = this.r.sampling;
         const dsThinkingOn = this.r.family === 'deepseek' && (body.thinking?.type === 'enabled' || /deepseek-(?:reasoner|r1)/.test(mLow));
-        if (samp && !body.thinking && !dsThinkingOn) {
+        const glmThinkingOn = this.r.family === 'glm' && (body.thinking?.type === 'enabled' || isGlmForcedThinking(mLow));
+        if (samp && !body.thinking && !dsThinkingOn && !glmThinkingOn) {
             if (samp.temperature != null)
                 body.temperature = samp.temperature;
             if (samp.topP != null)
@@ -165,7 +205,7 @@ export class AnthropicProvider {
             stopReason = 'end_turn';
             refusalDetail = '';
             const bodyObj = this.body(req, noImg);
-            const headersTimeoutMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 180_000 : 120_000;
+            const { headersTimeoutMs } = anthropicProviderTimeouts(this.r);
             const bodyText = wellFormedJSON(bodyObj); // 2.6.34：孤立代理项换成 U+FFFD，免得 400 卡死会话
             const res = await fetchWithTimeout(this.url(), { method: 'POST', headers, body: bodyText }, { timeoutMs: headersTimeoutMs, signal: req.signal, label: this.r.name || '模型服务' });
             rateLimit = parseRateLimit(res.headers) ?? rateLimit;
@@ -287,7 +327,7 @@ export class AnthropicProvider {
             ended = true;
         };
         const readStream = async (res) => {
-            const idleMs = isLocalRuntime(this.r) ? 0 : this.r.family === 'deepseek' ? 300_000 : 180_000;
+            const { idleMs } = anthropicProviderTimeouts(this.r);
             const thinkGuard = createStreamRepeatGuard();
             const textGuard = createStreamRepeatGuard();
             const isKeepAlive = (ev) => ev.event === 'ping' || /^\s*\{\s*"type"\s*:\s*"ping"\s*\}\s*$/.test(ev.data);
