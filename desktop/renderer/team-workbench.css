@@ -613,6 +613,9 @@
 .tw-dag-node.is-in_progress { border-color: rgba(168, 85, 247, 0.48); background: rgba(168, 85, 247, 0.10); }
 .tw-dag-node.is-review { border-color: rgba(245, 158, 11, 0.48); background: rgba(245, 158, 11, 0.10); }
 .tw-dag-node.is-failed { border-color: rgba(239, 68, 68, 0.48); background: rgba(239, 68, 68, 0.10); }
+.tw-dag-node.clickable { cursor: pointer; transition: transform 100ms ease, border-color 120ms ease; }
+.tw-dag-node.clickable:hover { transform: translateY(-1px); border-color: var(--ink-2); }
+.tw-task.is-highlight { outline: 2px solid #3b82f6; outline-offset: 1px; }
 
 .tw-dag-arrow {
   display: flex;

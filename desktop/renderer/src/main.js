@@ -494,6 +494,7 @@ const composer = new Composer({
     exportWp: (topic, quick) => openOrQuickExportWp(topic, quick),
     // 0.99.12：目标 / 探索从首页输入框上方挪进「+」菜单，首页和会话里位置一致
     goal: () => goalDialog(currentView()?.state.goal, goalHooks),
+    openTeam: (tab = 'board') => openTeamWorkbench(tab),
     canExplore: () => currentWorkspaceMode() !== 'chat',
     explore: () => S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration(),
     runRecommendedWorkflow: (rec, current) => void runRecommendedWorkflow(rec, current),

@@ -60,6 +60,8 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     let trajSearch = '';
     let mailFilter = 'all';
     let showAddTask = false;
+    let showAddMember = false;
+    let highlightTaskId = '';
     let cachedTeamData = null;
 
     const tabs = [
@@ -228,6 +230,19 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     h('button', {
                         type: 'button',
                         class: 'btn sm ghost',
+                        title: '复制完整团队协作战报（Markdown）',
+                        onclick: async () => {
+                            try {
+                                const exp = await call('team.exportReport', sid);
+                                await copyText(exp.content);
+                                toast('已复制多智能体团队战报（Markdown）', 'ok', 1800);
+                            }
+                            catch (e) { errorToast(e); }
+                        },
+                    }, icon('copy'), '导出战报'),
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm ghost',
                         onclick: async () => {
                             try {
                                 await call('team.dissolve', sid, '用户在工作台手动解散');
@@ -304,7 +319,21 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                             if (!t) return null;
                             const cls = t.ready ? 'is-ready' : `is-${t.status}`;
                             const stBadge = t.status === 'completed' ? '✓' : t.ready ? 'READY' : t.status === 'in_progress' ? '执行中' : t.status === 'review' ? '复核' : t.status === 'failed' ? '阻塞' : '待依赖';
-                            return h('div', { class: `tw-dag-node ${cls}`, title: `${t.id} ${t.title}${t.blockedBy?.length ? ` · 依赖 ${t.blockedBy.join(',')}` : ''}` },
+                            return h('button', {
+                                type: 'button',
+                                class: `tw-dag-node clickable ${cls}`,
+                                style: 'text-align:left',
+                                title: `${t.id} ${t.title}${t.blockedBy?.length ? ` · 依赖 ${t.blockedBy.join(',')}` : ''}（点击定位到下方任务卡）`,
+                                onclick: () => {
+                                    highlightTaskId = t.id;
+                                    const el = bodyEl.querySelector(`.tw-task[data-task-id="${t.id}"]`);
+                                    bodyEl.querySelectorAll('.tw-task.is-highlight').forEach(n => n.classList.remove('is-highlight'));
+                                    if (el) {
+                                        el.classList.add('is-highlight');
+                                        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                    }
+                                },
+                            },
                                 h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:4px' },
                                     h('b', { class: 'mono', style: 'font-size:11px;color:var(--ink)' }, t.id),
                                     h('span', { class: 'tw-task-ver' }, stBadge),
@@ -380,6 +409,19 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     h('button', {
                         type: 'button',
                         class: 'btn sm ghost',
+                        title: '复制完整团队协作战报（Markdown）',
+                        onclick: async () => {
+                            try {
+                                const exp = await call('team.exportReport', sid);
+                                await copyText(exp.content);
+                                toast('已复制多智能体团队战报（Markdown）', 'ok', 1800);
+                            }
+                            catch (e) { errorToast(e); }
+                        },
+                    }, icon('copy'), '导出战报'),
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm ghost',
                         onclick: async () => {
                             try { await call('team.rejectTask', sid, t.id, { reviewer: 'reviewer', reason: '需补充修订' }); await render(); }
                             catch (e) { errorToast(e); }
@@ -387,7 +429,32 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     }, '退回'),
                 );
             }
-            return h('div', { class: `tw-task${t.ready ? ' is-ready' : ''}${t.status === 'failed' ? ' is-failed' : ''}` },
+            if (t.status === 'failed' || t.status === 'blocked') {
+                acts.push(
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm primary',
+                        onclick: async () => {
+                            try { await call('team.retryTask', sid, t.id, { reason: '工作台一键重置重试' }); toast(`已重置 ${t.id} 为待就绪`, 'ok', 1600); await render(); }
+                            catch (e) { errorToast(e); }
+                        },
+                    }, icon('refresh'), '重试'),
+                );
+            }
+            if (t.status === 'pending' || t.status === 'failed' || t.status === 'blocked') {
+                acts.push(
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm ghost',
+                        title: '删除该任务节点并自动清理下游依赖',
+                        onclick: async () => {
+                            try { await call('team.deleteTask', sid, t.id); toast(`已删除任务 ${t.id}`, 'info', 1500); await render(); }
+                            catch (e) { errorToast(e); }
+                        },
+                    }, icon('x'), '删除'),
+                );
+            }
+            return h('div', { class: `tw-task${t.ready ? ' is-ready' : ''}${t.status === 'failed' ? ' is-failed' : ''}${highlightTaskId === t.id ? ' is-highlight' : ''}`, 'data-task-id': t.id },
                 h('div', { class: 'tw-task-top' },
                     h('span', { class: 'tw-task-id' }, t.id),
                     h('span', { class: 'tw-task-ver' }, `v${t.version}`),
@@ -454,7 +521,50 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         };
         msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); void doSend(); } });
 
+        const mNameIn = h('input', { class: 'input', placeholder: '队员名称（如：安全测试员）' });
+        const mRoleIn = h('input', { class: 'input', placeholder: '职责描述（如：接口越权与边界压测）' });
+        const mAgentSel = h('select', { class: 'input', style: 'max-width:130px' },
+            ...['worker', 'explore', 'plan', 'tester', 'reviewer', 'verifier', 'recon', 'solver', 'forensics', 'ir'].map(a => h('option', { value: a }, a)),
+        );
+        const mModelSel = h('select', { class: 'input', style: 'max-width:140px' },
+            h('option', { value: 'fast' }, '快模型分层 (fast)'),
+            h('option', { value: 'inherit' }, '与主模型一致 (inherit)'),
+        );
+        const addMemberBox = showAddMember
+            ? h('div', { class: 'tw-form' },
+                h('div', { class: 'tw-form-row' }, mNameIn, mRoleIn, mAgentSel, mModelSel),
+                h('div', { style: 'display:flex;justify-content:flex-end;gap:6px' },
+                    h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { showAddMember = false; void renderRoster(seq); } }, '取消'),
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm primary',
+                        onclick: async () => {
+                            const name = mNameIn.value.trim();
+                            if (!name) { toast('请输入队员名称', 'warn', 1500); return; }
+                            try {
+                                await call('team.addMember', sid, {
+                                    name,
+                                    role: mRoleIn.value.trim() || '专职协作队员',
+                                    agentType: mAgentSel.value,
+                                    model: mModelSel.value,
+                                });
+                                showAddMember = false;
+                                toast(`已新增队员「${name}」`, 'ok', 1600);
+                                await render();
+                            }
+                            catch (e) { errorToast(e); }
+                        },
+                    }, icon('check'), '加入花名册'),
+                ),
+            )
+            : null;
+
         bodyEl.replaceChildren(
+            h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px' },
+                h('b', { style: 'font-size:12.5px;color:var(--ink)' }, `团队花名册（${members.length} 名队员）`),
+                h('button', { type: 'button', class: 'btn sm', onclick: () => { showAddMember = !showAddMember; void renderRoster(seq); } }, icon('plus'), '新增队员'),
+            ),
+            addMemberBox,
             h('div', { class: 'tw-roster' }, ...members.map(m => {
                 const [stTxt, stCls] = MEMBER_STATUS[m.status] || MEMBER_STATUS.idle;
                 return h('div', { class: 'tw-member' },

@@ -2551,6 +2551,32 @@ export class Manager {
         this.emitState(l);
         return l.agent.team.snapshot();
     }
+    async retryTeamTask(id, taskId, opts = {}) {
+        const l = await this.ensure(id);
+        l.agent.team.retryTask(taskId, opts);
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
+    async deleteTeamTask(id, taskId) {
+        const l = await this.ensure(id);
+        l.agent.team.deleteTask(taskId);
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
+    async addTeamMember(id, member = {}) {
+        const l = await this.ensure(id);
+        l.agent.team.addMember(member);
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
+    async exportTeamReport(id) {
+        const l = await this.ensure(id);
+        return {
+            filename: `team-report-${l.id}.md`,
+            mime: 'text/markdown',
+            content: l.agent.team.exportReportMarkdown(),
+        };
+    }
     async sendTeamMessage(id, msg = {}) {
         const l = await this.ensure(id);
         const sent = l.agent.team.sendMessage(msg);
@@ -2573,7 +2599,7 @@ export class Manager {
         const taskLines = ready.map(t => `- [${t.id} v${t.version}] (${t.role}/${t.agentType}, priority=${t.priority}) ${t.title}${t.description ? `：${t.description}` : ''}`).join('\n');
         const prompt = onLocal
             ? `【多智能体团队任务板推进（本机单槽顺序执行）】\n当前就绪任务：\n${taskLines}\n\n请按优先级逐项使用 \`AgentTeam(action="claim_task")\` 认领并亲自完成（本地单槽引擎不并发派发子 Agent），每项完成后调用 \`AgentTeam(action="complete_task")\` 解锁下游依赖。`
-            : `【多智能体协作团队 · 并行派发全部就绪任务】\n当前共享任务板「${team.state.name}」有 ${ready.length} 项就绪（READY）任务：\n${taskLines}\n\n请作为队长（Captain）：\n1. 先对每项就绪任务在团队板上认领/分配，并在**同一轮回复**中并发调用 \`Task\`（按角色选择对应 \`subagent_type\`，需要复用前置分析时设置 \`fork_context: true\`）；\n2. 严禁让并行队员同时编辑同一个文件；\n3. 队员回报后用 \`AgentTeam(action="submit_review" / "complete_task")\` 更新共享板，如解锁下游任务继续推进直至目标验收通过。`;
+            : `【多智能体协作团队 · 并行派发全部就绪任务】\n当前共享任务板「${team.state.name}」有 ${ready.length} 项就绪（READY）任务：\n${taskLines}\n\n请作为队长（Captain）：\n1. 在**同一轮回复**中并发调用 \`Task\` 并为每个任务直接传入 \`team_task_id\`（例如 \`team_task_id: "${ready[0].id}"\`），系统将自动完成 CAS 原子认领、注入上游依赖产出与未读邮箱、并在完成后自动标记完成并汇报新解锁的下游任务；\n2. 严禁让并行队员同时编辑同一个文件；需要复用父会话分析时设置 \`fork_context: true\`；\n3. 本波次完成后如解锁新波次 READY 任务，继续推进直至全部 DAG 任务完成验收。`;
         if (this.isBusy(l)) {
             const steered = await this.steer(id, prompt, []);
             if (!steered)

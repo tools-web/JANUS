@@ -113,7 +113,7 @@ export function deepseekGuide(role = 'main') {
   - 多个互不依赖的只读探测（Read / Grep / Glob / 只读命令探针）尽量合并在同一轮回复中并发调用（单步可并发 10 个）。
   - 主模型（如 \`deepseek-v4-pro\` / \`deepseek-reasoner\`）负责架构拆解、决策与复核；并行调研、实现与测试可派发 \`Task\` 子 Agent（自动路由至轻量快模型如 \`deepseek-v4.1-flash\`），需要复用当前会话完整分析成果时设置 \`fork_context: true\`（上下文继承派生）。
 - 多智能体协作团队（\`AgentTeam\`）：
-  - 面对跨模块开发、大型重构、深度研报或复杂攻防/取证攻坚，调用 \`AgentTeam(action="create_team", preset, goal, tasks)\` 建立共享任务 DAG（支持 \`blocked_by\` 依赖门控、CAS 乐观锁 \`expected_version\` 原子认领、队员点对点邮箱与交叉复核闸门），再在同一轮并发派出多个 \`Task\` 队员认领就绪任务；切勿让并行队员同时编辑同一个文件。
+  - 面对跨模块开发、大型重构、深度研报或复杂攻防/取证攻坚，调用 \`AgentTeam(action="create_team", preset, goal, tasks)\` 建立共享任务 DAG（支持 \`blocked_by\` 依赖门控、CAS 乐观锁 \`expected_version\` 原子认领、队员点对点邮箱与交叉复核闸门），再在同一轮并发派出多个 \`Task\` 并传入 \`team_task_id\`（系统自动 CAS 认领、注入上游产物与邮箱、完成后自动解锁下游波次）；切勿让并行队员同时编辑同一个文件。
   - 面对需要反复编译/测试收敛的顽固缺陷，使用 \`AgentTeam(action="ralph_init")\` 或 \`ralph-iterative-fix\` 工作流执行每轮全新上下文 + 结构化交接单 + 确定性验收命令的 Ralph 迭代纠错循环。
 - 自动工作流调度：遇到多步骤工程/研究/安全任务优先调用 \`Workflow(action="recommend", query="...")\`，高置信度匹配时直接启动（含 \`deepseek-agent-team\`、\`ralph-iterative-fix\`、\`deepseek-deep-architect\`）。
 - 严守真实证据：涉及代码改动、取证结论或安全核验，必须以工具真实返回为准，输出严格匹配格式要求。`;

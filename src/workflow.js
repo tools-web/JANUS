@@ -281,7 +281,7 @@ When it reports back, give the user a short summary of the result (keep importan
         const after = step.prompt?.trim() ? fill(step.prompt, inputs) : '汇总所有队员的交付物、改动文件与验证结果，给出清晰可验收的团队总结。';
         const modeInstruction = opts.selfOnly || opts.sequential
             ? '当前为本机单槽模型：先调用 `AgentTeam(action="create_team", ...)` 建立任务 DAG，再按依赖拓扑顺序**逐项**认领并亲自完成（禁止同时并发派发多个 Task），每项完成后调用 `AgentTeam(action="complete_task")` 解锁下游。'
-            : '请作为队长（Captain）统筹推进：\n1. 先调用 `AgentTeam(action="create_team", preset="' + preset + '", goal=..., tasks=[...])` 将下列任务图谱写入共享任务板；\n2. 针对所有就绪（READY、无未完成依赖）任务，在**同一轮回复**中并发调用 `Task` 派发对应队员（需要复用父会话分析时传 `fork_context: true`；切勿让并行队员同时编辑同一文件）；\n3. 队员完成回报后调用 `AgentTeam(action="submit_review" / "complete_task")` 更新任务板并自动解锁下游任务，循环推进直至全部任务完成。';
+            : '请作为队长（Captain）统筹推进：\n1. 先调用 `AgentTeam(action="create_team", preset="' + preset + '", goal=..., tasks=[...])` 将下列任务图谱写入共享任务板；\n2. 针对所有就绪（READY、无未完成依赖）任务，在**同一轮回复**中并发调用 `Task` 并传入 `team_task_id`（例如 `team_task_id: "T1"`，系统将自动完成 CAS 认领、上游产物注入与完成后自动解锁下游波次；需要复用父会话分析时传 `fork_context: true`；切勿让并行队员同时编辑同一文件）；\n3. 根据每次回告的新解锁 READY 任务波次持续并发推进，直至全部 DAG 任务完成验收。';
         return {
             display: `多智能体团队（${preset} · ${tasks.length} 项 DAG 任务）：${goal.slice(0, 80)}`,
             text: `${head}

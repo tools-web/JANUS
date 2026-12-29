@@ -2275,7 +2275,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.39.0（2026-12-29）'),
+        ...section('本版更新 · 2.40.0（2026-12-29）'),
+        group(
+            row('Task(team_task_id) × AgentTeam DAG 原生全自动耦合', '派发子代理传入 team_task_id 即自动完成 CAS 原子认领、上游已完成前置产出与未读邮箱注入；结束后自动回写 completed/review 并回告新解锁的下游 READY 波次，失败自动向队长发 blocker 告警。'),
+            row('团队运维与交互全面打磨', 'DAG 波次节点支持点击高亮定位看板任务卡；新增失败任务一键重试、删除节点自动清悬空依赖、运行中动态新增自定义队员与一键导出 Markdown 团队协作战报；补齐流程图 team/ralph 节点渲染与输入框 + 菜单直达入口。'),
+        ),
+        ...section('2.39.0（2026-12-29）'),
         group(
             row('Ralph 全自主多轮收敛闭环与 DeepSeek 缓存诊断', '通过 /ralph 或工作台启动 Ralph 后，Agent 每轮结束自动运行确定性验收命令（带 RalphCheck 卡片与范围护栏），未通过自动携带失败输出与死路交接单开启下一轮直至收敛；执行轨迹页新增 DeepSeek 前缀缓存健康度与断层诊断卡。'),
             row('DAG 依赖波次拓扑图 · 工作流可视化编辑 · 右侧常驻团队停靠卡', '团队工作台新增 Wave 1→N 并行波次与关键路径拓扑图；工作流编辑器原生支持创建/编辑 team 与 ralph 步骤及 parallel 上下文继承开关；右侧工作台新增常驻团队停靠卡，首页编程模式新增一键团队/Ralph 启动卡。'),

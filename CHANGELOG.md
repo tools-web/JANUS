@@ -1,5 +1,18 @@
 # 版本说明
 
+## 2.40.0 · 2026-12-29 · `Task(team_task_id)` DAG 原生全自动耦合 · 交互式波次定位 · 动态扩容与协作战报导出
+
+打通子代理派发与多智能体共享任务板之间的最后一公里，实现零摩擦 DAG 波次自动推进与完整团队运维体验：
+
+- **`Task(team_task_id)` × `AgentTeam` DAG 原生全自动耦合**（`src/tools/agent.js`、`src/agent.js`、`src/agent-team.js`、`src/workflow.js`、`src/runtime.js`、`desktop/main/manager.js`）：
+  - `Task` 工具新增 `team_task_id` 与 `team_require_review` 参数：队长派发子代理并传入 `team_task_id` 时，运行时自动对该任务执行乐观锁 CAS 原子认领（前置依赖未满足立即拦截防空转），并自动注入 `<team-task-assignment>` 上下文（含任务要求、历史退回意见、已完成上游依赖的结果摘要与交付物、以及该队员未读邮箱）；
+  - 子代理正常完成且尚未手动回写任务板时，运行时自动将其流转为 `completed`（或 `team_require_review: true` 时流转为 `review` 并向审查员发邮箱通知），归档真实改动文件为 `deliverables`，并在返回结果尾部附带 `[AgentTeam Auto-Sync: ... newly unblocked READY tasks: ...]`，让队长下一轮直接并发派发下一波次；子代理失败/超时/阻塞时自动调用 `failTask` 并向队长发送 `blocker` 告警。
+- **团队运维增强与交互式体验升级**（`src/agent-team.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/team-workbench-modal.js`、`team-workbench.css`、`flow.js`、`composer.js`、`main.js`）：
+  - `AgentTeam` 新增 `retryTask()`（一键重置失败/阻塞任务回待就绪并递增 CAS 版本）、`deleteTask()`（删除节点并自动清理下游悬空 `blockedBy`）、`addMember()`（运行中动态新增自定义专职队员）与 `exportReportMarkdown()`（导出含花名册、DAG 交付物表、邮箱交接记录与 Ralph 收敛记录的完整 Markdown 战报），并接入 4 个对应 IPC 通道；
+  - 团队工作台 DAG 波次节点升级为可点击按钮（点击即平滑滚动并蓝框高亮对应看板任务卡），看板新增「重试 / 删除」操作按钮，花名册页新增内联「新增队员」表单，顶栏新增一键「导出战报」；
+  - 实时工作流 SVG 流程图（`FLOW_KIND`）补齐 `team`（多智能体团队）与 `ralph`（Ralph 迭代）专属图标与标签；输入框左下角 `+` 快捷菜单新增「多智能体协作团队…（`Alt+T`）」与「Ralph 迭代纠错 / 执行轨迹…（`Alt+J`）」直达入口。
+- **测试**：新增 `test/janus-2400.test.mjs`，端到端验证 `Task(team_task_id)` 自动 CAS 认领、上游产物透传、完成自动解锁下游、`team_require_review` 自动送审、失败自动告警、未就绪依赖拦截、队员扩容/任务重试删除/战报导出及前端与流程图接线。
+
 ## 2.39.0 · 2026-12-29 · Ralph 全自主多轮收敛闭环 · DAG 拓扑可视化 · 工作流编辑器升级与右侧常驻团队停靠卡
 
 在 `v2.38.0` 基础上进一步打通 DeepSeek Harness 全自主收敛、可视化编排与 CLI 端到端体验：

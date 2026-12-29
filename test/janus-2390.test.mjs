@@ -114,7 +114,7 @@ test('2.39.0 DeepSeek business error diagnostics handle 402 balance, 422 reasoni
 
 test('2.39.0 Workflow editor, DAG UI, docked Team panel, coding cards & CLI commands are wired', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '2.39.0');
+    assert.match(pkg.version, /^2\.(?:39|[4-9]\d)\.\d+$/);
 
     const wfJs = fs.readFileSync(path.join(ROOT, 'desktop', 'renderer', 'src', 'workflows.js'), 'utf8');
     assert.match(wfJs, /team:\s*'多智能体团队'/);
@@ -134,7 +134,7 @@ test('2.39.0 Workflow editor, DAG UI, docked Team panel, coding cards & CLI comm
     assert.ok(codingMode.cards.some(c => c.workflowId === 'ralph-iterative-fix'));
 
     const cliJs = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
-    assert.match(cliJs, /const VERSION = '2\.39\.0';/);
+    assert.match(cliJs, /const VERSION = '2\.(?:39|[4-9]\d)\.\d+';/);
     assert.match(cliJs, /case 'team':/);
     assert.match(cliJs, /case 'ralph':/);
     assert.match(cliJs, /case 'trajectory':/);

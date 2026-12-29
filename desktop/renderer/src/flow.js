@@ -4,6 +4,8 @@ import { h, icon } from './dom.js';
 export const FLOW_KIND = {
     agent: ['spark', 'AI 步骤'],
     parallel: ['layers', '并行子 Agent'],
+    team: ['layers', '多智能体团队'],
+    ralph: ['refresh', 'Ralph 迭代'],
     review: ['shield', '审查循环'],
     command: ['terminal', '运行命令'],
     approval: ['pin', '等你确认'],

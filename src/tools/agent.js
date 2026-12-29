@@ -53,6 +53,7 @@ const TASK_RULES = `- Sub-agents can't see this conversation: the prompt must be
 - run_in_background: true starts the sub-agent and returns immediately; you are notified with its report automatically when it finishes. Use it only for independent work while you continue with something else that does not touch the same files. Do not poll, sleep or wait for it — if there is nothing else to do, tell the user what is running and end your reply.
 - Every result includes an agent_id. To follow up with the same sub-agent (it keeps everything it already read and found), call Task again with resume set to that id and a new prompt — cheaper than starting over.
 - Context-inherited delegation (subagent_fork): set \`fork_context: true\` when the sub-agent needs to inherit a read-only snapshot of the parent session's recent conversation, confirmed Notes, ruled-out DeadEnds, read files, and active AgentTeam board instead of re-exploring from scratch.
+- Native AgentTeam DAG coupling: when executing a READY task from the shared AgentTeam board, pass \`team_task_id\` (e.g. \`"T2"\`) — JANUS will automatically CAS-claim the task, inject completed upstream prerequisite outputs & unread mailbox messages, update member live status, and automatically complete (or move to \`review\` when \`team_require_review: true\`) and report newly unblocked downstream tasks upon return!
 - Users can directly open and chat with any spawned sub-agent (while it is running or after it finishes) to refine requirements. When a delegated task has open requirements that the user wants to refine directly with the sub-agent before edits happen, set interactive_refine: true (the sub-agent will propose a breakdown + clarifying questions and pause in awaiting_user status for the user to chat with it directly).
 - Parallel racing (first-wins): to race multiple strategies or cloud models on the same tough challenge/task, pass the exact same \`race_group\` string (and optional \`win_on\`: \`"flag"\` default or \`"first_done"\`, plus optional \`model\` like \`"Profile/model"\` on cloud sessions). The instant one track wins, all sibling tracks in that \`race_group\` are cancelled automatically to save time and tokens.`;
 /** Task 工具：派子 agent 去做一件独立的事，拿回报告。几个 Task 放在同一条回复里会并行执行。 */
@@ -72,6 +73,8 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
                 run_in_background: { type: 'boolean', description: 'Run in the background and get notified when it finishes (default false)' },
                 resume: { type: 'string', description: 'agent_id of an earlier sub-agent to continue with its full context' },
                 fork_context: { type: 'boolean', description: 'If true (subagent_fork), inherit a read-only snapshot of the parent conversation, confirmed Notes, DeadEnds, inspected files, and active AgentTeam board so the sub-agent builds directly on prior findings' },
+                team_task_id: { type: 'string', description: 'Optional AgentTeam DAG task ID (e.g. "T2"): automatically CAS-claims the task, injects upstream dependency outputs & unread mailbox, and auto-completes/unblocks downstream tasks on finish' },
+                team_require_review: { type: 'boolean', description: 'Used with team_task_id: if true, move the task to "review" instead of "completed" on sub-agent finish and notify the reviewer via mailbox' },
                 interactive_refine: { type: 'boolean', description: 'If true, have the sub-agent first analyze and propose clarifying questions, then pause in awaiting_user status so the user can directly chat with it to refine requirements before execution' },
                 timeout_seconds: { type: 'integer', description: 'Optional wall-clock budget in seconds (60..3600; default 900 foreground / 1800 background)' },
                 race_group: { type: 'string', description: 'Optional shared race bucket ID: when multiple parallel Task calls share a race_group, sibling tracks are automatically cancelled the instant one track wins' },
@@ -82,7 +85,7 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
         },
         // 派出子 agent 本身不需要确认（它的每个工具调用各自走权限检查），并且可以和其他 Task 并行
         readOnly: true,
-        label: i => String(i.description ?? '') + (i.fork_context ? '  [继承上下文]' : '') + (i.race_group ? `  [竞速:${String(i.race_group).slice(0, 20)}]` : '') + (i.model ? `  (${String(i.model).slice(0, 28)})` : '') + (i.interactive_refine ? '  (待细化)' : '') + (i.run_in_background ? '  (后台)' : '') + (i.resume ? `  (续用 ${i.resume})` : ''),
+        label: i => String(i.description ?? '') + (i.team_task_id ? `  [${String(i.team_task_id).slice(0, 12)}]` : '') + (i.fork_context ? '  [继承上下文]' : '') + (i.race_group ? `  [竞速:${String(i.race_group).slice(0, 20)}]` : '') + (i.model ? `  (${String(i.model).slice(0, 28)})` : '') + (i.interactive_refine ? '  (待细化)' : '') + (i.run_in_background ? '  (后台)' : '') + (i.resume ? `  (续用 ${i.resume})` : ''),
         async run(input, ctx) {
             const rawSec = Number(input.timeout_seconds);
             const timeoutMs = Number.isFinite(rawSec) && rawSec > 0
@@ -91,6 +94,7 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
             const raceGroup = typeof input.race_group === 'string' && input.race_group.trim() ? input.race_group.trim().slice(0, 80) : undefined;
             const winOn = input.win_on === 'first_done' ? 'first_done' : raceGroup ? 'flag' : undefined;
             const model = typeof input.model === 'string' && input.model.trim() ? input.model.trim().slice(0, 120) : undefined;
+            const teamTaskId = typeof input.team_task_id === 'string' && input.team_task_id.trim() ? input.team_task_id.trim().slice(0, 40) : undefined;
             const r = await ctx.runSubagent({
                 prompt: String(input.prompt ?? ''),
                 description: String(input.description ?? 'task'),
@@ -99,6 +103,7 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
                 forkContext: input.fork_context === true,
                 interactiveRefine: input.interactive_refine === true,
                 resume: typeof input.resume === 'string' && input.resume.trim() ? input.resume.trim() : undefined,
+                ...(teamTaskId ? { teamTaskId, teamRequireReview: input.team_require_review === true } : {}),
                 ...(timeoutMs !== undefined ? { timeoutMs } : {}),
                 ...(raceGroup ? { raceGroup, winOn } : {}),
                 ...(model ? { model } : {}),

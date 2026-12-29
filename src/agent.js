@@ -4334,6 +4334,18 @@ export class Agent {
         const basePrompt = recovered
             ? `[Recovered context from earlier sub-agent ${recovered.id} (its full message array was evicted from active RAM, so its preserved summary and findings are provided below):\n${recovered.summary}\n]\n\nContinue from these findings:\n${req.prompt}`
             : req.prompt;
+        const teamTaskId = typeof req.teamTaskId === 'string' && req.teamTaskId.trim() ? req.teamTaskId.trim() : '';
+        let teamAssignmentBlock = '';
+        if (teamTaskId && this.root.team) {
+            const existingTask = this.root.team.getTask(teamTaskId);
+            if (!existingTask)
+                throw new Error(`AgentTeam 共享任务板上找不到任务 "${teamTaskId}"`);
+            const claimant = existingTask.role || type || id;
+            if (existingTask.status === 'pending') {
+                this.root.team.claimTask(teamTaskId, claimant, existingTask.version);
+            }
+            teamAssignmentBlock = this.root.team.renderTaskAssignmentBrief(teamTaskId, claimant);
+        }
         // 内部实现说明
         // 随首条消息带上；续用时不带（它已经有上下文了，也不用再占一份）
         const handoff = !prev && typeof sub.sentinelHandoff === 'string' ? `${sub.sentinelHandoff}\n\n---\n\n` : '';
@@ -4346,11 +4358,11 @@ export class Agent {
                 readFiles: [...(this.readState?.keys?.() ?? [])],
             })
             : '';
-        const teamBoardBlock = !prev && !forkBlock && this.root.team?.active
+        const teamBoardBlock = !prev && !forkBlock && !teamAssignmentBlock && this.root.team?.active
             ? `\n\n<active-agent-team>\n${this.root.team.renderBoardPrompt({ memberId: type || 'teammate' })}\n</active-agent-team>`
             : '';
         const refineAppendix = interactiveRefine ? `\n\n${INTERACTIVE_REFINE_INSTRUCTION}` : '';
-        const effectivePrompt = (forkBlock ? `${forkBlock}\n\n` : '') + handoff + (triageNote ? `${basePrompt}\n\n${triageNote}` : basePrompt) + teamBoardBlock + refineAppendix;
+        const effectivePrompt = (teamAssignmentBlock ? `${teamAssignmentBlock}\n\n` : '') + (forkBlock ? `${forkBlock}\n\n` : '') + handoff + (triageNote ? `${basePrompt}\n\n${triageNote}` : basePrompt) + teamBoardBlock + refineAppendix;
         this.recordHarnessEvent({
             type: req.forkContext === true ? 'subagent.fork' : 'subagent.spawn',
             actor: type || 'agent',
@@ -4659,6 +4671,36 @@ export class Agent {
                 entry.lastToolTail = latestSubagentToolTail(sub.messages);
                 if (sub.turnChanges?.size && sub.turnChanges !== this.turnChanges)
                     entry.salvagedFiles = [...sub.turnChanges.keys()].slice(0, 12);
+                // 2.40.0：若子代理绑定了 AgentTeam DAG 任务（team_task_id）且仍处于 in_progress，自动同步完成/复核/失败并回告新解锁的下游就绪任务
+                entry.teamSyncNote = '';
+                if (teamTaskId && this.root.team) {
+                    const curTask = this.root.team.getTask(teamTaskId);
+                    if (curTask && curTask.status === 'in_progress') {
+                        const actor = curTask.owner || curTask.role || entry.type || id;
+                        try {
+                            if (entry.status === 'done') {
+                                const summary = String(entry.result || '').replace(/\s+/g, ' ').trim().slice(0, 500) || `子代理 ${entry.type} 已完成`;
+                                const deliverables = entry.salvagedFiles?.length ? entry.salvagedFiles : [];
+                                if (req.teamRequireReview === true) {
+                                    this.root.team.submitForReview(teamTaskId, { actor, summary, deliverables, reviewer: 'reviewer' });
+                                    entry.teamSyncNote = `\n\n[AgentTeam Auto-Sync: Task ${teamTaskId} moved to review · review_request posted to team mailbox]`;
+                                }
+                                else {
+                                    const { newlyUnblocked } = this.root.team.completeTask(teamTaskId, { actor, summary, deliverables });
+                                    const unblockedTxt = newlyUnblocked.length
+                                        ? ` · newly unblocked READY tasks: ${newlyUnblocked.map(t => `${t.id} (v${t.version}, ${t.role}/${t.agentType}: ${t.title})`).join('; ')}`
+                                        : '';
+                                    entry.teamSyncNote = `\n\n[AgentTeam Auto-Sync: Task ${teamTaskId} completed${unblockedTxt}]`;
+                                }
+                            }
+                            else if (['failed', 'timeout', 'blocked'].includes(entry.status)) {
+                                this.root.team.failTask(teamTaskId, { actor, reason: entry.error || `sub-agent ${entry.status}` });
+                                entry.teamSyncNote = `\n\n[AgentTeam Auto-Sync: Task ${teamTaskId} marked failed (${entry.status}) · blocker alert sent to captain]`;
+                            }
+                        }
+                        catch { }
+                    }
+                }
                 this._recordSubArtifact(entry, sub);
                 const art = this.subArtifacts.get(entry.id);
                 if (art?.flags?.length)
@@ -4728,7 +4770,7 @@ export class Agent {
                 this._recordSubArtifact(entry, sub);
                 this.ui.toolPatch?.(entry.callId, { pendingSync: false });
             }
-            return { text: baseOut + refineNote, agentId: id, status: entry.status };
+            return { text: baseOut + refineNote + (entry.teamSyncNote || ''), agentId: id, status: entry.status };
         }
         const changes = new Map();
         sub.turnChanges = changes;
@@ -4761,8 +4803,8 @@ export class Agent {
         // 0.99.54：修复子 Agent 第 1 步说过话后报错/超时时 e.result 把真实 Error 吞掉的问题——失败必须显式附带 Error 原因、最新工具输出尾巴与 resume 续跑提示
         const refineNote = e.status === 'done' && e.userTurns > 0 ? buildSubagentCompletionRefinementNote(e) : '';
         const text = e.status === 'done'
-            ? (e.closeout ? `${e.result || '(the sub-agent returned no report)'}\n\n${e.closeout}` : (e.result || '(the sub-agent returned no report)')) + refineNote
-            : formatSubagentNonDoneText(e, secs);
+            ? (e.closeout ? `${e.result || '(the sub-agent returned no report)'}\n\n${e.closeout}` : (e.result || '(the sub-agent returned no report)')) + refineNote + (e.teamSyncNote || '')
+            : formatSubagentNonDoneText(e, secs) + (e.teamSyncNote || '');
         if (e.status === 'done' && e.userTurns > 0) {
             e.pendingSync = false;
             this._recordSubArtifact(e, e.agent);

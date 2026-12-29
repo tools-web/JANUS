@@ -267,6 +267,34 @@ export class AgentTeam {
         return m;
     }
 
+    /** 2.40.0：向活跃团队动态新增自定义专职队员 */
+    addMember({ id, name, role = '专职协作队员', agentType = 'worker', model = 'fast', effort = 'medium' } = {}) {
+        if (!this.state.active)
+            this.createTeam({ name: '多智能体协作团队', preset: 'fullstack-dev' });
+        const cleanName = String(name || id || '').trim();
+        if (!cleanName)
+            throw new Error('队员名称不能为空');
+        const cleanId = safeId(id || cleanName.toLowerCase().replace(/\s+/g, '-'), `member-${this.state.members.length + 1}`);
+        if (this.state.members.some(m => m.id === cleanId))
+            throw new Error(`队员 ID "${cleanId}" 已存在`);
+        const member = {
+            id: cleanId,
+            name: clip(cleanName, 40),
+            role: clip(role || '专职协作队员', 120),
+            agentType: String(agentType || 'worker').trim(),
+            model: String(model || 'fast').trim(),
+            effort: String(effort || 'medium').trim(),
+            status: 'idle',
+            currentTaskId: null,
+            completedCount: 0,
+            lastActiveAt: Date.now(),
+        };
+        this.state.members.push(member);
+        this._save();
+        this._emit('team.member.added', `新增队员 ${member.name} (${member.id}/${member.agentType})`, { memberId: member.id, agentType: member.agentType });
+        return member;
+    }
+
     _nextTaskId() {
         let max = 0;
         for (const t of this.state.tasks) {
@@ -595,6 +623,125 @@ export class AgentTeam {
         });
         this._emit('team.task.failed', `任务 [${task.id}] 失败：${task.resultSummary}`, { taskId: task.id, reason: task.resultSummary }, who, 'error');
         return task;
+    }
+
+    /** 2.40.0：一键重置失败/阻塞任务为 pending，方便重新认领与派发 */
+    retryTask(taskId, { reason = '' } = {}) {
+        const task = this.getTask(taskId);
+        if (!task)
+            throw new Error(`找不到任务 "${taskId}"`);
+        if (task.status === 'completed')
+            throw new Error(`任务 "${task.id}" 已完成，无需重试`);
+        task.status = 'pending';
+        task.owner = null;
+        if (reason)
+            task.reviewNote = clip(reason, 300);
+        task.version += 1;
+        task.updatedAt = Date.now();
+        for (const m of this.state.members) {
+            if (m.currentTaskId === task.id) {
+                m.status = 'idle';
+                m.currentTaskId = null;
+            }
+        }
+        this._save();
+        this._emit('team.task.retried', `重置任务 [${task.id}] 为待就绪（v${task.version}）`, { taskId: task.id, version: task.version });
+        return task;
+    }
+
+    /** 2.40.0：删除未完成的任务节点并清理下游悬空依赖 */
+    deleteTask(taskId) {
+        const idx = this.state.tasks.findIndex(t => t.id === String(taskId || '').trim());
+        if (idx < 0)
+            throw new Error(`找不到任务 "${taskId}"`);
+        const [removed] = this.state.tasks.splice(idx, 1);
+        for (const t of this.state.tasks) {
+            if (Array.isArray(t.blockedBy) && t.blockedBy.includes(removed.id))
+                t.blockedBy = t.blockedBy.filter(d => d !== removed.id);
+        }
+        for (const m of this.state.members) {
+            if (m.currentTaskId === removed.id) {
+                m.status = 'idle';
+                m.currentTaskId = null;
+            }
+        }
+        this._save();
+        this._emit('team.task.deleted', `删除任务节点 [${removed.id}] ${removed.title}`, { taskId: removed.id });
+        return removed;
+    }
+
+    /** 2.40.0：为派生子代理构建指定 DAG 任务的完整上下文（含已完成上游依赖产出与未读邮箱） */
+    renderTaskAssignmentBrief(taskId, memberId = '') {
+        const task = this.getTask(taskId);
+        if (!task)
+            return '';
+        const byId = new Map(this.state.tasks.map(t => [t.id, t]));
+        const lines = [
+            `<team-task-assignment task_id="${task.id}" version="v${task.version}" role="${task.role}">`,
+            `Assigned DAG Task: [${task.id}] ${task.title}`,
+        ];
+        if (task.description)
+            lines.push(`Requirements: ${task.description}`);
+        if (task.reviewNote)
+            lines.push(`Previous Review Feedback (MUST address): ${task.reviewNote}`);
+        if (task.blockedBy?.length) {
+            const upstream = task.blockedBy.map(depId => {
+                const d = byId.get(depId);
+                if (!d) return null;
+                const deliv = d.deliverables?.length ? ` · deliverables: ${d.deliverables.join(', ')}` : '';
+                return `- [${d.id}] ${d.title} (${d.status}): ${d.resultSummary || '(no summary)'}${deliv}`;
+            }).filter(Boolean);
+            if (upstream.length)
+                lines.push('', 'Completed Upstream Prerequisite Outputs:', ...upstream);
+        }
+        const who = memberId || task.role || 'teammate';
+        const unread = this.readMailbox(who, { unreadOnly: true, limit: 6 });
+        if (unread.length) {
+            lines.push('', `Unread Mailbox Messages for ${who}:`, ...unread.map(m => `- [${m.kind}] ${m.from} → ${m.to}: ${clip(m.content, 200)}`));
+        }
+        lines.push('', 'When finished, summarize your concrete changes, verified files, and findings clearly. You may also call AgentTeam(action="send_message") to hand off notes to downstream teammates.', '</team-task-assignment>');
+        return lines.join('\n');
+    }
+
+    /** 2.40.0：导出结构化多智能体团队协作战报（Markdown） */
+    exportReportMarkdown() {
+        const snap = this.snapshot();
+        const st = snap.stats;
+        const lines = [
+            `# 多智能体协作团队战报 · ${snap.name || '协作团队'}`,
+            '',
+            `- **团队预设**：\`${snap.preset || 'custom'}\` · **状态**：${snap.active ? '进行中' : '已归档/解散'}`,
+            ...(snap.goal ? [`- **总目标**：${snap.goal}`] : []),
+            `- **总体进度**：${st.completed}/${st.total} 完成（${st.progressPct}%）· 关键路径深度：${snap.dag?.criticalPathDepth || 0} 层`,
+            '',
+            '## 队员花名册',
+            '| ID | 名称 | 角色 | 类型 | 模型层级 | 完成任务数 |',
+            '| --- | --- | --- | --- | --- | --- |',
+            ...snap.members.map(m => `| \`${m.id}\` | ${m.name} | ${m.role} | \`${m.agentType}\` | \`${m.model}\` | ${m.completedCount || 0} |`),
+            '',
+            '## 共享任务 DAG 与交付物',
+            '| ID | 状态 | 版本 | 标题 | 负责人 | 依赖 | 摘要 / 交付物 |',
+            '| --- | --- | --- | --- | --- | --- | --- |',
+            ...snap.tasks.map(t => {
+                const deliv = t.deliverables?.length ? ` (${t.deliverables.join(', ')})` : '';
+                const sum = `${t.resultSummary || '—'}${deliv}`.replace(/\|/g, '\\|');
+                return `| \`${t.id}\` | ${t.ready ? 'READY' : t.status} | v${t.version} | ${t.title.replace(/\|/g, '\\|')} | ${t.owner || '—'} | ${t.blockedBy?.join(', ') || '—'} | ${sum} |`;
+            }),
+        ];
+        if (snap.messages?.length) {
+            lines.push('', '## 队员邮箱交接记录（最近 20 条）');
+            for (const m of snap.messages.slice(-20)) {
+                const clk = new Date(m.ts).toISOString().slice(11, 19);
+                lines.push(`- \`${clk}\` **[${m.kind}]** ${m.from} → ${m.to}${m.taskId ? ` (\`${m.taskId}\`)` : ''}：${m.content}`);
+            }
+        }
+        if (snap.ralph) {
+            const r = snap.ralph;
+            lines.push('', `## Ralph 迭代收敛记录（${r.status} · ${r.round}/${r.maxRounds} 轮）`, `- 目标：${r.goal}`);
+            if (r.checkCommand) lines.push(`- 验收命令：\`${r.checkCommand}\``);
+            if (r.deadEnds?.length) lines.push(`- 已排除死路：${r.deadEnds.join('；')}`);
+        }
+        return lines.join('\n') + '\n';
     }
 
     sendMessage({ from = 'captain', to = 'all', kind = 'info', content = '', taskId = '' } = {}) {

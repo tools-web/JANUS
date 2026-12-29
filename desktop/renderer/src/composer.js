@@ -1482,6 +1482,8 @@ export class Composer {
             { label: '投放新题 / 平台爬题…', icon: 'target', desc: '/ctf', onClick: () => this.hk.challengeHub?.() },
             { label: '一键导出某个题目 WP…', icon: 'book', desc: '/wp', disabled: !this.hk.state()?.id, onClick: () => this.hk.exportWp?.() },
             { label: '设定目标…', icon: 'target', desc: '/goal', onClick: () => this.hk.goal?.() },
+            { label: '多智能体协作团队…', icon: 'layers', desc: 'Alt+T', disabled: !this.hk.state()?.id, onClick: () => this.hk.openTeam?.('board') },
+            { label: 'Ralph 迭代纠错 / 执行轨迹…', icon: 'pulse', desc: 'Alt+J', disabled: !this.hk.state()?.id, onClick: () => this.hk.openTeam?.('trajectory') },
             ...(this.hk.canExplore?.() ? [{ label: '深度探索…', icon: 'map', onClick: () => this.hk.explore?.() }] : []),
             { sep: true },
             { label: '把这次的做法存成技能…', icon: 'book', desc: '生成可复用的 Skill', disabled: !this.hk.state()?.id, onClick: () => void this.saveAsSkill() },

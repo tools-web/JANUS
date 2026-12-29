@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.39.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.40.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.40.0**　实现 **`Task(team_task_id)` × `AgentTeam` DAG 原生全自动耦合**（派发子代理时自动 CAS 原子认领、自动注入上游已完成前置产出与未读邮箱、完成后自动流转 `completed`/`review` 并回报新解锁的下游波次任务，失败自动标记并向队长发送阻塞告警），新增 **DAG 节点点击联动定位**、**任务一键重试/删除**、**自定义队员动态扩容**、**一键导出团队协作战报 (.md)**、**流程图 `team`/`ralph` 节点图标**与**输入框 `+` 菜单一键直达**。
 
 **v2.39.0**　升级 **Ralph 全自主多轮收敛闭环**（对话轮次结束后自动运行确定性验收命令并自动携带交接简报推进下一轮直至通过）、**DAG 依赖波次可视化拓扑图**、**工作流编辑器全面支持 `team` / `ralph` 步骤与 `parallel.forkContext`**、**右侧工作台常驻协作团队停靠卡**、**DeepSeek 前缀缓存断层诊断与 402/422/503 专属排障**，以及 **CLI `/team` · `/ralph` · `/trajectory` 全能力对齐**。
 
@@ -76,6 +78,7 @@
 
 | 能力模块 | 亮点说明 |
 | --- | --- |
+| **`Task(team_task_id)` DAG 全自动耦合 · 交互式拓扑 · 战报导出（v2.40.0）** | `Task` 子代理原生支持 `team_task_id` 与 `team_require_review`：派发前自动 CAS 认领并注入上游已完成前置结果与未读邮箱，结束后自动同步完成/送审/失败并向队长回告新解锁下游波次；团队工作台支持点击 DAG 波次节点定位任务卡、失败任务一键重置重试、未完成节点删除并清理悬空依赖、动态新增自定义专职队员与一键复制 Markdown 协作战报；同步补齐 SVG 流程图 `team`/`ralph` 节点渲染与输入框 `+` 菜单快捷入口 |
 | **Ralph 全自主多轮收敛 · DAG 拓扑可视化 · 工作流编辑器与工作台停靠卡（v2.39.0）** | `Agent.pursueRalph` 实现真正全自主多轮迭代纠错（自动运行确定性验收命令 + 攻防范围护栏 + 失败交接与死路去重 + 零成本微压缩，无需人工催促）；团队工作台新增 DAG 并行波次拓扑图（Wave 1→N 与关键路径层数）及 DeepSeek 前缀缓存健康度/断层诊断卡；可视化工作流编辑器原生支持创建与编辑 `team` / `ralph` 步骤及 `parallel.forkContext` 开关；右侧工作台新增常驻协作团队停靠卡、首页编程模式新增一键团队/Ralph 启动卡；补齐 DeepSeek 402/422/503 排障引导与 CLI `/team`·`/ralph`·`/trajectory` 全套命令 |
 | **DeepSeek Harness 内核 · 多智能体协作团队（`/team`）· Ralph 迭代闭环（v2.38.0）** | 全面适配 DeepSeek 全系模型（`deepseek-v4-pro` / `deepseek-v4.1-flash` / `deepseek-reasoner` / `deepseek-chat`，Messages/OpenAI 双协议与 Prefix Cache 实时命中率胶囊）；内置 `TrajectoryStore` 只追加 JSONL 事件轨迹、轮次分叉与可逆插件微内核；原生 `AgentTeam` 引擎支持 4 套团队预设、共享任务 DAG（依赖门控与环检测）、CAS 乐观锁原子认领、队员邮箱与交叉复核闸门，自动适配本地单槽顺序降级；新增 `Task(fork_context: true)`、`team`/`ralph` 工作流步骤与 3 条协作工作流（`deepseek-agent-team` / `ralph-iterative-fix` / `deepseek-deep-architect`）；提供三标签协作工作台（`Alt+T` / `Alt+J`）与 DeepSeek 一键快捷配置 |
 | **JANUS CTF 攻防专家人格（`/persona`）· 智谱 GLM-5.4 全协议深度适配（v2.37.0）** | 攻防领域（显式「攻防」或自动识别）动态启用 JANUS 专属 CTF 人格 v3.0（原件只读 / 双环境分工 / 9 大题型 / AWDP Fix+Break 同步交付 / 三轮止损 / ECHO 复核 / 标准 CTF 答题模板，0% 击穿前缀缓存，支持 `/persona` 预览与设置开关）；GLM-5.4（含 `glm-5-4`）原生登记 1M 上下文、65K 输出与多模态看图，Messages/OpenAI 双协议透传思考与 `low/high/max` 力度（400 自动降级），响应头/流超时放宽至 240s/300s 防止长思考断流，并完善 401/1000 密钥失效诊断 |
