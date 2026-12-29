@@ -666,3 +666,58 @@ export function estimateDeepSeekCacheSavings(usage = {}, model = 'deepseek-chat'
         savedUsd: Number(savedUsd.toFixed(6)),
     };
 }
+
+/** 2.39.0：DeepSeek 前缀缓存健康度与断层诊断（纯函数，零额外开销） */
+export function diagnoseDeepSeekCache(events = [], model = '') {
+    const responses = (Array.isArray(events) ? events : []).filter(e => e?.type === 'llm.response' && e.data);
+    let totalIn = 0;
+    let totalCache = 0;
+    let totalSavedUsd = 0;
+    let cacheDrops = 0;
+    let prevHitPct = null;
+    let latestHitPct = null;
+
+    for (const ev of responses) {
+        const inp = Math.max(0, Number(ev.data.inputTokens || 0));
+        const cr = Math.max(0, Number(ev.data.cacheReadTokens || 0));
+        const sum = inp + cr;
+        if (sum <= 0)
+            continue;
+        totalIn += inp;
+        totalCache += cr;
+        const pct = Math.round((cr / sum) * 100);
+        if (prevHitPct != null && prevHitPct >= 50 && pct <= prevHitPct - 30)
+            cacheDrops++;
+        prevHitPct = pct;
+        latestHitPct = pct;
+        const sav = estimateDeepSeekCacheSavings({ input: inp, cacheRead: cr }, ev.data.model || model);
+        totalSavedUsd += sav.savedUsd;
+    }
+
+    const grandTotal = totalIn + totalCache;
+    const overallHitPct = grandTotal > 0 ? Math.round((totalCache / grandTotal) * 100) : null;
+    const grade = overallHitPct == null ? 'none' : overallHitPct >= 75 ? 'excellent' : overallHitPct >= 45 ? 'good' : 'cold';
+    const hints = [];
+    if (overallHitPct == null) {
+        hints.push('尚无带缓存统计的模型响应；发起多轮对话后将自动计算 DeepSeek Prefix Cache 命中率。');
+    }
+    else {
+        if (cacheDrops > 0)
+            hints.push(`检测到 ${cacheDrops} 次显著缓存断层（单轮命中率骤降 ≥30%），建议避免在会话中途切换模型或频繁改动工具集。`);
+        if (overallHitPct < 45 && responses.length >= 2)
+            hints.push('当前前缀缓存命中偏低：建议优先使用 DeepSeek Messages/OpenAI 官方接口并保持单会话主题连续，长会话优先执行 /prune 清理早期工具输出。');
+        if (overallHitPct >= 75)
+            hints.push(`前缀缓存状态极佳（${overallHitPct}% 命中），多轮续聊与子代理上下文复用正持续节省输入成本。`);
+    }
+    return {
+        calls: responses.length,
+        overallHitPct,
+        latestHitPct,
+        cacheDrops,
+        totalCacheReadTokens: totalCache,
+        totalInputTokens: grandTotal,
+        totalSavedUsd: Number(totalSavedUsd.toFixed(6)),
+        grade,
+        hints,
+    };
+}

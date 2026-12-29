@@ -1,5 +1,22 @@
 # 版本说明
 
+## 2.39.0 · 2026-12-29 · Ralph 全自主多轮收敛闭环 · DAG 拓扑可视化 · 工作流编辑器升级与右侧常驻团队停靠卡
+
+在 `v2.38.0` 基础上进一步打通 DeepSeek Harness 全自主收敛、可视化编排与 CLI 端到端体验：
+
+- **Ralph 全自主多轮收敛闭环**（`src/agent.js`、`src/deepseek-harness.js`）：
+  - 新增 `Agent.pursueRalph()` 自主收敛循环：通过 `/ralph` 或工作台启动 Ralph 后，每轮结束自动运行确定性 `checkCommand`（自动经 `securityScopeGuard` 范围护栏校验并在对话中显示 `RalphCheck` 步骤卡）或解析 `RALPH_VERDICT`；未通过时自动微压缩早期工具输出并携带结构化交接简报、失败回显与死路清单进入下一轮，直至退出码为 `0` 收敛通过或达上限，无需人工逐轮催促；
+  - 新增 `diagnoseDeepSeekCache()` 前缀缓存健康度诊断：基于事件轨迹分析综合缓存命中率、单轮骤降 ≥30% 的断层次数、累计节省金额与实操优化建议，直入执行轨迹面板。
+- **DAG 依赖波次可视化拓扑 & 右侧工作台常驻团队停靠卡**（`src/agent-team.js`、`desktop/renderer/src/team-workbench-modal.js`、`team-workbench.css`、`panel.js`、`main.js`、`workspace-mode.js`）：
+  - `AgentTeam.computeDagWaves()` 自动按 Kahn 拓扑分层计算并行波次（Wave 1 → Wave N）、关键路径深度与依赖边状态，并在工作台「共享任务板」顶部实时渲染可视化 DAG 波次图；
+  - 右侧工作台「子 Agent」页顶部新增常驻 **协作团队与 Ralph 停靠卡**（无需弹窗遮挡对话即可边聊边看团队进度条、一键派发就绪任务、一键打开 DAG 工作台或轨迹面板）；首页「编程」工作域新增「多智能体团队攻坚」与「Ralph 迭代纠错」一键快捷卡片。
+- **可视化工作流编辑器原生支持 `team` / `ralph` / `forkContext`**（`desktop/renderer/src/workflows.js`）：
+  - 工作流编辑器步骤类型下拉与底部新增栏补齐「多智能体团队（`team`）」与「Ralph 迭代（`ralph`）」，支持可视化配置团队预设、DAG 任务节点与 `blockedBy` 依赖、Ralph 目标/验收命令/最大轮次，并为「并行子 Agent」步骤增加「上下文继承派生（`fork_context: true`）」勾选开关。
+- **DeepSeek 专属排障与终端 CLI 全能力对齐**（`src/providers/common.js`、`src/main.js`）：
+  - 新增 `deepseekBusinessError()`：精准识别 DeepSeek `HTTP 402` 余额不足（直出充值入口且不白白重试）、`400/422` `reasoning_content` 推理链校验错误与 `503` 高负载提示；
+  - 终端 CLI 新增 `/team [status|create|dissolve]`、`/ralph <目标> [--check 命令] [--rounds N]`、`/trajectory [md|jsonl]` 交互命令，与桌面端能力完全对齐。
+- **测试**：新增 `test/janus-2390.test.mjs`，覆盖全自主 Ralph 多轮收敛、DAG 拓扑波次计算、DeepSeek 前缀缓存诊断、DeepSeek 402/422/503 错误诊断及工作流编辑器/右侧停靠卡/CLI 接线验证。
+
 ## 2.38.0 · 2026-12-29 · DeepSeek Harness 原生内核 · 多智能体协作团队（AgentTeam DAG）· 工作流与桌面体验全面升级
 
 围绕 DeepSeek 全栈深度适配、原生多智能体协作团队、工作流引擎扩展与桌面端交互优化，发布大版本升级：

@@ -289,6 +289,42 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         }
 
         const tasks = Array.isArray(team.tasks) ? team.tasks : [];
+        const dag = team.dag;
+        if (dag?.waves?.length && tasks.length) {
+            const byId = new Map(tasks.map(t => [t.id, t]));
+            const waveChildren = [];
+            dag.waves.forEach((w, wIdx) => {
+                if (wIdx > 0)
+                    waveChildren.push(h('div', { class: 'tw-dag-arrow', 'aria-hidden': 'true' }, '→'));
+                waveChildren.push(
+                    h('div', { class: 'tw-dag-wave' },
+                        h('div', { class: 'tw-dag-wave-lbl' }, `Wave ${wIdx + 1}（并行层）`),
+                        ...(w.taskIds || []).map(tid => {
+                            const t = byId.get(tid);
+                            if (!t) return null;
+                            const cls = t.ready ? 'is-ready' : `is-${t.status}`;
+                            const stBadge = t.status === 'completed' ? '✓' : t.ready ? 'READY' : t.status === 'in_progress' ? '执行中' : t.status === 'review' ? '复核' : t.status === 'failed' ? '阻塞' : '待依赖';
+                            return h('div', { class: `tw-dag-node ${cls}`, title: `${t.id} ${t.title}${t.blockedBy?.length ? ` · 依赖 ${t.blockedBy.join(',')}` : ''}` },
+                                h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:4px' },
+                                    h('b', { class: 'mono', style: 'font-size:11px;color:var(--ink)' }, t.id),
+                                    h('span', { class: 'tw-task-ver' }, stBadge),
+                                ),
+                                h('div', { style: 'color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px' }, t.title),
+                            );
+                        }),
+                    ),
+                );
+            });
+            nodes.push(
+                h('div', { class: 'tw-dag-box' },
+                    h('div', { class: 'tw-dag-head' },
+                        h('span', null, `DAG 依赖波次拓扑（关键路径 ${dag.criticalPathDepth} 层 · ${dag.edges?.length || 0} 条依赖边）`),
+                        h('span', { class: 'tw-badge info' }, '同层可并行'),
+                    ),
+                    h('div', { class: 'tw-dag-waves' }, ...waveChildren),
+                ),
+            );
+        }
         const cols = [
             { title: '待就绪 / 可认领', items: tasks.filter(t => t.status === 'pending') },
             { title: '执行中', items: tasks.filter(t => t.status === 'in_progress') },
@@ -477,6 +513,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         if (seq !== loadSeq) return;
         const st = res?.stats || {};
         const cs = res?.cacheSavings || {};
+        const cd = res?.cacheDiag || null;
         const ralph = res?.ralph || null;
         const plugins = Array.isArray(res?.plugins) ? res.plugins : [];
         const items = Array.isArray(res?.items) ? res.items : [];
@@ -655,7 +692,19 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             )
             : null;
 
-        bodyEl.replaceChildren(kpis, ralphCard, filterBar, timeline, pluginBox);
+        const cacheDiagCard = cd && cd.hints?.length
+            ? h('div', { class: `tw-cache-diag grade-${cd.grade || 'none'}` },
+                h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' },
+                    h('b', { style: 'color:var(--ink)' }, 'DeepSeek 前缀缓存健康度诊断'),
+                    cd.overallHitPct != null ? h('span', { class: `tw-badge ${cd.grade === 'excellent' ? 'ok' : cd.grade === 'cold' ? 'warn' : 'info'}` }, `综合命中 ${cd.overallHitPct}%`) : null,
+                    cd.cacheDrops > 0 ? h('span', { class: 'tw-badge warn' }, `断层 ${cd.cacheDrops} 次`) : null,
+                    cd.totalSavedUsd > 0 ? h('span', { class: 'tw-badge ok' }, `累计约省 $${cd.totalSavedUsd.toFixed(4)}`) : null,
+                ),
+                ...cd.hints.map(tip => h('div', { style: 'color:var(--muted);line-height:1.45' }, `• ${tip}`)),
+            )
+            : null;
+
+        bodyEl.replaceChildren(kpis, cacheDiagCard, ralphCard, filterBar, timeline, pluginBox);
     }
 
     const modalRoot = h('div', { class: 'tw-modal' }, tabBar, bodyEl);

@@ -44,7 +44,7 @@ import { makeWslAnalyzeTool } from '../../src/tools/wsl.js';
 import { ASK_NO_ANSWER } from '../../src/tools/agent.js';
 import { OcrReviewService } from '../../src/ocr-review.js';
 import { TEAM_PRESETS } from '../../src/agent-team.js';
-import { estimateDeepSeekCacheSavings, isDeepSeekProfile, synthesizeTrajectoryFromMessages } from '../../src/deepseek-harness.js';
+import { diagnoseDeepSeekCache, estimateDeepSeekCacheSavings, isDeepSeekProfile, synthesizeTrajectoryFromMessages } from '../../src/deepseek-harness.js';
 import { deleteCheckpoints, loadCheckpoints, saveCheckpoints } from './store.js';
 import { clearCandidates, continuationMessage, evictOldToolImages, slimArchivedToolResults, extractHandoffContext, extractPinnedConstraints, lastTodos, summaryOf, userWords } from '../../src/context.js';
 import { notesFromMessages, renderNotes } from '../../src/notes.js';
@@ -2596,6 +2596,7 @@ export class Manager {
             plugins: a.getHarnessPlugins(),
             ralph: a.team?.state?.ralph ?? null,
             cacheSavings: a.lastCacheSavings ?? estimateDeepSeekCacheSavings(a.usage, a.provider.r.model),
+            cacheDiag: diagnoseDeepSeekCache(store.events, a.provider.r.model),
             isDeepSeek: isDeepSeekProfile(a.provider.r),
             model: a.provider.r.model,
         };

@@ -693,6 +693,61 @@ export class AgentTeam {
         return this.state.ralph;
     }
 
+    /** 2.39.0：计算共享任务板 DAG 拓扑波次（Wave 0 → Wave 1 → ...）与关键路径深度 */
+    computeDagWaves() {
+        const tasks = this.state.tasks || [];
+        if (!tasks.length)
+            return { waves: [], edges: [], criticalPathDepth: 0 };
+        const byId = new Map(tasks.map(t => [t.id, t]));
+        const inDeg = new Map();
+        const children = new Map();
+        const edges = [];
+        for (const t of tasks) {
+            inDeg.set(t.id, 0);
+            children.set(t.id, []);
+        }
+        for (const t of tasks) {
+            for (const dep of t.blockedBy || []) {
+                if (!byId.has(dep))
+                    continue;
+                inDeg.set(t.id, (inDeg.get(t.id) || 0) + 1);
+                children.get(dep).push(t.id);
+                edges.push({ from: dep, to: t.id, satisfied: byId.get(dep)?.status === 'completed' });
+            }
+        }
+        const waves = [];
+        let frontier = tasks.filter(t => (inDeg.get(t.id) || 0) === 0).map(t => t.id);
+        const placed = new Set();
+        while (frontier.length) {
+            const waveIdx = waves.length;
+            const waveTaskIds = [...frontier];
+            waves.push({
+                wave: waveIdx,
+                taskIds: waveTaskIds,
+            });
+            for (const id of waveTaskIds)
+                placed.add(id);
+            const next = [];
+            for (const id of waveTaskIds) {
+                for (const cid of children.get(id) || []) {
+                    const rem = (inDeg.get(cid) || 1) - 1;
+                    inDeg.set(cid, rem);
+                    if (rem === 0 && !placed.has(cid))
+                        next.push(cid);
+                }
+            }
+            frontier = next;
+        }
+        const remaining = tasks.filter(t => !placed.has(t.id)).map(t => t.id);
+        if (remaining.length)
+            waves.push({ wave: waves.length, taskIds: remaining });
+        return {
+            waves,
+            edges,
+            criticalPathDepth: waves.length,
+        };
+    }
+
     snapshot() {
         const readyIds = new Set(this.getReadyTasks().map(t => t.id));
         const tasks = this.state.tasks.map(t => ({
@@ -712,6 +767,7 @@ export class AgentTeam {
             ...this.state,
             tasks,
             readyTaskIds: [...readyIds],
+            dag: this.computeDagWaves(),
             stats: {
                 total,
                 ready,

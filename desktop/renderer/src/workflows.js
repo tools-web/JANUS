@@ -65,8 +65,8 @@ export async function loadAgents() {
     }
     catch { }
 }
-const KIND_LABEL = { agent: 'AI 步骤', parallel: '并行子 Agent', review: '审查循环', command: '运行命令', approval: '等我确认', route: '分支' };
-const KIND_ICON = { agent: 'spark', parallel: 'layers', review: 'shield', command: 'terminal', approval: 'pin', route: 'branch' };
+const KIND_LABEL = { agent: 'AI 步骤', parallel: '并行子 Agent', team: '多智能体团队', ralph: 'Ralph 迭代', review: '审查循环', command: '运行命令', approval: '等我确认', route: '分支' };
+const KIND_ICON = { agent: 'spark', parallel: 'layers', team: 'layers', ralph: 'refresh', review: 'shield', command: 'terminal', approval: 'pin', route: 'branch' };
 /** 「去往」下拉：下一步 / 某一步 / 结束（0.26 流程图） */
 function targetSelect(steps, self, value, onChange) {
     const sel = h('select', { class: 'select tgt', 'aria-label': '跳转目标' }, h('option', { value: 'next' }, '下一步（默认）'), ...steps.map((x, j) => (x === self ? null : h('option', { value: x.id }, `${j + 1}. ${x.title || KIND_LABEL[x.kind]}`))), h('option', { value: 'end' }, '结束'));
@@ -1235,6 +1235,10 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
     const blankStep = (k) => {
         if (k === 'parallel')
             return { id: newId(), kind: k, title: '', branches: [{ title: '', prompt: '', agent: 'explore' }, { title: '', prompt: '', agent: 'explore' }] };
+        if (k === 'team')
+            return { id: newId(), kind: k, title: '多智能体团队协同', preset: 'fullstack-dev', goal: '', tasks: [{ id: 'T1', title: '架构拆解', role: 'architect', agent: 'plan', blockedBy: [], prompt: '' }, { id: 'T2', title: '并行实现', role: 'builder-a', agent: 'worker', blockedBy: ['T1'], prompt: '' }] };
+        if (k === 'ralph')
+            return { id: newId(), kind: k, title: 'Ralph 迭代纠错', goal: '', checkCommand: 'npm test', criteria: '', maxRounds: 5, onFail: 'stop' };
         if (k === 'command')
             return { id: newId(), kind: k, title: '运行测试', command: '', onFail: 'fix', maxFix: 3 };
         if (k === 'approval')
@@ -1291,7 +1295,62 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
             const merge = h('input', { class: 'input', value: s.prompt ?? '', placeholder: '全部完成后怎么汇总（可选，默认：合并成一份总结）' });
             textFields.set(s, merge);
             merge.addEventListener('input', () => (s.prompt = merge.value || undefined));
-            body.append(list, merge);
+            const forkChk = h('input', { type: 'checkbox', checked: s.forkContext === true });
+            forkChk.addEventListener('change', () => { s.forkContext = forkChk.checked ? true : undefined; });
+            body.append(list, merge, h('label', { class: 'row', style: 'gap:6px;font-size:12px;color:var(--muted);cursor:pointer' }, forkChk, '启用上下文继承派生（subagent_fork · fork_context: true）'));
+        }
+        else if (s.kind === 'team') {
+            s.tasks = Array.isArray(s.tasks) && s.tasks.length ? s.tasks : [{ id: 'T1', title: '', role: 'builder-a', agent: 'worker', blockedBy: [], prompt: '' }];
+            const presetSel = h('select', { class: 'select', style: 'width:180px' },
+                ...[['fullstack-dev', '全栈工程团队'], ['deep-research', '深度研报团队'], ['security-raid', '攻防协同小队'], ['dfir-squad', '取证应急小队']].map(([v, l]) => h('option', { value: v }, l)));
+            presetSel.value = s.preset || 'fullstack-dev';
+            presetSel.addEventListener('change', () => (s.preset = presetSel.value));
+            const goalIn = h('input', { class: 'input', value: s.goal ?? '', placeholder: '团队总目标（支持 {{输入名}} 变量）' });
+            textFields.set(s, goalIn);
+            goalIn.addEventListener('input', () => (s.goal = goalIn.value || undefined));
+            const tList = h('div', { class: 'branches' });
+            const drawT = () => tList.replaceChildren(...s.tasks.map((t, j) => {
+                const tid = h('input', { class: 'input mono', value: t.id || `T${j + 1}`, style: 'width:68px', placeholder: 'T1' });
+                tid.addEventListener('input', () => (t.id = tid.value.trim() || `T${j + 1}`));
+                const tt = h('input', { class: 'input', value: t.title ?? '', placeholder: `任务 ${j + 1} 标题` });
+                tt.addEventListener('input', () => (t.title = tt.value));
+                const dep = h('input', { class: 'input mono', value: (t.blockedBy ?? []).join(','), style: 'width:120px', placeholder: '依赖 如 T1' });
+                dep.addEventListener('input', () => (t.blockedBy = dep.value.split(/[,\s]+/).map(x => x.trim()).filter(Boolean)));
+                const tp = h('textarea', { class: 'textarea', style: 'font-family: var(--font); min-height: 54px', placeholder: '该 DAG 任务节点的详细要求（支持 {{输入名}}）' });
+                tp.value = t.prompt ?? '';
+                textFields.set(t, tp);
+                tp.addEventListener('input', () => (t.prompt = tp.value));
+                return h('div', { class: 'branch' },
+                    h('div', { class: 'row' }, tid, tt, dep, agentSelect(t.agent ?? 'worker', v => (t.agent = v), false), iconBtn('x', '删除', () => {
+                        if (s.tasks.length <= 1) return toast('团队步骤至少保留 1 个任务节点');
+                        s.tasks.splice(j, 1);
+                        drawT();
+                    }, 'sm')),
+                    tp);
+            }), h('button', { class: 'btn sm ghost', onclick: () => {
+                s.tasks.push({ id: `T${s.tasks.length + 1}`, title: '', role: 'builder-a', agent: 'worker', blockedBy: [], prompt: '' });
+                drawT();
+            } }, icon('plus'), '添加 DAG 任务'));
+            drawT();
+            const merge = h('input', { class: 'input', value: s.prompt ?? '', placeholder: '全部 DAG 任务完成后如何汇总（可选）' });
+            merge.addEventListener('input', () => (s.prompt = merge.value || undefined));
+            body.append(h('div', { class: 'row' }, h('span', { class: 'lbl' }, '团队预设'), presetSel, goalIn), tList, merge, varBar(goalIn, i));
+        }
+        else if (s.kind === 'ralph') {
+            const gIn = h('textarea', { class: 'textarea', style: 'font-family: var(--font); min-height: 68px', placeholder: '固定总目标（每轮用全新干净上下文 + 交接简报持续迭代直至验收通过）' });
+            gIn.value = s.goal ?? '';
+            textFields.set(s, gIn);
+            gIn.addEventListener('input', () => (s.goal = gIn.value));
+            const cmdIn = h('input', { class: 'input mono', value: s.checkCommand ?? '', placeholder: '确定性验收命令（可选，退出码 0 视为收敛，如 npm test）' });
+            cmdIn.addEventListener('input', () => (s.checkCommand = cmdIn.value || undefined));
+            const critIn = h('input', { class: 'input', value: s.criteria ?? '', placeholder: '补充验收标准（可选）' });
+            critIn.addEventListener('input', () => (s.criteria = critIn.value || undefined));
+            const rounds = h('input', { class: 'input', type: 'number', min: '1', max: '15', value: String(s.maxRounds ?? 5), style: 'width: 70px' });
+            rounds.addEventListener('input', () => (s.maxRounds = Math.max(1, Math.min(15, Number(rounds.value) || 5))));
+            const fail = h('div', { class: 'seg' });
+            const drawF = () => fail.replaceChildren(...[['stop', '停止工作流'], ['continue', '继续下一步']].map(([v, l]) => h('button', { class: (s.onFail || 'stop') === v ? 'on' : '', onclick: () => { s.onFail = v; drawF(); } }, l)));
+            drawF();
+            body.append(gIn, varBar(gIn, i), cmdIn, critIn, h('div', { class: 'row' }, h('span', { class: 'lbl' }, '最多迭代'), rounds, h('span', { class: 'lbl' }, '轮 · 未收敛时'), fail));
         }
         else if (s.kind === 'command') {
             const c = h('input', { class: 'input mono', value: s.command, placeholder: 'npm test' });

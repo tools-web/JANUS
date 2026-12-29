@@ -311,7 +311,7 @@ test('2.38.0 Agent wires trajectory, subagent_fork & Desktop UI/IPC surfaces cle
 
     // Desktop IPC & UI wiring checks
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '2.38.0');
+    assert.match(pkg.version, /^2\.(?:3[89]|[4-9]\d)\.\d+$/);
     const html = fs.readFileSync(path.join(ROOT, 'desktop', 'renderer', 'index.html'), 'utf8');
     assert.match(html, /team-workbench\.css/);
     const mainJs = fs.readFileSync(path.join(ROOT, 'desktop', 'main', 'main.js'), 'utf8');

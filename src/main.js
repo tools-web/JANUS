@@ -21,7 +21,7 @@ import { makeAgentDoctorTool } from './tools/agent-doctor.js';
 import { runEval, formatResults, TASKS } from './eval.js';
 import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
-const VERSION = '2.38.0';
+const VERSION = '2.39.0';
 /** /tries：让主 agent 并行试 N 条路再核验结果。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：
@@ -72,6 +72,9 @@ const SLASH_HELP = [
     ['/compact [重点]', '压缩上下文，释放空间'],
     ['/undo', '撤销上一轮对文件的修改'],
     ['/goal <条件> [--check 命令]', '设定目标：每轮结束检查，没达成就接着做（/goal 查看，/goal clear 取消）'],
+    ['/team [status|create <预设> <目标>|dissolve]', '多智能体协作团队 DAG（预设：fullstack-dev / deep-research / security-raid / dfir-squad）'],
+    ['/ralph <目标> [--check 命令] [--rounds N]', '启动 Ralph 全自主多轮收敛纠错闭环（/ralph status 查看，/ralph stop 停止）'],
+    ['/trajectory [md|jsonl]', '查看 DeepSeek Harness 事件轨迹统计、前缀缓存诊断或导出报告'],
     ['/model [名称]', '查看或切换模型'],
     ['/provider [名称]', '查看或切换 provider'],
     ['/mode [ask|edits|plan|auto|yolo]', '切换权限模式（不带参数则循环切换）'],
@@ -763,6 +766,64 @@ async function main() {
             }
             case 'workflow': {
                 await runWorkflowCli(arg);
+                return;
+            }
+            case 'team': {
+                const parts = arg.trim().split(/\s+/).filter(Boolean);
+                const sub = (parts[0] || 'status').toLowerCase();
+                if (sub === 'create') {
+                    const preset = parts[1] || 'fullstack-dev';
+                    const goalText = parts.slice(2).join(' ');
+                    const snap = agent.team.createTeam({ preset, goal: goalText, captainModel: agent.provider.r.model });
+                    say(c.green(`✓ 已组建团队「${snap.name}」（${snap.members.length} 名队员，预设 ${snap.preset}）`));
+                    return;
+                }
+                if (sub === 'dissolve' || sub === 'stop') {
+                    agent.team.dissolveTeam('CLI 手动解散');
+                    say(c.dim('协作团队已解散。'));
+                    return;
+                }
+                const brief = agent.team.renderBoardPrompt({ memberId: 'captain' });
+                say(brief || c.dim('当前未组建多智能体团队。用法：/team create fullstack-dev <总目标>'));
+                return;
+            }
+            case 'ralph': {
+                const trimmed = arg.trim();
+                if (!trimmed || trimmed === 'status') {
+                    const r = agent.team?.state?.ralph;
+                    if (!r) return void say(c.dim('当前未启动 Ralph 迭代。用法：/ralph <修复目标> [--check "npm test"] [--rounds 5]'));
+                    say(`Ralph [${r.status}] 第 ${r.round}/${r.maxRounds} 轮 · 目标：${r.goal}${r.checkCommand ? ` · 验收：${r.checkCommand}` : ''}`);
+                    return;
+                }
+                if (trimmed === 'stop' || trimmed === 'clear') {
+                    agent.team.stopRalph('CLI 手动停止');
+                    say(c.dim('Ralph 迭代已停止。'));
+                    return;
+                }
+                let checkCmd = '';
+                let maxRounds = 5;
+                let goalText = trimmed;
+                const cm = goalText.match(/--check\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
+                if (cm) { checkCmd = cm[1] || cm[2] || cm[3]; goalText = goalText.replace(cm[0], '').trim(); }
+                const rm = goalText.match(/--rounds\s+(\d+)/);
+                if (rm) { maxRounds = Math.max(1, Math.min(15, Number(rm[1]))); goalText = goalText.replace(rm[0], '').trim(); }
+                const { ralph, nextPrompt } = agent.team.initRalph({ goal: goalText, checkCommand: checkCmd, maxRounds });
+                say(c.green(`✓ 已启动 Ralph 迭代纠错（上限 ${ralph.maxRounds} 轮${checkCmd ? ` · 验收 ${checkCmd}` : ''}）`));
+                return nextPrompt;
+            }
+            case 'trajectory': {
+                const fmt = arg.trim().toLowerCase();
+                if (fmt === 'md' || fmt === 'markdown') {
+                    say(agent.trajectory.exportMarkdown(session.title));
+                    return;
+                }
+                if (fmt === 'jsonl') {
+                    say(agent.trajectory.exportJsonl());
+                    return;
+                }
+                const st = agent.trajectory.stats();
+                say(`轨迹事件 ${st.totalEvents} · 模型 ${st.llmCalls} · 工具 ${st.toolCalls}（错误 ${st.toolErrors}）· 子代理 ${st.subagents} · 团队 ${st.teamEvents}${st.avgCacheHitPct != null ? ` · 缓存命中 ${st.avgCacheHitPct}%` : ''}`);
+                say(c.dim('导出完整报告：/trajectory md 或 /trajectory jsonl'));
                 return;
             }
             case 'skills': {

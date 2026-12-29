@@ -38,8 +38,10 @@ export const WORK_DOMAIN_MODES = [
         subtitle: 'Rust RepoMap 测绘 · Hashline 精准改动 · 实跑测试验证',
         placeholder: '描述需求、Bug、重构或代码审计任务…（优先 RepoMap + Hashline + 实跑验证）',
         cards: [
+            { id: 'agent-team', icon: 'layers', tone: 'coding', label: '多智能体团队攻坚', sub: '共享任务 DAG · CAS 认领 · Pro 主控 + Flash 并行', workflowId: 'deepseek-agent-team' },
+            { id: 'ralph-fix', icon: 'refresh', tone: 'coding', label: 'Ralph 迭代纠错', sub: '全新干净上下文 + 交接单 + 确定性验收循环', workflowId: 'ralph-iterative-fix' },
             { id: 'bugfix', icon: 'zap', tone: 'coding', label: '定位并修复 Bug', sub: '复现根因、最小精准修改与回归验证', workflowId: 'bugfix' },
-            { id: 'repomap', icon: 'layers', tone: 'coding', label: '架构测绘 RepoMap', sub: 'Rust 多核图谱快速摸清模块结构与调用链', prompt: '请先用 RepoMap 测绘当前项目的核心模块与调用关系，再给出改造方案：\n' },
+            { id: 'repomap', icon: 'code', tone: 'coding', label: '架构测绘 RepoMap', sub: 'Rust 多核图谱快速摸清模块结构与调用链', prompt: '请先用 RepoMap 测绘当前项目的核心模块与调用关系，再给出改造方案：\n' },
             { id: 'tdd', icon: 'check', tone: 'coding', label: 'TDD 测试驱动', sub: '先写失败用例 → 最小实现转绿 → 独立审查', workflowId: 'tdd-loop' },
             { id: 'audit', icon: 'shield', tone: 'coding', label: '代码安全审计', sub: 'Gitleaks / AST 危险汇点排查与安全修复', workflowId: 'code-security-audit' },
         ],

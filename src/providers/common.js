@@ -123,7 +123,8 @@ export function errorFromProvider(detail, status = 0, { retryable = RETRY_STATUS
     const msg = String(raw ?? '模型服务请求失败').slice(0, 1000);
     const signature = `${code} ${msg}`;
     const glm = glmBusinessError(error, detail, msg);
-    const balance = glm ? glm.kind === 'balance' : status === 402 || /insufficient[_\s-]*(?:account[_\s-]*)?(?:balance|credits?|funds)|credit_balance_too_low|(?:balance|credits?|funds).{0,35}(?:insufficient|exhausted|depleted)|out[_\s-]+of[_\s-]+(?:credits?|budget)|余额.{0,12}(?:不足|耗尽|用完)|欠费/i.test(signature);
+    const ds = !glm ? deepseekBusinessError(error, detail, msg, status) : undefined;
+    const balance = glm ? glm.kind === 'balance' : ds ? ds.kind === 'balance' : status === 402 || /insufficient[_\s-]*(?:account[_\s-]*)?(?:balance|credits?|funds)|credit_balance_too_low|(?:balance|credits?|funds).{0,35}(?:insufficient|exhausted|depleted)|out[_\s-]+of[_\s-]+(?:credits?|budget)|余额.{0,12}(?:不足|耗尽|用完)|欠费/i.test(signature);
     const shortWindow = /\b(?:per[\s_-]*(?:second|minute)|RPM|TPM)\b|每秒|每分钟/i.test(msg);
     const accountQuota = /(?:^|_)(?:insufficient_quota|billing_hard_limit_reached)(?:_|$)/i.test(code);
     const genericQuota = /(?:^|_)(?:quota_exceeded|quota_exhausted|usage_limit_reached)(?:_|$)/i.test(code);
@@ -142,6 +143,8 @@ export function errorFromProvider(detail, status = 0, { retryable = RETRY_STATUS
     const canRetry = !blocked && !overflow && (retryable || providerTransient) && (status === 0 || RETRY_STATUS.has(status) || providerTransient);
     const hint = glm
         ? `（${glm.hint}${glm.resetAt ? `；额度会在 ${glm.resetAt} 恢复` : ''}。本次不会自动重试）`
+        : ds
+            ? `（${ds.hint}${ds.retryable ? '——稍等自动重试' : '。本次不会自动重试'}）`
         : balance
         ? '（账户余额不足；请在服务控制台核对余额和账单，本次不会自动重试）'
         : quota
@@ -203,6 +206,31 @@ const GLM_TEXT_ONLY = [
     [/coding plan.{0,40}expired|套餐.{0,8}已过期/i, ['quota', '编程套餐已过期，续费后恢复']],
     [/subscription plan does not (?:yet )?include access|套餐.{0,10}不包含/i, ['quota', '当前套餐不包含这个模型，换成套餐里有的模型（在「设置 → 模型服务」里获取模型列表看看）']],
 ];
+export function deepseekBusinessError(error, detail, msg, status = 0) {
+    const sig = `${error?.code ?? ''} ${error?.type ?? ''} ${detail?.code ?? ''} ${msg ?? ''}`;
+    if (status === 402 && /deepseek|insufficient\s+balance/i.test(sig)) {
+        return {
+            kind: 'balance',
+            retryable: false,
+            hint: 'DeepSeek 账户余额不足（HTTP 402）：请前往 https://platform.deepseek.com/top_up 充值，或在「设置 → 模型服务」配置备用模型',
+        };
+    }
+    if ((status === 400 || status === 422) && /reasoning_content/i.test(sig)) {
+        return {
+            kind: 'param',
+            retryable: false,
+            hint: 'DeepSeek 推理模式要求同一轮工具调用链完整保留 reasoning_content 字段；建议切换为默认 DeepSeek 官方接口或压缩当前历史后重试',
+        };
+    }
+    if (status === 503 && /deepseek|server\s+is\s+busy|overloaded/i.test(sig)) {
+        return {
+            kind: 'overload',
+            retryable: true,
+            hint: 'DeepSeek 服务端当前高负载繁忙（HTTP 503）',
+        };
+    }
+    return undefined;
+}
 export function glmBusinessError(error, detail, msg) {
     const codes = [error?.code, error?.type, detail?.code].map(v => (typeof v === 'number' ? v : /^\d{4}$/.test(String(v ?? '')) ? Number(v) : NaN));
     // 2.37.0：智谱 GLM API Key 失效/被删除（code/type=1000..1004 伴随身份验证失败提示）给出明确排查引导

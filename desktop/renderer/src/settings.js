@@ -2275,7 +2275,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.38.0（2026-12-29）'),
+        ...section('本版更新 · 2.39.0（2026-12-29）'),
+        group(
+            row('Ralph 全自主多轮收敛闭环与 DeepSeek 缓存诊断', '通过 /ralph 或工作台启动 Ralph 后，Agent 每轮结束自动运行确定性验收命令（带 RalphCheck 卡片与范围护栏），未通过自动携带失败输出与死路交接单开启下一轮直至收敛；执行轨迹页新增 DeepSeek 前缀缓存健康度与断层诊断卡。'),
+            row('DAG 依赖波次拓扑图 · 工作流可视化编辑 · 右侧常驻团队停靠卡', '团队工作台新增 Wave 1→N 并行波次与关键路径拓扑图；工作流编辑器原生支持创建/编辑 team 与 ralph 步骤及 parallel 上下文继承开关；右侧工作台新增常驻团队停靠卡，首页编程模式新增一键团队/Ralph 启动卡。'),
+            row('DeepSeek 专属排障与终端 CLI 全对齐', '精准诊断 DeepSeek HTTP 402 余额不足（不空转重试）、422 reasoning_content 校验与 503 高负载；终端 CLI 同步补齐 /team、/ralph、/trajectory 交互命令。'),
+        ),
+        ...section('2.38.0（2026-12-29）'),
         group(
             row('DeepSeek Harness 运行时内核与全系深度适配', '默认模型升级为 deepseek-v4-pro，完整覆盖 Messages / OpenAI 双协议、Prefix Cache 实时命中率胶囊与费用节省核算；内置只追加 JSONL 事件轨迹（TrajectoryStore）、可逆插件微内核（HarnessPluginKernel）、上下文继承派生（Task fork_context）与 Ralph 持久化迭代纠错引擎。'),
             row('多智能体协作团队引擎（AgentTeam · /team · Alt+T）', '内置 4 套团队预设（全栈工程 / 深度研报 / 攻防协同 / 取证应急），支持共享任务 DAG（blockedBy 依赖与环检测、完成自动解锁下游）、乐观锁 CAS 原子认领、队员点对点/广播邮箱与交叉复核闸门；本机单槽模型自动遵循顺序执行护栏。'),

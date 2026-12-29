@@ -2269,9 +2269,25 @@ export class Panel {
     agents() {
         const v = currentView();
         const sub = this.processSubbar('agents');
+        const ts = v?.state?.teamSummary;
+        const teamDock = h('div', { class: 'panel-team-dock' },
+            h('div', { class: 'panel-team-dock-head' },
+                icon('layers'),
+                h('span', null, ts?.active ? `${ts.name || '多智能体协作团队'} · ${ts.completed || 0}/${ts.total || 0}` : '多智能体协作团队 & Ralph'),
+                h('span', { class: 'grow' }),
+                ts?.ready ? h('span', { class: 'tw-badge ok' }, `${ts.ready} 就绪`) : null,
+                ts?.ralph?.status === 'active' ? h('span', { class: 'tw-badge purple' }, `Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}`) : null,
+            ),
+            ts?.active && ts.total > 0 ? h('div', { class: 'tw-progress' }, h('div', { class: 'tw-progress-fill', style: `width:${ts.progressPct || 0}%` })) : null,
+            h('div', { class: 'panel-team-dock-actions' },
+                this.hooks?.openTeam ? h('button', { class: 'btn sm primary', onclick: () => this.hooks.openTeam('board') }, icon('layers'), ts?.active ? 'DAG 任务板' : '组建团队') : null,
+                ts?.ready ? h('button', { class: 'btn sm', onclick: async () => { try { await call('team.dispatchReady', v.sid); toast(`已派发 ${ts.ready} 项就绪任务`); } catch (e) { errorToast(e); } } }, icon('play'), `派发 (${ts.ready})`) : null,
+                this.hooks?.openTeam ? h('button', { class: 'btn sm ghost', onclick: () => this.hooks.openTeam('trajectory') }, icon('pulse'), '轨迹 / Ralph') : null,
+            ),
+        );
         const tasks = v.items.filter(i => i.kind === 'tool' && i.name === 'Task');
         if (!tasks.length) {
-            this.body.replaceChildren(sub, h('div', { class: 'empty' }, '这条会话还没有派出子 Agent。', h('br'), h('br'), '大范围调研、独立的小任务、代码审查时，JANUS 会把事情交给子 Agent（可以几个并行），每个子 Agent 的过程和报告都在这里。也可以直接说“让审查员看看这次的改动”。'));
+            this.body.replaceChildren(sub, teamDock, h('div', { class: 'empty' }, '这条会话还没有派出子 Agent。', h('br'), h('br'), '大范围调研、独立的小任务、代码审查时，JANUS 会把事情交给子 Agent（可以几个并行），也可点上方「组建团队」编排共享任务 DAG。'));
             return;
         }
         const childrenByParent = indexChildrenByParent(v.items);
@@ -2315,7 +2331,7 @@ export class Panel {
             h('div', { class: 'ag-sum-actions' },
                 failedTasks.length >= 2 ? h('button', { class: 'btn sm primary', title: '一键将所有失败或中断的子 Agent 重新派发/续跑（优先使用 agent_id 无损续接）', onclick: retryBatch }, icon('zap'), `一键续跑 ${failedTasks.length} 个`) : null,
                 h('button', { class: 'btn sm ghost', onclick: () => openSettings('agents') }, icon('bot'), '管理子 Agent')));
-        this.body.replaceChildren(sub, head, ...[...tasks].reverse().map(t => {
+        this.body.replaceChildren(sub, teamDock, head, ...[...tasks].reverse().map(t => {
             const input = (t.input ?? {});
             const a = agentInfo(input.subagent_type || 'explore');
             const kids = [...(childrenByParent.get(t.id)?.values() ?? [])];

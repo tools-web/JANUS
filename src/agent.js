@@ -16,7 +16,7 @@ import { foldShellOutput } from './output-fold.js';
 import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
 import { PromptCacheTracker } from './prompt-cache-guard.js';
 import { DeadEndBuffer } from './dead-end-memory.js';
-import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile } from './deepseek-harness.js';
+import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphVerdict } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
 import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder, traceFromMessages } from './trace.js';
@@ -1450,8 +1450,10 @@ export class Agent {
             const end = await this.loop(this.abort.signal);
             // 0.99.5：停下的原因（比如用满预算）带出去，定时任务据此写"没做完：…"
             this.lastOutcome = { status: this.abort.signal.aborted ? 'aborted' : (end === 'goal_continue' ? 'done' : end), ...(end === 'halt' && this.haltReason ? { reason: this.haltReason } : {}) };
-            if ((end === 'done' || end === 'goal_continue') && pursue)
+            if ((end === 'done' || end === 'goal_continue') && pursue) {
                 await this.pursueGoal(this.abort.signal);
+                await this.pursueRalph(this.abort.signal);
+            }
         }
         catch (e) {
             this.lastOutcome = { status: this.abort.signal.aborted ? 'aborted' : 'error', reason: String(e?.message ?? e) };
@@ -1802,6 +1804,105 @@ export class Agent {
         this.ui.info(`Stop hook 要求继续：${r.block.slice(0, 300)}`);
         this.messages.push({ role: 'user', kind: 'hook', content: [{ type: 'text', text: `[Stop hook feedback: the task is not finished yet]\n${r.block}` }] });
         return true;
+    }
+    /**
+     * 2.39.0：Ralph 全自主多轮收敛闭环——当会话存在活跃 Ralph 循环时，在每轮结束后自动运行确定性验收命令
+     *（或解析 RALPH_VERDICT），未通过则携带失败输出与死路交接单自动启动下一轮，直至验收通过或达到上限。
+     */
+    async pursueRalph(signal) {
+        for (;;) {
+            const r = this.team?.state?.ralph;
+            if (!r || r.status !== 'active' || signal.aborted || this.stopRequested || this.mode === 'plan')
+                return;
+            // 若后台有子 Agent 或命令未完成且宿主支持自动唤醒，挂起等待后台完成后再验收
+            const canAutoWake = typeof this.onBackgroundDone === 'function'
+                && (typeof this.canAutoResumeBackground !== 'function' || this.canAutoResumeBackground());
+            if (canAutoWake && (this.hasTaskNotes || this.hasPendingBackgroundWork()))
+                return;
+
+            // 抓取最近一条助手文本回复作为本轮摘要与 verdict 来源
+            let lastText = '';
+            for (let i = this.messages.length - 1; i >= 0; i--) {
+                const m = this.messages[i];
+                if (m?.role === 'assistant' && Array.isArray(m.content)) {
+                    lastText = m.content.filter(b => b?.type === 'text').map(b => b.text).join('\n').trim();
+                    if (lastText)
+                        break;
+                }
+            }
+            const verdict = parseRalphVerdict(lastText);
+            let passed = false;
+            let checkOutput = '';
+
+            if (r.checkCommand) {
+                const scopeBlock = securityScopeGuard('Bash', { command: r.checkCommand }, this.root.o.securityScope?.() ?? '');
+                if (scopeBlock) {
+                    this.team.stopRalph(scopeBlock);
+                    this.ui.warn(`Ralph 验收命令被攻防范围护栏拦截：${scopeBlock}`);
+                    return;
+                }
+                const call = { id: `ralph-${Date.now().toString(36)}`, input: { command: r.checkCommand } };
+                const t0 = Date.now();
+                this.ui.toolStart('RalphCheck', r.checkCommand, call);
+                try {
+                    const chk = await runGoalCheck(this.host, this.cwd, r.checkCommand, signal);
+                    checkOutput = chk.output || '';
+                    passed = !signal.aborted && chk.code === 0;
+                    this.ui.toolEnd('RalphCheck', {
+                        content: checkOutput || '(no output)',
+                        isError: !passed,
+                        display: passed ? '验收通过 (exit 0)' : `未通过 (exit ${chk.code ?? '?'})`,
+                    }, Date.now() - t0, call);
+                }
+                catch (e) {
+                    const msg = e?.message ?? String(e);
+                    this.ui.toolEnd('RalphCheck', { content: msg, isError: true, display: signal.aborted ? '已中断' : '验收执行失败' }, Date.now() - t0, call);
+                    if (signal.aborted)
+                        return this.markInterrupted();
+                    checkOutput = msg;
+                    passed = false;
+                }
+                if (signal.aborted)
+                    return this.markInterrupted();
+            }
+            else {
+                passed = verdict === 'PASS';
+            }
+
+            const files = [...(this.turnChanges?.keys?.() ?? [])].slice(0, 20);
+            const adv = this.team.advanceRalph({
+                summary: lastText.slice(0, 480) || `第 ${(r.round || 0) + 1} 轮完成`,
+                passed,
+                checkOutput,
+                deadEnd: !passed ? `第 ${(r.round || 0) + 1} 轮未通过${r.checkCommand ? ` (${r.checkCommand})` : ''}` : '',
+                progress: passed ? '确定性验收通过' : '',
+                files,
+            });
+            if (adv.ralph.status === 'converged') {
+                this.ui.info(`Ralph 第 ${adv.ralph.round}/${adv.ralph.maxRounds} 轮验收通过，目标已收敛完成！`);
+                return;
+            }
+            if (verdict === 'BLOCKED') {
+                this.team.stopRalph('模型上报需要外部信息或人工介入（BLOCKED）');
+                this.ui.warn(`Ralph 第 ${adv.ralph.round}/${adv.ralph.maxRounds} 轮遇到外部阻塞，已暂停等待你介入。`);
+                return;
+            }
+            if (adv.ralph.status !== 'active' || !adv.nextPrompt) {
+                this.ui.warn(`Ralph 已达到最大轮次上限（${adv.ralph.round}/${adv.ralph.maxRounds} 轮）仍未完全收敛，已保留完整交接简报与死路记录。`);
+                return;
+            }
+            // 进入下一轮前重置单轮保护计数，并对过长旧结果做零成本微压缩，保持新一轮上下文清爽
+            this.loopGuard.reset();
+            this.turnTools = this.turnExplore = 0;
+            this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
+            this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
+            await this.runMicrocompact?.({ force: true }).catch(() => { });
+            this.ui.info(`Ralph 第 ${adv.ralph.round}/${adv.ralph.maxRounds} 轮未通过验收，自动携带交接简报进入第 ${adv.ralph.round + 1}/${adv.ralph.maxRounds} 轮纠错…`);
+            this.messages.push({ role: 'user', kind: 'ralph', ts: Date.now(), content: [{ type: 'text', text: adv.nextPrompt }] });
+            const nextEnd = await this.loop(signal);
+            if (nextEnd !== 'done' && nextEnd !== 'goal_continue')
+                return;
+        }
     }
     /**
      * 目标模式：这一轮正常结束后检查目标——有检查命令就跑命令，没有就让模型以评估者的身份只看证据判断；
