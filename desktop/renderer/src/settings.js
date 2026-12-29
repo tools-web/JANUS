@@ -61,7 +61,7 @@ const GROUPS = [
             { id: 'computer', label: '电脑操作', icon: 'monitor', keywords: 'computer use 电脑 桌面 鼠标 键盘 截屏 截图 点击 窗口 控件 键鼠 输入 自检 UIA' },
         ]],
     ['其他', [
-            { id: 'import', label: '导入', icon: 'import', keywords: 'DeepSeek Harness dsh 迁移 导入 配置' },
+            { id: 'import', label: '导入', icon: 'import', keywords: 'DeepSeek Harness 迁移 导入 配置' },
             { id: 'archived', label: '已归档', icon: 'archive', keywords: '归档 会话' },
             { id: 'diag', label: '诊断', icon: 'pulse', keywords: '网络 日志' },
             { id: 'about', label: '关于与更新', icon: 'info', keywords: '版本 帮助 使用说明 自动更新 升级 检查更新 release latest.json' },
@@ -2275,7 +2275,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.41.0（2026-12-29）'),
+        ...section('本版更新 · 2.42.0（2026-12-29）'),
+        group(
+            row('多智能体团队全自主多波次推进（Agent.pursueTeam）', '开启「全自动波次」或点击「全自动跑完」后，Agent 每轮完成自动解锁并派发下一波 READY DAG 任务直至全部完成；内建同波次写冲突提醒、人工复核/失败自动暂停、防空转停滞熔断与波次上限保护。'),
+            row('工作台内联任务编辑器（CAS）与右侧常驻卡升级', '共享任务板待就绪/失败任务支持一键内联编辑标题、角色、优先级、blockedBy 依赖与目标文件（带 CAS 版本校验）；执行轨迹新增「缓存断层」快捷筛选；右侧工作台停靠卡新增全自动波次与写冲突即时徽标及一键启停。'),
+            row('CLI /team 与 /trajectory 能力全量对齐', '终端 CLI 新增 /team waves（ASCII 波次拓扑）、/team dispatch --auto（全自动多波次派发）、/team auto [on|off] 与 /team report（Markdown 战报）；/trajectory 直接输出 DeepSeek 前缀缓存健康度与断层诊断。'),
+        ),
+        ...section('2.41.0（2026-12-29）'),
         group(
             row('多智能体花名册自动分层（DeepSeek Pro + Flash）与写冲突护栏', '通过 Task(team_task_id) 派发队员时自动继承花名册设定的模型层级（fast 自动映射快模型分层、inherit 继承主模型）与思考力度；任务节点支持声明目标改动文件，DAG 波次引擎自动识别同波次并发写冲突并在看板与提示词中发出预警。'),
             row('Harness 全生命周期钩子 · 缓存断层预警器 · Ralph 结构化交接提取', '可逆插件微内核（HarnessPluginKernel）全面接通 beforeRequest / afterResponse / beforeTool / afterTool / onEvent 五大钩子，内置「DeepSeek 缓存断层预警器」实时监测热缓存单轮骤降 ≥30%；Ralph 闭环与工作流自动解析结构化「已确认进展」与「失败路径」。'),

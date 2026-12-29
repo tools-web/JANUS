@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.41.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.42.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.42.0**　新增 **多智能体团队全自主多波次推进引擎（`Agent.pursueTeam` / `autoAdvance`）**（一键「全自动跑完」多波次 DAG，自动解锁并续推下游波次直至全部完工，内建复核/失败自动暂停、防空转停滞熔断与同波次写冲突护栏）、**看板任务内联 CAS 编辑器**、**执行轨迹「缓存断层」快捷过滤**、**右侧常驻团队卡全自动/写冲突状态徽标**，以及 **CLI `/team waves` · `/team dispatch --auto` · `/team auto` · `/team report` 与 `/trajectory` 缓存健康度诊断**。
 
 **v2.41.0**　实现 **多智能体花名册模型/力度自动分层**（`Task(team_task_id)` 自动继承队员 `fast`/`inherit` 模型层级与思考力度，将 DeepSeek Pro 主控 + Flash 并行分层落到真实运行时）、**DAG 同波次并发文件写冲突检测**、`AgentTeam` 工具全量动作对齐（`add_member` / `retry_task` / `delete_task` / `export_report` / `target_files`）、**Harness 微内核全生命周期钩子 + DeepSeek 缓存断层预警器**、**Ralph 结构化进展/死路自动提取**，以及工作台弹窗退回意见、花名册一键切换模型/力度、本地 `.md`/`.jsonl` 下载与实时流程图 `team`/`ralph` 节点渲染。
 

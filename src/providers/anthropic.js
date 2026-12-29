@@ -23,7 +23,7 @@ function finalizeToolInput(b) {
 }
 const CACHEABLE = new Set(['text', 'image', 'tool_result']);
 const ANTHROPIC_DROPPABLE = ['output_config', 'thinking', 'temperature', 'top_p'];
-/** dsh 规范：DeepSeek Messages API 的 output_config.effort 只接受 low | high | max（off 对应关闭 thinking） */
+/** DeepSeek Messages API 的 output_config.effort 只接受 low | high | max（off 对应关闭 thinking） */
 export function mapDeepSeekEffort(effort) {
     if (!effort || effort === 'off')
         return undefined;
@@ -228,7 +228,7 @@ export class AnthropicProvider {
                 // 已经输出了内容：不再自动重试（会重复输出）
                 throw emitted ? midStreamError(e, req.signal) : e;
             }
-            // dsh 规范：正常结束但 0 内容块（退化空完成），透明重试且不污染对话历史
+            // 正常结束但 0 内容块（退化空完成），透明重试且不污染对话历史
             if (ended && stopReason === 'end_turn' && !emitted && blocks.filter(Boolean).length === 0)
                 throw emptyResponseError(this.r.name || 'DeepSeek');
         };

@@ -73,6 +73,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     let mailFilter = 'all';
     let showAddTask = false;
     let showAddMember = false;
+    let editingTaskId = '';
     let highlightTaskId = '';
     let cachedTeamData = null;
 
@@ -214,6 +215,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                         h('span', { class: 'tw-badge info' }, team.preset || 'custom'),
                         h('span', { class: 'tw-badge ok' }, `${st.completed || 0}/${st.total || 0} 完成 · ${st.progressPct || 0}%`),
                         st.ready ? h('span', { class: 'tw-badge ok' }, `${st.ready} 就绪`) : null,
+                        team.autoAdvance ? h('span', { class: 'tw-badge purple' }, `⚡ 全自动波次 (${team.autoWaveCount || 0}/${team.maxAutoWaves || 10})`) : null,
                         isLocal ? h('span', { class: 'tw-badge warn' }, '本机单槽顺序执行') : null,
                     ),
                     team.goal ? h('div', { class: 'tw-banner-goal' }, `总目标：${team.goal}`) : null,
@@ -223,13 +225,13 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     h('button', {
                         type: 'button',
                         class: 'btn sm',
-                        onclick: () => { showAddTask = !showAddTask; void renderBoard(seq); },
+                        onclick: () => { showAddTask = !showAddTask; editingTaskId = ''; void renderBoard(seq); },
                     }, icon('plus'), '新增任务'),
                     h('button', {
                         type: 'button',
                         class: 'btn sm primary',
                         disabled: !st.ready,
-                        title: st.ready ? `立即让队长派发 ${st.ready} 项就绪任务` : '当前没有就绪任务',
+                        title: st.ready ? `立即让队长派发本波次 ${st.ready} 项就绪任务` : '当前没有就绪任务',
                         onclick: async () => {
                             try {
                                 await call('team.dispatchReady', sid);
@@ -239,6 +241,34 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                             catch (e) { errorToast(e); }
                         },
                     }, icon('play'), `派发就绪任务 (${st.ready || 0})`),
+                    st.ready
+                        ? h('button', {
+                            type: 'button',
+                            class: 'btn sm',
+                            title: '开启全自动波次推进并立即派发，每波完成后自动解锁并执行下一波直至全部完成或待复核',
+                            onclick: async () => {
+                                try {
+                                    await call('team.dispatchReady', sid, { autoAdvance: true });
+                                    toast('已开启全自动多波次推进并派发当前波次', 'ok', 2400);
+                                    closeDlg?.();
+                                }
+                                catch (e) { errorToast(e); }
+                            },
+                        }, icon('refresh'), '全自动跑完')
+                        : null,
+                    h('button', {
+                        type: 'button',
+                        class: `btn sm ${team.autoAdvance ? 'primary' : 'ghost'}`,
+                        title: team.autoAdvance ? '点击关闭全自动多波次推进' : '开启后，每轮完成都会自动继续派发新解锁的 READY 波次',
+                        onclick: async () => {
+                            try {
+                                await call('team.setAutoAdvance', sid, !team.autoAdvance, { resetCount: !team.autoAdvance });
+                                toast(!team.autoAdvance ? '已开启全自动波次推进' : '已关闭全自动波次推进', 'info', 1800);
+                                await render();
+                            }
+                            catch (e) { errorToast(e); }
+                        },
+                    }, team.autoAdvance ? '停自动波次' : '自动波次:关'),
                     h('button', {
                         type: 'button',
                         class: 'btn sm ghost',
@@ -483,12 +513,65 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     h('button', {
                         type: 'button',
                         class: 'btn sm ghost',
+                        title: '内联编辑该任务标题、依赖、目标文件与角色（CAS 版本校验）',
+                        onclick: () => { editingTaskId = editingTaskId === t.id ? '' : t.id; void renderBoard(seq); },
+                    }, editingTaskId === t.id ? '收起编辑' : '编辑'),
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm ghost',
                         title: '删除该任务节点并自动清理下游依赖',
                         onclick: async () => {
                             try { await call('team.deleteTask', sid, t.id); toast(`已删除任务 ${t.id}`, 'info', 1500); await render(); }
                             catch (e) { errorToast(e); }
                         },
                     }, icon('x'), '删除'),
+                );
+            }
+            let editForm = null;
+            if (editingTaskId === t.id) {
+                const eTitle = h('input', { class: 'input', value: t.title || '', placeholder: '任务标题' });
+                const eRole = h('select', { class: 'input' },
+                    ...(team.members || []).map(m => h('option', { value: m.id, selected: m.id === t.role }, `${m.name} (${m.agentType})`)),
+                );
+                const ePrio = h('select', { class: 'input' },
+                    ...[['high', '高'], ['normal', '中'], ['low', '低']].map(([pv, pl]) => h('option', { value: pv, selected: pv === t.priority }, pl)),
+                );
+                const eDeps = h('input', { class: 'input mono', value: (t.blockedBy || []).join(', '), placeholder: '前置依赖（逗号分隔，如 T1,T2）' });
+                const eFiles = h('input', { class: 'input mono', value: (t.files || []).join(', '), placeholder: '目标改动文件（逗号分隔）' });
+                const eDesc = h('input', { class: 'input', value: t.description || '', placeholder: '详细要求与验收标准' });
+                editForm = h('div', { class: 'tw-form', style: 'margin-top:6px;padding:8px' },
+                    h('div', { class: 'tw-form-row' }, eTitle, eRole, ePrio),
+                    h('div', { class: 'tw-form-row' }, eDeps, eFiles),
+                    h('div', { class: 'tw-form-row' }, eDesc),
+                    h('div', { style: 'display:flex;justify-content:flex-end;gap:6px' },
+                        h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { editingTaskId = ''; void renderBoard(seq); } }, '取消'),
+                        h('button', {
+                            type: 'button',
+                            class: 'btn sm primary',
+                            onclick: async () => {
+                                const title = eTitle.value.trim();
+                                if (!title) { toast('任务标题不能为空', 'warn', 1500); return; }
+                                const m = (team.members || []).find(x => x.id === eRole.value);
+                                const blockedBy = eDeps.value.split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
+                                const files = eFiles.value.split(/[,\n]+/).map(x => x.trim()).filter(Boolean);
+                                try {
+                                    await call('team.updateTask', sid, t.id, {
+                                        title,
+                                        description: eDesc.value.trim(),
+                                        role: m?.id || eRole.value,
+                                        agentType: m?.agentType || t.agentType,
+                                        priority: ePrio.value,
+                                        blockedBy,
+                                        files,
+                                    }, t.version);
+                                    editingTaskId = '';
+                                    toast(`已更新任务 ${t.id}`, 'ok', 1600);
+                                    await render();
+                                }
+                                catch (e) { errorToast(e); }
+                            },
+                        }, icon('check'), '保存 (CAS)'),
+                    ),
                 );
             }
             return h('div', { class: `tw-task${t.ready ? ' is-ready' : ''}${t.status === 'failed' ? ' is-failed' : ''}${highlightTaskId === t.id ? ' is-highlight' : ''}`, 'data-task-id': t.id },
@@ -515,6 +598,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     h('span', { class: `tw-badge ${(t.unmetDeps || []).includes(dep) ? 'warn' : 'ok'}` }, `依赖 ${dep}`),
                 )) : null,
                 acts.length ? h('div', { class: 'tw-task-actions' }, ...acts) : null,
+                editForm,
             );
         };
 
@@ -781,7 +865,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         const searchIn = h('input', { class: 'input', value: trajSearch, placeholder: '筛选轨迹摘要 / 工具名 / 角色…', style: 'max-width:220px' });
         searchIn.addEventListener('change', () => { trajSearch = searchIn.value.trim(); void renderTrajectory(seq); });
         const filterChips = [
-            ['all', '全部'], ['llm', '模型'], ['tool', '工具'], ['subagent', '子代理'], ['team', '团队'], ['ralph', 'Ralph'], ['error', '仅错误'],
+            ['all', '全部'], ['llm', '模型'], ['tool', '工具'], ['subagent', '子代理'], ['team', '团队'], ['ralph', 'Ralph'], ['cache', '缓存断层'], ['error', '仅错误'],
         ];
         const filterBar = h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' },
             ...filterChips.map(([k, lbl]) => h('button', {

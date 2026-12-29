@@ -1,5 +1,19 @@
 # 版本说明
 
+## 2.42.0 · 2026-12-29 · 多智能体全自主多波次推进（`pursueTeam`）· 看板内联 CAS 编辑器与 CLI `/team` 全量对齐
+
+补齐多智能体协作团队的全自主多波次闭环、可视化内联编辑与终端 CLI 全量运维能力：
+
+- **多智能体全自主多波次推进引擎（`Agent.pursueTeam` + `autoAdvance`）**（`src/agent.js`、`src/agent-team.js`、`src/tools/agent-team.js`、`desktop/main/manager.js`、`desktop/main/main.js`）：
+  - `AgentTeam` 新增 `autoAdvance` / `maxAutoWaves` 状态、`setAutoAdvance()` 方法与单一真源派发器 `buildWaveDispatchPrompt()`（桌面端、CLI 与 `pursueTeam` 共享，自动附带同波次写冲突串行化提醒）；`AgentTeam` 工具同步补齐 `set_auto_advance` 与 `create_team(auto_advance: true)`；
+  - `Agent.pursueTeam(signal)` 与 `pursueGoal` / `pursueRalph` 并列接入主会话闭环：开启全自动波次后，每轮完成自动检查并推进新解锁的 READY 波次，直至全部 DAG 任务完成（自动关闭并播报）；遇到「交叉复核」或「失败/阻塞」自动暂停等待人工介入；连续两波 READY 签名无推进时自动触发防空转停滞熔断，并受最大波次上限保护。
+- **团队工作台内联 CAS 编辑器与右侧常驻卡升级**（`desktop/renderer/src/team-workbench-modal.js`、`desktop/renderer/src/panel.js`）：
+  - 顶栏新增「全自动跑完」一键启动与「自动波次」实时开关（接入 `team.setAutoAdvance` IPC），右侧常驻团队停靠卡同步展示 `⚡ 自动波次` 与 `⚠ N 写冲突` 徽标及一键启停按钮；
+  - 共享任务板待就绪/失败卡片新增「编辑」按钮，展开内联表单直接修改标题、角色、优先级、`blockedBy` 依赖、目标改动文件与描述，并携带 CAS `expectedVersion` 提交保存；执行轨迹新增「缓存断层」快捷筛选芯片直看 `cache.drop` 预警。
+- **CLI `/team` & `/trajectory` 全能力对齐**（`src/main.js`）：
+  - 终端 CLI 新增 `/team waves`（ASCII 波次拓扑与写冲突视图）、`/team dispatch [--auto]`（立即派发就绪波次，支持 `--auto` 全自动推进）、`/team auto [on|off]` 与 `/team report`（输出完整 Markdown 战报）；`/trajectory` 直接展示 DeepSeek 前缀缓存健康度评级、断层次数与估算节省金额。
+- **测试**：新增 `test/janus-2420.test.mjs`，端到端验证 `pursueTeam` 多波次全自主收敛、防空转熔断、复核自动暂停、写冲突波次提示、ASCII 波次拓扑与桌面/CLI 全接线。
+
 ## 2.41.0 · 2026-12-29 · 花名册自动分层（Pro + Flash）· 同波次写冲突护栏 · Harness 全周期钩子与工作台精修
 
 把多智能体团队的模型分层调度、并发写安全、DeepSeek Harness 插件微内核与 Ralph 交接提取全部打通到生产可用状态：

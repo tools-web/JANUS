@@ -1346,6 +1346,10 @@ export class Manager {
                     name: snap.name,
                     preset: snap.preset,
                     memberCount: snap.members.length,
+                    autoAdvance: Boolean(snap.autoAdvance),
+                    autoWaveCount: snap.autoWaveCount || 0,
+                    maxAutoWaves: snap.maxAutoWaves || 10,
+                    fileConflicts: snap.dag?.fileConflicts?.length || 0,
                     ...snap.stats,
                     ralph: snap.ralph ? {
                         id: snap.ralph.id,
@@ -2597,25 +2601,32 @@ export class Manager {
         this.emitState(l);
         return snap;
     }
-    async dispatchReadyTeamTasks(id) {
+    async setTeamAutoAdvance(id, enabled, opts = {}) {
+        const l = await this.ensure(id);
+        const snap = l.agent.team.setAutoAdvance(enabled, opts);
+        this.emitState(l);
+        return snap;
+    }
+    async dispatchReadyTeamTasks(id, opts = {}) {
         const l = await this.ensure(id);
         const team = l.agent.team;
-        const ready = team.getReadyTasks();
-        if (!ready.length)
-            throw new Error('当前共享任务板没有处于就绪（READY）状态的待派发任务');
         const onLocal = isLocalRuntime(l.agent.provider.r);
-        const taskLines = ready.map(t => `- [${t.id} v${t.version}] (${t.role}/${t.agentType}, priority=${t.priority}) ${t.title}${t.description ? `：${t.description}` : ''}`).join('\n');
-        const prompt = onLocal
-            ? `【多智能体团队任务板推进（本机单槽顺序执行）】\n当前就绪任务：\n${taskLines}\n\n请按优先级逐项使用 \`AgentTeam(action="claim_task")\` 认领并亲自完成（本地单槽引擎不并发派发子 Agent），每项完成后调用 \`AgentTeam(action="complete_task")\` 解锁下游依赖。`
-            : `【多智能体协作团队 · 并行派发全部就绪任务】\n当前共享任务板「${team.state.name}」有 ${ready.length} 项就绪（READY）任务：\n${taskLines}\n\n请作为队长（Captain）：\n1. 在**同一轮回复**中并发调用 \`Task\` 并为每个任务直接传入 \`team_task_id\`（例如 \`team_task_id: "${ready[0].id}"\`），系统将自动完成 CAS 原子认领、注入上游依赖产出与未读邮箱、并在完成后自动标记完成并汇报新解锁的下游任务；\n2. 严禁让并行队员同时编辑同一个文件；需要复用父会话分析时设置 \`fork_context: true\`；\n3. 本波次完成后如解锁新波次 READY 任务，继续推进直至全部 DAG 任务完成验收。`;
+        if (opts?.autoAdvance === true)
+            team.setAutoAdvance(true, { resetCount: true, ...(opts.maxWaves ? { maxWaves: opts.maxWaves } : {}) });
+        const wave = team.buildWaveDispatchPrompt({ isLocal: onLocal });
+        if (!wave)
+            throw new Error('当前共享任务板没有处于就绪（READY）状态的待派发任务');
+        this.emitState(l);
         if (this.isBusy(l)) {
-            const steered = await this.steer(id, prompt, []);
+            const steered = await this.steer(id, wave.prompt, []);
             if (!steered)
-                l.agent.pendingNotes.push(prompt);
-            return { ok: true, count: ready.length, steered: Boolean(steered) };
+                l.agent.pendingNotes.push(wave.prompt);
+            return { ok: true, count: wave.ready.length, autoAdvance: Boolean(team.state.autoAdvance), steered: Boolean(steered) };
         }
-        await this.send(id, prompt, [], { display: `派发团队就绪任务（${ready.map(t => t.id).join(', ')}）` });
-        return { ok: true, count: ready.length, steered: false };
+        await this.send(id, wave.prompt, [], {
+            display: `${opts?.autoAdvance ? '全自动多波次推进团队任务' : '派发团队就绪任务'}（${wave.ready.map(t => t.id).join(', ')}）`,
+        });
+        return { ok: true, count: wave.ready.length, autoAdvance: Boolean(team.state.autoAdvance), steered: false };
     }
     async queryTrajectory(id, filter = {}) {
         const l = await this.ensure(id);

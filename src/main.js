@@ -21,7 +21,9 @@ import { makeAgentDoctorTool } from './tools/agent-doctor.js';
 import { runEval, formatResults, TASKS } from './eval.js';
 import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
-const VERSION = '2.41.0';
+import { diagnoseDeepSeekCache } from './deepseek-harness.js';
+import { isLocalRuntime } from './local-provider.js';
+const VERSION = '2.42.0';
 /** /tries：让主 agent 并行试 N 条路再核验结果。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：
@@ -72,7 +74,7 @@ const SLASH_HELP = [
     ['/compact [重点]', '压缩上下文，释放空间'],
     ['/undo', '撤销上一轮对文件的修改'],
     ['/goal <条件> [--check 命令]', '设定目标：每轮结束检查，没达成就接着做（/goal 查看，/goal clear 取消）'],
-    ['/team [status|create <预设> <目标>|dissolve]', '多智能体协作团队 DAG（预设：fullstack-dev / deep-research / security-raid / dfir-squad）'],
+    ['/team [status|create|waves|dispatch|auto|report|dissolve]', '多智能体协作团队 DAG（支持 --auto 全自动推进多波次与战报导出）'],
     ['/ralph <目标> [--check 命令] [--rounds N]', '启动 Ralph 全自主多轮收敛纠错闭环（/ralph status 查看，/ralph stop 停止）'],
     ['/trajectory [md|jsonl]', '查看 DeepSeek Harness 事件轨迹统计、前缀缓存诊断或导出报告'],
     ['/model [名称]', '查看或切换模型'],
@@ -778,13 +780,44 @@ async function main() {
                     say(c.green(`✓ 已组建团队「${snap.name}」（${snap.members.length} 名队员，预设 ${snap.preset}）`));
                     return;
                 }
+                if (sub === 'waves' || sub === 'dag') {
+                    say(agent.team.renderWaveTopologyText());
+                    return;
+                }
+                if (sub === 'report' || sub === 'export') {
+                    say(agent.team.exportReportMarkdown());
+                    return;
+                }
+                if (sub === 'auto') {
+                    const toggle = (parts[1] || '').toLowerCase();
+                    const enable = toggle === 'off' || toggle === 'false' || toggle === '0'
+                        ? false
+                        : toggle === 'on' || toggle === 'true' || toggle === '1'
+                            ? true
+                            : !agent.team.state.autoAdvance;
+                    const snap = agent.team.setAutoAdvance(enable, { resetCount: enable });
+                    say(c.green(`✓ 全自动波次推进已${snap.autoAdvance ? '开启' : '关闭'}（上限 ${snap.maxAutoWaves} 波）`));
+                    return;
+                }
+                if (sub === 'dispatch' || sub === 'run') {
+                    const auto = parts.includes('--auto');
+                    if (auto)
+                        agent.team.setAutoAdvance(true, { resetCount: true });
+                    const w = agent.team.buildWaveDispatchPrompt({ isLocal: isLocalRuntime(agent.provider.r) });
+                    if (!w) {
+                        say(c.dim('当前共享任务板没有处于就绪（READY）状态的待派发任务。'));
+                        return;
+                    }
+                    say(c.green(`✓ 准备派发 ${w.ready.length} 项就绪任务（${w.ready.map(t => t.id).join(', ')}）${auto ? ' · 已开启全自动多波次推进' : ''}`));
+                    return w.prompt;
+                }
                 if (sub === 'dissolve' || sub === 'stop') {
                     agent.team.dissolveTeam('CLI 手动解散');
                     say(c.dim('协作团队已解散。'));
                     return;
                 }
                 const brief = agent.team.renderBoardPrompt({ memberId: 'captain' });
-                say(brief || c.dim('当前未组建多智能体团队。用法：/team create fullstack-dev <总目标>'));
+                say(brief || c.dim('当前未组建多智能体团队。用法：/team create fullstack-dev <总目标> | /team waves | /team dispatch --auto | /team report'));
                 return;
             }
             case 'ralph': {
@@ -822,7 +855,12 @@ async function main() {
                     return;
                 }
                 const st = agent.trajectory.stats();
+                const cd = diagnoseDeepSeekCache(agent.trajectory.events, agent.provider.r.model);
                 say(`轨迹事件 ${st.totalEvents} · 模型 ${st.llmCalls} · 工具 ${st.toolCalls}（错误 ${st.toolErrors}）· 子代理 ${st.subagents} · 团队 ${st.teamEvents}${st.avgCacheHitPct != null ? ` · 缓存命中 ${st.avgCacheHitPct}%` : ''}`);
+                if (cd.overallHitPct != null)
+                    say(`前缀缓存健康度 [${cd.grade}]：命中 ${cd.overallHitPct}% · 断层 ${cd.cacheDrops} 次 · 约省 $${cd.totalSavedUsd.toFixed(4)}`);
+                if (cd.hints?.[0])
+                    say(c.dim(`建议：${cd.hints[0]}`));
                 say(c.dim('导出完整报告：/trajectory md 或 /trajectory jsonl'));
                 return;
             }

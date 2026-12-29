@@ -20,6 +20,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
   - fail_task: Record a blocker/failure and escalate to captain via mailbox.
   - send_message / read_mailbox: Point-to-point or broadcast ("all") teammate messaging (info | handoff | review_request | blocker | finding).
   - export_report: Generate a structured Markdown collaboration report (roster, DAG deliverables, mailbox, Ralph history).
+  - set_auto_advance: Enable or disable autonomous multi-wave DAG advancement (when enabled, JANUS automatically dispatches newly unblocked waves after each turn until all tasks finish or require review).
   - ralph_init / ralph_advance: Start or advance a Ralph persistent iterative convergence loop (fresh context + structured handover + deterministic check command).
   - dissolve_team: Close the active team once all deliverables are verified.
 - Teammates spawned via Task share this exact team board and mailbox so they can claim ready tasks, hand off findings, and request cross-reviews autonomously.`,
@@ -28,7 +29,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
             properties: {
                 action: {
                     type: 'string',
-                    enum: ['create_team', 'status', 'add_member', 'add_task', 'update_task', 'retry_task', 'delete_task', 'claim_task', 'submit_review', 'complete_task', 'reject_task', 'fail_task', 'send_message', 'read_mailbox', 'export_report', 'ralph_init', 'ralph_advance', 'dissolve_team'],
+                    enum: ['create_team', 'status', 'add_member', 'add_task', 'update_task', 'retry_task', 'delete_task', 'claim_task', 'submit_review', 'complete_task', 'reject_task', 'fail_task', 'send_message', 'read_mailbox', 'export_report', 'set_auto_advance', 'ralph_init', 'ralph_advance', 'dissolve_team'],
                     description: 'Team coordination action to execute',
                 },
                 preset: { type: 'string', enum: TEAM_PRESETS.map(p => p.id), description: 'Team preset topology for create_team' },
@@ -92,6 +93,8 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                 unread_only: { type: 'boolean', description: 'Only return unread messages in read_mailbox' },
                 mark_read: { type: 'boolean', description: 'Mark returned messages as read (default true)' },
                 check_command: { type: 'string', description: 'Deterministic verification command for ralph_init' },
+                auto_advance: { type: 'boolean', description: 'Enable autonomous multi-wave DAG progression in create_team / set_auto_advance' },
+                max_waves: { type: 'integer', description: 'Maximum autonomous waves (1..30, default 10) for set_auto_advance / create_team' },
                 max_rounds: { type: 'integer', description: 'Maximum Ralph convergence rounds (1..15, default 5)' },
                 criteria: { type: 'string', description: 'Acceptance criteria for ralph_init' },
                 passed: { type: 'boolean', description: 'Whether the deterministic check passed in ralph_advance' },
@@ -111,6 +114,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
             if (act === 'retry_task') return `重置重试 · ${i.task_id || ''}`;
             if (act === 'delete_task') return `删除节点 · ${i.task_id || ''}`;
             if (act === 'export_report') return '导出团队协作战报';
+            if (act === 'set_auto_advance') return `${i.auto_advance !== false ? '开启' : '关闭'}全自动波次推进`;
             if (act === 'claim_task') return `认领 ${i.task_id || ''}${i.owner ? ` (${i.owner})` : ''}`;
             if (act === 'submit_review') return `提交复核 · ${i.task_id || ''}`;
             if (act === 'complete_task') return `完成 ${i.task_id || ''}`;
@@ -150,6 +154,8 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                         members: input.members,
                         tasks: initTasks,
                         captainModel: ctx?.model || '',
+                        autoAdvance: input.auto_advance === true,
+                        maxAutoWaves: input.max_waves || 10,
                     });
                     const brief = team.renderBoardPrompt({ memberId: actor });
                     return {
@@ -234,6 +240,13 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     return {
                         content: md,
                         display: '已生成团队战报',
+                    };
+                }
+                case 'set_auto_advance': {
+                    const snap = team.setAutoAdvance(input.auto_advance !== false, { maxWaves: input.max_waves });
+                    return {
+                        content: `Autonomous multi-wave DAG progression is now ${snap.autoAdvance ? 'ENABLED' : 'DISABLED'} (maxAutoWaves=${snap.maxAutoWaves}).`,
+                        display: snap.autoAdvance ? '全自动波次已开启' : '全自动波次已关闭',
                     };
                 }
                 case 'claim_task': {

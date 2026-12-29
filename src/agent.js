@@ -1453,6 +1453,7 @@ export class Agent {
             if ((end === 'done' || end === 'goal_continue') && pursue) {
                 await this.pursueGoal(this.abort.signal);
                 await this.pursueRalph(this.abort.signal);
+                await this.pursueTeam(this.abort.signal);
             }
         }
         catch (e) {
@@ -1903,6 +1904,81 @@ export class Agent {
             await this.runMicrocompact?.({ force: true }).catch(() => { });
             this.ui.info(`Ralph 第 ${adv.ralph.round}/${adv.ralph.maxRounds} 轮未通过验收，自动携带交接简报进入第 ${adv.ralph.round + 1}/${adv.ralph.maxRounds} 轮纠错…`);
             this.messages.push({ role: 'user', kind: 'ralph', ts: Date.now(), content: [{ type: 'text', text: adv.nextPrompt }] });
+            const nextEnd = await this.loop(signal);
+            if (nextEnd !== 'done' && nextEnd !== 'goal_continue')
+                return;
+        }
+    }
+    /**
+     * 2.42.0：多智能体协作团队全自主多波次推进（pursueTeam）——开启 team.autoAdvance 后，
+     * 每轮结束自动检查 DAG 是否有新解锁的 READY 波次并继续派发，直至全部任务完成、进入人工复核、出现失败或达到防空转/波次上限。
+     */
+    async pursueTeam(signal) {
+        let lastSignature = '';
+        let stalledWaves = 0;
+        for (;;) {
+            const tm = this.team;
+            if (!tm?.active || !tm.state?.autoAdvance || signal.aborted || this.stopRequested || this.mode === 'plan')
+                return;
+            // 若还有后台子 Agent/命令待自动唤醒，先挂起等待它们完成后再推进下一波次
+            const canAutoWake = typeof this.onBackgroundDone === 'function'
+                && (typeof this.canAutoResumeBackground !== 'function' || this.canAutoResumeBackground());
+            if (canAutoWake && (this.hasTaskNotes || this.hasPendingBackgroundWork()))
+                return;
+
+            const snap = tm.snapshot();
+            if (snap.stats.inProgress > 0)
+                return;
+            const onLocal = isLocalRuntime(this.provider?.r);
+            const nextWave = tm.buildWaveDispatchPrompt({ isLocal: onLocal, waveNumber: (tm.state.autoWaveCount || 0) + 1 });
+            if (!nextWave) {
+                tm.setAutoAdvance(false);
+                if (snap.stats.total > 0 && snap.stats.completed === snap.stats.total) {
+                    tm._emit?.('team.autowave.done', `协作团队「${snap.name}」全部 ${snap.stats.total} 项 DAG 任务已全自动推进完成`, {
+                        completed: snap.stats.completed,
+                        waves: tm.state.autoWaveCount || 0,
+                    });
+                    this.ui.info(`多智能体团队「${snap.name}」全部 ${snap.stats.total} 项 DAG 任务已全自动推进完成！`);
+                }
+                else if (snap.stats.review > 0) {
+                    this.ui.info(`当前有 ${snap.stats.review} 项任务处于「交叉复核」，全自动波次推进已暂停等待复核放行。`);
+                }
+                else if (snap.stats.failed > 0) {
+                    this.ui.warn(`当前有 ${snap.stats.failed} 项任务失败/阻塞，全自动波次推进已暂停等待重试或介入。`);
+                }
+                return;
+            }
+            if (nextWave.signature === lastSignature) {
+                stalledWaves++;
+                if (stalledWaves >= 1) {
+                    tm.setAutoAdvance(false);
+                    this.ui.warn(`全自动波次推进检测到就绪队列停滞（${nextWave.ready.map(t => t.id).join(', ')} 未发生状态推进），已自动停止防空转。`);
+                    return;
+                }
+            }
+            else {
+                stalledWaves = 0;
+                lastSignature = nextWave.signature;
+            }
+            const limit = Math.max(1, Number(tm.state.maxAutoWaves) || 10);
+            if ((tm.state.autoWaveCount || 0) >= limit) {
+                tm.setAutoAdvance(false);
+                this.ui.warn(`多智能体全自动波次推进已达到上限（${limit} 波），已暂停并保留当前 DAG 进度。`);
+                return;
+            }
+            tm.state.autoWaveCount = (tm.state.autoWaveCount || 0) + 1;
+            tm._save?.();
+            tm._emit?.('team.autowave.next', `自动推进第 ${tm.state.autoWaveCount}/${limit} 波：${nextWave.ready.map(t => t.id).join(', ')}`, {
+                wave: tm.state.autoWaveCount,
+                taskIds: nextWave.ready.map(t => t.id),
+            });
+            // 进入下一波次前重置单轮保护计数，保持长程多波次不误触单轮限制
+            this.loopGuard.reset();
+            this.turnTools = this.turnExplore = 0;
+            this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
+            this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
+            this.ui.info(`多智能体团队自动推进第 ${tm.state.autoWaveCount}/${limit} 波（就绪：${nextWave.ready.map(t => t.id).join(', ')}）…`);
+            this.messages.push({ role: 'user', kind: 'team', ts: Date.now(), content: [{ type: 'text', text: nextWave.prompt }] });
             const nextEnd = await this.loop(signal);
             if (nextEnd !== 'done' && nextEnd !== 'goal_continue')
                 return;

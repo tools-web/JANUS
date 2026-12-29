@@ -129,6 +129,9 @@ function emptyTeamState(sid) {
         preset: '',
         goal: '',
         captainModel: '',
+        autoAdvance: false,
+        maxAutoWaves: 10,
+        autoWaveCount: 0,
         createdAt: 0,
         updatedAt: 0,
         members: [],
@@ -209,7 +212,7 @@ export class AgentTeam {
         return Boolean(this.state.active);
     }
 
-    createTeam({ name, preset = 'fullstack-dev', goal = '', members, tasks = [], captainModel = '' } = {}) {
+    createTeam({ name, preset = 'fullstack-dev', goal = '', members, tasks = [], captainModel = '', autoAdvance = false, maxAutoWaves = 10 } = {}) {
         const p = getTeamPreset(preset);
         const now = Date.now();
         const rawMembers = Array.isArray(members) && members.length
@@ -236,6 +239,9 @@ export class AgentTeam {
             preset: p ? p.id : (preset || 'custom'),
             goal: String(goal || '').trim(),
             captainModel: String(captainModel || ''),
+            autoAdvance: Boolean(autoAdvance),
+            maxAutoWaves: Math.max(1, Math.min(30, Math.floor(Number(maxAutoWaves) || 10))),
+            autoWaveCount: 0,
             createdAt: now,
             updatedAt: now,
             members: normalizedMembers,
@@ -260,6 +266,7 @@ export class AgentTeam {
         if (!this.state.active)
             return this.snapshot();
         this.state.active = false;
+        this.state.autoAdvance = false;
         for (const m of this.state.members) {
             if (m.status === 'working' || m.status === 'reviewing')
                 m.status = 'idle';
@@ -268,6 +275,70 @@ export class AgentTeam {
         this._save();
         this._emit('team.dissolved', `解散协作团队「${this.state.name}」${reason ? `：${reason}` : ''}`, { teamId: this.state.teamId, reason });
         return this.snapshot();
+    }
+
+    /** 2.42.0：开启/关闭多波次 DAG 全自动推进模式（pursueTeam） */
+    setAutoAdvance(enabled, { maxWaves, resetCount = false } = {}) {
+        this.state.autoAdvance = Boolean(enabled);
+        if (Number.isFinite(Number(maxWaves)) && Number(maxWaves) >= 1)
+            this.state.maxAutoWaves = Math.max(1, Math.min(30, Math.floor(Number(maxWaves))));
+        if (resetCount)
+            this.state.autoWaveCount = 0;
+        this._save();
+        this._emit('team.autowave.config', `${this.state.autoAdvance ? '已开启' : '已关闭'}全自动波次推进（上限 ${this.state.maxAutoWaves} 波）`, {
+            autoAdvance: this.state.autoAdvance,
+            maxAutoWaves: this.state.maxAutoWaves,
+        });
+        return this.snapshot();
+    }
+
+    /** 2.42.0：生成单波次就绪任务派发提示词（桌面端、CLI 与 Agent.pursueTeam 共用单一真源） */
+    buildWaveDispatchPrompt({ isLocal = false, waveNumber = 0 } = {}) {
+        const ready = this.getReadyTasks();
+        if (!ready.length)
+            return null;
+        const readyIds = new Set(ready.map(t => t.id));
+        const dag = this.computeDagWaves();
+        const conflicts = (dag.fileConflicts || []).filter(c => c.taskIds.some(tid => readyIds.has(tid)));
+        const taskLines = ready.map(t => {
+            const fls = t.files?.length ? ` · files=${t.files.join(',')}` : '';
+            return `- [${t.id} v${t.version}] (${t.role}/${t.agentType}, priority=${t.priority}${fls}) ${t.title}${t.description ? `：${t.description}` : ''}`;
+        }).join('\n');
+        const conflictWarn = conflicts.length
+            ? `\n\n⚠ **同波次文件写冲突提醒**：${conflicts.map(c => `\`${c.file}\` 被 ${c.taskIds.join(' / ')} 同时声明`).join('；')}。请勿并发改写同一文件——先为冲突任务补充 \`blocked_by\` 串行化，或先只派发其中一个任务。`
+            : '';
+        const waveTag = waveNumber > 0 ? ` · 第 ${waveNumber} 波自动推进` : '';
+        const prompt = isLocal
+            ? `【多智能体团队任务板推进（本机单槽顺序执行${waveTag}）】\n当前就绪任务：\n${taskLines}${conflictWarn}\n\n请按优先级逐项使用 \`AgentTeam(action="claim_task")\` 认领并亲自完成（本地单槽引擎不并发派发子 Agent），每项完成后调用 \`AgentTeam(action="complete_task")\` 解锁下游依赖。`
+            : `【多智能体协作团队 · 并行派发全部就绪任务${waveTag}】\n当前共享任务板「${this.state.name || '协作团队'}」有 ${ready.length} 项就绪（READY）任务：\n${taskLines}${conflictWarn}\n\n请作为队长（Captain）：\n1. 在**同一轮回复**中并发调用 \`Task\` 并为每个无写冲突的就绪任务直接传入 \`team_task_id\`（例如 \`team_task_id: "${ready[0].id}"\`），系统将自动按花名册分层（Pro/Flash）完成 CAS 原子认领、注入上游依赖产出与未读邮箱、并在完成后自动标记完成并汇报新解锁的下游任务；\n2. 严禁让并行队员同时编辑同一个文件；需要复用父会话分析时设置 \`fork_context: true\`；\n3. 本波次完成后如解锁新波次 READY 任务，继续推进直至全部 DAG 任务完成验收。`;
+        const signature = ready.map(t => `${t.id}:v${t.version}`).join(',');
+        return { prompt, ready, conflicts, signature };
+    }
+
+    /** 2.42.0：生成文本版 DAG 波次拓扑图（用于 CLI /team waves 与纯文本汇报） */
+    renderWaveTopologyText() {
+        const snap = this.snapshot();
+        if (!snap.tasks.length)
+            return '当前共享任务板暂无任务节点。';
+        const byId = new Map(snap.tasks.map(t => [t.id, t]));
+        const lines = [
+            `协作团队「${snap.name || '未命名'}」DAG 波次拓扑（关键路径 ${snap.dag.criticalPathDepth} 层 · 进度 ${snap.stats.completed}/${snap.stats.total} · ${snap.stats.progressPct}%${snap.autoAdvance ? ' · ⚡全自动波次' : ''}）`,
+        ];
+        for (const w of snap.dag.waves) {
+            const items = w.taskIds.map(id => {
+                const t = byId.get(id);
+                if (!t) return id;
+                const st = t.status === 'completed' ? '✓' : t.ready ? 'READY' : t.status;
+                return `[${t.id}:${st}] ${t.title}`;
+            });
+            lines.push(`  Wave ${w.wave + 1}: ${items.join('  |  ')}`);
+        }
+        if (snap.dag.fileConflicts?.length) {
+            lines.push('  ⚠ 同波次文件写冲突：');
+            for (const c of snap.dag.fileConflicts)
+                lines.push(`    - Wave ${c.wave + 1}: ${c.file} (${c.taskIds.join(' / ')})`);
+        }
+        return lines.join('\n');
     }
 
     setMemberStatus(memberId, patch = {}) {
