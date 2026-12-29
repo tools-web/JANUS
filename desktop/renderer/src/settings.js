@@ -26,7 +26,7 @@ const GROUPS = [
             { id: 'shortcuts', label: '键盘快捷键', icon: 'keyboard', keywords: '快捷键' },
         ]],
     ['模型', [
-            { id: 'providers', label: '模型服务', icon: 'spark', keywords: 'API Key 中转 DeepSeek 通义 Kimi Ollama Basalt Strata 本地 OpenAI Claude 思考 effort 子 Agent 压缩' },
+            { id: 'providers', label: '模型服务', icon: 'spark', keywords: 'API Key 中转 DeepSeek 通义 Kimi Ollama Basalt Strata 本地 OpenAI Messages 思考 effort 子 Agent 团队 压缩' },
             { id: 'websearch', label: '联网搜索', icon: 'search', keywords: '搜索 web search 智谱 bing tavily brave 联网' },
             { id: 'usage', label: '用量', icon: 'chart', keywords: 'token 费用 KV 缓存 轨迹 诊断' },
         ]],
@@ -61,7 +61,7 @@ const GROUPS = [
             { id: 'computer', label: '电脑操作', icon: 'monitor', keywords: 'computer use 电脑 桌面 鼠标 键盘 截屏 截图 点击 窗口 控件 键鼠 输入 自检 UIA' },
         ]],
     ['其他', [
-            { id: 'import', label: '导入', icon: 'import', keywords: 'Claude Code Codex 迁移' },
+            { id: 'import', label: '导入', icon: 'import', keywords: 'DeepSeek Harness dsh 迁移 导入 配置' },
             { id: 'archived', label: '已归档', icon: 'archive', keywords: '归档 会话' },
             { id: 'diag', label: '诊断', icon: 'pulse', keywords: '网络 日志' },
             { id: 'about', label: '关于与更新', icon: 'info', keywords: '版本 帮助 使用说明 自动更新 升级 检查更新 release latest.json' },
@@ -306,8 +306,8 @@ async function generalPage(el) {
         ),
         ...section('上下文与预算'),
         group(
-            stackRow('上下文压缩档位', '长任务里保留多少历史、多早开始压缩。强档保留更多细节（适合 Claude、DeepSeek、GLM 等大模型）；弱档压得更狠、更省、更稳（适合 flash / mini 这类小模型）。自动按模型名判断', seg([['auto', '自动'], ['strong', '强档'], ['standard', '标准'], ['weak', '弱档']], cfg.contextProfile ?? 'auto', v => void save({ contextProfile: v === 'auto' ? null : v }, true))),
-            stackRow('采样档位', '控制模型的温度 / top-p。精确档略微降温，工具调用和拿 flag 更稳、少瞎编；均衡档更接近各家默认；发散档升温，适合头脑风暴 / 多路试解。思考模型（Claude 5、OpenAI 推理档）不接受自定义温度，会自动忽略', seg([['precise', '精确'], ['balanced', '均衡'], ['diverse', '发散']], cfg.sampling ?? 'precise', v => void save({ sampling: v }, true))),
+            stackRow('上下文压缩档位', '长任务里保留多少历史、多早开始压缩。强档保留更多细节（适合 DeepSeek、GLM、Qwen、GPT 等大模型）；弱档压得更狠、更省、更稳（适合 flash / mini 这类小模型）。自动按模型名判断', seg([['auto', '自动'], ['strong', '强档'], ['standard', '标准'], ['weak', '弱档']], cfg.contextProfile ?? 'auto', v => void save({ contextProfile: v === 'auto' ? null : v }, true))),
+            stackRow('采样档位', '控制模型的温度 / top-p。精确档略微降温，工具调用和拿 flag 更稳、少瞎编；均衡档更接近各家默认；发散档升温，适合头脑风暴 / 多路试解。思考模型不接受自定义温度，会自动忽略', seg([['precise', '精确'], ['balanced', '均衡'], ['diverse', '发散']], cfg.sampling ?? 'precise', v => void save({ sampling: v }, true))),
             stackRow('会话预算（可选）', '给单条会话设个总花费上限：模型自己看得到，用到约 8 成会提醒收尾、到顶就停下（子 Agent / 目标检查的花费也算在内）。两个都填按先到为准；留空不限制。JANUS 不限步数又免确认，长任务容易悄悄烧，这个兜底', h('div', { style: 'display:flex; gap:10px; align-items:center; flex-wrap:wrap' }, numInput(cfg.budgetTokens, 'token 上限', v => void save({ budgetTokens: v }, true), '160px'), h('span', { class: 'field-hint', style: 'margin:0' }, 'tokens'), numInput(cfg.budgetUSD, '花费上限', v => void save({ budgetUSD: v }, true), '120px'), h('span', { class: 'field-hint', style: 'margin:0' }, '美元'))),
         ),
         ...section('常规'),
@@ -317,7 +317,7 @@ async function generalPage(el) {
                     await setPrefs({ homeDir: dir });
                     homeLabel.textContent = shortPath(dir);
                 }
-            } }, '更改')), row('发送方式', null, seg([['enter', 'Enter 发送'], ['ctrl-enter', 'Ctrl+Enter 发送']], p.sendKey, v => void setPrefs({ sendKey: v }))), row('新会话默认联网', 'Claude 联网搜索和抓取网页（输入栏的「联网」可以按会话切换）', toggle(p.web, v => void setPrefs({ web: v }))), row('完成通知', '窗口不在前台时，任务完成或需要你确认会弹系统通知', toggle(p.notify, v => void setPrefs({ notify: v }))), row('关闭前确认', '有会话在运行时，关闭窗口前先问你', toggle(p.confirmClose, v => void setPrefs({ confirmClose: v }))), row('关闭后留在后台', '关闭窗口时 JANUS 留在系统托盘继续运行（定时任务需要）', toggle(p.tray, v => void setPrefs({ tray: v }))), row('开机启动', '登录 Windows 后在后台启动 JANUS', toggle(p.launchAtLogin, v => void setPrefs({ launchAtLogin: v }))), row('网络代理', '默认跟随系统代理（Clash 等开了“系统代理”就能用）', seg([['system', '跟随系统'], ['direct', '不使用'], ['custom', '自定义']], ['system', 'direct'].includes(p.proxy) ? p.proxy : 'custom', v => {
+            } }, '更改')), row('发送方式', null, seg([['enter', 'Enter 发送'], ['ctrl-enter', 'Ctrl+Enter 发送']], p.sendKey, v => void setPrefs({ sendKey: v }))), row('新会话默认联网', '允许模型联网搜索和抓取网页（输入栏的「联网」可以按会话切换）', toggle(p.web, v => void setPrefs({ web: v }))), row('完成通知', '窗口不在前台时，任务完成或需要你确认会弹系统通知', toggle(p.notify, v => void setPrefs({ notify: v }))), row('关闭前确认', '有会话在运行时，关闭窗口前先问你', toggle(p.confirmClose, v => void setPrefs({ confirmClose: v }))), row('关闭后留在后台', '关闭窗口时 JANUS 留在系统托盘继续运行（定时任务需要）', toggle(p.tray, v => void setPrefs({ tray: v }))), row('开机启动', '登录 Windows 后在后台启动 JANUS', toggle(p.launchAtLogin, v => void setPrefs({ launchAtLogin: v }))), row('网络代理', '默认跟随系统代理（Clash 等开了“系统代理”就能用）', seg([['system', '跟随系统'], ['direct', '不使用'], ['custom', '自定义']], ['system', 'direct'].includes(p.proxy) ? p.proxy : 'custom', v => {
             proxyInput.hidden = v !== 'custom';
             if (v !== 'custom')
                 void setPrefs({ proxy: v });
@@ -345,7 +345,7 @@ async function appearancePage(el) {
     };
     append(el, [
         ...title('外观'),
-        group(row('主题', null, seg([['system', '跟随系统', 'monitor'], ['light', '浅色', 'sun'], ['dark', '深色', 'moon']], p.theme, v => void set({ theme: v }), 'icons')), row('强调色', 'JANUS 界面的主色；NextCTF 紫来自参考项目的配色', seg([['green', '默认绿'], ['indigo', 'NextCTF 紫']], p.accent || 'green', v => void set({ accent: v }))), row('对话字体', '对话记录使用的字体', seg([['sans', '默认'], ['serif', '衬线']], p.transcriptFont, v => void set({ transcriptFont: v }))), row('对话文字大小', '对话记录文本的大小', seg(sizes.map(([id, l]) => [id, l]), size, v => void set({ fontSize: sizes.find(s => s[0] === v)[2] }))), row('对话记录宽度', '对话记录栏和输入栏的最大宽度', seg([['narrow', '窄版'], ['medium', '中等'], ['wide', '宽幅']], p.width, v => void set({ width: v }))), row('对话视图', '工具步骤显示多少。详细：全部展开；标准：步骤多时收起；精简：只看结论（Ctrl+O 轮换）', seg([['verbose', '详细'], ['normal', '标准'], ['summary', '精简']], p.view ?? 'normal', v => void set({ view: v }))), row('动效', '减少流式回复和其他界面元素中的动画效果', seg([['system', '系统'], ['reduced', '减弱']], p.motion, v => void set({ motion: v }))), row('侧边栏会话分组', null, seg([['date', '按时间'], ['project', '按项目']], p.groupBy, v => void set({ groupBy: v })))),
+        group(row('主题', null, seg([['system', '跟随系统', 'monitor'], ['light', '浅色', 'sun'], ['dark', '深色', 'moon']], p.theme, v => void set({ theme: v }), 'icons')), row('强调色', 'JANUS 界面的主色，支持默认绿与靛蓝紫两种强调色', seg([['green', '默认绿'], ['indigo', '靛蓝紫']], p.accent || 'green', v => void set({ accent: v }))), row('对话字体', '对话记录使用的字体', seg([['sans', '默认'], ['serif', '衬线']], p.transcriptFont, v => void set({ transcriptFont: v }))), row('对话文字大小', '对话记录文本的大小', seg(sizes.map(([id, l]) => [id, l]), size, v => void set({ fontSize: sizes.find(s => s[0] === v)[2] }))), row('对话记录宽度', '对话记录栏和输入栏的最大宽度', seg([['narrow', '窄版'], ['medium', '中等'], ['wide', '宽幅']], p.width, v => void set({ width: v }))), row('对话视图', '工具步骤显示多少。详细：全部展开；标准：步骤多时收起；精简：只看结论（Ctrl+O 轮换）', seg([['verbose', '详细'], ['normal', '标准'], ['summary', '精简']], p.view ?? 'normal', v => void set({ view: v }))), row('动效', '减少流式回复和其他界面元素中的动画效果', seg([['system', '系统'], ['reduced', '减弱']], p.motion, v => void set({ motion: v }))), row('侧边栏会话分组', null, seg([['date', '按时间'], ['project', '按项目']], p.groupBy, v => void set({ groupBy: v })))),
     ]);
 }
 // ───────────────────────── 个性化 ─────────────────────────
@@ -357,7 +357,7 @@ async function personalPage(el) {
     const p = h('textarea', { class: 'textarea', style: 'min-height:220px', placeholder: '这个项目的构建 / 测试命令、架构、约定……（可以在会话里输入 /init 自动生成）' });
     p.value = m.project;
     append(el, [
-        ...title('个性化', 'JANUS 每次开会话都会读这些说明。项目里已有的 AGENTS.md、CLAUDE.md 也会一起读取。'),
+        ...title('个性化', 'JANUS 每次开会话都会读这些说明。项目里已有的 AGENTS.md、DEEPSEEK.md 也会一起读取。'),
         group(stackRow('自定义指令', `对所有项目生效 · ${shortPath(m.globalPath)}`, g, h('button', { class: 'btn primary sm', onclick: async () => {
                 await call('memory.save', 'global', loc, g.value).catch(errorToast);
                 toast('已保存');
@@ -545,8 +545,8 @@ function profileForm(cfg, p, done) {
     let capsGeneration = 0;
     let localCheck;
     const name = h('input', { class: 'input', value: p?.name ?? '', placeholder: '例如 deepseek、glm', disabled: !isNew });
-    const type = h('select', { class: 'select' }, h('option', { value: 'anthropic' }, 'Claude 协议（Anthropic）'), h('option', { value: 'openai' }, 'OpenAI 兼容'));
-    type.value = p?.type ?? 'openai';
+    const type = h('select', { class: 'select' }, h('option', { value: 'anthropic' }, 'Messages 协议（DeepSeek / GLM / 兼容）'), h('option', { value: 'openai' }, 'OpenAI 兼容'));
+    type.value = p?.type ?? 'anthropic';
     const base = h('input', { class: 'input mono', 'data-k': 'baseURL', value: p?.baseURL ?? '', placeholder: 'https://api.deepseek.com' });
     const model = h('input', { class: 'input mono', 'data-k': 'model', value: p?.model ?? '', placeholder: 'deepseek-v4-pro' });
     const key = h('input', { class: 'input mono', type: 'password', placeholder: p?.hasKey ? `已设置 ${p.keyHint ?? ''}（留空不修改）` : '粘贴 API Key（多把用逗号分隔自动轮换），或写 env:变量名' });
@@ -561,7 +561,7 @@ function profileForm(cfg, p, done) {
     const authRow = field('认证方式', '中转站有的认 x-api-key，有的认 Bearer；拿不准就选“两个都带”', auth);
     const cacheTtl = h('select', { class: 'select', 'data-k': 'promptCacheTtl' }, h('option', { value: '' }, '默认（5 分钟 · 推荐日常连续对话）'), h('option', { value: '5m' }, '5 分钟（标准写入倍率）'), h('option', { value: '1h' }, '1 小时（长停顿会话；代理不支持时自动回退）'));
     cacheTtl.value = ['5m', '1h'].includes(p?.promptCacheTtl) ? p.promptCacheTtl : '';
-    const cacheTtlRow = field('Prompt Cache TTL', '仅 Anthropic 协议生效；闲置超时后下轮会自动零开销清理旧工具输出再重建缓存', cacheTtl);
+    const cacheTtlRow = field('Prompt Cache TTL', '仅 Messages 协议生效；闲置超时后下轮会自动零开销清理旧工具输出再重建缓存', cacheTtl);
     const maxTokens = h('input', { class: 'input', 'data-k': 'maxTokens', inputmode: 'numeric', value: String(p?.maxTokens ?? ''), placeholder: p?.effMaxTokens ? `最大输出（默认 ${p.effMaxTokens}）` : '最大输出（默认）', style: 'width:190px' });
     // Keep the exact override separate from model estimates. A number input can
     // turn an incomplete value (e.g. "1e") into "", indistinguishable from reset.
@@ -732,7 +732,7 @@ function profileForm(cfg, p, done) {
             vision = 'auto';
             visionSeg.querySelectorAll('button').forEach(button => button.classList.toggle('on', button.dataset.v === 'auto'));
         }
-        auth.value = x.name === 'claude-relay' ? 'both' : 'key';
+        auth.value = x.name === 'deepseek-relay' ? 'both' : 'key';
         note.hidden = !x.note;
         note.textContent = x.note ?? '';
         keyLink.hidden = !x.keyUrl;
@@ -930,7 +930,7 @@ function profileForm(cfg, p, done) {
     const element = h('div', { class: 'form' },
         isNew ? field('选择服务', '选一个常用服务，自动填好地址和推荐模型', h('div', null, presetEl, note)) : null,
         field('名称', null, name), field('协议', 'DeepSeek / GLM 两种协议都支持；工具调用都能用', type),
-        field('API 地址', 'Claude 填到域名即可；OpenAI 兼容一般以 /v1 或 /v4 结尾', base),
+        field('API 地址', 'Messages 协议一般填到 /anthropic（如 https://api.deepseek.com/anthropic）；OpenAI 兼容一般以 /v1 或 /v4 结尾', base),
         field('API Key', null, key, keyLink), authRow, cacheTtlRow,
         field('模型', '可以手动填写，也可以从服务商获取', h('div', { style: 'display:flex; flex-direction:column; gap:8px; width:100%' }, h('div', { class: 'profile-model-input' }, model, fetchBtn), modelList)),
         localCheck.element, contextRow, visionRow, thinkRow,
@@ -983,7 +983,7 @@ async function providersPage(el, banner) {
         formHolder.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
     const draw = (c) => {
-        list.replaceChildren(...c.profiles.map(p => h('div', { class: 'item-row prow' }, h('span', { class: `fam fam-${p.family}` }, (FAMILY_LABEL[p.family] || p.name).slice(0, 2)), h('div', { class: 'body' }, h('b', null, p.name, c.provider === p.name ? h('span', { class: 'badge accent' }, '默认') : null, h('span', { class: 'badge' }, p.type === 'anthropic' ? 'Claude 协议' : 'OpenAI 兼容'), !p.hasKey && !p.authOptional ? h('span', { class: 'badge amber' }, '缺少 Key') : p.fromEnv ? h('span', { class: 'badge' }, '环境变量') : null), h('small', null, h('span', { class: 'mono' }, p.model || '(未设置模型)'), ` · ${p.baseURL}`), ollamaLocationHint(p), h('div', { class: 'caps' }, capChips(p))), c.provider !== p.name ? h('button', { class: 'btn sm ghost', onclick: async () => {
+        list.replaceChildren(...c.profiles.map(p => h('div', { class: 'item-row prow' }, h('span', { class: `fam fam-${p.family}` }, (FAMILY_LABEL[p.family] || p.name).slice(0, 2)), h('div', { class: 'body' }, h('b', null, p.name, c.provider === p.name ? h('span', { class: 'badge accent' }, '默认') : null, h('span', { class: 'badge' }, p.type === 'anthropic' ? 'Messages 协议' : 'OpenAI 兼容'), !p.hasKey && !p.authOptional ? h('span', { class: 'badge amber' }, '缺少 Key') : p.fromEnv ? h('span', { class: 'badge' }, '环境变量') : null), h('small', null, h('span', { class: 'mono' }, p.model || '(未设置模型)'), ` · ${p.baseURL}`), ollamaLocationHint(p), h('div', { class: 'caps' }, capChips(p))), c.provider !== p.name ? h('button', { class: 'btn sm ghost', onclick: async () => {
                 await save({ provider: p.name });
                 draw(S.config);
             } }, '设为默认') : null, (p.hasKey || p.authOptional) ? h('button', { class: 'btn sm ghost', title: '测试这个模型能不能自动调用工具、子 Agent 和 Skill', onclick: () => probeDialog({ name: p.name, type: p.type, baseURL: p.baseURL, model: p.model, integration: p.integration, apiMode: p.apiMode }, `${p.name} · ${p.model}`) }, icon('pulse'), '自检') : null, h('button', { class: 'btn sm', onclick: () => openForm(c, p) }, '编辑'), !p.builtin ? iconBtn('trash', '删除', async () => {
@@ -1002,23 +1002,55 @@ async function providersPage(el, banner) {
     fallback.addEventListener('change', () => void save({ fallbackModel: fallback.value.trim() || null }));
     const compact = h('input', { class: 'input', type: 'number', value: cfg.compactAt ? String(cfg.compactAt) : '', placeholder: '窗口的 80%', style: 'width:160px' });
     compact.addEventListener('change', () => void save({ compactAt: Number(compact.value) || null }));
+    const dsProfile = cfg.profiles.find(p => p.name === 'deepseek' || p.family === 'deepseek');
+    const dsQuickCard = h('div', { class: 'ds-quick-card' },
+        h('div', { class: 'ds-quick-meta' },
+            h('b', null, 'DeepSeek Harness 深度适配快捷配置'),
+            h('small', null, '推荐「deepseek-v4-pro（主控 / 架构 / 审查）+ deepseek-v4.1-flash（并发子代理 / 团队队员）」分层组合，原生支持 Prefix Cache 90% 缓存复用与思考力度控制。'),
+        ),
+        h('div', { class: 'ds-quick-actions' },
+            h('button', {
+                type: 'button',
+                class: 'btn sm primary',
+                onclick: () => openForm(S.config || cfg, dsProfile || {
+                    name: 'deepseek',
+                    type: 'anthropic',
+                    baseURL: 'https://api.deepseek.com/anthropic',
+                    model: 'deepseek-v4-pro',
+                    family: 'deepseek',
+                }),
+            }, icon('zap'), dsProfile?.hasKey ? '管理 DeepSeek' : '配置 DeepSeek（推荐）'),
+            h('button', {
+                type: 'button',
+                class: 'btn sm',
+                title: '将子 Agent 与多智能体团队快模型设为 deepseek-v4.1-flash',
+                onclick: async () => {
+                    const spec = dsProfile ? `${dsProfile.name}/deepseek-v4.1-flash` : 'deepseek-v4.1-flash';
+                    sub.value = spec;
+                    await save({ subagentModel: spec });
+                    toast(`已开启 Pro + Flash 团队分层：子代理模型 = ${spec}`, 'ok', 2200);
+                },
+            }, icon('layers'), '一键启用 Pro + Flash 分层'),
+        ),
+    );
     append(el, [
-        ...title('模型服务', '支持 Claude 官方 API 和中转站、OpenAI、xAI Grok、Google Gemini、DeepSeek、智谱 GLM（含 Coding Plan）、Kimi、通义、Mistral、硅基流动、OpenRouter、Ollama、LM Studio、Basalt、Strata 等。Basalt / Strata 可先检测并检查本地服务信息；状态检查不运行模型，工具自检会发送固定测试内容。Basalt 强制单模型直跑、不开子 Agent。'),
+        ...title('模型服务', '原生深度适配 DeepSeek（Messages / OpenAI 双协议、1M 上下文、思考力度、Prefix Cache 90% 复用与多智能体协作团队），同时支持智谱 GLM（含 Coding Plan）、OpenAI、xAI Grok、Google Gemini、Kimi、通义、Mistral、硅基流动、OpenRouter 以及 Ollama、LM Studio、Basalt、Strata 等本机引擎。Basalt 强制单模型直跑、不开子 Agent。'),
         banner ? h('div', { class: 'notice warn' }, icon('alert'), h('span', null, banner)) : null,
+        dsQuickCard,
         list,
         h('div', { style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: () => openForm(cfg, null) }, icon('plus'), '添加服务'),
             h('button', { class: 'btn', onclick: () => void call('textChat.open').catch(errorToast) }, '打开多模型文本对话')),
         formHolder,
         ...section('模型行为'),
         group(
-            row('思考力度', 'Claude 的 effort；OpenAI / Gemini / DeepSeek（dsh Messages 协议自动映射 low/high/max）/ GLM / grok-3-mini 的 reasoning_effort；grok-4 固定思考，不受这里影响；默认由模型决定', seg([['', '默认'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', '最大']], cfg.effort ?? '', v => void save({ effort: v || null }, true))),
+            row('思考力度', 'DeepSeek（Messages 协议自动映射 low/high/max）/ OpenAI / Gemini / GLM / grok-3-mini 的推理深度控制；固定思考模型不受此项影响；默认由模型决定', seg([['', '默认'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', '最大']], cfg.effort ?? '', v => void save({ effort: v || null }, true))),
             row('显示思考过程', '显示模型的思考内容（DeepSeek / GLM 的思考总会返回，这里只控制显示）', toggle(cfg.showThinking, v => void save({ showThinking: v }, true))),
-            row('子 Agent 模型', '探索者等子 Agent 可以用更快更便宜的联网模型，例如 deepseek-flash、deepseek-chat、glm-5.3-flash、claude-sonnet-5-5', sub),
+            row('子 Agent / 团队加速模型', '探索者、侦察兵和团队并行队员可以用更快更便宜的联网模型，例如 deepseek-v4.1-flash、deepseek-flash、deepseek-chat、glm-5.3-flash', sub),
             row('子 Agent 思考力度', '默认跟主会话一样；主会话开到高 / 最高时，查找类子 Agent 不必想那么久，设成「中」更快更省。智能体自己在 .md 头部写了 effort 的以它为准', seg([['', '跟主会话'], ['low', '低'], ['medium', '中'], ['high', '高']], cfg.subagentEffort ?? '', v => void save({ subagentEffort: v || null }))),
-            row('在线模型子 Agent 并发上限', '联网模型（DeepSeek / GLM / Claude / OpenAI 等）可自由并发派出多个子 Agent 并行探索、代码审查、多路取证攻防与并行工作流分支；本地模型始终严禁并发以保护显存与 KV 缓存', seg([['4', '4 个'], ['8', '8 个'], ['16', '16 个'], ['32', '32 个'], ['unlimited', '不限']], cfg.maxParallelAgents === 'unlimited' ? 'unlimited' : ([4, 8, 16, 32].includes(Number(cfg.maxParallelAgents)) ? String(cfg.maxParallelAgents) : '16'), v => void save({ maxParallelAgents: v === 'unlimited' ? 'unlimited' : Number(v) }, true))),
+            row('在线模型子 Agent 并发上限', '联网模型（DeepSeek / GLM / OpenAI 等）可自由并发派出多个子 Agent 与团队队员并行探索、代码审查、多路取证攻防与并行工作流分支；本地模型始终严禁并发以保护显存与 KV 缓存', seg([['4', '4 个'], ['8', '8 个'], ['16', '16 个'], ['32', '32 个'], ['unlimited', '不限']], cfg.maxParallelAgents === 'unlimited' ? 'unlimited' : ([4, 8, 16, 32].includes(Number(cfg.maxParallelAgents)) ? String(cfg.maxParallelAgents) : '16'), v => void save({ maxParallelAgents: v === 'unlimited' ? 'unlimited' : Number(v) }, true))),
             row('本地模式下的子 Agent', '主模型是本机模型（Basalt / Strata / Ollama / LM Studio / llama.cpp 等）时：默认严禁开启子 Agent，全部由主模型单流顺序执行（本机一次只跑一个请求，不会抢占显存和冲掉 KV 缓存）。其中 Basalt 强制单模型直跑、始终关闭子 Agent；其他本机服务选「云端探索并行」时仅探索类子 Agent 可走云端并行', seg([['local', '不开子 Agent（推荐）'], ['configured', '云端探索并行']], cfg.localSubagents ?? 'local', v => void save({ localSubagents: v }, true))),
-            row('备用模型', '主模型过载、限流或服务端出错（重试几次仍失败）时，这一轮自动换用它接着做；写成「服务/模型」可以换到另一家（例如 GLM/glm-5.3），这样主服务余额或额度用完时，这条会话也会自动改用它接着干。只写模型名就是同一个服务里的另一个模型，例如 deepseek-v4-pro', fallback),
-            row('自动压缩', '上下文超过这个 token 数时：先清理较早的工具结果，还不够再写摘要（DeepSeek 联网模型按 dsh 协议优先复用前缀缓存压缩，省约 90% 缓存费并保留完整细节）。留空 = 按模型窗口自动计算', compact),
+            row('备用模型', '主模型过载、限流或服务端出错（重试几次仍失败）时，这一轮自动换用它接着做；写成「服务/模型」可以换到另一家（例如 GLM/glm-5.4），这样主服务余额或额度用完时，这条会话也会自动改用它接着干。只写模型名就是同一个服务里的另一个模型，例如 deepseek-v4-pro', fallback),
+            row('自动压缩', '上下文超过这个 token 数时：先清理较早的工具结果，还不够再写摘要（DeepSeek 联网模型优先复用前缀缓存压缩，省约 90% 缓存费并保留完整细节）。留空 = 按模型窗口自动计算', compact),
         ),
         h('p', { class: 'lead', style: 'margin-top:16px; font-size:12px' }, `配置保存在 ${cfg.path}`),
     ]);
@@ -1081,7 +1113,7 @@ async function usagePage(el) {
     await renderTrajectoryDoctorCard(el);
 }
 // ───────────────────────── 权限 / 钩子 ─────────────────────────
-/** 自动模式（参考 Anthropic 的 Claude Code auto mode）：信任范围、额外规则、审核用的模型 */
+/** 自动模式：信任范围、额外规则、审核用的模型 */
 function autoModeSection(cfg) {
     const env = h('textarea', { class: 'textarea', style: 'font-family: var(--font); min-height: 70px', placeholder: '例如：github.com/my-org 下的仓库是我们自己的，可以 push 到个人分支\n内部 API https://api.example.internal 可以访问' });
     env.value = cfg.autoMode.environment;
@@ -1101,7 +1133,7 @@ async function permissionsPage(el) {
     const deny = h('textarea', { class: 'textarea', placeholder: 'Bash(git push*)' });
     deny.value = cfg.deny.join('\n');
     append(el, [
-        ...title('权限', '每行一条，写法和 Claude Code 一样：工具名，或「工具名(参数通配)」，* 匹配任意内容。危险命令（rm -rf /、强制推送等）不受“允许”规则影响，始终会问你。'),
+        ...title('权限', '每行一条：工具名，或「工具名(参数通配)」，* 匹配任意内容。危险命令（rm -rf /、强制推送等）不受“允许”规则影响，始终会问你。'),
         group(stackRow('总是允许', '匹配的操作不再询问', allow), stackRow('总是拒绝', '匹配的操作直接拒绝，不会问你', deny)),
         h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn primary', onclick: () => void save({ allow: allow.value.split('\n'), deny: deny.value.split('\n') }) }, '保存规则')),
         ...autoModeSection(cfg),
@@ -1192,7 +1224,7 @@ async function hooksPage(el) {
         ['SessionStart', '会话第一条消息前。stdout 作为补充上下文'],
     ];
     append(el, [
-        ...title('钩子', '在固定时机自动运行确定性命令（如敏感文件保护、自动格式化、结束前测试门禁），写法和 Claude Code 的 hooks 一样。命令从 stdin 收到 JSON；保存后立即生效。'),
+        ...title('钩子', '在固定时机自动运行确定性命令（如敏感文件保护、自动格式化、结束前测试门禁）。命令从 stdin 收到 JSON；保存后立即生效。'),
         summaryBar,
         ...section('常用钩子预设（一键添加）'),
         presetGrid,
@@ -1388,7 +1420,7 @@ async function connectionsPage(el) {
         ...section('同时使用本机', '在服务器上工作时，agent 还能读写你电脑上的文件、在你电脑上运行命令。本机的大文件留在本机就地分析，不会传到服务器；超过 50MB 的文件只有你明确要求时才上传（可在 config.json 用 uploadLimitMB 调整）。'),
         group(row('允许使用本机', '开启后，SSH 会话多出 LocalRead / LocalEdit / LocalWrite、本机 Shell 和 Transfer（本机 ⇄ 服务器传文件）工具。新建或重新打开会话后生效', toggle(S.config?.localAccess !== false, v => void save({ localAccess: v }, true))), row('本机起始目录', '本机工具的相对路径从这里算起，下载的文件默认也放在这里。留空 = 用户主目录', localDirIn)),
         ...section('说明'),
-        group(row('第一次连接', '会弹窗显示服务器指纹，确认后记住；以后指纹变了会拒绝连接，防止中间人攻击'), row('服务器要求', 'Linux 或 macOS，开启 SFTP（OpenSSH 默认开启），有 bash 和 base64；装了 ripgrep 搜索更快'), row('MCP 和 Skills', 'MCP 服务器、全局 Skills 和自定义 Agent 仍在本机；项目说明（SOLO.md / AGENTS.md / CLAUDE.md）从服务器上读取')),
+        group(row('第一次连接', '会弹窗显示服务器指纹，确认后记住；以后指纹变了会拒绝连接，防止中间人攻击'), row('服务器要求', 'Linux 或 macOS，开启 SFTP（OpenSSH 默认开启），有 bash 和 base64；装了 ripgrep 搜索更快'), row('MCP 和 Skills', 'MCP 服务器、全局 Skills 和自定义 Agent 仍在本机；项目说明（SOLO.md / AGENTS.md / DEEPSEEK.md）从服务器上读取')),
     ]);
 }
 /** 推荐的 MCP 服务器：一键添加（带 Chat / Work 归属与官网链接） */
@@ -1650,7 +1682,7 @@ async function mcpPage(el) {
             drawCatalog();
         }) : null, trustButton(m))));
         if (!own.length)
-            list.append(h('div', { class: 'mcp-workbench-empty' }, all.some(m => m.scope !== 'builtin') ? '没有符合筛选的自定义或项目服务。可清空筛选重新查看。' : '还没有添加 MCP 服务器。可以从下面的推荐里添加，或者手动添加（兼容 Claude Code 的 mcpServers 写法）。'));
+            list.append(h('div', { class: 'mcp-workbench-empty' }, all.some(m => m.scope !== 'builtin') ? '没有符合筛选的自定义或项目服务。可清空筛选重新查看。' : '还没有添加 MCP 服务器。可以从下面的推荐里添加，或者手动添加标准 mcpServers JSON 配置。'));
     };
     const mcpRedraw = async () => {
         await refreshConfig();
@@ -1690,7 +1722,7 @@ async function webSearchPage(el) {
     key.addEventListener('change', () => void save({ webSearch: { apiKey: key.value.trim() } }));
     const result = h('span', { class: 'test-result' });
     append(el, [
-        ...title('联网搜索', '会话里打开「联网」后，模型可以用 WebSearch 搜索网页、再用 WebFetch 读取内容——DeepSeek、GLM 等所有模型都能用（Claude 官方 API 用它自带的搜索）。'),
+        ...title('联网搜索', '会话里打开「联网」后，模型可以用 WebSearch 搜索网页、再用 WebFetch 读取内容——DeepSeek、GLM 等所有模型都能用。'),
         group(stackRow('搜索服务', w.zhipuAvailable ? '“自动”会优先用智谱搜索（已检测到智谱 Key），失败时换 Bing / DuckDuckGo' : '“自动”用 Bing，失败时换 DuckDuckGo；配置了智谱 Key 后会优先用智谱', seg([['auto', '自动'], ['zhipu', '智谱'], ['bing', 'Bing'], ['duckduckgo', 'DuckDuckGo'], ['tavily', 'Tavily'], ['brave', 'Brave']], provider, v => {
             provider = v;
             sync();
@@ -1726,7 +1758,7 @@ async function agentsPage(el) {
             } }, h('i'))));
         drawColors();
         const modelSel = h('select', { class: 'select', style: 'width:220px' }, h('option', { value: '' }, '和主会话相同'), h('option', { value: 'fast' }, '子 Agent 模型（更快更便宜）'), h('option', { value: 'custom' }, '指定模型…'));
-        const modelIn = h('input', { class: 'input mono', placeholder: 'claude-sonnet-5-5', style: 'width:220px' });
+        const modelIn = h('input', { class: 'input mono', placeholder: 'deepseek-v4.1-flash', style: 'width:220px' });
         const m = a?.model && a.model !== 'inherit' ? a.model : '';
         modelSel.value = !m ? '' : m === 'fast' ? 'fast' : 'custom';
         modelIn.value = modelSel.value === 'custom' ? m : '';
@@ -1814,7 +1846,7 @@ async function agentsPage(el) {
         h('h3', { class: 'sub-h' }, '自定义'),
         list,
         h('div', { style: 'display:flex; gap:8px; margin-top:10px' }, h('button', { class: 'btn primary', onclick: () => form() }, icon('plus'), '新建子 Agent'), gen),
-        h('p', { class: 'lead', style: 'margin-top:12px; font-size:12.5px' }, '定义文件存在 ~/.solo/agents/，也会读取 ~/.claude/agents 和项目的 .solo/agents、.claude/agents（Claude Code 的格式可以直接用）。'),
+        h('p', { class: 'lead', style: 'margin-top:12px; font-size:12.5px' }, '定义文件保存在 ~/.solo/agents/，也会读取当前项目的 .solo/agents/ 目录。'),
         formHolder,
     ]);
 }
@@ -1899,9 +1931,9 @@ async function importPage(el) {
                 else
                     picked.delete(c.id);
             } }), h('div', { class: 'body' }, h('b', null, c.title, h('span', { class: 'badge' }, c.source)), h('small', null, c.detail))))
-        : [h('div', { class: 'empty', style: 'padding: 16px 18px' }, '没有找到 Claude Code（~/.claude）或 Codex（~/.codex）的配置。')]));
+        : [h('div', { class: 'empty', style: 'padding: 16px 18px' }, '没有找到本机 DeepSeek Harness（~/.dsh）配置。')]));
     append(el, [
-        ...title('导入', '把 Claude Code / Codex 里已经配好的东西搬过来：权限规则、Hooks、MCP 服务器、模型服务、全局说明。已有的同名项不会被覆盖。'),
+        ...title('导入', '从本机 DeepSeek Harness（~/.dsh）一键迁移已有配置：权限规则、Hooks、MCP 服务器、DeepSeek 模型服务与全局说明。已有的同名项不会被覆盖。'),
         list,
         cands.length ? h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn primary', onclick: async () => {
                 try {
@@ -1913,7 +1945,7 @@ async function importPage(el) {
                     errorToast(e);
                 }
             } }, '导入选中的项')) : null,
-        h('p', { class: 'lead', style: 'margin-top:16px; font-size:12.5px' }, 'Skills、自定义 Agent 和命令不用导入：JANUS 本来就会读取 ~/.claude/skills、~/.claude/agents、~/.claude/commands。'),
+        h('p', { class: 'lead', style: 'margin-top:16px; font-size:12.5px' }, 'Skills、自定义 Agent 和命令保存在 ~/.solo/ 与项目 .solo/ 目录，即放即用。'),
     ]);
 }
 let archiveActions;
@@ -2243,9 +2275,15 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.37.0（2026-12-23）'),
+        ...section('本版更新 · 2.38.0（2026-12-29）'),
         group(
-            row('JANUS 专属 CTF 攻防专家人格（v3.0 · /persona）', '新增 src/ctf-persona.js：在 Work 攻防领域（或自动模式识别为攻防/CTF/AWDP 时）动态注入全栈工程化 CTF 人格（0% 击穿静态前缀缓存，不影响编程/取证/应急与 Codex），覆盖原件只读、Windows+WSL 双环境分工、9 大题型策略、AWDP 极速 Fix+Break 同步交付、三轮止损、ECHO 独立复核与标准 CTF 回答模板；支持设置页开关与 /persona 弹窗预览。'),
+            row('DeepSeek Harness 运行时内核与全系深度适配', '默认模型升级为 deepseek-v4-pro，完整覆盖 Messages / OpenAI 双协议、Prefix Cache 实时命中率胶囊与费用节省核算；内置只追加 JSONL 事件轨迹（TrajectoryStore）、可逆插件微内核（HarnessPluginKernel）、上下文继承派生（Task fork_context）与 Ralph 持久化迭代纠错引擎。'),
+            row('多智能体协作团队引擎（AgentTeam · /team · Alt+T）', '内置 4 套团队预设（全栈工程 / 深度研报 / 攻防协同 / 取证应急），支持共享任务 DAG（blockedBy 依赖与环检测、完成自动解锁下游）、乐观锁 CAS 原子认领、队员点对点/广播邮箱与交叉复核闸门；本机单槽模型自动遵循顺序执行护栏。'),
+            row('工作流引擎升级与三标签协作工作台', '新增 team 与 ralph 原生工作流步骤、parallel forkContext 与 3 条内置协同工作流（deepseek-agent-team / ralph-iterative-fix / deepseek-deep-architect）；新增三标签协作与执行轨迹工作台（/team · /ralph · /trajectory · Alt+T / Alt+J）与模型服务页 DeepSeek 快捷接入卡片，并移除外部 Claude 协作依赖。'),
+        ),
+        ...section('2.37.0（2026-12-23）'),
+        group(
+            row('JANUS 专属 CTF 攻防专家人格（v3.0 · /persona）', '新增 src/ctf-persona.js：在 Work 攻防领域（或自动模式识别为攻防/CTF/AWDP 时）动态注入全栈工程化 CTF 人格（0% 击穿静态前缀缓存，不影响编程/取证/应急），覆盖原件只读、Windows+WSL 双环境分工、9 大题型策略、AWDP 极速 Fix+Break 同步交付、三轮止损、ECHO 独立复核与标准 CTF 回答模板；支持设置页开关与 /persona 弹窗预览。'),
             row('智谱 GLM-5.4 全协议深度适配与长思考防断流', 'src/config.js、src/providers/anthropic.js、src/providers/openai.js 与 src/runtime.js 全面适配 GLM-5.4（含 glm-5-4 别名）：登记 1M 上下文、65K 输出上限与原生多模态看图能力，全系 GLM 预设首选 glm-5.4；Anthropic / OpenAI 双协议正确透传强制思考与 low/high/max 思考力度并支持 400 自动降级；响应头超时放宽至 240s、流空闲放宽至 300s 防止 Loop Transformer 深度思考中途超时；新增 401/1000 API Key 失效明确排查提示与 GLM-5.4 执行优化守则。'),
         ),
         ...section('2.36.0（2026-12-23）'),
@@ -2260,7 +2298,7 @@ async function aboutPage(el) {
             row('WSL Python 安全库自动回退与运行报错智诊', 'src/wsl-env.js 与 src/tools/bash.js 新增零开销回退识别：Windows Python 报 ModuleNotFoundError 且对应库（pwn / angr / z3 / Crypto / capstone / unicorn / scapy / volatility3 / sympy / gmpy2）已装在 WSL 时直接提示改走 wsl python3；同步识别 Linux ELF 误在 Windows 运行、WSL 脚本含 CRLF 换行与 WSL NAT 代理连不上等高频报错并给出一步修复建议。'),
             row('/env 硬件显存 Sizing 与 WSL2 代理智诊', 'src/env-cockpit.js 与 /env 驾驶舱新增只读 GPU/显存探测（支持按总/空闲显存为 Basalt / Strata / Ollama 给出量化与上下文档位及 hashcat GPU 就绪提示）与 Windows 回环代理 × ~/.wslconfig networkingMode 冲突检测，提供一键复制 mirrored 配置或 NAT 网关代理命令（绝不私改系统配置）。'),
             row('输入框智能粘贴即诊（0ms 本地零 LLM 预览）', '新增 desktop/renderer/src/input-triage.js：粘贴或输入 JWT、Base64/Hex 编码串、nc 远程 TCP 靶机、Web 靶机 URL、MD5/SHA/bcrypt 哈希、CVE/GHSA 编号或 Windows/WSL 路径时，0ms 本地即时解码预览或浮现一键填入芯片（点击不自动发送，可随时一键忽略）。'),
-            row('/codec 随手编解码与哈希工作台（CyberChef-Lite）', '新增 desktop/renderer/src/codec-lab.js 与 /codec 弹窗（别名 /cyber、/jwt，支持 Ctrl+K）：纯本地零 LLM 多层 Magic 自动剥离（URL/Base64/Hex/Base32/Binary/Unicode）、JWT 无联网结构解析与风险提醒、单字节 XOR 全 255 键评分爆破、Unix 时间戳互转与 Web Crypto SHA-1/256/384/512 哈希。'),
+            row('/codec 随手编解码与哈希工作台', '新增 desktop/renderer/src/codec-lab.js 与 /codec 弹窗（别名 /cyber、/jwt，支持 Ctrl+K）：纯本地零 LLM 多层 Magic 自动剥离（URL/Base64/Hex/Base32/Binary/Unicode）、JWT 无联网结构解析与风险提醒、单字节 XOR 全 255 键评分爆破、Unix 时间戳互转与 Web Crypto SHA-1/256/384/512 哈希。'),
         ),
         ...section('2.34.0（2026-12-19）'),
         group(
@@ -2275,7 +2313,7 @@ async function aboutPage(el) {
             row('更快的窗口定位与接管', '连续操作时复用控件查询进程。中文输入后再核对变化，取消时停止尚未发送的输入，拖动中途接管会释放鼠标。')),
         ...section('2.32.0（2026-12-18）'),
         group(
-            row('电脑操作采用 Freefall 逐步反馈', '直接在原对话里交代任务。JANUS 先核对目标，操作后观察窗口变化。相同动作连续两次没有进展会拦住第三次。'),
+            row('电脑操作逐步反馈与结果核对', '直接在原对话里交代任务。JANUS 先核对目标，操作后观察窗口变化。相同动作连续两次没有进展会拦住第三次。'),
             row('即时口令和接管', '刚操作过某个窗口时，可以发「电脑：向下滚动三格」。点「接管」或在 JANUS 按 Ctrl+. 可停止本轮并暂停队列。')),
         ...section('2.31.0（2026-12-17）'),
         group(
@@ -2373,21 +2411,21 @@ async function aboutPage(el) {
             row('自适应会话顶栏', '运行计时独立显示，标题和会话计划按可用空间缩短。在窄窗口中可通过「更多会话操作」访问收起的按钮。')),
         ...section('2.13.0（2026-12-10）'),
         group(
-            row('/java-audit Java 白盒证据审计工作台（15 类零编译预筛）', '受 Gary-yang1/Corvus 公开架构启发（100% 干净室零依赖 Node.js/ESM 原创实现），新增 src/java-audit-index.js 与四标签桌面工作台（/java-audit、别名 /corvus，支持 Ctrl+K 打开）：无需 mvn/gradle 编译即可完成 15 类安全预筛、薄 Servlet doGet→doPost 委派折叠去重、MyBatis XML ${} 映射、pom.xml/build.gradle 高危依赖 × import 可达性关联、调用链追踪与只读本机多 JDK 发现。'),
+            row('/java-audit Java 白盒证据审计工作台（15 类零编译预筛）', '纯 Node.js 零依赖实现：新增 src/java-audit-index.js 与四标签桌面工作台（/java-audit，支持 Ctrl+K 打开）：无需 mvn/gradle 编译即可完成 15 类安全预筛、薄 Servlet doGet→doPost 委派折叠去重、MyBatis XML ${} 映射、pom.xml/build.gradle 高危依赖 × import 可达性关联、调用链追踪与只读本机多 JDK 发现。'),
             row('SHA-256 代码锚点、Gap 阻断门禁与去偏盲审账本', '新增 src/java-audit-ledger.js（原子落盘于 .janus-java-audit/audit-state.json）：程序级核验相对路径（防穿越）、逐字代码片段与 SHA-256 摘要，严格模式要求非空 toolCallId 来源；存在未闭合验证缺口（Gap）的假设锁定为 partial 并阻断直接 confirmed，直至全部 Gap 附理由解决/豁免；支持剥离主观摘要与置信度的去偏盲审提示词、同根因多入口合并、按文件哈希增量复用未变结论，以及离线独立 HTML / Markdown / JSON 报告导出。'),
             row('内置 janus-java-decompiler MCP 扩展 4 个源码审计工具', '免新增后台进程，直接扩展 java_source_index（带 60 秒索引缓存）、java_call_trace、java_verify_anchor 与 java_discover_jdks 四个只读工具，并配套原创 skills/java-whitebox-audit/SKILL.md 证据审计流程技能（不干扰现有 2 条默认攻防极速夺旗流程与单模型 Basalt 约束）。'),
             row('会话预算 80% 软收尾提醒（零前缀缓存击穿）', 'src/agent.js 在既有 100% 预算硬停之前新增一次性 80% 软收尾闸门：达到 80% 用量时发出 UI 提示并仅向消息尾部追加一条 <system-reminder>，引导停止领取新子任务并尽快汇总在途证据与结论；未设置会话预算时零开销、零影响。'),
         ),
         ...section('2.12.0（2026-12-10）'),
         group(
-            row('终端输出确定性去噪折叠（省 50%–88% 噪声 Token）', '新增 src/output-fold.js（受 rtk-ai/rtk 启发，纯 Node 零依赖），仅对回传给模型的冗长 Shell tool_result 生效（界面保留完整原文）：归并 \\r 进度条、折叠重复/进度刷新行及连续测试通过/包管理器刷屏，严格绕过 cat / xxd / strings / objdump / git diff 等精确命令，永不折叠 Flag、报错、Traceback、[+]/VULNERABLE 与 nmap open 端口行；累计节省统计接入 /context 体检弹窗。'),
+            row('终端输出确定性去噪折叠（省 50%–88% 噪声 Token）', '新增 src/output-fold.js（纯 Node 零依赖），仅对回传给模型的冗长 Shell tool_result 生效（界面保留完整原文）：归并 \\r 进度条、折叠重复/进度刷新行及连续测试通过/包管理器刷屏，严格绕过 cat / xxd / strings / objdump / git diff 等精确命令，永不折叠 Flag、报错、Traceback、[+]/VULNERABLE 与 nmap open 端口行；累计节省统计接入 /context 体检弹窗。'),
             row('/skill-doctor 零开销技能静态体检', '新增 src/skill-doctor.js 与 harness.skillDoctor IPC，支持输入 /skill-doctor 或在 Ctrl+K 命令面板打开只读体检弹窗：一键排查全部 SKILL.md 的 frontmatter 缺失、跨目录重名遮蔽、常驻 description 过长 Token 占用、相对伴生文件（references/scripts/kit/assets）断链及外部技能可疑指令。'),
-            row('StopFailure 生命周期 Hook', 'src/hooks.js 的 HOOK_EVENTS 新增 StopFailure（参考 Claude Code v2.1.x），按 error_category 匹配；当回合因限流、鉴权、配额或网络等异常结束（不含用户主动停止）时自动只读触发通知型 hook（永不二次抛错）。'),
+            row('StopFailure 生命周期 Hook', 'src/hooks.js 的 HOOK_EVENTS 新增 StopFailure，按 error_category 匹配；当回合因限流、鉴权、配额或网络等异常结束（不含用户主动停止）时自动只读触发通知型 hook（永不二次抛错）。'),
             row('/race 一键竞速、team 首旗取消 & Prompt Cache TTL 下拉', '内置「多策略并行夺旗（team）」与自定义 parallel 工作流步骤新增 race: flag | first_done 能力，自动携带共享 race_group 并在率先命中 Flag 时取消其余兄弟轨道；聊天输入栏新增 /race <目标> 快捷斜杠指令；Anthropic 模型设置页新增 Prompt Cache TTL（默认 / 5 分钟 / 1 小时）可视化下拉选项，免手改 config.json。'),
         ),
         ...section('2.11.0（2026-12-10）'),
         group(
-            row('同题多路 / 多模型并发竞速与首旗即停', 'Task 新增可选 race_group、win_on（flag / first_done）与云端 model 覆写（参考 verialabs/ctf-agent 并行竞速范式）：多条轨道同时攻同一难题时，任一路在工具输出或回复中率先命中非占位符 Flag 即刻自动中止同组其余冗余轨道（被取消轨道返回 isError: false，不计入失败连击）。主模型为本机单槽引擎（含 Basalt / Strata / Ollama）时严格忽略 model 覆写并保持单模型直跑。'),
+            row('同题多路 / 多模型并发竞速与首旗即停', 'Task 新增可选 race_group、win_on（flag / first_done）与云端 model 覆写：多条轨道同时攻同一难题时，任一路在工具输出或回复中率先命中非占位符 Flag 即刻自动中止同组其余冗余轨道（被取消轨道返回 isError: false，不计入失败连击）。主模型为本机单槽引擎（含 Basalt / Strata / Ollama）时严格忽略 model 覆写并保持单模型直跑。'),
             row('Prompt Cache 断层诊断 & TTL 过期空闲微压缩', '新增 src/prompt-cache-guard.js，按 model / effort / systemBase / tools（逐工具增删改名）/ systemSuffix / message prefix / TTL 七层计算 12 位 SHA-256 摘要，缓存命中塌陷 ≥50% 时给出精确中文归因并接入 /context 体检弹窗；云端会话闲置超过 promptCacheTtl（默认 5m，可选 1h 并在兼容代理 400/422 时自动回退 ephemeral）时，趁缓存自然过期执行零 LLM 免费微压缩降低冷重建开销。'),
             row('跨压缩死路经验去重账本（Dead-End Buffer）', '新增 src/dead-end-memory.js，自动记录已失败的命令 / HTTP 探测 / Edit 签名并严格区分 HTTP 方法与鉴权标签（[auth] / [no-auth]）；同条件重复失败 ≥2 次时仅向尾部 tool_result 追加 1 行换路提示（零前缀缓存击穿），同条件一旦成功自动清除；跨全量压缩写入 <dead-end-ledger>，并在派生竞速 / CTF 子 Agent 时透传最近已知死路简报。'),
             row('超长工具输出中间段高信号保真摘录', 'spillOutput 在头尾截断超长工具输出（>30KB）并落盘前，零成本扫描被折叠的中间段，保真摘录最多 12 行高信号命中（Flag 与自定义赛题前缀优先，其次编译/测试报错与 [+]/vulnerable 行），避免关键线索埋在中间浪费 Recall 回合。'),
@@ -2432,10 +2470,10 @@ async function aboutPage(el) {
         ),
         ...section('2.8.0（2026-12-08）'),
         group(
-            row('CyberRadix 控制论 FGS 探索三大升级', '① 条件化事实（scope: target/identity/condition/rawStatus/untestedHints）与宽泛否定告警，防止把单身份 403 压缩成「接口无法访问」导致误剪枝；② 区分达成型（∃ reach）与覆盖型（∀ coverage · Active SLAM）双模式，引入显式暴露面前沿（frontier_register / frontier_update / frontier_status），单身份 401/403 标记为 blocked_partial（不计入闭合），并在状态机层对 run.propose 强制校验 minCoverageRatio 硬停机闸门；③ 新增低开销局部/增量视野快照 fgsScopedSnapshot，削减长任务重读整张共享黑板图的 Token 消耗。'),
+            row('控制论 FGS 探索三大升级', '① 条件化事实（scope: target/identity/condition/rawStatus/untestedHints）与宽泛否定告警，防止把单身份 403 压缩成「接口无法访问」导致误剪枝；② 区分达成型（∃ reach）与覆盖型（∀ coverage · Active SLAM）双模式，引入显式暴露面前沿（frontier_register / frontier_update / frontier_status），单身份 401/403 标记为 blocked_partial（不计入闭合），并在状态机层对 run.propose 强制校验 minCoverageRatio 硬停机闸门；③ 新增低开销局部/增量视野快照 fgsScopedSnapshot，削减长任务重读整张共享黑板图的 Token 消耗。'),
             row('第一层防线 · 前置欺骗防御引擎（/defense）', '离线扫描工作区真实路由生成无冲突声明式 YAML/JSON 策略（endpoints + transforms），线上透明反代零 LLM 推理、亚毫秒确定性执行（消除延迟侧信道指纹）；内置 3 套诱饵迷宫预设、离线干跑模拟、本机回环代理试跑（仅 127.0.0.1）、会话时间线关联与基于行为特征（跃迁耗时/链深/多态变种，不依赖 IP/UA）的 AI Agent 画像，并支持一键导出 Nginx sub_filter 配置。'),
             row('第二层防线 · 主动自适应 WAF 闭环（/defense waf）', '基于真实绕过 HTTP 样本按端点/参数合成最小虚拟补丁（带 ReDoS 护栏与双重 URL 解码规范化）；严格执行影子模式 0.00% 误拦截闸门（出现任何正常请求误伤即退回重写）；支持多轮收敛状态机（连续 ≥2 轮零绕过即收敛）、独立变种交叉验证、内置 7 类 Web 漏洞一键演练，以及独立 ModSecurity v2/v3 SecRule 导出（可与本机前置欺骗代理串联运行）。'),
-            row('内置专项技能与研究归因', '新增 skills/cyber-dual-defense/SKILL.md 沉淀双层防御与覆盖型评估规范；docs/agent-integration-sources.md 新增 CyberRadix（Cairn v2）干净室设计研究与边界声明。'),
+            row('内置专项技能与研究归因', '新增 skills/cyber-dual-defense/SKILL.md 沉淀双层防御与覆盖型评估规范。'),
         ),
         ...section('2.7.1（2026-12-07）'),
         group(
@@ -2448,14 +2486,14 @@ async function aboutPage(el) {
         group(
             row('交互式子 Agent 直接对话与需求细化', '主 Agent 派出子 Agent 后，用户可在主对话 Task 卡片、右侧工作台「子 Agent」面板或顶栏胶囊点击「对话」打开专属流式抽屉，直接与任意子 Agent 多轮对话细化需求：运行中支持实时插话（steer），空闲/完成/停止/超时后可保留完整上下文独立续聊而不打断主 Agent；支持「细化并执行 / 仅细化需求（不改文件）」模式切换与快捷芯片。'),
             row('Task 互动派发（interactive_refine）与一键同步主 Agent', 'Task 工具新增可选 interactive_refine 参数：子 Agent 先只读拆解并提出澄清问题，进入 awaiting_user（「待你细化」）状态等待用户直接确认；支持一键「仅记入主 Agent 上下文」或「同步并让主 Agent 立即继续」，运行中插话的细化要点也会自动附在回报给主 Agent 的结果尾部。对话记录随 subArtifacts 跨重启保留。'),
-            row('仿 ZCode 顶栏快捷「打开工作区文件夹」分裂按钮', '会话与首页顶栏右侧新增醒目的琥珀黄文件夹分裂按钮：左键一键在文件资源管理器中打开当前工作区（远程 SSH 自动走 Remote-SSH 编辑器），点击右侧下拉箭头支持外部系统终端（Windows Terminal / PowerShell）、内置底部终端、按已安装编辑器直开（VS Code / Cursor / Windsurf / Trae / Zed 等）、复制路径及在此目录新建会话。'),
+            row('顶栏快捷「打开工作区文件夹」分裂按钮', '会话与首页顶栏右侧新增醒目的琥珀黄文件夹分裂按钮：左键一键在文件资源管理器中打开当前工作区（远程 SSH 自动走 Remote-SSH 编辑器），点击右侧下拉箭头支持外部系统终端（Windows Terminal / PowerShell）、内置底部终端、按已安装编辑器直开（VS Code / Cursor / Windsurf / Trae / Zed 等）、复制路径及在此目录新建会话。'),
         ),
         ...section('2.6.79（2026-12-07）'),
         group(
             row('DSH v0.2.3 运行时可靠性加固', '规范化取消与嵌套 cause 报错（消除 [object Object]），子 Agent 失败透传 HTTP 状态码与错误分类；切小窗模型超限时借用上一大窗模型生成 /compact 摘要；无效工具参数 JSON 400 自动重试；LoopGuard 空白归一化与升级提醒。'),
             row('斜杠命令模糊检索 & 工作区一键归档', '支持子序列与中文描述检索（/cpt → /compact、/ctx → /context、/压缩 → /compact）；工作区菜单新增「归档该工作区全部会话」（保留置顶与运行中会话）；新增中断会话检测助手。'),
             row('交付物清单 & 程序性本能记忆（Instincts）', '新增 src/deliverables.js 确定性追踪真实写入/修改/已验证文件与磁盘存在性；src/automem.js 新增置信度驱动、自动脱敏、带时间衰减的 instincts.json 及 ToolMem 恢复规则提炼，接入 /dream 晋升流程。'),
-            row('gstack 破坏性护栏 & MCP Rug-Pull 钉扎', '扩展 DB/Redis/Git/Docker/K8s/IaC/S3/gh 破坏性命令拦截（不误伤 curl/sqlmap）；外置 MCP 新增 SHA-256 工具定义指纹钉扎防 Rug-Pull 漂移，新增 AgentShield（MCP + Hooks + Skills）安全评分并接入 AgentDoctor。'),
+            row('高危命令护栏 & MCP Rug-Pull 钉扎', '扩展 DB/Redis/Git/Docker/K8s/IaC/S3/gh 破坏性命令拦截（不误伤 curl/sqlmap）；外置 MCP 新增 SHA-256 工具定义指纹钉扎防 Rug-Pull 漂移，新增 AgentShield（MCP + Hooks + Skills）安全评分并接入 AgentDoctor。'),
         ),
         ...section('2.6.78（2026-12-07）'),
         group(
@@ -2486,14 +2524,14 @@ async function aboutPage(el) {
         ),
         ...section('2.6.74（2026-12-06）'),
         group(
-            row('可修订版本化证据图 + 能力依赖注册表（MCP 17 工具，纯 Node 干净室原创）', '事实节点新增 version / status / context 与 revisionHistory 完整历史；graph_revise 修订或失效事实时，自动向依赖能力、排队意图、安全发现与关联用户经验条目（ukb*）级联标记 needsRecheck / 撤销 / 撤回；graph_capability 支持版本门禁（如 c001@v1），能力失效自动阻塞排队意图。'),
+            row('可修订版本化证据图 + 能力依赖注册表（MCP 17 工具，纯 Node 本地实现）', '事实节点新增 version / status / context 与 revisionHistory 完整历史；graph_revise 修订或失效事实时，自动向依赖能力、排队意图、安全发现与关联用户经验条目（ukb*）级联标记 needsRecheck / 撤销 / 撤回；graph_capability 支持版本门禁（如 c001@v1），能力失效自动阻塞排队意图。'),
             row('多视角公平调度 + 探索价值 vs 执行成本可解释评分（graph_schedule）', '意图支持 explore / bizlogic / counter 三视角及显式 falsify_condition / stop_condition；graph_schedule 提供逐项加减分拆解、低份额视角均衡补偿与等待防饿死补偿，并严格将启发式调度分与有效业务证据分离。'),
             row('独立三元组复核闭环（禁止发现自证）+ 可撤回条件经验（kb_feedback）', '新增 graph_finding 与 graph_verify_finding：强制要求复核意图不同于原发现意图、证明事实不得复用原发现事实，判定 verified 须提供互异且有效的「基线 + 证明 + 负对照」三元组；ukb* 经验新增 candidate / active / caution / retracted 生命周期与证据失效自动撤回。'),
             row('新子 Agent（bizlogic / counter）、/verify 推理验证台与首页截图隐私脱敏', '新增 bizlogic（业务建模师）与只读 counter（反向规划师）子 Agent、reasoning-verify 技能与 /verify /bizlogic /counter 指令；知识库弹窗新增第 3 标签「推理验证与调度」；彻底脱敏 README 截图与公开文档中的个人用户名信息，100% 本地离线无任何遥测。'),
         ),
         ...section('2.6.73（2026-12-06）'),
         group(
-            row('深度融合 sapper-v2：内置 56 条离线攻防知识库 & 三层事实-意图图 MCP（默认启用）', '融合开源项目 N1nEmAn/sapper-v2（MIT License）核心架构：内置 sapper-kb MCP（11 个工具，读工具严格只读），提供 56 条可演进离线实战卡（支持中英文/CVE 检索与 kb_add 沉淀到 ~/.solo/sapper-kb/）以及 .janus-graph/ 三层分层事实-意图图（标题 / 摘要 / 离境 Layer-3 Markdown 懒加载文档 + UNTRUSTED 防注入围栏）。'),
+            row('内置 56 条离线攻防知识库 & 三层事实-意图图 MCP（默认启用）', '内置 sapper-kb MCP（11 个工具，读工具严格只读），提供 56 条可演进离线实战卡（支持中英文/CVE 检索与 kb_add 沉淀到 ~/.solo/sapper-kb/）以及 .janus-graph/ 三层分层事实-意图图（标题 / 摘要 / 离境 Layer-3 Markdown 懒加载文档 + UNTRUSTED 防注入围栏）。'),
             row('冠军军团子 Agent & 六大制度指挥官技能', '新增 scout（侦察兵，fast 模型 4 分钟限时摸底定级）、general（攻坚将军，旗舰多阶段链与立足点重枚举）与只读并行 blindspot（盲点审计员）；新增 skills/sapper-commander/SKILL.md 沉淀 Easy-First 快扫、逐级升级、跨题凭证/手法复用与每获立足点重枚举铁律。'),
             row('桌面端 /kb 离线知识库 & /blindspot 零 Token 盲点审计弹窗', '新增 /kb、/blindspot、/scout、/legion 斜杠命令与命令面板 / Ctrl+/ 入口：双标签弹窗支持按关键词与标签实时搜实战卡、命令一键「填入底部终端」或「发给 AI 参考」，以及零模型开销审计 Notes + .janus-graph 盲点、跨题凭证复用、复制交接简报与一键派盲点审计员复核。'),
             row('85/90 压缩交接协议、Progress 分配表与 API Key 轮换冷却池', '将 85% 上下文预压缩交接提醒扩展至云端与本地长会话；src/notes.js 新增可选 factKind/data 与 auditNotesBlindspots()；PROGRESS.md 自动附加脱敏后的题目分配表与盲点提示；新增 src/key-pool.js（429/402/5xx 自动冷却轮换，状态与日志仅输出 sk-***1234 脱敏指纹）。'),
@@ -2707,8 +2745,8 @@ async function aboutPage(el) {
         ),
         ...section('2.6.34（2026-12-01）'),
         group(
-            row('修：交互会话里的中文不再整行变乱码', '对照 T3 Code 0.1.13（Theo 的编码 agent 桌面端，401 项改动）里「终端分块拼接」一类修复检查 solo，发现同样的问题而且更严重：程序的输出被管道按任意字节切块，一个汉字或 emoji 被切在两块之间时，solo 以前每块单独解码——这一行就不是合法 UTF-8 了，于是整行被改按 GBK 解码，变成「涓枃杈撳嚭」这种乱码，而这正是交给模型看的内容（nc 连题目、python -i、gdb、WSL 交互会话都会碰到）。现在每个输出流各自保留被切开的半个字符和没写完的控制序列，等下一块到了再一起解码。本机与 SSH 远程交互会话都修了。'),
-            row('修：截断长输出不再切出半个 emoji', 'T3 Code 这一版修了十几处「切出半个 emoji」。solo 截断长输出（Bash 输出上限、超长结果另存文件时保留的首尾）以前也会把 emoji 切成两半，留下的半个字符发给模型时，Anthropic 格式的接口会直接 400，而且这条内容留在历史里，之后每一轮都 400、整个会话卡死。现在截断点不再落在 emoji 中间，并且所有请求发出前统一检查一遍，万一还有半个字符就换成 �，绝不会因为这个 400。'),
+            row('修：交互会话里的中文不再整行变乱码', '修复终端分块流式解码缺陷：程序的输出被管道按任意字节切块，一个汉字或 emoji 被切在两块之间时，solo 以前每块单独解码——这一行就不是合法 UTF-8 了，于是整行被改按 GBK 解码，变成「涓枃杈撳嚭」这种乱码，而这正是交给模型看的内容（nc 连题目、python -i、gdb、WSL 交互会话都会碰到）。现在每个输出流各自保留被切开的半个字符和没写完的控制序列，等下一块到了再一起解码。本机与 SSH 远程交互会话都修了。'),
+            row('修：截断长输出不再切出半个 emoji', '截断长输出（Bash 输出上限、超长结果另存文件时保留的首尾）以前也会把 emoji 切成两半，留下的半个字符发给模型时，Anthropic 格式的接口会直接 400，而且这条内容留在历史里，之后每一轮都 400、整个会话卡死。现在截断点不再落在 emoji 中间，并且所有请求发出前统一检查一遍，万一还有半个字符就换成 �，绝不会因为这个 400。'),
             row('丝滑：运行中的命令输出、颜色码更干净', '命令运行中实时显示的输出以前只认 UTF-8，中文 Windows 上 ping / ipconfig / netstat 这类输出 GBK 的命令运行时满屏 ���，现在运行中就能正确显示中文。去颜色码也更稳：git / ls 输出的超链接（以 ESC \\ 结尾的控制序列）以前要么残留「]8;;url\\」乱码，要么一路吞到后面某处把中间的真实输出也吞掉；tput 发的「(B」也不再残留。'),
         ),
         ...section('2.6.33（2026-12-01）'),
@@ -2721,7 +2759,7 @@ async function aboutPage(el) {
         ),
         ...section('2.6.31（2026-12-01）'),
         group(
-            row('新增：WebFingerprint 离线 Web/服务指纹（借鉴 ChainReactors）', '结合 ChainReactors / CyberRadix 登顶 TSecBench 攻防榜的思路（它们把 GLM-5.4=50、DeepSeek-flash=56 这样的弱基座，靠「架构 + 先指纹后突破」拉到 90+），给攻防领域加了一个离线、不联网的 Web/服务指纹工具 WebFingerprint。它只对你已经抓到的响应/favicon 做识别，自己不接触任何目标：算出 Shodan/FOFA/ZoomEye 的 http.favicon.hash，并从响应头/Cookie/正文/标题识别出 nginx、Apache、Tomcat、PHP、ASP.NET、Jenkins、WordPress、Grafana、Spring Boot 等产品与技术栈。攻防会话里会提示「先用它锁定技术栈，再围绕已知攻击面做授权范围内的定向验证」——这正是把你的 GLM/DeepSeek 在渗透任务里打得更透的纪律。纯侦察、红蓝通用，仅在攻防/取证会话按需加载，日常会话零开销。'),
+            row('新增：WebFingerprint 离线 Web/服务指纹识别', '为攻防领域新增离线、零联网的 Web/服务指纹识别工具 WebFingerprint。它只对你已经抓到的响应/favicon 做识别，自己不接触任何目标：算出 Shodan/FOFA/ZoomEye 的 http.favicon.hash，并从响应头/Cookie/正文/标题识别出 nginx、Apache、Tomcat、PHP、ASP.NET、Jenkins、WordPress、Grafana、Spring Boot 等产品与技术栈。攻防会话里会提示「先用它锁定技术栈，再围绕已知攻击面做授权范围内的定向验证」——这正是把你的 GLM/DeepSeek 在渗透任务里打得更透的纪律。纯侦察、红蓝通用，仅在攻防/取证会话按需加载，日常会话零开销。'),
             row('你的 agent 其实已具备 ChainReactors 宣传的「群体智能架构」', '核对后确认：solo 早已有 FGS 探索图引擎（external-pentest 外网渗透 → 命中 RCE/立足点自动派生 internal-lateral 内网横向子任务、planner/worker 规划模板、redteam-strict 红线护栏）、AdGraph 域攻击路径图、PentestGPT 假设树剪枝、OWASP Agentic/MCP Top 10、RoE 授权范围与 Trace 痕迹台账。所以这次没有重复造「架构」，而是补上它缺的那一块——ChainReactors 开源看家的指纹驱动侦察。'),
         ),
         ...section('2.6.30（2026-12-01）'),
@@ -2738,9 +2776,9 @@ async function aboutPage(el) {
         ),
         ...section('2.6.28（2026-12-01）'),
         group(
-            row('修：改字节数为奇数的 UTF-16 文件会悄悄丢掉最后一个字节', '对照 Claude Code 最新版（2.1.333）的修复检查 solo，发现同样的问题：UTF-16 文件（Windows PowerShell 5 用 > 或 Out-File 写的文件、注册表 .reg 导出、不少日志）如果末尾多出一个字节（被截断或损坏），以前修改后写回，那个字节就悄无声息地没了。现在这种文件照样能读（并说明原因），但拒绝修改，文件保持原样。'),
+            row('修：改字节数为奇数的 UTF-16 文件会悄悄丢掉最后一个字节', '修复奇数长度 UTF-16 文件写回缺陷：UTF-16 文件（Windows PowerShell 5 用 > 或 Out-File 写的文件、注册表 .reg 导出、不少日志）如果末尾多出一个字节（被截断或损坏），以前修改后写回，那个字节就悄无声息地没了。现在这种文件照样能读（并说明原因），但拒绝修改，文件保持原样。'),
             row('丝滑：没有 BOM 的 UTF-16 日志能读、能改、能搜了', '有些 Windows 日志是不带 BOM 的 UTF-16（你电脑的 System32 里就有这样的日志），以前读文件工具把它当二进制拒绝、Grep 也搜不到。现在能读、修改时保持原来的编码、搜单个文件时中英文都能搜到。在 2611 个真实的系统文件（DLL、EXE、字体、音频、图片等）上验证过：没有把任何二进制误认成文本，唯一认出来的正是一份真的 UTF-16 日志。'),
-            row('检修：对照最新更新日志', '查了 Claude Code 2.1.333、Cline 4.1.28、Codex CLI 0.173/0.174 预览版（后两者没有相关内容）。Claude Code 修的另外两个问题 solo 本来就没有：git 状态卡住时 solo 5 秒就放弃；HTTP MCP 服务或代理不回结果就关闭连接时，solo 立刻报错（实测断开 0.2 秒内），不会等几分钟。'),
+            row('稳定性巡检：git 超时与 MCP 断连即报', '确认 git 状态探针 5 秒超时保护与 HTTP MCP 服务端断连即刻报错机制均工作正常，避免长时间挂起。'),
         ),
         ...section('2.6.27（2026-12-01）'),
         group(
@@ -2828,45 +2866,45 @@ async function aboutPage(el) {
         ...section('2.6.11（2026-11-30）'),
         group(
             row('修：关掉或重连本机 MCP 后，真正的服务进程还留在后台', '命令名不带路径的本机 MCP（比如用 npx / uvx / node 启动的）在 Windows 上是经过 cmd.exe 起的。以前关闭、重连或退出时只结束了 cmd.exe，真正的服务进程成了孤儿一直占着内存 —— 只要那个服务不在输入关闭时自己退出，就会越积越多。现在会把整棵进程树一起结束。实测：重连之后服务进程仍然只有 1 个（以前会变成 2 个）。'),
-            row('新：地址不以 /sse 结尾的旧式 SSE MCP 也能连上', 'MCP 有新旧两种远程连接方式。以前只有地址以 /sse 结尾才按旧式连，其余一律按新式 —— 很多比赛平台、老服务是旧式、地址却是 /mcp 之类，加进来就是“连接失败 · HTTP 405”。现在新式初始化被拒（400/404/405/406/415 或 5xx）时，自动改用旧式再试一次，设置页会注明“已改用旧式 SSE”；配置里明确写了 type: "http" 的不会被改。参考 OpenCode 2.4.3。'),
+            row('新：地址不以 /sse 结尾的旧式 SSE MCP 也能连上', 'MCP 有新旧两种远程连接方式。以前只有地址以 /sse 结尾才按旧式连，其余一律按新式 —— 很多比赛平台、老服务是旧式、地址却是 /mcp 之类，加进来就是“连接失败 · HTTP 405”。现在新式初始化被拒（400/404/405/406/415 或 5xx）时，自动改用旧式再试一次，设置页会注明“已改用旧式 SSE”；配置里明确写了 type: "http" 的不会被改。'),
             row('修：CryptoSolve 恢复 LCG 时偶尔把模数算成真值的 2 倍', '只给 6 个左右输出、模数未知时，求出来的公约数有时带好几个小的伪因子；以前从 2 往上逐个试除、试过的不再回头，偶尔会停在 2 倍真值上，种子和 flag 就都解错了（实测随机 136 位模数 600 次错 8 次）。现在把小因子完整分解，按候选模数从小到大逐个验证，取第一个能复现整段输出的；1000 次 0 错。'),
         ),
         ...section('2.6.10（2026-11-30）'),
         group(
-            row('改：提交 flag 时没填或填错“证据调用 ID”，不再白白被拒', '比赛里提交 flag 要指明是哪次工具调用真实产出了它（防止模型编造）。你最近一场比赛的记录里，这条报错出现了 4 次 —— 模型常常记不准、或者干脆没填那个调用 ID。其实 solo 本来就会在本会话和子 Agent 的工具输出里自动找真实产出，填的 ID 只是加速，没填却直接拒绝。现在没填也照样去找：找到真实产出就接受；命令回显、Task 报告、哪儿都没出现过的，照旧拒绝，并说明已经替它搜过了、该怎么做。另外给本机 MCP 的输入管道补了错误处理（Linux / WSL 下命令行版服务器提前退出时不再出未捕获异常；参考 Cline 4.1.24）。'),
+            row('改：提交 flag 时没填或填错“证据调用 ID”，不再白白被拒', '比赛里提交 flag 要指明是哪次工具调用真实产出了它（防止模型编造）。你最近一场比赛的记录里，这条报错出现了 4 次 —— 模型常常记不准、或者干脆没填那个调用 ID。其实 solo 本来就会在本会话和子 Agent 的工具输出里自动找真实产出，填的 ID 只是加速，没填却直接拒绝。现在没填也照样去找：找到真实产出就接受；命令回显、Task 报告、哪儿都没出现过的，照旧拒绝，并说明已经替它搜过了、该怎么做。另外给本机 MCP 的输入管道补了错误处理（Linux / WSL 下命令行版服务器提前退出时不再出未捕获异常）。'),
         ),
         ...section('2.6.9（2026-11-30）'),
         group(
-            row('安全：不可信目录里的同名程序（git.exe、node.exe…）不会再被当成真程序执行', 'Windows 的 cmd.exe 找程序时，先找当前目录、再找系统路径。solo 有几处是经过 cmd 启动程序的：命令名不带路径的本机 MCP（npx、uvx、node）、Strata 启动脚本、编辑器、hook，还有模型写的脚本里 shell=True 起的子进程。这些东西在 CTF 题目附件、别人的仓库这类不可信目录里跑时，目录里只要放一个冒牌的 git.exe 或 node.exe，就会被直接执行。实测：旧版本里，本机 MCP 的工作目录放一个冒牌 node.exe，启动的就是冒牌程序。现在 solo 启动时打开 Windows 自带的开关（NoDefaultCurrentDirectoryInExePath），cmd 不再先看当前目录，所有子进程都继承；同一场景里连上的是真的 node。参考 Cline 4.1.19。'),
+            row('安全：不可信目录里的同名程序（git.exe、node.exe…）不会再被当成真程序执行', 'Windows 的 cmd.exe 找程序时，先找当前目录、再找系统路径。solo 有几处是经过 cmd 启动程序的：命令名不带路径的本机 MCP（npx、uvx、node）、Strata 启动脚本、编辑器、hook，还有模型写的脚本里 shell=True 起的子进程。这些东西在 CTF 题目附件、别人的仓库这类不可信目录里跑时，目录里只要放一个冒牌的 git.exe 或 node.exe，就会被直接执行。实测：旧版本里，本机 MCP 的工作目录放一个冒牌 node.exe，启动的就是冒牌程序。现在 solo 启动时打开 Windows 自带的开关（NoDefaultCurrentDirectoryInExePath），cmd 不再先看当前目录，所有子进程都继承；同一场景里连上的是真的 node。'),
         ),
         ...section('2.6.8（2026-11-30）'),
         group(
-            row('修：读宽表格 / 长日志时一次塞进几十万 token，中间还被悄悄切掉', 'Read 以前只按行数截（最多 2000 行，每行最多 2000 字），宽 CSV、长日志一次就能回 100 多万字（几十万 token，比很多模型的整个上下文还大），然后再被统一的结果上限从中间切掉 —— 模型看到开头和结尾，以为中间也读过了，也不知道下次该从哪一行接着读。现在 Read 按当前模型档位的结果上限整行截断，结尾说清“显示到第几行、用 offset 从哪继续，或者用 Grep 直接找”。普通文件、指定了 limit 的读取不受影响。实测：3000 行的宽 CSV 一次读回第 1–113 行（7.6 万字），连续无断档，提示从第 114 行继续。顺带核对：超长会话压缩本身是线性的（16MB、4000 条消息 0.37 秒），Claude Code 2.1.330 那条“压缩后卡几分钟”在 solo 不存在。'),
+            row('修：读宽表格 / 长日志时一次塞进几十万 token，中间还被悄悄切掉', 'Read 以前只按行数截（最多 2000 行，每行最多 2000 字），宽 CSV、长日志一次就能回 100 多万字（几十万 token，比很多模型的整个上下文还大），然后再被统一的结果上限从中间切掉 —— 模型看到开头和结尾，以为中间也读过了，也不知道下次该从哪一行接着读。现在 Read 按当前模型档位的结果上限整行截断，结尾说清“显示到第几行、用 offset 从哪继续，或者用 Grep 直接找”。普通文件、指定了 limit 的读取不受影响。实测：3000 行的宽 CSV 一次读回第 1–113 行（7.6 万字），连续无断档，提示从第 114 行继续。超长会话压缩保持线性时间复杂度（16MB、4000 条消息约 0.37 秒）。'),
         ),
         ...section('2.6.7（2026-11-30）'),
         group(
-            row('修：中转网关吐出“没有名字的工具调用”时，这一轮悄悄空着结束', '有些 OpenAI 兼容的中转网关偶尔把函数名弄丢，只发来参数。以前 solo 直接把这种调用丢掉 —— 模型以为自己调了工具，solo 却当什么都没发生，这一轮常常就空着结束了，模型也不知道错在哪。现在保留成一次“没有名字”的调用：什么都不执行，回给模型一句明确的话（调用没带工具名、什么都没跑、请带上准确的名字重试）和可用工具清单，它当场改正；之后的请求里这条历史会自动改成合规的名字，接口不会因此拒绝。实测：网关发来带写文件命令的无名调用，命令没有执行，模型拿到说明后这一轮正常结束。参考 Claude Code 2.1.331。'),
+            row('修：中转网关吐出“没有名字的工具调用”时，这一轮悄悄空着结束', '有些 OpenAI 兼容的中转网关偶尔把函数名弄丢，只发来参数。以前 solo 直接把这种调用丢掉 —— 模型以为自己调了工具，solo 却当什么都没发生，这一轮常常就空着结束了，模型也不知道错在哪。现在保留成一次“没有名字”的调用：什么都不执行，回给模型一句明确的话（调用没带工具名、什么都没跑、请带上准确的名字重试）和可用工具清单，它当场改正；之后的请求里这条历史会自动改成合规的名字，接口不会因此拒绝。实测：网关发来带写文件命令的无名调用，命令没有执行，模型拿到说明后这一轮正常结束。'),
         ),
         ...section('2.6.6（2026-11-29）'),
         group(
-            row('修：会话文件里的时间坏了，侧栏显示“NaN 年 NaN 月”、排序错乱', '会话文件里的更新时间如果缺失、是字符串（比如别的工具或旧版本写成了日期文字）或是乱码，以前侧栏会出现“NaN 年 NaN 月”的分组和“NaNmo”的时间标签，今天的会话还会被排到最底下。现在读会话时统一把时间规整成数字：日期文字照常解析，解析不出来就用文件的修改时间；消息上的坏时间直接去掉；旧版本留下的会话列表缓存也会顺手修正。打开、保存一次后文件本身也就修好了。实测：6 种坏时间的会话都正常显示在“今天”、顺序正确、都能打开。参考 Claude Code 2.1.330。'),
+            row('修：会话文件里的时间坏了，侧栏显示“NaN 年 NaN 月”、排序错乱', '会话文件里的更新时间如果缺失、是字符串（比如别的工具或旧版本写成了日期文字）或是乱码，以前侧栏会出现“NaN 年 NaN 月”的分组和“NaNmo”的时间标签，今天的会话还会被排到最底下。现在读会话时统一把时间规整成数字：日期文字照常解析，解析不出来就用文件的修改时间；消息上的坏时间直接去掉；旧版本留下的会话列表缓存也会顺手修正。打开、保存一次后文件本身也就修好了。实测：6 种坏时间的会话都正常显示在“今天”、顺序正确、都能打开。'),
         ),
         ...section('2.6.5（2026-11-29）'),
         group(
-            row('修：SSE 方式的 MCP 连接悄悄断了以后，每次调用都要白等到超时', '旧式 SSE 的 MCP 服务，回复全部从一条长连接的事件流推回来。这条流被代理或网络悄悄掐断（连接没关，只是再也没有数据）时，发请求照样成功，回复却永远到不了 —— 以前每次调用都要等满超时（默认 3 分钟）再失败，下一次接着等。现在 SSE 上一有调用超时，solo 就补发一个 ping：ping 也没回音才判定流已经死了、主动断开，下一次调用自动重连；ping 回了（哪怕回“不支持”）说明连接是好的、只是那个工具慢，什么都不动，不会误杀正在跑的长任务。实测：让事件流静默后，第二次调用超时，第三次 0.3 秒就自动重连拿到结果。参考 Claude Code 2.1.332。'),
+            row('修：SSE 方式的 MCP 连接悄悄断了以后，每次调用都要白等到超时', '旧式 SSE 的 MCP 服务，回复全部从一条长连接的事件流推回来。这条流被代理或网络悄悄掐断（连接没关，只是再也没有数据）时，发请求照样成功，回复却永远到不了 —— 以前每次调用都要等满超时（默认 3 分钟）再失败，下一次接着等。现在 SSE 上一有调用超时，solo 就补发一个 ping：ping 也没回音才判定流已经死了、主动断开，下一次调用自动重连；ping 回了（哪怕回“不支持”）说明连接是好的、只是那个工具慢，什么都不动，不会误杀正在跑的长任务。实测：让事件流静默后，第二次调用超时，第三次 0.3 秒就自动重连拿到结果。'),
         ),
         ...section('2.6.4（2026-11-29）'),
         group(
-            row('修：读到命名管道或设备文件，会话会一直卡住', 'Windows 上的命名管道（\\\\.\\pipe\\…）会被系统报成“大小为 0 的普通文件”，Read 去读就永远等不到结果；更糟的是它会占住程序的文件读写线程，读几次之后整个 solo 的文件操作都会卡死（实测连进程都退不出去）。远程 Linux 上的 /dev/urandom 这类设备文件则会被无限读下去，把内存吃光。现在 Read、Edit、Write 和 @ 引用都会先认出这类路径：命名管道按路径认，FIFO、设备、socket 按文件类型认，直接告诉模型这是什么、为什么不读，以及想看一眼时怎么用带超时和字节上限的命令安全地读。普通文件不受影响。实测：在隔离实例里让模型读一个永远不回话的命名管道，1.2 秒就拿到说明并结束这一轮。参考 Claude Code 2.1.332。'),
+            row('修：读到命名管道或设备文件，会话会一直卡住', 'Windows 上的命名管道（\\\\.\\pipe\\…）会被系统报成“大小为 0 的普通文件”，Read 去读就永远等不到结果；更糟的是它会占住程序的文件读写线程，读几次之后整个 solo 的文件操作都会卡死（实测连进程都退不出去）。远程 Linux 上的 /dev/urandom 这类设备文件则会被无限读下去，把内存吃光。现在 Read、Edit、Write 和 @ 引用都会先认出这类路径：命名管道按路径认，FIFO、设备、socket 按文件类型认，直接告诉模型这是什么、为什么不读，以及想看一眼时怎么用带超时和字节上限的命令安全地读。普通文件不受影响。实测：在隔离实例里让模型读一个永远不回话的命名管道，1.2 秒就拿到说明并结束这一轮。'),
         ),
         ...section('2.6.3（2026-11-29）'),
         group(
-            row('修：点了停止之后，还会冒出属于那一轮的确认卡片', '点停止会清掉当时挂着的权限卡和提问卡，但停止之后才到的询问以前照样弹出来 —— 比如自动模式的 AI 审核正在跑、hook 正在跑、子 Agent 慢了一步。那张卡属于已经停掉的一轮，Agent 还在干等它的答复。现在：这一轮已经停了就不再弹卡；卡开着的时候停了，卡自己关掉，不需要你再点拒绝。提问卡（AskUserQuestion）同样处理，5 分钟自动继续的计时也一并清掉。实测：允许一次照常执行；第二张卡出现时点停止，卡立即消失、命令没有执行、会话回到空闲。参考 Codex CLI 0.171。'),
+            row('修：点了停止之后，还会冒出属于那一轮的确认卡片', '点停止会清掉当时挂着的权限卡和提问卡，但停止之后才到的询问以前照样弹出来 —— 比如自动模式的 AI 审核正在跑、hook 正在跑、子 Agent 慢了一步。那张卡属于已经停掉的一轮，Agent 还在干等它的答复。现在：这一轮已经停了就不再弹卡；卡开着的时候停了，卡自己关掉，不需要你再点拒绝。提问卡（AskUserQuestion）同样处理，5 分钟自动继续的计时也一并清掉。实测：允许一次照常执行；第二张卡出现时点停止，卡立即消失、命令没有执行、会话回到空闲。'),
         ),
         ...section('2.6.2（2026-11-29）'),
         group(
-            row('修：设置文件或配置文件坏了，solo 打不开（进程在、窗口不出来）', '桌面设置 desktop.json 或配置 config.json 只要内容坏了（写到一半被打断、手改漏了逗号），以前 solo 启动就抛错，进程在后台、窗口永远不出来，只能自己找到文件删掉。现在：desktop.json 坏了就另存为 desktop.json.corrupt-时间，尽量保留 Chrome 扩展的配对令牌，用默认设置打开；config.json 坏了窗口照常打开，提示哪一行坏了、同目录有哪些备份，模型和 MCP 这次不加载，原文件一个字节都不动（所有保存入口都会先读原文件，读失败就拒绝写，不会用空配置覆盖你的密钥），也不会把你带去“首次设置”。known_hosts.json 坏了也不再让设置页打不开（真正连接时的指纹校验照旧拒绝）。实测：把启动时会读的 13 个文件逐个改坏，每个都能在 3 秒左右打开窗口。参考 Claude Code 2.1.329。'),
-            row('改：solo 的桌面设置和项目信任清单也算敏感文件', 'desktop.json 里有新会话的默认权限模式（可改成跳过权限）、终端用的 shell 程序路径、浏览器扩展令牌；trust.json 决定哪些项目的 .mcp.json 会自动启动本地程序。被注入的模型改了它们就能给自己提权，所以和 config.json 一样：任何权限模式下读写都先问你（Shell 命令里提到也算）。其他目录里同名的文件不受影响。参考 Claude Code 2.1.326。'),
+            row('修：设置文件或配置文件坏了，solo 打不开（进程在、窗口不出来）', '桌面设置 desktop.json 或配置 config.json 只要内容坏了（写到一半被打断、手改漏了逗号），以前 solo 启动就抛错，进程在后台、窗口永远不出来，只能自己找到文件删掉。现在：desktop.json 坏了就另存为 desktop.json.corrupt-时间，尽量保留 Chrome 扩展的配对令牌，用默认设置打开；config.json 坏了窗口照常打开，提示哪一行坏了、同目录有哪些备份，模型和 MCP 这次不加载，原文件一个字节都不动（所有保存入口都会先读原文件，读失败就拒绝写，不会用空配置覆盖你的密钥），也不会把你带去“首次设置”。known_hosts.json 坏了也不再让设置页打不开（真正连接时的指纹校验照旧拒绝）。实测：把启动时会读的 13 个文件逐个改坏，每个都能在 3 秒左右打开窗口。'),
+            row('改：solo 的桌面设置和项目信任清单也算敏感文件', 'desktop.json 里有新会话的默认权限模式（可改成跳过权限）、终端用的 shell 程序路径、浏览器扩展令牌；trust.json 决定哪些项目的 .mcp.json 会自动启动本地程序。被注入的模型改了它们就能给自己提权，所以和 config.json 一样：任何权限模式下读写都先问你（Shell 命令里提到也算）。其他目录里同名的文件不受影响。'),
         ),
         ...section('2.6.1（2026-11-29）'),
         group(
@@ -2971,7 +3009,7 @@ async function aboutPage(el) {
         ...section('1.1.3（2026-11-26）'),
         group(
             row('新：子 Agent 遇到网络抖动会等一会儿从断点接着做', '子 Agent 自己的重连（约 30 秒）用完后，以前直接判失败 —— 代理或网络抖一两分钟，同时跑的一批子 Agent 就全挂了，只能手动续跑。现在这类失败（断流、连接被切、TLS 传输错误、服务过载）会先冷却约 30 秒（第二次约 60 秒，每个子 Agent 随机错开，免得一起冲上去），然后带着已有进展接着做，最多两次；额度用完、请求本身有问题这类等多久都一样的错误照旧立刻报。实测：子 Agent 的连接被连续切断 20 秒，它在 46 秒时自己接着做完，主会话照常拿到结果。还是失败的话，通知里会说明已经自动续跑过几次。'),
-            row('修：文件头前面有别的数据的 PDF 认不出来', 'PDF 规范允许 %PDF- 文件头前面有最多 1024 字节的其他内容，CTF 题经常故意这样做。以前网页下载、MCP 发来的这种 PDF 存成 .bin，Read 打不开。开头就是 PNG / ZIP 等签名的多格式拼接文件仍按开头的格式认。参考 OpenCode 2.4.2。'),
+            row('修：文件头前面有别的数据的 PDF 认不出来', 'PDF 规范允许 %PDF- 文件头前面有最多 1024 字节的其他内容，CTF 题经常故意这样做。以前网页下载、MCP 发来的这种 PDF 存成 .bin，Read 打不开。开头就是 PNG / ZIP 等签名的多格式拼接文件仍按开头的格式认。'),
         ),
         ...section('1.1.2（2026-11-26）'),
         group(
@@ -2987,7 +3025,7 @@ async function aboutPage(el) {
             row('新：内置隐写与多媒体结构取证工具 StegoMedia（PNG 宽高爆破修复 / LSB / 音频摩斯 / ZIP 伪加密）', '新增零依赖内置工具 StegoMedia（Windows 原生免 Ruby zsteg / 免 Audacity）：1) PNG 全块解析、zTXt 解压、IEND 尾随数据检测，以及 IHDR CRC32 篡改宽高毫秒级自动爆破恢复（可导出修复副本供 Read/OcrRead 直接识别下半截隐藏 Flag）；2) 纯 Node 还原五种 PNG 扫描线滤波器及 24/32-bit BMP 正逆序行，提取 RGB/BGR/RGBA/单通道 LSB 隐写；3) WAV 采样点 LSB 提取与 CW 电报音频包络摩斯电码自动解码；4) 精准识别单头（CenFlag）与双头（LocFlag+CenFlag 同时置位）ZIP 伪加密并支持一键生成无损去伪加密副本。'),
             row('新：CyberDecode 2.0 —— 原生离线破解与佛论禅 / 佛又曰 / 核心价值观 / 兽音 / 零宽隐写 / Brainfuck', '结合整夜实战题单痛点升级 CyberDecode 2.0：无需联网查表即可毫秒级离线解密「与佛论禅」（佛曰：TudouCode AES-256-CBC）、「新佛论禅」（佛又曰：OpenSSL Salted AES）、社会主义核心价值观编码、兽音译者（~呜嗷啊）、Unicode 零宽字符隐写（\\u200b/\\u200c/\\u200d/\\ufeff）、Brainfuck / Ook! 沙箱虚拟机、Affine 仿射密码（312 密钥自动评分）、Base91 与 UUencode。'),
             row('新：Pcap(action="usb_hid") 纯 Node 免 tshark 键盘与鼠标 USB HID 流量还原 + 自动绘制轨迹 PNG', 'Pcap 工具新增 usb_hid 动作，内置原生 .pcap / .pcapng 与 Linux URB / Windows USBPcap 解析器（即使未装 Wireshark 也可直接运行）：自动还原 USB 键盘按键流（完整状态机跟踪左右 Shift、CapsLock 切换与 Backspace 退格），并将 USB 鼠标相对位移（区分左键红线、右键蓝线与悬停移动）直接渲染为高清 PNG 轨迹图片，配合 Read / OcrRead 秒解鼠标手写题。'),
-            row('改：长程数千步会话归档保 Flag 无损瘦身 + 便携 CLI 扩容至 110 款（新增 ShellCheck / Naabu / SrumECmd / ProcDump / zoxide）', '参考 2026 billion-context / Headroom 分层归档治理，对已转入 archived 的超长历史工具输出做保首尾 + 100% 保全全部 Flag 实证 token 的瘦身（200KB 完整原文仍保留在磁盘 compacted-transcript），消除数千步长会话膨胀到 30MB+ 导致的每次存盘卡顿。五大模块便携 CLI 同步扩容至 110 款并支持一键免管理员安装。'),
+            row('改：长程数千步会话归档保 Flag 无损瘦身 + 便携 CLI 扩容至 110 款（新增 ShellCheck / Naabu / SrumECmd / ProcDump / zoxide）', '采用分层归档治理，对已转入 archived 的超长历史工具输出做保首尾 + 100% 保全全部 Flag 实证 token 的瘦身（200KB 完整原文仍保留在磁盘 compacted-transcript），消除数千步长会话膨胀到 30MB+ 导致的每次存盘卡顿。五大模块便携 CLI 同步扩容至 110 款并支持一键免管理员安装。'),
         ),
         ...section('1.0.0（2026-11-25）'),
         group(
@@ -3005,7 +3043,7 @@ async function aboutPage(el) {
         ),
         ...section('0.99.53（2026-11-25）'),
         group(
-            row('修：网站 / MCP 发来的 PDF、图片、Office 文档存成了打不开的文件', '对方以 application/octet-stream（通用二进制）发来时，以前只认得出 PDF，图片和 Word / Excel / PowerPoint 存成 .bin，地址叫 download.php 的 PDF 存成 .php —— Read 是按扩展名决定怎么打开的，于是读不了。现在按文件头认出格式、补上对的扩展名，下载头里给了文件名（Content-Disposition）就用它。MCP 发来的二进制资源以前整个丢掉、只剩一行地址，现在图片照图片给模型看，其他的存成文件告诉模型路径。参考 Claude Code 2.1.329。'),
+            row('修：网站 / MCP 发来的 PDF、图片、Office 文档存成了打不开的文件', '对方以 application/octet-stream（通用二进制）发来时，以前只认得出 PDF，图片和 Word / Excel / PowerPoint 存成 .bin，地址叫 download.php 的 PDF 存成 .php —— Read 是按扩展名决定怎么打开的，于是读不了。现在按文件头认出格式、补上对的扩展名，下载头里给了文件名（Content-Disposition）就用它。MCP 发来的二进制资源以前整个丢掉、只剩一行地址，现在图片照图片给模型看，其他的存成文件告诉模型路径。'),
             row('修：很深的引用块让消息显示不出来', '一条消息里有几千层“>”引用（日志、合并冲突标记等）时，界面渲染会把调用栈撑爆，这条消息显示不出来。现在超过 40 层的部分按普通文字显示。顺带把链接解析限在一行、500 字以内（对普通链接没有影响）。'),
             row('改：定时任务文件写坏时不再刷日志', '手改定时任务文件改出了格式错误时，solo 不会覆盖它（读不出就不写，不会丢任务），但以前每 30 秒往日志里记一次同样的错误。现在只记一次，修好后自动恢复。'),
         ),
@@ -3016,7 +3054,7 @@ async function aboutPage(el) {
         ),
         ...section('0.99.51（2026-11-25）'),
         group(
-            row('新：本机 MCP 用到时才启动（省内存）', '以前一打开 solo，所有本机 MCP（内置的库文档查询、镜像取证、SQLite，以及用 npx 等命令起的）都马上启动，每个常驻约 60MB 内存，npx 起的还要联网解析一次包。现在连上过一次就记下它的工具清单；之后启动时先“待命”，工具照样马上能用，模型第一次调用时才真正启动（实测本机时间服务首次调用含启动 69 毫秒）。工具清单变了会自动换上新的。设置 → MCP 插件里显示“待命 · N 个工具”。远程（网址形式）的 MCP 照旧直接连。不想要的话在配置里写 "mcpLazy": false。参考 Codex 0.172。'),
+            row('新：本机 MCP 用到时才启动（省内存）', '以前一打开 solo，所有本机 MCP（内置的库文档查询、镜像取证、SQLite，以及用 npx 等命令起的）都马上启动，每个常驻约 60MB 内存，npx 起的还要联网解析一次包。现在连上过一次就记下它的工具清单；之后启动时先“待命”，工具照样马上能用，模型第一次调用时才真正启动（实测本机时间服务首次调用含启动 69 毫秒）。工具清单变了会自动换上新的。设置 → MCP 插件里显示“待命 · N 个工具”。远程（网址形式）的 MCP 照旧直接连。不想要的话在配置里写 "mcpLazy": false。'),
         ),
         ...section('0.99.50（2026-11-25）'),
         group(
@@ -3037,27 +3075,27 @@ async function aboutPage(el) {
         ),
         ...section('0.99.47（2026-11-25）'),
         group(
-            row('新：@文件#10-12 只附这几行', '在输入框里写 @app.js#10-12、@app.js#L10-L12 或 @app.js#42，只把这几行（带行号）发给模型。以前会去找一个叫 “app.js#10-12” 的文件，找不到就悄悄跳过。名字里本来就带 # 的文件照旧整个附上。参考 Claude Code 2.1.331。'),
-            row('修：带 BOM 的 Jupyter 笔记本读不了', 'PowerShell 的 Out-File -Encoding utf8 和一些编辑器保存的 .ipynb 开头带 BOM，以前 Read 和 @ 都报“不是合法 JSON”。输出里有 null、或者错误输出没有 traceback 的笔记本，以前也整个读不了。参考 Claude Code 2.1.331。'),
-            row('修：Grep 关键词里有换行时结果不对', '关键词里有换行（比如 “alpha\\nbeta”）却没开 multiline 时：本机没有 ripgrep 时永远说“没找到”，远程服务器上的 grep 把每一行当成一个关键词、结果变成“任意一行匹配都算”，有 ripgrep 时报错叫模型加一个 Grep 没有的参数。现在自动按跨行搜（. 还是不跨行），结果里说一声；远程没有 ripgrep 时明确报错，不再给错的结果。参考 Claude Code 2.1.331。'),
-            row('修：某些 MCP 服务器的回复让调用一直挂到超时', 'id 回成字符串（"5" 而不是 5）、带 id 却既没有结果也没有错误、一次回一批（JSON-RPC 批量）—— 以前都对不上号，调用要等到超时（外部 3 分钟、取证 10 分钟）。现在前两种立刻有结果或明确报错，批量回复逐条处理。参考 Claude Code 2.1.331。'),
+            row('新：@文件#10-12 只附这几行', '在输入框里写 @app.js#10-12、@app.js#L10-L12 或 @app.js#42，只把这几行（带行号）发给模型。以前会去找一个叫 “app.js#10-12” 的文件，找不到就悄悄跳过。名字里本来就带 # 的文件照旧整个附上。'),
+            row('修：带 BOM 的 Jupyter 笔记本读不了', 'PowerShell 的 Out-File -Encoding utf8 和一些编辑器保存的 .ipynb 开头带 BOM，以前 Read 和 @ 都报“不是合法 JSON”。输出里有 null、或者错误输出没有 traceback 的笔记本，以前也整个读不了。'),
+            row('修：Grep 关键词里有换行时结果不对', '关键词里有换行（比如 “alpha\\nbeta”）却没开 multiline 时：本机没有 ripgrep 时永远说“没找到”，远程服务器上的 grep 把每一行当成一个关键词、结果变成“任意一行匹配都算”，有 ripgrep 时报错叫模型加一个 Grep 没有的参数。现在自动按跨行搜（. 还是不跨行），结果里说一声；远程没有 ripgrep 时明确报错，不再给错的结果。'),
+            row('修：某些 MCP 服务器的回复让调用一直挂到超时', 'id 回成字符串（"5" 而不是 5）、带 id 却既没有结果也没有错误、一次回一批（JSON-RPC 批量）—— 以前都对不上号，调用要等到超时（外部 3 分钟、取证 10 分钟）。现在前两种立刻有结果或明确报错，批量回复逐条处理。'),
         ),
         ...section('0.99.46（2026-11-25）'),
         group(
-            row('修：MCP 断开后每次调用都失败，只能手动重连', '本机 MCP 进程崩了、远程 MCP 的事件流被切断或服务器重启换了地址后，以前之后每次调用都立刻报“已断开，去设置里点重新连接”。现在调用时会先自动重连一次（重新启动 / 重新握手），连上就接着调用。重连失败的 15 秒内不再重试；你自己停用或移除的 MCP 不会被重新拉起。实测：杀掉 MCP 进程后的下一次调用自动恢复，连杀两次也都能恢复。参考 Claude Code 2.1.332。'),
-            row('修：@ 提到的文件被悄悄丢掉', '@ 提到二进制文件（.bin、.elf、.pcap 等）或读不了的文件（比如被别的程序占用）时，以前模型什么都收不到，连你提了个文件都不知道。现在会告诉模型文件多大、开头几个字节、该用什么工具看；读失败的会写明原因。超过 300 项的目录写明还有多少没列出；超过上限的图片会先缩小再附上，和 Read 一样（以前直接说“太大，用 Read 分段读”）。几 GB 的镜像只读开头几 KB 判断类型，不会整个读进来。参考 Claude Code 2.1.332。'),
+            row('修：MCP 断开后每次调用都失败，只能手动重连', '本机 MCP 进程崩了、远程 MCP 的事件流被切断或服务器重启换了地址后，以前之后每次调用都立刻报“已断开，去设置里点重新连接”。现在调用时会先自动重连一次（重新启动 / 重新握手），连上就接着调用。重连失败的 15 秒内不再重试；你自己停用或移除的 MCP 不会被重新拉起。实测：杀掉 MCP 进程后的下一次调用自动恢复，连杀两次也都能恢复。'),
+            row('修：@ 提到的文件被悄悄丢掉', '@ 提到二进制文件（.bin、.elf、.pcap 等）或读不了的文件（比如被别的程序占用）时，以前模型什么都收不到，连你提了个文件都不知道。现在会告诉模型文件多大、开头几个字节、该用什么工具看；读失败的会写明原因。超过 300 项的目录写明还有多少没列出；超过上限的图片会先缩小再附上，和 Read 一样（以前直接说“太大，用 Read 分段读”）。几 GB 的镜像只读开头几 KB 判断类型，不会整个读进来。'),
         ),
         ...section('0.99.45（2026-11-25）'),
         group(
-            row('修：权限规则带好几个 * 时，遇到长命令整个程序卡住', '像 “Bash(git * * * * --force)” 这样带几个通配符的规则，拿去比一条很长、又不匹配的命令时，以前要几十秒（实测 2KB 的命令要 29 秒），这段时间 solo 的主进程完全不动。现在逐段查找，200KB 的命令也不到 1 毫秒，判断结果和以前完全一样（两万多组对照无差异）。参考 Claude Code 2.1.332。'),
+            row('修：权限规则带好几个 * 时，遇到长命令整个程序卡住', '像 “Bash(git * * * * --force)” 这样带几个通配符的规则，拿去比一条很长、又不匹配的命令时，以前要几十秒（实测 2KB 的命令要 29 秒），这段时间 solo 的主进程完全不动。现在逐段查找，200KB 的命令也不到 1 毫秒，判断结果和以前完全一样（两万多组对照无差异）。'),
             row('修：发给云端模型前给密钥打码，遇到长串字母时卡几秒', '工具结果里有很长的 base64、压缩过的 JS 时，打码的耗时随长度平方增长：80KB 要 5 秒，更大的要几分钟，期间整轮卡住。现在 400KB 只要几毫秒，打码结果和以前完全一样（四千段样本对照无差异）。只有开头没有结尾的私钥块也不再拖慢。'),
             row('修：MCP 的大结果拖慢整个程序', 'HTTP 方式的 MCP 服务一次返回几十 MB 的结果，而且数据一小段一小段地到（远程服务器很常见）时，以前每来一段都把已收到的全部内容重新处理一遍。实测 23.5MB 的结果，主进程为此耗了 6.9 秒 CPU，现在 1 秒。本机 stdio 方式的 MCP 同样只处理新到的部分；往 stdout 一直刷不换行内容的服务器，超过 256MB 就丢弃，不再无限占内存。模型回复的流也换成了同一套处理。顺带修：\\r\\n 正好被拆在两段里时，一个多行事件会被切成两个。'),
         ),
         ...section('0.99.44（2026-11-25）'),
         group(
-            row('修：请求体超过中转的大小上限（413）后整条会话卡死', '走中转 / 反向代理时，长会话或贴了很多图的会话，请求体会超过它的大小上限（HTTP 413，比如 nginx 的 client_max_body_size）。以前直接报错，下一条消息更大，从此每条都 413。现在自动恢复：先去掉早先的图片（最新那条带图的消息保留），还不行就压缩上下文，然后重试这一步；压缩请求本身超限也会把文字稿再缩短。实在救不了（比如这一条消息本身就太大）才报错，并说明请求多大、该怎么办。参考 Claude Code 2.1.332。'),
+            row('修：请求体超过中转的大小上限（413）后整条会话卡死', '走中转 / 反向代理时，长会话或贴了很多图的会话，请求体会超过它的大小上限（HTTP 413，比如 nginx 的 client_max_body_size）。以前直接报错，下一条消息更大，从此每条都 413。现在自动恢复：先去掉早先的图片（最新那条带图的消息保留），还不行就压缩上下文，然后重试这一步；压缩请求本身超限也会把文字稿再缩短。实在救不了（比如这一条消息本身就太大）才报错，并说明请求多大、该怎么办。'),
             row('修：图片多了整条请求被拒', '以前只限制每张图 ≤ 5MB、最多 100 张。每张都合规、但贴了十几张截图时，整条请求照样超过 Claude 的 32MB 上限，而且之后每一轮都被拒。现在发送时还会限制图片总量（20MB），从最新的往回数，更早的图换成一行说明（只改这次请求，不动历史）。OpenAI 兼容和 Responses 两条路以前完全没有图片兜底，现在也加上了。'),
-            row('修：压缩摘要写超了输出上限就算压缩失败', '摘要被输出上限截断时，以前直接算这次压缩失败（连续失败 3 次就不再自动压缩，最后整轮“上下文超限”）。现在会要求模型写短一点再来一次。参考 Claude Code 2.1.332。'),
+            row('修：压缩摘要写超了输出上限就算压缩失败', '摘要被输出上限截断时，以前直接算这次压缩失败（连续失败 3 次就不再自动压缩，最后整轮“上下文超限”）。现在会要求模型写短一点再来一次。'),
         ),
         ...section('0.99.43（2026-11-25）'),
         group(
@@ -3079,7 +3117,7 @@ async function aboutPage(el) {
         ),
         ...section('0.99.40（2026-11-25）'),
         group(
-            row('新：防幻觉压缩与治理约束钉扎（arXiv:2607.13071 & 2606.22528）', '在长程会话压缩前先对工具结果做认知确定性分类并保首尾截断，保留被杀/超时进程（如退出码 124/130/137/143）尾部证据并写入 <epistemic-ledger>，阻断把半截输出幻觉成“测试已通过”；同时通过 Constraint Pinning 将用户的禁止性指令、RoE 靶标范围、取证只读护栏与应急遏制边界隔离在有损摘要之外，跨任意次 /compact 与 /handoff 零衰减携带。'),
+            row('新：防幻觉压缩与治理约束钉扎', '在长程会话压缩前先对工具结果做认知确定性分类并保首尾截断，保留被杀/超时进程（如退出码 124/130/137/143）尾部证据并写入 <epistemic-ledger>，阻断把半截输出幻觉成“测试已通过”；同时通过 Constraint Pinning 将用户的禁止性指令、RoE 靶标范围、取证只读护栏与应急遏制边界隔离在有损摘要之外，跨任意次 /compact 与 /handoff 零衰减携带。'),
             row('新：DARPA AIxCC 漏洞实证账本 CrsLedger 与 SARIF 2.1.0 导出', '新增 CrsLedger 工具、深度探索「CRS 实证热修」第 6 场景预设与 aixcc-crs-loop 工作流，围绕「候选漏洞去重聚类 → 可运行 PoV 触发实证 → 最小补丁修复 → 双门禁回归验证 → OASIS SARIF 2.1.0 报告导出」闭环推进。'),
             row('新：OpenRelik 风格多源超级时间线与攻击链关联引擎', 'ForensicsIndex 新增 correlate_timeline 动作与 dfir-supertimeline 工作流，一键只读聚合 Hayabusa、Chainsaw、Zircolite 与 EZTools（MFTECmd/PECmd/EvtxECmd/LECmd/Amcache/Shimcache）异构导出，自动检测 $SI < $FN 时间回拨与清日志反取证（EventID 1102/104/4616），并聚类 MITRE ATT&CK 攻击爆发窗口。'),
             row('新：五方向便携 CLI 扩容至 90 项 & 智谱 GLM 套餐错误码精准识别', '新增 scc、just、Feroxbuster、AmcacheParser、AppCompatCacheParser、PE-sieve 与 xan 七款免管理员一键安装工具；同时精准区分 GLM 429 下的 1308/1310（时段额度恢复时间）、1309（套餐过期）、1311（模型不在套餐）与 1316/1113（余额不足），不再把套餐限额误当限流空跑重试。'),
@@ -3102,11 +3140,11 @@ async function aboutPage(el) {
         group(
             row('修：接口地址填错时报“空回复”还反复重试', '接口地址少了 /v1、填成了官网首页，或者中转站要先登录时，服务会回一个网页而不是接口数据。solo 以前把网页当回复流去读，读不出内容就报“返回了空回复”并自动重试好几次，让人以为是模型的问题。现在一看是网页就直接说：接口地址多半不对（附上当前地址和正确写法示例），不再重试。「设置 → 模型服务」获取模型列表时也一样，不再显示 “Unexpected token '<' … is not valid JSON”。'),
             row('修：中转站 / Cloudflare 出错时报错里是一大段网页代码', '以前把整段 HTML 当错误信息显示（“HTTP 524: <!DOCTYPE html>…”）。现在只显示网页标题，Cloudflare 的错误码会说明是什么意思（比如 524 = 源站处理超时、522 = 连接源站超时），该自动重试的照旧重试。'),
-            row('修：OpenAI 的使用政策拒绝不再白白重试', '没有状态码的策略拒绝（usage policy、invalid_prompt、cyber / bio 策略）以前会被当成临时错误重试好几次，每次都一样被拒还多花钱。现在和其他内容安全拒绝一样直接停下说明原因。参考 Codex 0.172。'),
+            row('修：OpenAI 的使用政策拒绝不再白白重试', '没有状态码的策略拒绝（usage policy、invalid_prompt、cyber / bio 策略）以前会被当成临时错误重试好几次，每次都一样被拒还多花钱。现在和其他内容安全拒绝一样直接停下说明原因。'),
         ),
         ...section('0.99.35（2026-11-25）'),
         group(
-            row('修：MCP 工具返回一大段文字后，会话撞上下文上限', '命令行、读文件这类工具的超长输出早就会存成文件、只给模型开头和结尾；但 MCP 工具（还有浏览器等）的结果是另一种格式，里面的文字以前不截也不存——一个返回几 MB JSON 的数据库 / 搜索 MCP 调用会原样塞进请求，直接撞上下文上限，而且留在历史里每轮重发。现在一样处理：超过阈值就把全文存到文件、模型只拿开头结尾和文件路径（要细看用 Grep / Read），图片原位保留。实测 640KB 的 MCP 结果发出去只剩 2.3 万字，全文一字不少在磁盘上。参考 Claude Code 2.1.328 / 2.1.330。'),
+            row('修：MCP 工具返回一大段文字后，会话撞上下文上限', '命令行、读文件这类工具的超长输出早就会存成文件、只给模型开头和结尾；但 MCP 工具（还有浏览器等）的结果是另一种格式，里面的文字以前不截也不存——一个返回几 MB JSON 的数据库 / 搜索 MCP 调用会原样塞进请求，直接撞上下文上限，而且留在历史里每轮重发。现在一样处理：超过阈值就把全文存到文件、模型只拿开头结尾和文件路径（要细看用 Grep / Read），图片原位保留。实测 640KB 的 MCP 结果发出去只剩 2.3 万字，全文一字不少在磁盘上。'),
         ),
         ...section('0.99.34（2026-11-25）'),
         group(
@@ -3115,19 +3153,19 @@ async function aboutPage(el) {
         ),
         ...section('0.99.33（2026-11-25）'),
         group(
-            row('修：抓取某些网页时整个界面卡住几秒到几十秒', '网页转文字以前用一串正则，遇到大量没闭合的链接 / 标题标签（写得不规范的页面很常见）时每一处都扫到页尾，实测 1MB 页面要 0.35–0.7 秒、页面大一倍耗时翻四倍，10MB 的页面要卡几十秒——而且是在主进程里跑，整个窗口跟着不动。现在一遍扫过去，同样的页面 4–12 毫秒；在 20MB 的真实页面上输出和以前逐字一致。参考 Claude Code 2.1.330。'),
+            row('修：抓取某些网页时整个界面卡住几秒到几十秒', '网页转文字以前用一串正则，遇到大量没闭合的链接 / 标题标签（写得不规范的页面很常见）时每一处都扫到页尾，实测 1MB 页面要 0.35–0.7 秒、页面大一倍耗时翻四倍，10MB 的页面要卡几十秒——而且是在主进程里跑，整个窗口跟着不动。现在一遍扫过去，同样的页面 4–12 毫秒；在 20MB 的真实页面上输出和以前逐字一致。'),
             row('修：抓到 PDF、压缩包时模型收到一大堆乱码', '以前二进制内容也被当文字解码，模型收到几万字乱码。现在存成文件（~/.solo/tmp，7 天后自动清理），告诉模型路径；PDF 提示它用 Read 按页读。响应改成边读边数，超过 10MB 立刻停（以前先整个读进内存再判断，大文件能吃掉上 GB 内存），声明了大小的直接不读。'),
             row('修（安全）：网页跳转到本机 / 内网地址的拦截在桌面端从没生效', '本来设计的是：公网网址跳转到 127.0.0.1、内网或云服务器元数据地址（169.254.169.254）时不把内容交给模型。实测桌面端的网络接口跟随跳转后不告诉最终地址（一直是空的），这道检查形同虚设；结果里的 “URL:” 也一直是空的。现在自己一跳一跳地跟（最多 5 跳），每跳都检查，结果里写最终地址；桌面端补上了逐跳跳转的支持。'),
         ),
         ...section('0.99.32（2026-11-25）'),
         group(
-            row('修：压缩上下文时摘要被截掉一大半', '摘要里只要引用了 <summary> 或 </summary> 这两个标签（做 Agent、压缩相关的开发时很常见），以前要么从引用处截断、后半截全丢，要么把引用之前的内容全丢——模型接着做时就少了关键进展。现在只认独占一行的开始标签、结束取最后一个；摘要原文另存一份，下次压缩合并旧摘要时直接用原文；界面上的“查看摘要”也不再截断。参考 Claude Code 2.1.331。已经压缩过的旧会话，下次压缩会按完整原文合并。'),
-            row('修：一个工具的参数结构被服务商拒收，整个会话每轮都报 400', '以前某个工具（多半是 MCP 工具）的参数结构不合某家服务的规矩，每一轮请求都被整条拒收，会话动不了。现在从报错里认出是哪个工具（报错带名字，或 tools[N] / tools.N / function_declarations[N] 下标），这个会话里先不给当前模型用它、自动重发这一步，并告诉模型这个工具暂时不可用；换了模型会重新给。认不出的报错照旧提示，不会盲目重试。参考 Claude Code 2.1.328 / 2.1.330。'),
+            row('修：压缩上下文时摘要被截掉一大半', '摘要里只要引用了 <summary> 或 </summary> 这两个标签（做 Agent、压缩相关的开发时很常见），以前要么从引用处截断、后半截全丢，要么把引用之前的内容全丢——模型接着做时就少了关键进展。现在只认独占一行的开始标签、结束取最后一个；摘要原文另存一份，下次压缩合并旧摘要时直接用原文；界面上的“查看摘要”也不再截断。已经压缩过的旧会话，下次压缩会按完整原文合并。'),
+            row('修：一个工具的参数结构被服务商拒收，整个会话每轮都报 400', '以前某个工具（多半是 MCP 工具）的参数结构不合某家服务的规矩，每一轮请求都被整条拒收，会话动不了。现在从报错里认出是哪个工具（报错带名字，或 tools[N] / tools.N / function_declarations[N] 下标），这个会话里先不给当前模型用它、自动重发这一步，并告诉模型这个工具暂时不可用；换了模型会重新给。认不出的报错照旧提示，不会盲目重试。'),
         ),
         ...section('0.99.31（2026-11-25）'),
         group(
-            row('修：模型编错一次工具名，整个会话就再也发不出去', '模型偶尔会编出不合规的工具名（带空格的 “web_search 243532335 e”、“functions.Read”、中文名，或者干脆没有名字）。solo 当场会回“没有这个工具”，但这个坏名字留在历史里，之后每次请求都被 OpenAI / Gemini / Claude 拒收（工具名只能是字母数字、下划线、横线）。现在发送前把历史里不合规的名字改成合规的，合规的原样不动。参考 Claude Code 2.1.331“自定义接口返回没有名字的工具调用不再崩溃”。'),
-            row('修：MCP 工具参数结构是“几选一”时参数整个丢了', '有的 MCP 工具顶层用 anyOf / oneOf / allOf（常见于“按 id 或按名字查”），solo 以前只认普通对象结构，碰到这种直接换成空参数，模型只能瞎填；Claude 也不接受顶层这三种写法。现在把各种填法的参数合并成一个对象，并在参数说明里写清“有几种填法、选一种”；写坏的 properties / required 顺手修正，不再让一个工具拖垮整条请求。参考 Claude Code 2.1.328 / 2.1.330。'),
+            row('修：模型编错一次工具名，整个会话就再也发不出去', '模型偶尔会编出不合规的工具名（带空格的 “web_search 243532335 e”、“functions.Read”、中文名，或者干脆没有名字）。solo 当场会回“没有这个工具”，但这个坏名字留在历史里，之后每次请求都被 OpenAI / Gemini / Claude 拒收（工具名只能是字母数字、下划线、横线）。现在发送前把历史里不合规的名字改成合规的，合规的原样不动。'),
+            row('修：MCP 工具参数结构是“几选一”时参数整个丢了', '有的 MCP 工具顶层用 anyOf / oneOf / allOf（常见于“按 id 或按名字查”），solo 以前只认普通对象结构，碰到这种直接换成空参数，模型只能瞎填；Claude 也不接受顶层这三种写法。现在把各种填法的参数合并成一个对象，并在参数说明里写清“有几种填法、选一种”；写坏的 properties / required 顺手修正，不再让一个工具拖垮整条请求。'),
         ),
         ...section('0.99.30（2026-11-25）'),
         group(
@@ -3158,11 +3196,11 @@ async function aboutPage(el) {
         ),
         ...section('0.99.25（2026-11-24）'),
         group(
-            row('没做完不再记成“完成”', '工作流的一步、定时任务的一次运行，以前只要没有明确报错就当成功：回复被截断、被内容过滤拦下、撞到输出上限、原地打转被叫停、步数或预算到顶、模型自己说做不下去，都会被当成做完了——工作流还会带着半截结果进下一步。现在只有模型自己正常收尾才算完成，其余照实标成“没做完 / 失败”并写明原因；你手动停止的仍按“已停止”处理（参考 Claude Code 2.1.318）。'),
+            row('没做完不再记成“完成”', '工作流的一步、定时任务的一次运行，以前只要没有明确报错就当成功：回复被截断、被内容过滤拦下、撞到输出上限、原地打转被叫停、步数或预算到顶、模型自己说做不下去，都会被当成做完了——工作流还会带着半截结果进下一步。现在只有模型自己正常收尾才算完成，其余照实标成“没做完 / 失败”并写明原因；你手动停止的仍按“已停止”处理。'),
         ),
         ...section('0.99.24（2026-11-24）'),
         group(
-            row('禁止编辑的文件，命令也改不了', '在配置里写了 Edit(.env)、Write(secrets/**) 这类禁止规则后，以前只拦 Edit / Write 工具，模型用命令 echo xx > .env、tee、sed -i、cp / mv、PowerShell 的 Set-Content 照样能改。现在 solo 会从命令里找出它要写的文件，命中这类规则就不执行，并告诉模型别换个写法再试（参考 Claude Code 2.1.309）。读这些文件不受影响；变量拼出来的路径看不透的不乱猜。'),
+            row('禁止编辑的文件，命令也改不了', '在配置里写了 Edit(.env)、Write(secrets/**) 这类禁止规则后，以前只拦 Edit / Write 工具，模型用命令 echo xx > .env、tee、sed -i、cp / mv、PowerShell 的 Set-Content 照样能改。现在 solo 会从命令里找出它要写的文件，命中这类规则就不执行，并告诉模型别换个写法再试。读这些文件不受影响；变量拼出来的路径看不透的不乱猜。'),
         ),
         ...section('0.99.23（2026-11-24）'),
         group(
@@ -3170,7 +3208,7 @@ async function aboutPage(el) {
         ),
         ...section('0.99.22（2026-11-24）'),
         group(
-            row('写错工具名时给出最接近的那个', '模型调用了不存在的工具（read_file、run_command、bash、web_search 这类别家的叫法，或者拼错）时，以前回一句“Unknown tool”再把全部工具名列一遍（连没发给它的 MCP / 延后工具，可能上百个）。现在明说“没执行”，给出最接近的真工具名（read_file → Read、run_command → Bash），只列这轮发给它的工具；猜不出就不乱猜（参考 Strata 0.2.16 的做法）。'),
+            row('写错工具名时给出最接近的那个', '模型调用了不存在的工具（read_file、run_command、bash、web_search 等别名或拼写错误）时，以前回一句“Unknown tool”再把全部工具名列一遍（连没发给它的 MCP / 延后工具，可能上百个）。现在明说“没执行”，给出最接近的真工具名（read_file → Read、run_command → Bash），只列这轮发给它的工具；猜不出就不乱猜。'),
             row('回归检查', '在隔离环境把 0.99.12 以来的改动整体点了一遍：4 个主页面、26 个设置页、带工具调用的会话、工作台各页，0 个界面报错。'),
         ),
         ...section('0.99.21（2026-11-24）'),
@@ -3180,21 +3218,21 @@ async function aboutPage(el) {
         ),
         ...section('0.99.20（2026-11-24）'),
         group(
-            row('自动续轮有上限', '后台命令或后台子 Agent 结束时 solo 会自动接着做一轮；这一轮里模型可能又起一个后台任务，结束后再自动续……没有你的新消息也能一直转下去。2026 年对 6549 个真实 Agent 项目的分析（arXiv 2607.01641“无限 Agent 循环”）发现，这类没有上限的续轮 / 重试占了问题的 69%。现在没有你的新消息时最多连着自动续 20 轮，到了就停下并说明，后台结果都留着，发一句话就接着处理；你一发消息计数就清零。'),
+            row('自动续轮有上限', '后台命令或后台子 Agent 结束时 solo 会自动接着做一轮；这一轮里模型可能又起一个后台任务，结束后再自动续……没有你的新消息也能一直转下去。为防止无限自动续轮与空转重试，现在没有你的新消息时最多连着自动续 20 轮，到了就停下并说明，后台结果都留着，发一句话就接着处理；你一发消息计数就清零。'),
         ),
         ...section('0.99.19（2026-11-24）'),
         group(
-            row('结果被截断时明说“不完整”', '命令输出超过上限（Bash 50 MB、Grep 20 MB、文件清单 30 MB / 20 万个文件）以后，多出来的部分以前悄悄丢掉、照样当成功返回：Grep 会把残缺的结果当全部，Glob 在几十万个文件的取证目录里会说“没找到”——其实只是没扫到。2026 年的研究（NeurIPS 2026“When Tools Fail, Agents Fabricate”）发现，工具给残缺或误导性的结果时 Agent 最容易编造答案，明确说失败反而让它如实回答。现在这几种情况都会在结果里写明 INCOMPLETE 和怎么缩小范围，界面上也标“不完整”。'),
+            row('结果被截断时明说“不完整”', '命令输出超过上限（Bash 50 MB、Grep 20 MB、文件清单 30 MB / 20 万个文件）以后，多出来的部分以前悄悄丢掉、照样当成功返回：Grep 会把残缺的结果当全部，Glob 在几十万个文件的取证目录里会说“没找到”——其实只是没扫到。工具给残缺或误导性结果时 Agent 容易编造答案，明确说失败反而让它如实回答。现在这几种情况都会在结果里写明 INCOMPLETE 和怎么缩小范围，界面上也标“不完整”。'),
         ),
         ...section('0.99.18（2026-11-24）'),
         group(
-            row('启动后第一条命令快了 0.6 秒', '每条命令前 solo 要把取证 / 编程工具的路径（$SOLO_TOOL_*）带给命令，第一次要在 PATH 里找 83 个工具：以前每个工具 × 每个 PATH 目录 × 每种扩展名都去问一次文件系统（你这台 63 个目录，约 5 万次），第一条命令多等 0.7 秒、而且卡住主进程。现在每个 PATH 目录只读一次建索引：712 → 76 毫秒，找到的工具和以前一个不差（参考 Claude Code 2.1.327“首条命令更快”）。'),
-            row('可选：项目外写文件要确认', '设置 → 常规里新开关，默认关闭。打开后，写入 / 修改项目目录（和 ~/.solo）之外的文件在任何模式下都先问你，包括“跳过权限”（参考 Claude Code 2.1.314 的 blockWritesOutsideWorkingDirectories）。'),
+            row('启动后第一条命令快了 0.6 秒', '每条命令前 solo 要把取证 / 编程工具的路径（$SOLO_TOOL_*）带给命令，第一次要在 PATH 里找 83 个工具：以前每个工具 × 每个 PATH 目录 × 每种扩展名都去问一次文件系统（你这台 63 个目录，约 5 万次），第一条命令多等 0.7 秒、而且卡住主进程。现在每个 PATH 目录只读一次建索引：712 → 76 毫秒，找到的工具和以前一个不差。'),
+            row('可选：项目外写文件要确认', '设置 → 常规里新开关，默认关闭。打开后，写入 / 修改项目目录（和 ~/.solo）之外的文件在任何模式下都先问你，包括“跳过权限”。'),
         ),
         ...section('0.99.17（2026-11-24）'),
         group(
             row('确认卡片不会被打字误答', '只有聚焦当前权限卡片本身，Y / N 才能允许一次或拒绝。卡片出现后 0.7 秒内或连续打字时不生效。「本次会话都允许」没有字母快捷键。'),
-            row('子 Agent 用合适的思考力度', '以前子 Agent 一律照搬主会话的思考力度：主会话开到最大，换到便宜快模型上的查找子 Agent 也按最大去想，又慢又贵。现在按顺序取：智能体 .md 头部写的 effort → 设置里的「子 Agent 思考力度」→ 子 Agent 换了服务时那个服务自己设的 effort → 主会话的（参考 Claude Code 2.1.316 / 2.1.317）。设置 → 模型服务 → 模型行为里可选。'),
+            row('子 Agent 用合适的思考力度', '以前子 Agent 一律照搬主会话的思考力度：主会话开到最大，换到便宜快模型上的查找子 Agent 也按最大去想，又慢又贵。现在按顺序取：智能体 .md 头部写的 effort → 设置里的「子 Agent 思考力度」→ 子 Agent 换了服务时那个服务自己设的 effort → 主会话的。设置 → 模型服务 → 模型行为里可选。'),
         ),
         ...section('0.99.16（2026-11-23）'),
         group(
@@ -3240,35 +3278,35 @@ async function aboutPage(el) {
         ),
         ...section('0.99.10（2026-11-23）'),
         group(
-            row('点停止后说清楚做到了哪一步', '参考 Tian Pan《Non-Blocking AI》里的取消规则：要分清"还没动手就停了"和"已经做了、结果在这"。以前点停止只显示"已打断"。现在会说：这一轮做完几步（几步出错）、改动了几个文件（可在改动卡片上撤销）、几个进行中的步骤被中途停下（命令可能已经执行了一部分）、几个排队的步骤没有执行。重新打开会话也还在。'),
+            row('点停止后说清楚做到了哪一步', '取消任务时严格分清"还没动手就停了"和"已经做了、结果在这"。以前点停止只显示"已打断"。现在会说：这一轮做完几步（几步出错）、改动了几个文件（可在改动卡片上撤销）、几个进行中的步骤被中途停下（命令可能已经执行了一部分）、几个排队的步骤没有执行。重新打开会话也还在。'),
             row('工作流优化 / 生成不再因为"不是有效的 JSON"失败', '依据你的日志（11 月 20 日一次优化工作流失败）。以前只认第一个代码块或第一个 { 到最后一个 }：回复里带思考段、正文里先出现别的花括号、多一个尾逗号、写了注释，就整个失败。现在会去掉思考段、逐个试所有候选，并修补尾逗号、注释和中文引号键名。'),
             row('打开大会话少读一遍文件', '打开一条存盘会话时，原来"先秒开显示"和"再连运行时"各读、各解析一遍整个会话文件。现在第一次读的结果直接交给第二步（只用一次，文件变了就重读）。57MB 的测试会话连接这一步从 287ms 降到 193ms；你最大的会话 13.6MB，大约每次省二三十毫秒。'),
             row('快速连点会话时，以最后一次点击为准', '同一篇文章的乱序响应规则：每次点开会话领一个序号，晚到的旧结果只进缓存、不再把画面切回去；点了会话又马上去首页或别的页面也一样。实测常见路径本来就按顺序返回（主进程逐个处理），这条主要防住需要连接 MCP 的慢路径。'),
         ),
         ...section('0.99.9（2026-11-22）'),
         group(
-            row('发送前润色草稿', '参考 ZCode 的 prompt enhance。输入框里有字时，右下角出现魔杖按钮（或按 Ctrl+Shift+E）：让模型把你随手写的话整理清楚——保留原意和所有具体信息（路径、IP、数字、flag 格式），把"那个文件"之类按上文说具体，需要时分成 目标 / 背景 / 要求 / 期望输出。不回答问题、不替你加要求。结果直接换进输入框，你看一眼再发；Ctrl+Z 或「撤销」一下就回到原文。润色中输入框只读，Esc 只取消润色、不会停掉正在跑的任务。用「子 Agent 模型」（便宜、快），没设就用当前模型；草稿里像是有密钥时只发给当前会话的主模型。用量计入这条会话。'),
-            row('一条记录显示出错不再拖垮整个对话', '参考 ZCode 的 UI error boundaries。以前某一条记录的数据不对（旧版本的存档、异常的工具结果），打开会话时后面的内容全部不显示，看起来像白屏。现在只有这一条换成一行"显示出错，已跳过"（可以复制错误发给我），前后内容照常显示，后续更新和流式输出也一样兜住。顺带让缺字段的旧消息也能正常显示。'),
+            row('发送前润色草稿', '输入框里有字时，右下角出现魔杖按钮（或按 Ctrl+Shift+E）：让模型把你随手写的话整理清楚——保留原意和所有具体信息（路径、IP、数字、flag 格式），把"那个文件"之类按上文说具体，需要时分成 目标 / 背景 / 要求 / 期望输出。不回答问题、不替你加要求。结果直接换进输入框，你看一眼再发；Ctrl+Z 或「撤销」一下就回到原文。润色中输入框只读，Esc 只取消润色、不会停掉正在跑的任务。用「子 Agent 模型」（便宜、快），没设就用当前模型；草稿里像是有密钥时只发给当前会话的主模型。用量计入这条会话。'),
+            row('一条记录显示出错不再拖垮整个对话', '单条消息渲染内置错误隔离边界。以前某一条记录的数据不对（旧版本的存档、异常的工具结果），打开会话时后面的内容全部不显示，看起来像白屏。现在只有这一条换成一行"显示出错，已跳过"（可以复制错误反馈），前后内容照常显示，后续更新和流式输出也一样兜住。顺带让缺字段的旧消息也能正常显示。'),
         ),
         ...section('0.99.8（2026-11-22）'),
         group(
-            row('模型写大文件时不再"卡在思考中"', '参考 ZCode 的 streaming tool input preview。以前模型一次写几百行的文件，要等参数全部生成完才出现步骤卡片，期间一直显示"思考中"，看着像卡死。现在参数还在生成时，对话里就出现一张虚线草稿卡："正在写入 …/report.md · 生成参数中 · 240 行 · 9.8 KB"，大约每 0.25 秒刷新一次，底部状态行和顶栏也跟着显示"正在写入"。草稿卡只是预览，什么都不执行——文件照旧要等参数完整、过了权限确认才会写。参数很短的调用（读文件、搜索）不显示，免得一闪一闪。Claude、OpenAI 兼容和 Responses 三种接口都支持。'),
-            row('中途换模型会在对话里留一条说明', '参考 ZCode 的 chat model change notice。会话已经聊过几轮再换模型时，对话里出现一条提示：下一轮要按新模型把整段上下文重新读一遍（之前的提示缓存用不上，这一轮会慢一些、贵一些），回答风格也可能变。连着换几次只更新同一条；换回原来的模型会改成"又换回了，缓存照常能用"。'),
-            row('MCP 返回的超大图片先存成文件', '参考 ZCode 的 MCP tool output budget。以前 MCP 工具返回多大的图片都直接塞进模型请求，而且之后每一轮都会重发。现在超过 1 MB 的图片存到 ~/.solo/tmp（7 天后自动清理），模型只拿到路径和大小，真要看再用 Read 读。普通截图照常直接看。'),
-            row('Edit 两处小改进', '参考 ZCode 的 Edit 工具约定：old_string 里把字符写成 \\uXXXX 转义（比如用 \\u003c 表示 <）时也能匹配上，新内容按同样方式解码；编辑干净成功时明确告诉模型"文件状态已是最新，不用再读一遍"，少一次多余的 Read。'),
+            row('模型写大文件时不再"卡在思考中"', '以前模型一次写几百行的文件，要等参数全部生成完才出现步骤卡片，期间一直显示"思考中"，看着像卡死。现在参数还在生成时，对话里就出现一张虚线草稿卡："正在写入 …/report.md · 生成参数中 · 240 行 · 9.8 KB"，大约每 0.25 秒刷新一次，底部状态行和顶栏也跟着显示"正在写入"。草稿卡只是预览，什么都不执行——文件照旧要等参数完整、过了权限确认才会写。参数很短的调用（读文件、搜索）不显示，免得一闪一闪。Messages、OpenAI 兼容和 Responses 三种接口都支持。'),
+            row('中途换模型会在对话里留一条说明', '会话已经聊过几轮再换模型时，对话里出现一条提示：下一轮要按新模型把整段上下文重新读一遍（之前的提示缓存用不上，这一轮会慢一些、贵一些），回答风格也可能变。连着换几次只更新同一条；换回原来的模型会改成"又换回了，缓存照常能用"。'),
+            row('MCP 返回的超大图片先存成文件', '为防止超大二进制输出膨胀上下文，以前 MCP 工具返回多大的图片都直接塞进模型请求，而且之后每一轮都会重发。现在超过 1 MB 的图片存到 ~/.solo/tmp（7 天后自动清理），模型只拿到路径和大小，真要看再用 Read 读。普通截图照常直接看。'),
+            row('Edit 两处小改进', 'old_string 里把字符写成 \\uXXXX 转义（比如用 \\u003c 表示 <）时也能匹配上，新内容按同样方式解码；编辑干净成功时明确告诉模型"文件状态已是最新，不用再读一遍"，少一次多余的 Read。'),
         ),
         ...section('0.99.7（2026-11-22）'),
         group(
-            row('撤销 / 回滚前先检查文件，不会盖掉你后来的改动', '参考 ZCode 3.18 的 safe rewind。每轮结束时记下改过的文件最终是什么样（指纹）；撤销或回滚到更早时，先逐个核对这些文件现在是否还是那个样子。只要有一个被你或别的程序后来改过、删了或换了，就一个都不还原，告诉你是哪几个；你可以选"只回滚对话、文件保持现状"。以前是直接按旧快照覆盖。'),
-            row('提问 5 分钟没人答就按最佳判断继续', '参考 ZCode 的 ask-user-question 自动处理。模型问你问题后 1 分钟，卡片右上角出现倒计时；到 5 分钟还没答，就告诉模型"用户没回答，按最安全的默认做法继续，并说明你的假设"。点一下倒计时或开始打字就永久暂停；排队的多个问题只计时最前面那个。权限确认和计划审批永远不会自动通过。设置 → 权限里可以关掉「提问自动继续」。'),
-            row('界面：按 ZCode 设计系统收拾 0.92 以来的配色', 'Gemini 改的几版把底色换成了蓝灰并加了首页光晕、渐变标题、彩色发光的发送按钮。现在恢复纯黑基底，按 ZCode 的规则分层：靠背景深浅和 10% / 15% 细边区分层级，悬停 5%、选中 10%，主按钮白底黑字，圆角按嵌套 12 → 8 → 6，输入框和对话框 16。"等你处理"在顶栏、侧栏、工作流里统一用一种绿色，不再和警告的琥珀色混用。整层样式在 zcode-design.css，删掉 index.html 里那一行就能整体回退。'),
+            row('撤销 / 回滚前先检查文件，不会盖掉你后来的改动', '安全回滚检查：每轮结束时记下改过的文件最终是什么样（指纹）；撤销或回滚到更早时，先逐个核对这些文件现在是否还是那个样子。只要有一个被你或别的程序后来改过、删了或换了，就一个都不还原，告诉你是哪几个；你可以选"只回滚对话、文件保持现状"。以前是直接按旧快照覆盖。'),
+            row('提问 5 分钟没人答就按最佳判断继续', '模型问你问题后 1 分钟，卡片右上角出现倒计时；到 5 分钟还没答，就告诉模型"用户没回答，按最安全的默认做法继续，并说明你的假设"。点一下倒计时或开始打字就永久暂停；排队的多个问题只计时最前面那个。权限确认和计划审批永远不会自动通过。设置 → 权限里可以关掉「提问自动继续」。'),
+            row('界面：纯黑深色分层设计系统', '采用纯黑深色基底与精细分层规则：靠背景深浅和 10% / 15% 细边区分层级，悬停 5%、选中 10%，主按钮白底黑字，圆角按嵌套 12 → 8 → 6，输入框和对话框 16。"等你处理"在顶栏、侧栏、工作流里统一用一种绿色，不再和警告的琥珀色混用。'),
             row('修复：输入框下方显示「电脑 null」', '没有选远程主机时那一格会把空值拼进文字，现在空的部分直接不显示。'),
         ),
         ...section('0.99.6（2026-11-22）'),
         group(
-            row('修复：「总是允许」的命令前缀能被串接命令钻空子', '参考 Claude Code 2.1.323。以前规则拿通配符比整条命令：允许过 npm test，"npm test && rm -rf src" 也会不问就跑；禁止 rm 却拦不住 "sudo rm …" "cd a && rm …"。现在命令先按 && || ; | 拆段、剥掉 sudo / env / timeout / nice 等包装、展开 bash -c / cmd /c / powershell -Command 里的脚本：禁止规则任何一段命中就拦；允许规则要每段都被覆盖（只读的 | tail 之类不用）才放行，带 $( ) 或写文件重定向的照旧问你。允许 npm test 不等于允许 sudo npm test。'),
-            row('灾难性删除一律先问', '参考 Claude Code 2.1.330：递归删除系统顶层目录（/etc、/usr、C:\\Windows、C:\\Users、C:\\Program Files…）、参数顺序不同的 Remove-Item -Recurse，以及删除当前项目目录本身或它的上级，任何模式下都要你确认。'),
-            row('三个小修', 'Glob 的 [ ] { } 没配对时报错说明是哪个参数，不再假装"没找到文件"（OpenCode 2.3.1）；项目说明（SOLO.md / AGENTS.md / CLAUDE.md）超过 6 万字上限时，优先保留离项目最近的，装不下的列给模型并提醒你，不再静默丢掉（Codex 0.168）；WebFetch 的网址里带 用户名:密码@ 时先问你（OpenCode 2.2.6）。'),
+            row('修复：「总是允许」的命令前缀能被串接命令钻空子', '以前规则拿通配符比整条命令：允许过 npm test，"npm test && rm -rf src" 也会不问就跑；禁止 rm 却拦不住 "sudo rm …" "cd a && rm …"。现在命令先按 && || ; | 拆段、剥掉 sudo / env / timeout / nice 等包装、展开 bash -c / cmd /c / powershell -Command 里的脚本：禁止规则任何一段命中就拦；允许规则要每段都被覆盖（只读的 | tail 之类不用）才放行，带 $( ) 或写文件重定向的照旧问你。允许 npm test 不等于允许 sudo npm test。'),
+            row('灾难性删除一律先问', '递归删除系统顶层目录（/etc、/usr、C:\\Windows、C:\\Users、C:\\Program Files…）、参数顺序不同的 Remove-Item -Recurse，以及删除当前项目目录本身或它的上级，任何模式下都要你确认。'),
+            row('三个小修', 'Glob 的 [ ] { } 没配对时报错说明是哪个参数，不再假装"没找到文件"；项目说明（SOLO.md / AGENTS.md / DEEPSEEK.md）超过 6 万字上限时，优先保留离项目最近的，装不下的列给模型并提醒你，不再静默丢掉；WebFetch 的网址里带 用户名:密码@ 时先问你。'),
         ),
         ...section('0.99.5（2026-11-22）'),
         group(
@@ -3276,16 +3314,16 @@ async function aboutPage(el) {
         ),
         ...section('0.99.4（2026-11-22）'),
         group(
-            row('定时任务更可靠：书签、读不到要明说、失败不再记成完成', '参考 Anthropic 2026 年 10 月《Building effective agent automations》的规则。① 每次运行告诉模型"上次成功完成"是什么时候，"新内容"从那之后算，不用"最近 24 小时"这种固定窗口——上次失败或晚跑不会漏、早跑不会重复；书签只在真正成功后才往前走。② 运行开始时哪些 MCP 服务没连上会写明，要求模型在结果里说"读不到"，而不是报"没有新内容"。③ 以前会话一停就记"完成"并发完成通知，模型报错（比如额度、网络）也一样；现在报错记"上次失败"、中途停下记"上次没做完"，通知里写原因。'),
+            row('定时任务更可靠：书签、读不到要明说、失败不再记成完成', '① 每次运行告诉模型"上次成功完成"是什么时候，"新内容"从那之后算，不用"最近 24 小时"这种固定窗口——上次失败或晚跑不会漏、早跑不会重复；书签只在真正成功后才往前走。② 运行开始时哪些 MCP 服务没连上会写明，要求模型在结果里说"读不到"，而不是报"没有新内容"。③ 以前会话一停就记"完成"并发完成通知，模型报错（比如额度、网络）也一样；现在报错记"上次失败"、中途停下记"上次没做完"，通知里写原因。'),
         ),
         ...section('0.99.3（2026-11-22）'),
         group(
-            row('清理旧工具结果时留一段摘要', '依据 arXiv 2606.10209（保留最近 5 组 + 被清理部分的摘要，比只留提要的完整完成率高约 12.6 个百分点，token 只多约 3%）。长会话清理一批旧结果时，先请便宜模型（你设的子 Agent 模型；没设就用当前模型）把这批调用和结果写成一段事实记录——路径、行号、数值、报错、候选答案——放在这批第一条占位里。每批只多一次小调用，用量计入会话；发出去前会给密钥打码。本机模型不做（多一次生成太慢、还要抢本机名额）；失败、超时或被打断就照旧只留提要。不想要可在配置里设 "evictSummary": false。'),
+            row('清理旧工具结果时留一段摘要', '采用「保留最近 5 组 + 被清理部分事实摘要」的上下文压缩策略。长会话清理一批旧结果时，先请便宜模型（你设的子 Agent 模型；没设就用当前模型）把这批调用和结果写成一段事实记录——路径、行号、数值、报错、候选答案——放在这批第一条占位里。每批只多一次小调用，用量计入会话；发出去前会给密钥打码。本机模型不做（多一次生成太慢、还要抢本机名额）；失败、超时或被打断就照旧只留提要。不想要可在配置里设 "evictSummary": false。'),
         ),
         ...section('0.99.2（2026-11-22）'),
         group(
-            row('长会话再省：清理旧结果的占位文字只在每批第一条写完整说明', '依据 2026 年 9 月的编程 Agent harness 实证研究（arXiv 2609.20804：模型几乎不调用"取回已清理内容"，有用的是提要）和 6 月的工具上下文研究（arXiv 2606.10209：保留最近 5 组 + 旧结果的提要最好）。以前每条被清理的旧工具结果都带约 270 字的同样说明（归档路径 + 取回用法），每次请求都重发；现在同一批只有第一条写全，其余只留提要和 id。100 条清理结果的长会话每次请求少约 6 千 token。Recall 不指定文件时会在会话里所有归档中按 id 查找，重启后也找得到。'),
-            row('本机模型更早建议列任务清单', '同一研究里计划工具对较弱模型帮助最大（+11.6 分，没有它时多数运行到最后都没改出东西）。本机模型做到第 6 步还没列清单就提醒一次（云端模型仍是第 15 步）。'),
+            row('长会话再省：清理旧结果的占位文字只在每批第一条写完整说明', '采用「保留最近 5 组 + 精简占位提要」策略，大幅减少长会话重复 token 开销。以前每条被清理的旧工具结果都带约 270 字的同样说明（归档路径 + 取回用法），每次请求都重发；现在同一批只有第一条写全，其余只留提要和 id。100 条清理结果的长会话每次请求少约 6 千 token。Recall 不指定文件时会在会话里所有归档中按 id 查找，重启后也找得到。'),
+            row('本机模型更早建议列任务清单', '本机模型做到第 6 步还没列清单就提醒一次（云端模型仍是第 15 步），帮助在长任务中保持清晰进展。'),
         ),
         ...section('0.99.1（2026-11-22）'),
         group(
@@ -3304,7 +3342,7 @@ async function aboutPage(el) {
         ...section('更早版本 · 0.97.0（2026-11-21）'),
         group(
             row('五方向权威开源 CLI 工具链全景扩容（74 → 83 项，68/83 一键装）', '新增 9 项 2026 标杆级便携单文件工具：编程新增 Difftastic（Rust AST 语法树结构对比）与 Hyperfine（统计学基准测速）；攻防/AppSec 新增 Syft + Grype + Google OSV-Scanner（CycloneDX/SPDX SBOM 与供应链精准 CVE 审计三件套）；取证补全 Eric Zimmerman 黄金五件套（RECmd 注册表 + LECmd 快捷方式）；应急新增 HollowsHunter（Windows 实时内存注入与无文件 Shellcode 狩猎）；日常新增 yq（YAML/TOML/Obsidian 元数据处理器）。'),
-            row('2026 Harness Engineering：上下文预算与 MCP Schema 开销审计面板', '参考 Claude Code / Codex / Cursor Harness 工程共识，新增 src/context-budget.js 并在「设置 → 编程开发」内置实时注意力预算审计卡片（自动评级 A–D、量化静态提示与外置 MCP Schema 开销、精准定位重型 MCP 并给出 /prune /compact /handoff 建议）。'),
+            row('上下文预算与 MCP Schema 开销审计面板', '新增 src/context-budget.js 并在「设置 → 编程开发」内置实时注意力预算审计卡片（自动评级 A–D、量化静态提示与外置 MCP Schema 开销、精准定位重型 MCP 并给出 /prune /compact /handoff 建议）。'),
             row('新增 SBOM 与开源供应链安全审计工作流（sbom-supply-chain-audit）', '一键编排 Syft 生成 CycloneDX SBOM → Grype × Google OSV-Scanner × Trivy × Gitleaks 交叉精准扫描 → 生产依赖可达性与误报核验 → 输出组件最小升级方案。'),
         ),
         ...section('更早版本 · 0.96.0 / 0.95.0 / 0.94.0 / 0.93.0'),
@@ -3315,7 +3353,7 @@ async function aboutPage(el) {
             row('独立应急响应（IR / SOC）模块 + 零冗余升级卸载 + Fail-Closed 钩子 + SHA-256 审计账本', '包含 Work 应急模式与 HITL 遏制护栏、8 项蓝队应急 CLI 工具（osquery / Sysinternals / Sigma / Zircolite / Loki / Suricata / Zeek / KAPE）、零冗余镜像升级与零残留彻底卸载、Fail-Closed 钩子与防篡改审计账本、在线自动更新与 Rust solo-accel v2.0.0。'),
         ),
         ...section('小技巧'),
-        group(row('@ 和 /', '输入 @ 引用文件，/ 打开命令（/init 生成项目说明，/review 审查改动，/commit 提交）'), row('截图和文件', '直接粘贴截图，或把文件拖进输入框'), row('回滚和分叉', '每条你发的消息上都有「编辑并重发」「回滚到这里」「分叉」「压缩到这里」'), row('目标模式', '输入 /goal 设定完成条件（可以带检查命令），JANUS 每轮结束检查，没达成就自动接着做'), row('计划模式', '复杂改动先切到「计划模式」让它出方案，满意了再批准执行'), row('检查网页', '做前端时可以说“打开 localhost:3000 看看效果”，JANUS 会用内置浏览器打开、点击、截图、看控制台报错'), row('项目说明', '在项目根目录放 SOLO.md（或 AGENTS.md / CLAUDE.md）写上构建命令和约定，JANUS 每次都会读'), row('命令行', '同一份会话数据和命令行版 solo 共用：命令行里 solo -c 可以接着聊；solo --ssh 服务器:目录 在服务器上工作')),
+        group(row('@ 和 /', '输入 @ 引用文件，/ 打开命令（/team 组建多智能体团队，/ralph 迭代纠错，/trajectory 轨迹回放，/init 生成项目说明，/review 审查改动）'), row('截图和文件', '直接粘贴截图，或把文件拖进输入框'), row('回滚和分叉', '每条你发的消息上都有「编辑并重发」「回滚到这里」「分叉」「压缩到这里」'), row('目标模式', '输入 /goal 设定完成条件（可以带检查命令），JANUS 每轮结束检查，没达成就自动接着做'), row('计划模式', '复杂改动先切到「计划模式」让它出方案，满意了再批准执行'), row('检查网页', '做前端时可以说“打开 localhost:3000 看看效果”，JANUS 会用内置浏览器打开、点击、截图、看控制台报错'), row('项目说明', '在项目根目录放 SOLO.md（或 AGENTS.md / DEEPSEEK.md）写上构建命令和约定，JANUS 每次都会读'), row('命令行', '同一份会话数据和命令行版 solo 共用：命令行里 solo -c 可以接着聊；solo --ssh 服务器:目录 在服务器上工作')),
         ...section('数据'),
         group(row('数据目录', S.boot.dataDir, h('button', { class: 'btn sm', onclick: () => void call('shell.open', S.boot.dataDir) }, '打开'))),
     ]);

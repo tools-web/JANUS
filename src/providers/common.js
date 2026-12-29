@@ -3,9 +3,9 @@ import { imageSize } from '../image-fit.js';
 export const NO_IMAGE = '[图片已省略，当前模型未收到图像。不要猜测画面、坐标或操作结果。电脑操作可用 Computer 的 list_windows、ui_tree 核对目标控件，避免重复执行已有回执的动作。网页可用 Browser snapshot。只有明确提供本地图片路径时才用 OcrRead 读取文件。]';
 export const emptyUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 
-// —— 2.6.34：请求体里的孤立代理项（对照 T3 Code 0.1.13 一批「不再切出半个 emoji」修复、Claude Code 的「no low surrogate in string」400）——
+// 内部实现说明
 // 工具输出 / 摘要 / 标签到处用 .slice 截断，截断点落在 emoji（或 𠮷 这类扩展汉字）的两半之间就留下孤立代理项；
-// JSON.stringify 会把它写成 \udXXX，Anthropic 格式等后端解析时直接 400，而且那条内容留在历史里——之后每一轮都 400，会话就卡死了。
+// 内部实现说明
 // 发送前统一把孤立代理项换成 U+FFFD。快路径：整段请求里没有 \ud8xx–\udfxx 转义就原样返回（绝大多数请求零额外开销）。
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const toWellFormed = typeof String.prototype.toWellFormed === 'function'
@@ -28,7 +28,7 @@ export function wellFormedJSON(body) {
     if (!/\\ud[89a-f][0-9a-f]{2}/i.test(text)) return text;
     return JSON.stringify(wellFormedDeep(body));
 }
-/** 响应头里的限流额度（Anthropic 的 anthropic-ratelimit-*、OpenAI 兼容服务的 x-ratelimit-*）；服务没给就返回 null */
+/** 内部实现说明 */
 export function parseRateLimit(headers) {
     if (!headers?.get)
         return null;
@@ -132,7 +132,7 @@ export function errorFromProvider(detail, status = 0, { retryable = RETRY_STATUS
     const auth = glm?.kind === 'auth';
     const quota = glm ? glm.kind === 'quota' : accountQuota || (!shortWindow && (genericQuota || (longWindow && exhausted && /limit|quota|usage|配额|额度|用量|限额|上限/i.test(msg))
         || /quota.{0,80}(?:exceed|exhaust|deplet|insufficient|used[ _-]*up)|(?:exceed|exhaust|insufficient).{0,80}quota|(?:配额|额度).{0,30}(?:不足|用完|耗尽|用尽|超出|已达)/i.test(msg)));
-    // 0.99.36（参考 Codex 0.172 “没有状态码的 bio / cyber 策略错误不再重试”）：补上 OpenAI 的 usage policy / invalid_prompt / cyber / bio 写法
+    // 内部实现说明
     const sensitive = !glm && (/敏感|不安全|违规|系统检测到|风控|内容安全|审核不通过|content[_\s-]?(policy|filter|moderation|refused|safety)|safety[_\s-]?(filter|policy|system)|risk[_\s-]?control|(?<!fair )usage[_\s-]?polic|invalid_prompt|flagged as (?:potentially )?violating|unsafe or sensitive|(?:cyber|bio(?:logical)?)[_\s-]?(?:policy|safety|risk|misuse)/i.test(signature)
         || /(?:^|_)(?:cyber|bio)(?:_|$)/i.test(code)); // 错误码就是 cyber / bio（只看错误码，免得正文里的普通词误判）
     const providerTransient = /(?:^|_)(?:rate_limit_error|overloaded_error|api_error|server_error)(?:_|$)/i.test(code);
@@ -194,7 +194,7 @@ const GLM_CODES = {
 };
 const GLM_TEXT = /usage limit|limit exhausted|resource package|coding plan|subscription plan|fair usage|enterprise|api key is limited|insufficient balance|extra usage|套餐|额度|余额|上限|资源包|重置|过期|公平/i;
 /**
- * 没带错误码时（Anthropic 兼容接口的报错格式不一定带）按说法认。0.99.43：这里的说明不点名 GLM ——
+ * 内部实现说明
  * “Weekly limit exhausted” 这类说法别家也会用（以前 DeepSeek 等报这句也被说成“GLM 编程套餐…”）。
  */
 const GLM_TEXT_ONLY = [
@@ -305,7 +305,7 @@ export function midStreamError(e, signal) {
     return err;
 }
 /**
- * 0.99.28（参考 2026 开源推理模型 Agent 实践）：流式退化重复循环熔断器。
+ * 0.99.28：流式退化重复循环熔断器。
  * GLM / DeepSeek / Qwen 等思考模型偶发陷入 <think> 或正文死循环（反复输出同一句话直到打满 32K max_tokens，
  * 表现为“一直思考不动”卡死 5~10 分钟）。这里仅保留 ~2.4KB 滑动尾窗，每 512 字 O(1) 快速检查一次：
  * 连续出现 ≥8 次相同非平凡片段（长度 20~240、去重字符 ≥6，绝不误伤代码/表格/分隔线）即刻熔断重试。
@@ -377,7 +377,7 @@ export async function withRetry(fn, signal, onRetry, max = 6) {
             const fatal = /bad port|invalid url|unsupported protocol|ERR_INVALID_URL|ERR_UNKNOWN_URL_SCHEME|ERR_DISALLOWED_URL/i.test(code);
             const network = !(e instanceof ApiError) && !fatal && (e instanceof TypeError || NET_RE.test(code));
             const retryable = (e instanceof ApiError && e.retryable) || network;
-            // 连接被拒 / 域名解析失败多半是地址配错了，少重试几次，快速报错；EMPTY_RESPONSE 最多透明重试 2 次（参考 dsh llm-retry）
+            // 连接被拒 / 域名解析失败多半是地址配错了，少重试几次，快速报错；EMPTY_RESPONSE 最多透明重试 2 次
             const limit = e?.code === 'EMPTY_RESPONSE'
                 ? Math.min(3, max)
                 : /ECONNREFUSED|ENOTFOUND|ERR_CONNECTION_REFUSED|ERR_NAME_NOT_RESOLVED/i.test(code) ? 2 : max;
@@ -778,7 +778,7 @@ export function portableMessages(messages, model) {
 }
 // ───────── 0.99.30：工具调用 id 换家回放 ─────────
 // 和 0.99.27 的 422 同一类：历史里的 id 是上一家生成的，换家后不一定合规。
-//   · Kimi 的 id 形如 functions.Read:0 —— Claude / Anthropic 兼容接口只认 ^[A-Za-z0-9_-]+$，而且这种 id 每轮都从 :0 重来，会重复
+// 内部实现说明
 //   · OpenAI 的 tool_call id 最长 40 个字符
 // 规则：合规的 id 原样不动（同一家一直用，缓存前缀不受影响）；不合规的稳定改写，配对的 tool_result 跟着改。
 export const ANTHROPIC_TOOL_ID = /^[A-Za-z0-9_-]+$/;
@@ -877,7 +877,7 @@ export function portableToolIds(messages, { pattern, maxLen = 64, unique = false
     });
 }
 /**
- * 0.99.34：发送前的图片兜底（Anthropic Messages 格式）。Claude 一次请求最多 100 张图、每张 base64 ≤ 5MB；
+ * 内部实现说明
  * 超了整条 400，图又留在历史里 —— 以后每一轮都被拒（老会话里已经存进去的大图也是）。
  * 超大的换成一行说明；超过张数时最早的几张换成说明。只改这次请求，不动历史。
  * 0.99.44：再加整条请求的图片总量上限（Claude 整条请求 ≤ 32MB、OpenAI ≤ 50MB）—— 每张都合规、贴了十几张截图时
@@ -950,13 +950,13 @@ export function capImages(messages, { maxCount = 100, maxB64 = 5 * 1024 * 1024, 
     return dropped;
 }
 /**
- * 0.99.44：请求体超过服务端 / 中转的大小上限（HTTP 413、nginx client_max_body_size、Anthropic request_too_large）。
+ * 内部实现说明
  * 不是 token 超限：去掉早先的图片 / 压缩上下文能救；原样重发多少次都一样。
  * “Request too large for gpt-4o … tokens per min (TPM)” 是速率限制（Groq 还会用 413 报它）—— 也是缩小请求能救。
  */
 const REQUEST_TOO_LARGE_RE = /request_too_large|request entity too large|payload too large|content too large|exceeds the maximum allowed number of bytes|request body (?:is )?too large|body (?:size )?(?:exceeds|is too large)|client_max_body_size|请求体(?:过大|太大|超过)/i;
 /**
- * 0.99.48：各家的停止原因统一成 solo 认的几种。以前只认 Anthropic / OpenAI 的标准值：
+ * 内部实现说明
  *   · 智谱 GLM 流式里推理中途出问题时不给错误码，只在 finish_reason 里写 sensitive（内容安全拦截）/ network_error（推理出错）
  *     （docs.z.ai chat-completion：stop / tool_calls / length / sensitive / model_context_window_exceeded / network_error）——
  *     以前一律“回复未完成（服务端限制）”停掉这一轮；
@@ -1026,7 +1026,7 @@ export function normalize(messages) {
     return merged;
 }
 /**
- * 2.6.79（对齐 dsh-v0.2.3-alpha.4 错误传播与取消原因规范化）：
+ * 内部实现说明
  * 1. 无 message 的纯对象 / AbortReason 不再序列化成 "[object Object]"，明确返回 "tool call aborted"；
  * 2. 透传 HTTP 状态码、错误 code 与 category（quota/balance/rate_limit/policy）；
  * 3. 递归展开嵌套 Error.cause（最多 maxDepth 层，防环引用），避免根因堆栈丢失。
@@ -1084,7 +1084,7 @@ export function formatFailureDetail(err, { aborted = false, timedOut = false, de
 const INVALID_TOOL_ARGS_RE = /invalid[_ ]+(?:function|tool[_ ]?call)[_ ]+arguments|failed to parse (?:tool|function)[ _]call arguments|tool[_ ]calls?\[\d+\]\.function\.arguments|tool_use\.input.*(?:valid\s+json|must\s+be\s+(?:an?\s+)?object|malformed)|json\s+(?:decode|parse)\s+error.*(?:tool|function).*(?:argument|input)|arguments.*not\s+valid\s+json/i;
 const SCHEMA_DEF_RE = /input_schema|tools\[\d+\]\.(?:function\.)?parameters|function\.parameters/i;
 /**
- * 2.6.79（对齐 dsh-v0.2.3-alpha.4）：DeepSeek / OpenAI Messages 返回无效工具调用参数 JSON（HTTP 400）时可自动重试，
+ * 内部实现说明
  * 避免直接中止整个回合。排除工具自身 Schema 定义被拒收的情况（后者由 toolSchemaCulprit 处理）。
  */
 export function isInvalidToolArgsError(err) {

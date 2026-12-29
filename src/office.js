@@ -434,7 +434,7 @@ export function officeToText(buf, file, maxChars = 100_000) {
 export function notebookToText(raw, file, maxChars = 100_000) {
     let nb;
     try {
-        // 0.99.47（参考 Claude Code 2.1.331）：带 BOM 的笔记本（PowerShell Out-File -Encoding utf8、部分编辑器会加）以前报“不是合法 JSON”
+        // 0.99.47：带 BOM 的笔记本（PowerShell Out-File -Encoding utf8、部分编辑器会加）以前报“不是合法 JSON”
         nb = JSON.parse(String(raw).replace(/^﻿/, ''));
     }
     catch {

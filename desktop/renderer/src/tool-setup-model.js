@@ -1,4 +1,4 @@
-// Selection is independent of the visible tab, search results and current scroll position.
+// 内部实现说明
 export function createSelection(plan, preset = 'missing') {
     const missing = preset === 'missing';
     const all = preset === 'all';

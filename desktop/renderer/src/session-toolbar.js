@@ -5,7 +5,7 @@ import { showMenu } from './ui.js';
 // what fits. Read the layout once on menu open, never during streaming or ticks.
 export function createSessionToolbar({
     leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar,
-    subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
+    teamPill, cachePill, subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
     focusBtn, topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
 }) {
     let popup;
@@ -23,7 +23,7 @@ export function createSessionToolbar({
     const el = h('header', { class: 'topbar session-toolbar drag' },
         leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar,
         h('div', { class: 'grow', 'aria-hidden': 'true' }),
-        subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
+        teamPill, cachePill, subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
         focusBtn, topSep, wsOpenSplit, topDock, more);
 
     // A control explicitly hidden by the current mode must stay unavailable.
@@ -47,6 +47,8 @@ export function createSessionToolbar({
             });
         }
         add(domainPill, domainPill.textContent || '切换模式', 'layers');
+        if (teamPill) add(teamPill, teamPill.textContent || '多智能体团队', 'layers', 'Alt+T');
+        if (cachePill) add(cachePill, cachePill.textContent || '执行轨迹与缓存', 'pulse', 'Alt+J');
         add(stepsPill, stepsPill.querySelector('.short')?.textContent || '会话计划', 'list');
         add(subagentsPill, subagentsPill.textContent || '子 Agent', 'message');
         const badge = challengeBtn.querySelector('.chal-badge:not([hidden])');

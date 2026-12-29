@@ -1,4 +1,4 @@
-// 太长的工具输出存成文件：上下文里只留开头和结尾，模型需要时再用 Grep / Read 去查（参考 opencode 的 truncate）。
+// 太长的工具输出存成文件：上下文里只留开头和结尾，模型需要时再用 Grep / Read 去查。
 // 本机存在 ~/.solo/tool-output（7 天后清理），SSH 会话存在服务器的 /tmp（工具在服务器上运行，也读得到）。
 import fs from 'node:fs';
 import path from 'node:path';

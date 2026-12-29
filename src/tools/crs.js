@@ -1,4 +1,4 @@
-// CrsLedger 工具：对齐 DARPA AIxCC 自主网络推理系统（CRS）的候选漏洞分诊、PoV 实证、热修补丁与 OASIS SARIF 2.1.0 导出工具。
+// 内部实现说明
 import {
     CRS_SEVERITIES,
     addCrsCandidate,

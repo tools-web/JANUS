@@ -1,0 +1,764 @@
+// JANUS 原生多智能体协作团队引擎（纯 Node.js ESM，零外部依赖）：
+// - 队长（Captain）+ 专职队员花名册（支持按角色绑定模型与思考力度，支持 DeepSeek Pro + Flash 分层协作）
+// - 持久化共享任务有向无环图（Task DAG）：blockedBy 依赖门控、环检测、完成自动解锁下游就绪任务
+// - 乐观锁 Compare-and-Set（CAS expectedVersion）：防并发抢占冲突的原子认领机制
+// - 队员点对点 / 广播邮箱（Mailbox）：handoff / review_request / blocker / finding / info + 已读回执
+// - 交叉复核质量闸门（in_progress → review → completed / reject）
+// - 内置 Ralph 持久化迭代纠错状态托管 + 原子 JSON 持久化（~/.solo/teams/<sid>.json）
+import fs from 'node:fs';
+import path from 'node:path';
+import { PATHS } from './config.js';
+import { redactSecrets } from './redact.js';
+import { advanceRalphState, buildRalphHandover, buildRalphRoundPrompt, createRalphState } from './deepseek-harness.js';
+
+const MAX_MESSAGES = 300;
+const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
+const VALID_STATUSES = new Set(['pending', 'in_progress', 'review', 'completed', 'blocked', 'failed']);
+const VALID_MSG_KINDS = new Set(['info', 'handoff', 'review_request', 'blocker', 'finding']);
+
+function safeId(raw, fallback = 'session') {
+    const clean = String(raw ?? '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80);
+    return clean || fallback;
+}
+
+function clip(s, max = 300) {
+    const t = String(s ?? '').trim();
+    return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+function atomicWriteJson(filePath, obj) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+}
+
+export const TEAM_PRESETS = [
+    {
+        id: 'fullstack-dev',
+        name: '全栈工程协作团队',
+        category: 'coding',
+        description: '架构拆解 → 多模块并行开发 → 自动化测试 → 独立代码审查四角色闭环，适合复杂功能开发与系统重构。',
+        captainRole: '架构总控与依赖编排',
+        members: [
+            { id: 'architect', name: '架构师', role: '架构设计、接口边界与任务拆解', agentType: 'plan', model: 'inherit', effort: 'high' },
+            { id: 'builder-a', name: '核心实现 A', role: '主模块编码与核心逻辑落地', agentType: 'worker', model: 'fast', effort: 'medium' },
+            { id: 'builder-b', name: '核心实现 B', role: '并行独立模块 / 界面与集成实现', agentType: 'worker', model: 'fast', effort: 'medium' },
+            { id: 'tester', name: '测试验证员', role: '单元测试、回归验证与边界用例', agentType: 'tester', model: 'fast', effort: 'medium' },
+            { id: 'reviewer', name: '独立审查员', role: '交叉代码审查、安全隐患与质量放行', agentType: 'reviewer', model: 'inherit', effort: 'high' },
+        ],
+    },
+    {
+        id: 'deep-research',
+        name: '深度研报与多源核验团队',
+        category: 'research',
+        description: '多路并行检索 → 结构化对比分析 → 反幻觉出处核验，适合技术调研、竞品分析与长文写作。',
+        captainRole: '研究总纲与终稿合成',
+        members: [
+            { id: 'scout-a', name: '情报检索 A', role: '代码库与本地文档深挖', agentType: 'explore', model: 'fast', effort: 'low' },
+            { id: 'scout-b', name: '情报检索 B', role: '权威规范、外部资料与多源采集', agentType: 'explore', model: 'fast', effort: 'low' },
+            { id: 'analyst', name: '对比分析师', role: '观点交叉比对、架构建模与缺口分析', agentType: 'plan', model: 'inherit', effort: 'high' },
+            { id: 'verifier', name: '事实核验员', role: '逐条复核数据、引用与反幻觉把关', agentType: 'verifier', model: 'inherit', effort: 'high' },
+        ],
+    },
+    {
+        id: 'security-raid',
+        name: '攻防协同作战小队',
+        category: 'security',
+        description: '资产侦察测绘 → 多路漏洞分析与 PoC 构造 → 独立复现验证，适合授权安全评估与 CTF 攻坚。',
+        captainRole: '攻击面统筹与最终核验',
+        members: [
+            { id: 'recon', name: '侦察测绘员', role: '攻击面指纹、源码与二进制初筛', agentType: 'recon', model: 'fast', effort: 'medium' },
+            { id: 'exploiter', name: '漏洞攻坚手', role: '漏洞利用链构造、逆向与密码破译', agentType: 'solver', model: 'inherit', effort: 'high' },
+            { id: 'auditor', name: '独立复核员', role: '独立复现验证与修复建议审查', agentType: 'reviewer', model: 'inherit', effort: 'high' },
+        ],
+    },
+    {
+        id: 'dfir-squad',
+        name: '取证与应急响应小队',
+        category: 'forensics',
+        description: '检材并行提取 → 攻击时间线还原与可逆遏制 → 证据链完整性复核。',
+        captainRole: '事件定级与报告总控',
+        members: [
+            { id: 'collector', name: '检材提取员', role: '日志、磁盘、内存与流量并行采集分析', agentType: 'forensics', model: 'fast', effort: 'medium' },
+            { id: 'responder', name: '溯源遏制专家', role: '攻击链重建与可逆止损处置方案', agentType: 'ir', model: 'inherit', effort: 'high' },
+            { id: 'verifier', name: '证据链审计员', role: '哈希校验、时间线一致性与交付复核', agentType: 'verifier', model: 'inherit', effort: 'high' },
+        ],
+    },
+];
+
+export function getTeamPreset(id) {
+    return TEAM_PRESETS.find(p => p.id === id) ?? null;
+}
+
+export function teamsDir(home = PATHS.home) {
+    return path.join(home, 'teams');
+}
+
+export function teamFilePath(sid, home = PATHS.home) {
+    return path.join(teamsDir(home), `${safeId(sid)}.json`);
+}
+
+function emptyTeamState(sid) {
+    return {
+        version: 1,
+        sid: safeId(sid),
+        active: false,
+        teamId: '',
+        name: '',
+        preset: '',
+        goal: '',
+        captainModel: '',
+        createdAt: 0,
+        updatedAt: 0,
+        members: [],
+        tasks: [],
+        messages: [],
+        ralph: null,
+    };
+}
+
+export class AgentTeam {
+    sid;
+    filePath;
+    persist;
+    state;
+    listeners = new Set();
+
+    constructor(sid, { home = PATHS.home, persist = true, preload = true } = {}) {
+        this.sid = safeId(sid);
+        this.persist = Boolean(persist);
+        this.filePath = teamFilePath(this.sid, home);
+        this.state = emptyTeamState(this.sid);
+        if (preload && this.persist)
+            this._load();
+    }
+
+    _load() {
+        try {
+            if (!fs.existsSync(this.filePath))
+                return;
+            const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+            if (parsed && typeof parsed === 'object') {
+                this.state = {
+                    ...emptyTeamState(this.sid),
+                    ...parsed,
+                    sid: this.sid,
+                    members: Array.isArray(parsed.members) ? parsed.members : [],
+                    tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+                    messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+                };
+            }
+        }
+        catch { }
+    }
+
+    _save() {
+        this.state.updatedAt = Date.now();
+        if (!this.persist)
+            return;
+        try {
+            atomicWriteJson(this.filePath, this.state);
+        }
+        catch { }
+    }
+
+    subscribe(fn) {
+        if (typeof fn !== 'function')
+            return () => { };
+        this.listeners.add(fn);
+        return () => this.listeners.delete(fn);
+    }
+
+    _emit(type, summary, data = {}, actor = 'captain', status = 'ok') {
+        const ev = {
+            type,
+            actor,
+            status,
+            summary: clip(summary, 280),
+            ts: Date.now(),
+            data,
+        };
+        for (const fn of this.listeners) {
+            try { fn(ev, this.snapshot()); } catch { }
+        }
+        return ev;
+    }
+
+    get active() {
+        return Boolean(this.state.active);
+    }
+
+    createTeam({ name, preset = 'fullstack-dev', goal = '', members, tasks = [], captainModel = '' } = {}) {
+        const p = getTeamPreset(preset);
+        const now = Date.now();
+        const rawMembers = Array.isArray(members) && members.length
+            ? members
+            : (p?.members ?? TEAM_PRESETS[0].members);
+        const normalizedMembers = rawMembers.map((m, idx) => ({
+            id: safeId(m.id || `member-${idx + 1}`, `member-${idx + 1}`),
+            name: String(m.name || m.id || `队员 ${idx + 1}`),
+            role: String(m.role || '通用协作队员'),
+            agentType: String(m.agentType || 'worker'),
+            model: String(m.model || 'inherit'),
+            effort: String(m.effort || 'medium'),
+            status: 'idle',
+            currentTaskId: null,
+            completedCount: 0,
+            lastActiveAt: now,
+        }));
+        const teamId = `team-${Math.random().toString(36).slice(2, 8)}`;
+        this.state = {
+            ...emptyTeamState(this.sid),
+            active: true,
+            teamId,
+            name: String(name || p?.name || '多智能体协作团队').trim(),
+            preset: p ? p.id : (preset || 'custom'),
+            goal: String(goal || '').trim(),
+            captainModel: String(captainModel || ''),
+            createdAt: now,
+            updatedAt: now,
+            members: normalizedMembers,
+            tasks: [],
+            messages: [],
+            ralph: this.state.ralph,
+        };
+        this._save();
+        this._emit('team.created', `组建协作团队「${this.state.name}」（${normalizedMembers.length} 名队员）`, {
+            teamId,
+            preset: this.state.preset,
+            memberCount: normalizedMembers.length,
+        });
+        if (Array.isArray(tasks) && tasks.length) {
+            for (const t of tasks)
+                this.addTask(t);
+        }
+        return this.snapshot();
+    }
+
+    dissolveTeam(reason = '') {
+        if (!this.state.active)
+            return this.snapshot();
+        this.state.active = false;
+        for (const m of this.state.members) {
+            if (m.status === 'working' || m.status === 'reviewing')
+                m.status = 'idle';
+            m.currentTaskId = null;
+        }
+        this._save();
+        this._emit('team.dissolved', `解散协作团队「${this.state.name}」${reason ? `：${reason}` : ''}`, { teamId: this.state.teamId, reason });
+        return this.snapshot();
+    }
+
+    setMemberStatus(memberId, patch = {}) {
+        const m = this.state.members.find(x => x.id === memberId || x.name === memberId);
+        if (!m)
+            return null;
+        if (patch.status)
+            m.status = String(patch.status);
+        if (patch.currentTaskId !== undefined)
+            m.currentTaskId = patch.currentTaskId;
+        if (patch.model)
+            m.model = String(patch.model);
+        if (Number.isFinite(patch.completedCount))
+            m.completedCount = patch.completedCount;
+        m.lastActiveAt = Date.now();
+        this._save();
+        return m;
+    }
+
+    _nextTaskId() {
+        let max = 0;
+        for (const t of this.state.tasks) {
+            const m = /^T(\d+)$/i.exec(t.id);
+            if (m)
+                max = Math.max(max, Number(m[1]));
+        }
+        return `T${max + 1}`;
+    }
+
+    wouldCreateCycle(taskId, blockedBy = []) {
+        const deps = (Array.isArray(blockedBy) ? blockedBy : []).map(x => String(x).trim()).filter(Boolean);
+        if (deps.includes(taskId))
+            return true;
+        const byId = new Map(this.state.tasks.map(t => [t.id, t]));
+        // 若 taskId 依赖 dep，则如果从任意 dep 沿既有 blockedBy 边能回到 taskId，就构成环
+        const visited = new Set();
+        const stack = [...deps];
+        while (stack.length) {
+            const cur = stack.pop();
+            if (cur === taskId)
+                return true;
+            if (visited.has(cur))
+                continue;
+            visited.add(cur);
+            const node = byId.get(cur);
+            if (node?.blockedBy?.length) {
+                for (const nxt of node.blockedBy)
+                    stack.push(nxt);
+            }
+        }
+        return false;
+    }
+
+    addTask({ id, title, description = '', role = '', agentType = '', blockedBy = [], priority = 'normal' } = {}) {
+        const cleanTitle = String(title ?? '').trim();
+        if (!cleanTitle)
+            throw new Error('任务标题（title）不能为空');
+        if (!this.state.active) {
+            this.createTeam({ name: '协同任务团队', preset: 'fullstack-dev' });
+        }
+        const taskId = String(id || '').trim() || this._nextTaskId();
+        if (this.state.tasks.some(t => t.id === taskId))
+            throw new Error(`任务 ID "${taskId}" 已存在`);
+        const deps = [...new Set((Array.isArray(blockedBy) ? blockedBy : []).map(x => String(x).trim()).filter(Boolean))];
+        if (this.wouldCreateCycle(taskId, deps))
+            throw new Error(`任务 "${taskId}" 的 blockedBy (${deps.join(', ')}) 会造成依赖环`);
+        const memberMatch = this.state.members.find(m => m.id === role || m.name === role || m.agentType === agentType);
+        const now = Date.now();
+        const task = {
+            id: taskId,
+            title: clip(cleanTitle, 160),
+            description: String(description ?? '').trim(),
+            role: String(role || memberMatch?.id || 'builder-a'),
+            agentType: String(agentType || memberMatch?.agentType || 'worker'),
+            priority: PRIORITY_RANK[priority] != null ? priority : 'normal',
+            status: 'pending',
+            blockedBy: deps,
+            owner: null,
+            version: 1,
+            resultSummary: '',
+            deliverables: [],
+            reviewNote: '',
+            reviewer: null,
+            createdAt: now,
+            updatedAt: now,
+            startedAt: null,
+            finishedAt: null,
+        };
+        this.state.tasks.push(task);
+        this._save();
+        this._emit('team.task.added', `新增任务 [${task.id}] ${task.title}${deps.length ? ` (依赖 ${deps.join(', ')})` : ''}`, {
+            taskId: task.id,
+            role: task.role,
+            blockedBy: deps,
+        });
+        return task;
+    }
+
+    getTask(taskId) {
+        return this.state.tasks.find(t => t.id === String(taskId || '').trim()) ?? null;
+    }
+
+    isTaskReady(task) {
+        if (!task || task.status !== 'pending')
+            return false;
+        if (!task.blockedBy?.length)
+            return true;
+        const byId = new Map(this.state.tasks.map(t => [t.id, t]));
+        return task.blockedBy.every(depId => byId.get(depId)?.status === 'completed');
+    }
+
+    getReadyTasks() {
+        return this.state.tasks
+            .filter(t => this.isTaskReady(t))
+            .sort((a, b) => (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1) || a.createdAt - b.createdAt);
+    }
+
+    getBlockedReasons(task) {
+        if (!task?.blockedBy?.length)
+            return [];
+        const byId = new Map(this.state.tasks.map(t => [t.id, t]));
+        return task.blockedBy.filter(depId => byId.get(depId)?.status !== 'completed');
+    }
+
+    updateTask(taskId, patch = {}, { expectedVersion } = {}) {
+        const task = this.getTask(taskId);
+        if (!task)
+            throw new Error(`找不到任务 "${taskId}"`);
+        if (expectedVersion != null && task.version !== Number(expectedVersion)) {
+            const err = new Error(`CAS 版本冲突：任务 ${task.id} 当前版本为 v${task.version}（归属 ${task.owner || '未认领'}），预期 v${expectedVersion}`);
+            err.code = 'CAS_CONFLICT';
+            err.currentVersion = task.version;
+            throw err;
+        }
+        if (patch.blockedBy !== undefined) {
+            const deps = [...new Set((Array.isArray(patch.blockedBy) ? patch.blockedBy : []).map(x => String(x).trim()).filter(Boolean))];
+            if (this.wouldCreateCycle(task.id, deps))
+                throw new Error(`更新任务 "${task.id}" 的 blockedBy 会产生依赖环`);
+            task.blockedBy = deps;
+        }
+        if (patch.title !== undefined && String(patch.title).trim())
+            task.title = clip(patch.title, 160);
+        if (patch.description !== undefined)
+            task.description = String(patch.description).trim();
+        if (patch.role !== undefined && String(patch.role).trim())
+            task.role = String(patch.role).trim();
+        if (patch.agentType !== undefined && String(patch.agentType).trim())
+            task.agentType = String(patch.agentType).trim();
+        if (patch.priority !== undefined && PRIORITY_RANK[patch.priority] != null)
+            task.priority = patch.priority;
+        if (patch.status !== undefined && VALID_STATUSES.has(patch.status))
+            task.status = patch.status;
+        task.version += 1;
+        task.updatedAt = Date.now();
+        this._save();
+        this._emit('team.task.updated', `更新任务 [${task.id}] → ${task.status} (v${task.version})`, { taskId: task.id, status: task.status, version: task.version });
+        return task;
+    }
+
+    /** 乐观锁 CAS 原子认领任务：避免多队员并发争抢同一任务 */
+    claimTask(taskId, owner, expectedVersion) {
+        const task = this.getTask(taskId);
+        if (!task)
+            throw new Error(`找不到任务 "${taskId}"`);
+        const cleanOwner = String(owner || '').trim();
+        if (!cleanOwner)
+            throw new Error('认领任务必须提供 owner（执行体 ID 或角色名）');
+        if (expectedVersion != null && task.version !== Number(expectedVersion)) {
+            const err = new Error(`CAS 认领冲突：任务 ${task.id} 已被更新至 v${task.version}（当前状态 ${task.status}，归属 ${task.owner || '无'}），请重新读取任务板后再认领。`);
+            err.code = 'CAS_CONFLICT';
+            err.currentVersion = task.version;
+            throw err;
+        }
+        if (task.status !== 'pending') {
+            const err = new Error(`任务 ${task.id} 当前状态为 "${task.status}"（归属 ${task.owner || '无'}），不可重复认领。`);
+            err.code = 'TASK_NOT_CLAIMABLE';
+            throw err;
+        }
+        const unmet = this.getBlockedReasons(task);
+        if (unmet.length) {
+            const err = new Error(`任务 ${task.id} 仍有前置依赖未完成：${unmet.join(', ')}`);
+            err.code = 'TASK_BLOCKED';
+            throw err;
+        }
+        const now = Date.now();
+        task.owner = cleanOwner;
+        task.status = 'in_progress';
+        task.version += 1;
+        task.startedAt = task.startedAt || now;
+        task.updatedAt = now;
+        const member = this.state.members.find(m => m.id === cleanOwner || m.name === cleanOwner);
+        if (member) {
+            member.status = 'working';
+            member.currentTaskId = task.id;
+            member.lastActiveAt = now;
+        }
+        this._save();
+        this._emit('team.task.claimed', `${cleanOwner} 原子认领 [${task.id}] ${task.title} (v${task.version})`, {
+            taskId: task.id,
+            owner: cleanOwner,
+            version: task.version,
+        }, cleanOwner);
+        return task;
+    }
+
+    submitForReview(taskId, { actor = '', summary = '', deliverables = [], reviewer = 'reviewer' } = {}) {
+        const task = this.getTask(taskId);
+        if (!task)
+            throw new Error(`找不到任务 "${taskId}"`);
+        const who = String(actor || task.owner || 'captain').trim();
+        const now = Date.now();
+        task.status = 'review';
+        task.resultSummary = clip(summary || task.resultSummary || '已提交待复核', 600);
+        if (Array.isArray(deliverables) && deliverables.length)
+            task.deliverables = [...new Set([...task.deliverables, ...deliverables.map(String).filter(Boolean)])].slice(0, 20);
+        task.reviewer = String(reviewer || 'reviewer').trim();
+        task.version += 1;
+        task.updatedAt = now;
+        const member = this.state.members.find(m => m.id === who || m.name === who);
+        if (member) {
+            member.status = 'idle';
+            if (member.currentTaskId === task.id)
+                member.currentTaskId = null;
+            member.lastActiveAt = now;
+        }
+        const revMember = this.state.members.find(m => m.id === task.reviewer || m.agentType === 'reviewer' || m.agentType === 'verifier');
+        if (revMember) {
+            revMember.status = 'reviewing';
+            revMember.currentTaskId = task.id;
+            revMember.lastActiveAt = now;
+        }
+        this._save();
+        this.sendMessage({
+            from: who,
+            to: revMember?.id || task.reviewer || 'captain',
+            kind: 'review_request',
+            taskId: task.id,
+            content: `任务 [${task.id}] ${task.title} 已提交复核：${task.resultSummary}`,
+        });
+        this._emit('team.task.review', `[${task.id}] 已提交给 ${revMember?.id || task.reviewer} 交叉复核`, {
+            taskId: task.id,
+            reviewer: revMember?.id || task.reviewer,
+            version: task.version,
+        }, who);
+        return task;
+    }
+
+    completeTask(taskId, { actor = '', summary = '', deliverables = [], reviewNote = '' } = {}) {
+        const task = this.getTask(taskId);
+        if (!task)
+            throw new Error(`找不到任务 "${taskId}"`);
+        const beforeReady = new Set(this.getReadyTasks().map(t => t.id));
+        const who = String(actor || task.owner || 'captain').trim();
+        const now = Date.now();
+        task.status = 'completed';
+        if (summary)
+            task.resultSummary = clip(summary, 600);
+        if (reviewNote)
+            task.reviewNote = clip(reviewNote, 400);
+        if (Array.isArray(deliverables) && deliverables.length)
+            task.deliverables = [...new Set([...task.deliverables, ...deliverables.map(String).filter(Boolean)])].slice(0, 20);
+        task.version += 1;
+        task.finishedAt = now;
+        task.updatedAt = now;
+        const ownerMember = this.state.members.find(m => m.id === task.owner || m.name === task.owner);
+        if (ownerMember) {
+            ownerMember.completedCount = (ownerMember.completedCount || 0) + 1;
+            ownerMember.status = 'idle';
+            if (ownerMember.currentTaskId === task.id)
+                ownerMember.currentTaskId = null;
+            ownerMember.lastActiveAt = now;
+        }
+        const revMember = task.reviewer ? this.state.members.find(m => m.id === task.reviewer && m.currentTaskId === task.id) : null;
+        if (revMember) {
+            revMember.status = 'idle';
+            revMember.currentTaskId = null;
+            revMember.lastActiveAt = now;
+        }
+        const newlyUnblocked = this.getReadyTasks().filter(t => !beforeReady.has(t.id) && t.id !== task.id);
+        this._save();
+        this._emit('team.task.completed', `完成任务 [${task.id}] ${task.title}${newlyUnblocked.length ? ` · 解锁下游 ${newlyUnblocked.map(t => t.id).join(', ')}` : ''}`, {
+            taskId: task.id,
+            owner: task.owner,
+            newlyUnblocked: newlyUnblocked.map(t => t.id),
+            version: task.version,
+        }, who);
+        return { task, newlyUnblocked };
+    }
+
+    rejectTask(taskId, { reviewer = 'reviewer', reason = '' } = {}) {
+        const task = this.getTask(taskId);
+        if (!task)
+            throw new Error(`找不到任务 "${taskId}"`);
+        const now = Date.now();
+        const prevOwner = task.owner;
+        task.status = 'pending';
+        task.owner = null;
+        task.reviewNote = clip(reason || '复核未通过，需返工修订', 400);
+        task.version += 1;
+        task.updatedAt = now;
+        for (const m of this.state.members) {
+            if (m.currentTaskId === task.id) {
+                m.status = 'idle';
+                m.currentTaskId = null;
+            }
+        }
+        this._save();
+        this.sendMessage({
+            from: reviewer,
+            to: prevOwner || 'captain',
+            kind: 'handoff',
+            taskId: task.id,
+            content: `任务 [${task.id}] 复核退回：${task.reviewNote}`,
+        });
+        this._emit('team.task.rejected', `复核退回 [${task.id}]：${task.reviewNote}`, {
+            taskId: task.id,
+            reviewer,
+            version: task.version,
+        }, reviewer, 'warn');
+        return task;
+    }
+
+    failTask(taskId, { actor = '', reason = '' } = {}) {
+        const task = this.getTask(taskId);
+        if (!task)
+            throw new Error(`找不到任务 "${taskId}"`);
+        const who = String(actor || task.owner || 'captain').trim();
+        task.status = 'failed';
+        task.resultSummary = clip(reason || '任务执行失败', 500);
+        task.version += 1;
+        task.updatedAt = Date.now();
+        for (const m of this.state.members) {
+            if (m.currentTaskId === task.id) {
+                m.status = 'blocked';
+                m.currentTaskId = null;
+            }
+        }
+        this._save();
+        this.sendMessage({
+            from: who,
+            to: 'captain',
+            kind: 'blocker',
+            taskId: task.id,
+            content: `任务 [${task.id}] 失败/阻塞：${task.resultSummary}`,
+        });
+        this._emit('team.task.failed', `任务 [${task.id}] 失败：${task.resultSummary}`, { taskId: task.id, reason: task.resultSummary }, who, 'error');
+        return task;
+    }
+
+    sendMessage({ from = 'captain', to = 'all', kind = 'info', content = '', taskId = '' } = {}) {
+        const clean = redactSecrets(String(content ?? '').trim()).text;
+        if (!clean)
+            throw new Error('邮箱消息内容不能为空');
+        const msg = {
+            id: `M${this.state.messages.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
+            from: String(from || 'captain').trim(),
+            to: String(to || 'all').trim(),
+            kind: VALID_MSG_KINDS.has(kind) ? kind : 'info',
+            content: clip(clean, 1200),
+            ...(taskId ? { taskId: String(taskId).trim() } : {}),
+            ts: Date.now(),
+            readBy: [String(from || 'captain').trim()],
+        };
+        this.state.messages.push(msg);
+        if (this.state.messages.length > MAX_MESSAGES)
+            this.state.messages = this.state.messages.slice(-MAX_MESSAGES);
+        this._save();
+        this._emit('team.message', `[${msg.kind}] ${msg.from} → ${msg.to}：${clip(msg.content, 120)}`, {
+            messageId: msg.id,
+            from: msg.from,
+            to: msg.to,
+            kind: msg.kind,
+            taskId: msg.taskId || '',
+        }, msg.from);
+        return msg;
+    }
+
+    readMailbox(recipient = 'captain', { unreadOnly = false, limit = 30, markAsRead = false } = {}) {
+        const who = String(recipient || 'captain').trim();
+        let list = this.state.messages.filter(m =>
+            who === '*' || m.to === 'all' || m.to === who || (who === 'captain' && m.from !== 'captain')
+        );
+        if (unreadOnly)
+            list = list.filter(m => !m.readBy.includes(who));
+        const out = list.slice(-Math.max(1, Math.min(100, Number(limit) || 30)));
+        if (markAsRead && who !== '*' && out.length) {
+            let changed = false;
+            for (const m of out) {
+                if (!m.readBy.includes(who)) {
+                    m.readBy.push(who);
+                    changed = true;
+                }
+            }
+            if (changed)
+                this._save();
+        }
+        return out;
+    }
+
+    // ─── Ralph 持久化迭代纠错托管 ───
+
+    initRalph({ goal, checkCommand = '', maxRounds = 5, criteria = '' } = {}) {
+        this.state.ralph = createRalphState({ goal, checkCommand, maxRounds, criteria });
+        this._save();
+        this._emit('ralph.start', `启动 Ralph 迭代纠错（上限 ${this.state.ralph.maxRounds} 轮）：${clip(goal, 120)}`, {
+            ralphId: this.state.ralph.id,
+            maxRounds: this.state.ralph.maxRounds,
+            checkCommand,
+        });
+        return {
+            ralph: this.state.ralph,
+            nextPrompt: buildRalphRoundPrompt(this.state.ralph, 1),
+        };
+    }
+
+    advanceRalph(opts = {}) {
+        if (!this.state.ralph)
+            throw new Error('当前会话未初始化 Ralph 迭代循环，请先执行 ralph_init');
+        advanceRalphState(this.state.ralph, opts);
+        this._save();
+        const r = this.state.ralph;
+        this._emit(
+            r.status === 'converged' ? 'ralph.converged' : 'ralph.round',
+            `Ralph 第 ${r.round}/${r.maxRounds} 轮：${r.status === 'converged' ? '已收敛通过 ✓' : r.status === 'exhausted' ? '达到最大轮次上限' : '继续下一轮纠错'}`,
+            { ralphId: r.id, round: r.round, maxRounds: r.maxRounds, status: r.status, passed: Boolean(opts.passed) },
+            'captain',
+            r.status === 'converged' ? 'ok' : r.status === 'exhausted' ? 'warn' : 'ok',
+        );
+        return {
+            ralph: r,
+            handover: buildRalphHandover(r),
+            nextPrompt: r.status === 'active' ? buildRalphRoundPrompt(r, r.round + 1) : '',
+        };
+    }
+
+    stopRalph(reason = '用户手动停止') {
+        if (!this.state.ralph)
+            return null;
+        this.state.ralph.status = 'stopped';
+        this.state.ralph.finishedAt = Date.now();
+        this._save();
+        this._emit('ralph.stopped', `停止 Ralph 循环：${reason}`, { ralphId: this.state.ralph.id, reason }, 'captain', 'warn');
+        return this.state.ralph;
+    }
+
+    snapshot() {
+        const readyIds = new Set(this.getReadyTasks().map(t => t.id));
+        const tasks = this.state.tasks.map(t => ({
+            ...t,
+            ready: readyIds.has(t.id),
+            unmetDeps: this.getBlockedReasons(t),
+        }));
+        const total = tasks.length;
+        const completed = tasks.filter(t => t.status === 'completed').length;
+        const inProgress = tasks.filter(t => t.status === 'in_progress').length;
+        const review = tasks.filter(t => t.status === 'review').length;
+        const failed = tasks.filter(t => t.status === 'failed' || t.status === 'blocked').length;
+        const ready = readyIds.size;
+        const waitingDeps = tasks.filter(t => t.status === 'pending' && !readyIds.has(t.id)).length;
+        const unreadForCaptain = this.readMailbox('captain', { unreadOnly: true }).length;
+        return {
+            ...this.state,
+            tasks,
+            readyTaskIds: [...readyIds],
+            stats: {
+                total,
+                ready,
+                waitingDeps,
+                inProgress,
+                review,
+                completed,
+                failed,
+                progressPct: total > 0 ? Math.round((completed / total) * 100) : 0,
+                unreadForCaptain,
+            },
+        };
+    }
+
+    renderBoardPrompt({ memberId = 'captain', maxTasks = 24 } = {}) {
+        const snap = this.snapshot();
+        if (!snap.active && !snap.tasks.length && !snap.ralph)
+            return '';
+        const lines = [];
+        if (snap.active) {
+            lines.push(`## 协作团队：${snap.name}（${snap.preset} · 进度 ${snap.stats.completed}/${snap.stats.total} · ${snap.stats.progressPct}%）`);
+            if (snap.goal)
+                lines.push(`- 总目标：${snap.goal}`);
+            lines.push(`- 队员：${snap.members.map(m => `${m.id}(${m.agentType}/${m.status}${m.currentTaskId ? `:${m.currentTaskId}` : ''})`).join(', ')}`);
+        }
+        if (snap.tasks.length) {
+            lines.push('', '### 共享任务 DAG（CAS 认领需附 expected_version）');
+            for (const t of snap.tasks.slice(0, maxTasks)) {
+                const tag = t.ready ? 'READY' : t.status.toUpperCase();
+                const deps = t.blockedBy.length ? ` deps=[${t.blockedBy.join(',')}]` : '';
+                const own = t.owner ? ` owner=${t.owner}` : '';
+                lines.push(`- [${t.id} v${t.version}] (${tag}, role=${t.role}/${t.agentType}${own}${deps}) ${t.title}${t.resultSummary ? ` — ${clip(t.resultSummary, 100)}` : ''}`);
+            }
+        }
+        const unread = this.readMailbox(memberId, { unreadOnly: true, limit: 8 });
+        if (unread.length) {
+            lines.push('', `### 未读邮箱消息（收件人：${memberId}）`);
+            for (const m of unread)
+                lines.push(`- [${m.kind}] ${m.from} → ${m.to}${m.taskId ? ` (${m.taskId})` : ''}: ${clip(m.content, 180)}`);
+        }
+        if (snap.ralph && snap.ralph.status === 'active') {
+            lines.push('', `### 活跃 Ralph 迭代循环（第 ${snap.ralph.round}/${snap.ralph.maxRounds} 轮）`, `- 目标：${snap.ralph.goal}`);
+        }
+        return lines.join('\n');
+    }
+
+    static load(sid, opts = {}) {
+        return new AgentTeam(sid, { ...opts, preload: true });
+    }
+}

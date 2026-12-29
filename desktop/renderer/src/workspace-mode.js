@@ -169,6 +169,9 @@ export const IR_WORKFLOW_IDS = new Set([
 ]);
 
 export const CODING_WORKFLOW_IDS = new Set([
+    'deepseek-agent-team',
+    'ralph-iterative-fix',
+    'deepseek-deep-architect',
     'verified-change',
     'software-change',
     'local-steady',
@@ -371,9 +374,9 @@ export const CODING_MCP_LINKS = [
 
 /** Work · 编程开发生态官方直链 */
 export const CODING_ECOSYSTEM_LINKS = [
-    { name: 'anthropic-context-eng', label: 'Anthropic: Effective Context Engineering for AI Agents', desc: '权威 Agent 上下文工程指南：注意力预算、防 Context Rot、JIT 按需取数与外部进度账本', url: 'https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents' },
-    { name: 'anthropic-agents', label: 'Anthropic: Building Effective Agents', desc: '工作流 vs 自主 Agent 架构选型、Evaluator-Optimizer 核验闭环与工具 Schema 设计规范', url: 'https://www.anthropic.com/engineering/building-effective-agents' },
-    { name: 'biome-docs', label: 'Biome（Rust Lint & 格式化文档）', desc: '毫秒级 JS/TS/JSON/CSS 检查与格式化，2026 AI Coding 写后自动修复闭环标配', url: 'https://biomejs.dev/' },
+    { name: 'deepseek-api-docs', label: 'DeepSeek 官方 API 与推理模型文档', desc: 'DeepSeek V4 / Reasoner / Chat 协议规范、思考模式、工具调用与前缀缓存计费说明', url: 'https://api-docs.deepseek.com/' },
+    { name: 'deepseek-platform', label: 'DeepSeek 开放平台控制台', desc: '管理 API Key、用量统计、缓存命中账单与模型配额', url: 'https://platform.deepseek.com/' },
+    { name: 'biome-docs', label: 'Biome（Rust Lint & 格式化文档）', desc: '毫秒级 JS/TS/JSON/CSS 检查与格式化，写后自动修复闭环标配', url: 'https://biomejs.dev/' },
     { name: 'oxc-docs', label: 'Oxc / Oxlint 极速工具链', desc: '零配置 Rust 编写的 JS/TS 静态检查器与解析器，瞬间拦截低级缺陷', url: 'https://oxc.rs/' },
     { name: 'semgrep-rules', label: 'Semgrep 静态安全规则库', desc: '覆盖 OWASP Top 10 与常见并发/注入缺陷的跨语言语义扫描规则集', url: 'https://semgrep.dev/r' },
     { name: 'ast-grep-docs', label: 'ast-grep 语法树规则文档', desc: '编写跨语言 AST 搜索与安全重构规则（JS/TS/Python/Go/C/Rust）', url: 'https://ast-grep.github.io/' },

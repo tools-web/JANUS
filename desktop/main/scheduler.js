@@ -10,7 +10,7 @@ const CHECK_TIMEOUT = 60_000;
 const CHECK_MAX_OUT = 4000;
 const tail = (s) => (s.length > CHECK_MAX_OUT ? `…（前面省略）\n${s.slice(-CHECK_MAX_OUT)}` : s);
 /**
- * 0.80 前置检查（参考 Agent-Autoloop「没有新东西就直接退出，不叫醒大模型」）：到点先在项目目录里用 Agent 同款 shell 跑一条命令——
+ * 内部实现说明
  * 退出码 0 才叫醒模型，输出作为资料附在提示词后；非 0 就跳过这一次，一个 token 都不花。
  */
 export function runCheck(cmd, cwd, { shell, timeout = CHECK_TIMEOUT } = {}) {
@@ -51,7 +51,7 @@ export function runCheck(cmd, cwd, { shell, timeout = CHECK_TIMEOUT } = {}) {
 }
 /** 检查输出附在提示词后，明确标成资料（指令和数据分开，输出里夹带的文字不当指令） */
 /**
- * 0.99.4：每次运行附在提示后面的运行信息（参考 Anthropic 2026-10《Building effective agent automations》的规则）：
+ * 内部实现说明
  * ① 从"书签"读，不用固定窗口——告诉它上次**成功完成**是什么时候，"新内容"从那之后算（晚跑、上次失败都不漏，早跑不重复）；
  * ② 读不到的来源要明说"读不到"，不能当成"没有新内容"——把这次没连上的 MCP 服务列出来。
  */
@@ -98,7 +98,7 @@ export function runOutcome(live) {
         return { status: 'error', error: '运行被停止' };
     if (o?.status === 'halt')
         return { status: 'incomplete', error: o.reason || '中途停下，没有做完' };
-    // 0.99.25（参考 Claude Code 2.1.318：被 API 错误截断的回复不再报成功）：只有模型自己正常收尾才算成功；
+    // 内部实现说明
     // 还停在 running、没有结束记录（进程中途没了）这类以前都被当成“完成”
     // （会话已经从内存里释放、拿不到信息时照旧算完成——那时它早就正常结束过了）
     if (live?.agent && o?.status !== 'done')

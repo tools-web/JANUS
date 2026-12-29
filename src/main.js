@@ -21,8 +21,8 @@ import { makeAgentDoctorTool } from './tools/agent-doctor.js';
 import { runEval, formatResults, TASKS } from './eval.js';
 import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
-const VERSION = '2.37.0';
-/** /tries：让主 agent 并行试 N 条路再核验的指令（参考 VeriHarness 的证据核验、测试时并行扩展）。 */
+const VERSION = '2.38.0';
+/** /tries：让主 agent 并行试 N 条路再核验结果。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：
 1. 先想出 ${n} 种互不相同的思路（不同的切入点、工具或假设），一句话各写一条。
@@ -31,7 +31,7 @@ function triesPrompt(n, task) {
 4. 把已确认的结论和证据记进 Notes 笔记本，然后把最终答案告诉我；核验没过就说明卡在哪、下一步怎么办。
 任务：${task}`;
 }
-/** /retry：顺序重试，把上一次的失败日志喂给下一次（参考 IEEE S&P 2026 pwn 海报：把每次失败的日志带进下一次尝试，单次成功率 2%→26%）。 */
+/** /retry：顺序重试，把上一次的失败日志带进下一次尝试。 */
 function retryPrompt(n, task) {
     return `请对下面的任务最多顺序重试 ${n} 次（一次失败再开下一次，不要并行），关键是把每次失败的教训带进下一次：
 1. 开始前，如果侦查笔记里已经有这题之前失败过的尝试，先读一遍，别重复。
@@ -54,8 +54,8 @@ const HELP = `solo ${VERSION} — 简洁好用的终端编程 Agent
   solo --ssh 服务器[:目录]   在 SSH 服务器上工作（sshServers 里配置的服务器，或写 user@host）
 
 选项
-  -m, --model <名称>         指定模型（默认 claude-opus-5-5）
-      --provider <名称>      指定 provider（claude / openai / 你在配置里定义的名字）
+  -m, --model <名称>         指定模型（默认 deepseek-v4-pro）
+      --provider <名称>      指定 provider（deepseek / deepseek-openai / openai / 自定义名称）
       --mode <模式>          ask | edits | plan | auto | yolo；--yolo / --auto 是简写
       --effort <级别>        思考力度 low | medium | high | xhigh | max | ultra（仅支持的模型）
       --setup                重新运行配置向导
@@ -65,7 +65,7 @@ const HELP = `solo ${VERSION} — 简洁好用的终端编程 Agent
   -h, --help / -v, --version
 
 配置文件：${PATHS.config}
-环境变量：ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL、OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL、SOLO_MODEL、HTTPS_PROXY`;
+环境变量：DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / DEEPSEEK_MODEL、OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL、SOLO_MODEL、HTTPS_PROXY`;
 const SLASH_HELP = [
     ['/help', '显示帮助'],
     ['/clear', '开始新会话（清空上下文）'],
@@ -202,7 +202,7 @@ async function setupWizard(input) {
     const pick = Number(await ask(`\n选择 [1]: `)) || 1;
     const preset = PRESETS[pick - 1] ?? PRESETS[0];
     const p = { ...preset.profile };
-    if (!p.baseURL || preset.name === 'custom' || preset.name === 'claude-relay') {
+    if (!p.baseURL || preset.name === 'custom' || preset.name === 'deepseek-relay') {
         for (;;) {
             const url = await ask(`API 地址${p.baseURL ? ` [${p.baseURL}]` : '（例如 https://xxx.com 或 https://xxx.com/v1）'}: `);
             p.baseURL = url || p.baseURL;
@@ -215,8 +215,7 @@ async function setupWizard(input) {
         const key = await input.secret(local ? 'API Key（本地服务不需要可直接回车）: ' : 'API Key（也可以写 env:变量名）: ');
         if (!key && !local)
             continue;
-        if (key && preset.name === 'claude-relay') {
-            // 中转站有的认 x-api-key，有的认 Bearer，两个都带上
+        if (key && preset.name === 'deepseek-relay') {
             p.apiKey = key;
             p.authToken = key;
         }
@@ -619,7 +618,7 @@ async function main() {
             case 'model': {
                 if (!arg) {
                     say(`当前模型：${c.bold(agent.provider.r.model)} ${c.dim(`(${pname})`)}`);
-                    say(c.dim('切换：/model <模型名>，例如 /model claude-sonnet-5-5'));
+                    say(c.dim('切换：/model <模型名>，例如 /model deepseek-v4-pro 或 /model deepseek-reasoner'));
                     return;
                 }
                 switchProvider(pname, arg);
@@ -708,7 +707,7 @@ async function main() {
                     const tag = a.builtin ? c.dim('内置') : a.overrides ? c.yellow('已修改') : c.cyan('自定义');
                     say(`  ${c.bold(a.name.padEnd(12))} ${(a.label ?? '').padEnd(6)} ${tag}  ${c.dim(a.description.slice(0, 90))}`);
                 }
-                say(c.dim(`\n  用法：/agent reviewer 审查最近的改动；或者直接说“让审查员看看”。自定义：把 .md 放到 ~/.solo/agents/（兼容 Claude Code 格式）`));
+                say(c.dim(`\n  用法：/agent reviewer 审查最近的改动；或者直接说“让审查员看看”。自定义：把 .md 放到 ~/.solo/agents/`));
                 return;
             }
             case 'agent': {
@@ -777,7 +776,7 @@ async function main() {
                     return;
                 }
                 if (!skills.length)
-                    return void say(c.dim('没有 Skill。把含 SKILL.md 的文件夹放到 ~/.solo/skills/ 或项目 .solo/skills/（也兼容 .claude/skills/）'));
+                    return void say(c.dim('没有 Skill。把含 SKILL.md 的文件夹放到 ~/.solo/skills/ 或项目 .solo/skills/'));
                 for (const s of skills)
                     say(`  ${c.bold(s.name.padEnd(30))} ${c.dim(`${s.source === 'builtin' ? '内置 · ' : ''}${s.label ?? ''} ${s.description.slice(0, 70)}`)}`);
                 say(c.dim('\n  点名使用：/名字 要求（或 $名字 要求）；从 GitHub 安装：/skills install <链接>'));
@@ -804,7 +803,7 @@ async function main() {
             case 'hooks': {
                 const list = Object.entries(rt.hooks.cfg).flatMap(([ev, groups]) => (groups ?? []).flatMap(g => (g.hooks ?? []).map(h => [ev, g.matcher, h.command])));
                 if (!list.length)
-                    return void say(c.dim(`没有 hooks。在 ${PATHS.config} 的 "hooks" 里添加，写法和 Claude Code 一样，例如\n  "hooks": { "PostToolUse": [{ "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "npx prettier --write ." }] }] }`));
+                    return void say(c.dim(`没有 hooks。在 ${PATHS.config} 的 "hooks" 里添加，例如\n  "hooks": { "PostToolUse": [{ "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "npx prettier --write ." }] }] }`));
                 for (const [ev, m, cmd] of list)
                     say(`  ${c.cyan(ev.padEnd(17))} ${c.dim((m || '*').padEnd(14))} ${cmd}`);
                 return;

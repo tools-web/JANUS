@@ -23,7 +23,7 @@ export const clearedNote = (file, id, gist) => `[Cleared to save context${gist ?
 /**
  * 0.99.2：同一批清理里，只有第一条带完整说明（归档路径 + Recall 用法），其余只留提要和 id。
  * 以前每条都带 ~270 字的同样说明，长会话里几百条占位光说明就上万 token、每次请求都重发；
- * 而 2026 年的实证研究（arXiv 2609.20804）发现模型几乎不调用"取回已清理内容"——该省的是这些说明，提要才是有用的。
+ * 内部实现说明
  * Recall 不指定文件时会在会话里出现过的所有归档里按 id 找，所以省掉路径也取得回来。
  */
 export const compactClearedNote = (id, gist) => `[Cleared${gist ? `: ${gist}` : ''} · Recall id "${id}"]`;
@@ -92,7 +92,7 @@ export function textTokens(s) {
     return cjk + (s.length - cjk) / 3.5;
 }
 const LANDMARK_FLAG_RE = /\b[A-Za-z0-9_-]{2,20}\{[\x21-\x7e]{4,160}\}/g;
-/** 清理旧结果时留的“地标”：一行提要，让模型一眼看出要不要取回原文（参考 Scroll，arXiv 2608.21690；2.6.57 保全已发现的候选 flag）。 */
+/** 内部实现说明 */
 export function landmark(text) {
     const t = String(text ?? '');
     const lines = t.split('\n');
@@ -205,7 +205,7 @@ export function microcompact(messages, keep = KEEP_RECENT_GROUPS, file, items = 
     return { cleared, savedChars };
 }
 /**
- * 2026 Tier-1 软观测折叠候选（参考 NeurIPS "The Complexity Trap" Observation Masking & dsh compaction-tool-result-pruner）：
+ * 内部实现说明
  * 仅挑出较早且超过 thresholdChars 的大段工具输出（不含已折叠/已清理项），保留首尾关键内容、折叠中间冗余段。
  */
 export function maskCandidates(messages, keep = KEEP_RECENT_GROUPS, thresholdChars = 8192) {
@@ -295,7 +295,7 @@ function slimSingleText(text, maxChars, headChars, tailChars) {
 }
 
 /**
- * 1.1.0（参考 2026 billion-context / Headroom 分层归档瘦身）：
+ * 内部实现说明
  * 已进入 archived 的消息永不再发给模型（完整 200KB 原文已先落盘到 compacted-transcript 文件供 Recall/Grep 检索），
  * 但每次 checkpoint 存盘都要对整个 session JSON 执行 JSON.stringify——实测 2,689 条归档会让单会话膨胀到 30MB+。
  * 这里对归档里超长的 tool_result / thinking 块做保首尾 + 保全全部 Flag 实证 token 的无损瘦身，单会话体积直降 70%~85%。
@@ -454,7 +454,7 @@ export function flagStatuses(flags, notes) {
 /** flag 溯源（0.19）：每个 flag 最早在对话里哪种位置出现过。
  * 关键是 inResult —— 有没有在某个工具“结果”里真的出现过（即真从目标 / 命令里跑出来的）。
  * 只在用户的话里、或模型自己写进命令参数里出现、却从没在任何结果里出现过的 flag，
- * 很可能是抄题面或自己编的，不是真答案（参考 CTF-ABACUS 轨迹溯源，arXiv 2608.26237）。 */
+ * 内部实现说明
 export function flagProvenance(messages, flags) {
     const out = new Map();
     for (const f of flags)
@@ -501,7 +501,7 @@ export function isUserTurn(m) {
 }
 // ───────────────────────── 压缩 ─────────────────────────
 //
-// 参考 opencode / cline / codex / gemini-cli 的共同做法：
+// 内部实现说明
 // - 要压缩的部分先转成“文字稿”（工具结果截到 2000 字），作为一条消息交给模型写摘要：
 //   请求小、不带工具定义，不会因为历史本身太大而压缩失败
 // - 已经有摘要时让模型在旧摘要上更新（增量），多次压缩也不会越传越走样
@@ -587,7 +587,7 @@ export function keepRecent(list, maxChars, each = 2000) {
     }
     return out;
 }
-/** 把消息转成给“写摘要”用的文字稿（0.99.40：arXiv:2607.13071 防半截进程伪造成功 —— 先对完整输出做认知分类并保留异常首尾） */
+/** 内部实现说明 */
 export function serializeTranscript(messages, limits = { result: RESULT_CHARS, text: TEXT_CHARS }) {
     const calls = new Map();
     const out = [];
@@ -716,7 +716,7 @@ Rules:
 - Terse bullets, not prose.
 - Preserve exact file paths, symbols, commands, error strings, URLs and identifiers.
 - Tool results in the conversation are truncated; do not guess their missing parts.
-- Epistemic rule (arXiv:2607.13071): NEVER list a killed, timed-out, interrupted, or non-zero-exit command under "Done" or as "passed/verified" based on partial stdout; put it under "Blocked / open problems" until a clean re-run succeeds.
+- Epistemic rule: NEVER list a killed, timed-out, interrupted, or non-zero-exit command under "Done" or as "passed/verified" based on partial stdout; put it under "Blocked / open problems" until a clean re-run succeeds.
 - Do not mention the summary process or that the conversation was compacted.`;
 const MERGE_RULES = `The <prior-summary> covers everything before the <conversation>. Produce ONE new summary that combines both; the prior summary is discarded afterwards, so anything you do not carry over is lost.
 - Carry forward objectives, user instructions, decisions and open work from the prior summary even if the conversation does not mention them again. Drop only what is finished and no longer needed.
@@ -733,7 +733,7 @@ export function summaryRequest(transcript, prior, focus) {
     ].filter(Boolean).join('\n\n');
 }
 /**
- * DeepSeek 前缀缓存复用压缩指令（对齐 dsh compaction-basic/summarizer.ts）：
+ * DeepSeek 前缀缓存复用压缩指令：
  * 作为最后一条 user 消息追加在原会话（相同 system + tools + head）末尾，直接命中服务端的 KV Prefix Cache。
  */
 export function prefixCompactionRequest(focus) {
@@ -745,7 +745,7 @@ export function prefixCompactionRequest(focus) {
     ].filter(Boolean).join('\n\n');
 }
 /** 只留摘要本身（去掉 <analysis>、<summary> 标签和包住全文的代码块） */
-// 0.99.32（参考 Claude Code 2.1.331“摘要里引用了某些 XML 标签时压缩丢掉一部分”）：
+// 内部实现说明
 // 以前用非贪婪正则取第一个 <summary>…</summary>。摘要正文里一引用这两个标签（做 Agent / 压缩相关的开发时很常见），
 // 要么从引用处截断、后半截丢了，要么没包标签时把引用之前的全部丢了。现在只认独占一行的开始标签、结束取最后一个。
 export function formatSummary(text) {
@@ -786,7 +786,7 @@ export function summaryMessageText(o) {
         parts.push(o.epistemicAudit);
     if (o.epistemicWarnings?.length) {
         const rows = o.epistemicWarnings.map(w => `- \`${w.tool}\` (${w.command}) — **${w.reason}**${w.tail ? ` · tail: ${w.tail}` : ''}`);
-        parts.push(`Unconfirmed / interrupted executions before compaction (arXiv:2607.13071 guard — partial stdout from these runs is NOT confirmed ground truth; re-run or verify before claiming completion):\n<epistemic-ledger>\n${rows.join('\n')}\n</epistemic-ledger>`);
+        parts.push(`Unconfirmed / interrupted executions before compaction (partial stdout from these runs is NOT confirmed ground truth; re-run or verify before claiming completion):\n<epistemic-ledger>\n${rows.join('\n')}\n</epistemic-ledger>`);
     }
     const pinnedGov = formatPinnedGovernanceBlock({ pinnedConstraints: o.pinnedConstraints, governance: o.governance });
     if (pinnedGov)
@@ -873,7 +873,7 @@ export function extractHandoffContext(messages = [], { maxFiles = 15, maxSummary
     return { modifiedFiles, lastSummary };
 }
 /**
- * 新会话续接的第一条消息（参考 Hermes 的 /new + Anthropic 多会话 Handoff）。本地模型上下文越长、每一步越慢：
+ * 内部实现说明
  * 与其在长上下文里硬撑，不如带着确定性的状态开一个干净的会话。有案件就以案件为准；没有就用
  * 原始任务、改动文件、最近进展、侦查笔记和任务清单。
  */
@@ -931,7 +931,7 @@ export function isServiceUnavailable(err) {
 }
 // ───────────────────────── 重复调用（死循环）检测 ─────────────────────────
 //
-// 参考 opencode（同一调用连续 3 次）和 gemini-cli（长度 1~5 的循环重复 5 次）：
+// 重复调用检测（同一调用连续 3 次，或长度 1~5 的循环重复 5 次）：
 // 先在结果里提醒模型换思路，还在重复就停下这一轮，交给用户。
 const stable = (v) => {
     if (Array.isArray(v))
@@ -941,7 +941,7 @@ const stable = (v) => {
     return JSON.stringify(v) ?? 'null';
 };
 const SHELL_LOOP_NAMES = new Set(['Bash', 'PowerShell', 'LocalBash', 'LocalPowerShell']);
-/** 2.6.79（对齐 dsh guard/repeat-tool-reminder）：引号外冗余空白归一化，识别仅多打空格的重复 Shell 命令，保留引号内字面量 */
+/** 2.6.79：引号外冗余空白归一化，识别仅多打空格的重复 Shell 命令，保留引号内字面量 */
 function normalizeUnquotedSpaces(cmd) {
     let out = '';
     let quote = '';

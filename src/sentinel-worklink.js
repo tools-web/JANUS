@@ -1,6 +1,6 @@
 // 工作链路（Work Link）：把子任务 / 工作流步骤强归属到拥有它的工程运行（engineering run）。
 //
-// 参考全链哨兵 v2.3.7「resolve task work links to owning engineering runs」的契约：
+// 内部实现说明
 //   - 一条工作链路只属于一个工程运行；任务会话 / 子步骤本身不再被当成独立工程图调度；
 //   - 读取、控制、回写、断点恢复都先经 resolveWorkLink 找到拥有它的工程运行，避免多工程并发串链；
 //   - 迁移只改归属、不删记录：旧链路保留在 worklinks.json 里，解析不到归属时标 orphaned 而不是继续跑。

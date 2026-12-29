@@ -2,8 +2,8 @@
  * 2.6.79：确定性回合交付物清单（Turn & Session Deliverables Tracker）
  *
  * 设计参考：
- * - deepseek-ai/deepseek-harness (MIT, dsh-v0.2.3-alpha.4) packages/deliverables (deliverable-file-references / workspace-changes)
- * - bytedance/deer-flow (MIT) 终态产物交付与可核验路径规范
+ * 内部实现说明
+ * 内部实现说明
  *
  * 零模型推理开销：直接从 messages 的已成功 tool_use/tool_result 确定性提取真实创建、修改、Shell 写入的文件
  * 与通过的验证命令，并支持按需核对磁盘存在性与字节大小，避免摘要或 WP 报告引用不存在的幻觉路径。

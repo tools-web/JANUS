@@ -1,4 +1,4 @@
-// 改完文件马上检查语法（参考 opencode 改完文件后的诊断）：JSON 在进程里解析，JS 用 node --check，Python 用 ast.parse。
+// 改完文件马上检查语法：JSON 在进程里解析，JS 用 node --check，Python 用 ast.parse。
 // 只报“改完之后文件解析不了、而改之前是好的”这种确定的问题；检查工具不可用或超时就跳过，不打扰。
 import path from 'node:path';
 const available = new Map();

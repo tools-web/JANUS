@@ -4,12 +4,12 @@ import { splitClosedThink, thinkSplitter } from './think.js';
 /** 服务 / 模型不支持原生工具调用时的报错（Ollama：does not support tools；llama.cpp 没开 --jinja：tools param requires --jinja） */
 // 0.99.49：LM Studio / llama.cpp 按工具定义生成语法失败（工具多、结构复杂时）—— 改用文本方式调用工具（不再要它生成语法）
 const TOOLS_UNSUPPORTED = /failed to parse grammar|unable to generate (?:a )?parser for (?:this )?template|error (?:parsing|compiling) (?:the )?grammar|does not support tools|tools? (?:are |is )?not supported|not support(?:ed)? (?:for )?(?:tools|tool[_ ]?calls?|function[_ ]?call(?:ing|s)?)|tools? param(?:eter)? requires|--jinja|function[_ ]?calling is not (?:enabled|supported)|unsupported (?:parameter|field)[^.]{0,40}\btools\b/i;
-/** 文本工具调用模式：把工具清单和调用格式写进系统提示（用模型最常见的 Hermes / Qwen 格式，解析已经支持） */
+/** 内部实现说明 */
 export function textToolProtocol(tools) {
     const lines = tools.map(t => `- ${t.name}: ${String(t.description ?? '').split('\n')[0].slice(0, 200)}\n  arguments schema: ${JSON.stringify(t.schema ?? { type: 'object' })}`);
     return `\n\n# Tool calling\nThis endpoint has no native tool calling, so call tools by writing blocks exactly like this:\n<tool_call>\n{"name": "Read", "arguments": {"file_path": "README.md"}}\n</tool_call>\nYou may write several blocks in one reply. Stop right after your last block: each result comes back in the next message as <tool_response name="…">…</tool_response>. When you need no tool, just answer normally. Available tools:\n${lines.join('\n')}`;
 }
-/** 各家对“正常结束”的叫法（TGI：eos_token；部分转发服务沿用 Anthropic 的 end_turn / tool_use）→ OpenAI 的标准值 */
+/** 内部实现说明 */
 const FINISH_ALIAS = { eos: 'stop', eos_token: 'stop', end_turn: 'stop', stop_sequence: 'stop', tool_use: 'tool_calls', max_tokens: 'length' };
 import { requestedServiceTier, serviceTierResult } from '../service-tier.js';
 import { isAstra63, officialAstra, usesAstraResponses } from '../astra.js';
@@ -63,7 +63,7 @@ function mistralId(id) {
 function mapEffort(family, effort) {
     if (family === 'openai')
         return effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
-    // DeepSeek / GLM：low | high | max（对齐 dsh llm-deepseek）
+    // DeepSeek / GLM：low | high | max 思考力度映射
     return effort === 'low' ? 'low' : (effort === 'max' || effort === 'xhigh') ? 'max' : 'high';
 }
 /**
@@ -727,7 +727,7 @@ export class OpenAIProvider {
                 // 已经输出了内容：不再自动重试（会重复输出）
                 throw sent > 0 || reasoning ? midStreamError(e, req.signal) : e;
             }
-            // dsh 规范：正常 stop 但完全 0 内容块且未向界面输出过（退化空完成），透明重试且不污染历史
+            // DeepSeek Harness 规范：正常 stop 但完全 0 内容块且未向界面输出过（退化空完成），透明重试且不污染历史
             // 0.99.49：服务端明说了“有调用没执行成”（Strata 的 rejected / unread）时不算空完成 —— 交给 agent 具体提醒，
             // 以前原样重发一遍（模型多半再写错一次），具体的说明也没送到
             if (streamDone && finish === 'stop' && !sent && !reasoning && !text.trim() && !calls.some(c => c && c.name) && !unreadMarkup && !rejectedCalls)
@@ -754,8 +754,9 @@ export class OpenAIProvider {
                 unreadMarkup = d.strata_unread_tool_markup;
             if (d?.usage) {
                 const cached = d.usage.prompt_tokens_details?.cached_tokens ?? d.usage.prompt_cache_hit_tokens ?? 0;
+                const promptTotal = d.usage.prompt_tokens ?? (cached + (d.usage.prompt_cache_miss_tokens ?? 0));
                 usage.cacheRead = cached;
-                usage.input = Math.max(0, (d.usage.prompt_tokens ?? 0) - cached);
+                usage.input = Math.max(0, promptTotal - cached);
                 usage.output = d.usage.completion_tokens ?? 0;
             }
             if (d?.timings && typeof d.timings === 'object')
@@ -826,10 +827,10 @@ export class OpenAIProvider {
                 if (d.strata_unread_tool_markup && typeof d.strata_unread_tool_markup === 'object')
                     unreadMarkup = d.strata_unread_tool_markup;
                 if (d.usage) {
-                    // OpenAI 语义：prompt_tokens 含缓存命中部分；内部按 Anthropic 语义（input 不含缓存）记
                     const cached = d.usage.prompt_tokens_details?.cached_tokens ?? d.usage.prompt_cache_hit_tokens ?? 0;
+                    const promptTotal = d.usage.prompt_tokens ?? (cached + (d.usage.prompt_cache_miss_tokens ?? 0));
                     usage.cacheRead = cached;
-                    usage.input = Math.max(0, (d.usage.prompt_tokens ?? 0) - cached);
+                    usage.input = Math.max(0, promptTotal - cached);
                     usage.output = d.usage.completion_tokens ?? 0;
                 }
                 // 0.99.26 + 2.6.71：llama.cpp / Strata（timings）、LM Studio（stats）、Ollama（eval_count/eval_duration）统一提取测速
@@ -923,7 +924,7 @@ export class OpenAIProvider {
             const stopReason = ['max_tokens', 'content_filter', 'context_full'].includes(norm) ? norm : 'incomplete';
             return { content, stopReason, usage, rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier) };
         }
-        // 2.6.7（参考 Claude Code 2.1.331）：网关偶尔吐出“有参数、没函数名”的调用。以前直接丢掉 —— 模型以为调了，
+        // 2.6.7：网关偶尔吐出“有参数、没函数名”的调用。以前直接丢掉 —— 模型以为调了，
         // solo 当没发生，这一轮常常空着结束。现在保留成名字为空的调用：agent 不执行、回一句明确的话让模型改正；
         // 重放历史时 portableToolName 会把空名字改成 unknown_tool，接口不会因此拒绝。名字和参数都空的碎片照旧忽略
         const real = calls.filter(c => c && (c.name || String(c.args ?? '').trim()));

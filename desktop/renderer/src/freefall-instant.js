@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Freefall contributors.
 //
 // Only construct a single Computer request. The caller binds the target window,
-// checks permissions and supplies the last successful scroll for that window
+// 内部实现说明
 // during Freefall's 15-second repeat interval. Never replay a previous request.
 const directions = new Map([['上', 'up'], ['下', 'down'], ['左', 'left'], ['右', 'right']]);
 const arrows = { up: '上', down: '下', left: '左', right: '右' };
@@ -96,7 +96,7 @@ function recognize(text) {
     return namedTarget(raw);
 }
 
-// Recognition is independent of a live window or scroll history. An expired
+// 内部实现说明
 // repeat is still a local command and must never silently become a model turn.
 export function chatInstant(text, attachments = []) {
     if (!Array.isArray(attachments) || attachments.length || typeof text !== 'string' || text.length > 200) return null;

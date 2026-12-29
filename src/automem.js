@@ -2,7 +2,7 @@
 // 下次在同一个项目里开会话时自动带上。每个项目一个目录：~/.solo/memory/<项目名>-<hash>/
 //   MEMORY.md   索引，每条记忆一行；会放进系统提示词
 //   *.md        一条记忆一个文件，开头是 frontmatter（name / description / type）
-// 参考 ZCode / Claude Code 的做法：由模型自己判断什么值得记、自己写文件（写这个目录不用确认）。
+// 内部实现说明
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -97,7 +97,7 @@ export function removeMemory(dir, file) {
     catch { }
 }
 /**
- * 2026 长期记忆自动体检与修复（零模型开销，参考 Anthropic "The components of agent memory"）：
+ * 内部实现说明
  * 1. 移除 MEMORY.md 中的悬空死链与重复索引；
  * 2. 将孤儿记忆文件自动补录到 MEMORY.md；
  * 3. 扫描并脱敏误写入记忆文件中的密钥 / Token（防 ASI-06 持久化密钥泄漏）。
@@ -294,7 +294,7 @@ export function analyzeAssociativeMemory(dir, { projectDir = '', query = '' } = 
         ranked,
     };
 }
-/** Anthropic / Letta Sleep-Time Compute & HippoRAG-2 "Dreaming" 记忆巩固提示词 */
+/** 内部实现说明 */
 export function dreamPrompt(dir, report, projectDir = '') {
     const graph = analyzeAssociativeMemory(dir, { projectDir });
     const instincts = loadInstincts(dir);
@@ -317,7 +317,7 @@ export function dreamPrompt(dir, report, projectDir = '') {
         summaryParts.push(`🧹 程序性本能记忆中有 ${demotedInstincts.length} 条低置信度/已失效条目（<${INSTINCT_DEMOTE_AT}）建议清理。`);
     }
     const summary = summaryParts.join('\n');
-    return `【/dream · 长期记忆整理与巩固（参考 Anthropic & Letta Sleep-Time Compute）】
+    return `【/dream · 长期记忆整理与巩固】
 ${summary}
 请对本项目的持久化记忆目录 \`${dir}\` 做一次轻量、精准的反思与整合：
 1. 读取 \`${dir}/MEMORY.md\` 及相关记忆文件，同时结合本次会话里新学到的项目约定、用户偏好或已验证的避坑经验。
@@ -350,8 +350,8 @@ ${index ? `\nCurrent index (\`${INDEX}\`):\n${index}` : '\nThe memory is empty s
 }
 
 // ───────────────────────── 2.6.79 程序性本能记忆（Instincts） ─────────────────────────
-// 设计参考：affaan-m/ECC (MIT) Instincts 置信度学习 + arXiv:2512.13564 "Memory in the Age of AI Agents"
-// + arXiv:2602.06052 "A Survey of Agent Memory in the Second Half" + ToolMem / Hindsight (retain-recall-reflect)。
+// 内部实现说明
+// 内部实现说明
 // 100% 本地离线、零 LLM 推理开销、所有字段经 redactSecrets 脱敏后原子落盘至 <memoryDir>/instincts.json。
 export const INSTINCTS_FILE = 'instincts.json';
 export const INSTINCT_PROMOTE_AT = 0.8;

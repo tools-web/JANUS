@@ -1,5 +1,5 @@
 /**
- * 2.6.79（对齐 dsh-v0.2.3-alpha.1 跨语言与子序列模糊搜索）：
+ * 内部实现说明
  * 支持斜杠命令前缀、词首缩写、有序子序列（如 /cpt -> /compact、/ctx -> /context、/bs -> /blindspot）
  * 以及中英文描述匹配（如 /压缩 -> /compact、/记忆 -> /dream、/知识库 -> /kb）。
  * 零 DOM / Node 依赖，供渲染进程 composer.js 与 Node 单测直接复用。

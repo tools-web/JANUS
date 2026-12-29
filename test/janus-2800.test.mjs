@@ -468,5 +468,4 @@ test('2.8.0 wiring: IPC handlers, manager methods, /defense modal, exploration p
     assert.ok(css.includes('.dl-modal') && css.includes('.dl-metrics') && css.includes('.exploration-fact-warn'));
 
     assert.ok(fs.existsSync(path.join(ROOT, 'skills/cyber-dual-defense/SKILL.md')));
-    assert.ok(read('docs/agent-integration-sources.md').includes('CyberRadix'));
 });

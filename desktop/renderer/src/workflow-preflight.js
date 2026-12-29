@@ -22,6 +22,8 @@ export const workflowFields = step => {
     if (step.kind === 'command') return [[step, 'command']];
     if (step.kind === 'approval') return [[step, 'message']];
     if (step.kind === 'parallel') return [[step, 'prompt'], ...(step.branches ?? []).map((b, i) => [b, 'prompt', 'branches[' + i + '].prompt'])];
+    if (step.kind === 'team') return [[step, 'goal'], [step, 'prompt'], ...(step.tasks ?? []).map((t, i) => [t, 'prompt', 'tasks[' + i + '].prompt'])];
+    if (step.kind === 'ralph') return [[step, 'goal'], [step, 'checkCommand'], [step, 'criteria']];
     return [[step, 'prompt']];
 };
 export { variables as workflowVariables, runtimeName as workflowRuntimeName };

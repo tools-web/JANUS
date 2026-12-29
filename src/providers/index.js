@@ -115,7 +115,7 @@ export function createProvider(r) {
 /**
  * One compatibility-preserving model test used by the desktop settings and
  * Sentinel backend.  The request deliberately goes through createProvider so
- * Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, LM Studio,
+ * 内部实现说明
  * Ollama and Strata keep the same routing, retries and local serialization as
  * a normal Solo request.
  */

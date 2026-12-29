@@ -23,7 +23,7 @@ export function rgIoErrorsOnly(r) {
     return errLines.length > 0 && errLines.every(l => /\(os error \d+\)|IO error|Access is denied|Permission denied|拒绝访问|being used by another process/i.test(l));
 }
 /**
- * 2.10.2（参考 Claude Code 2.1.340“被杀掉的 grep 报成 No matches found”）：搜索途中点了停止——Windows 上 ripgrep 被
+ * 2.10.2：搜索途中点了停止——Windows 上 ripgrep 被
  * taskkill /F 结束时退出码正好是 1，和“一个都没匹配”一模一样；而停止后工具还有 1.5 秒收尾时间，返回值会被保留。
  * 以前这次搜索就记成“No matches found / No files found”，下一轮模型当真以为没有。现在明说没搜完。
  */
@@ -181,7 +181,7 @@ export function makeSearchTools(host) {
                 }
                 throw new Error(`Directory does not exist: ${root}${parentHint}`);
             }
-            // 0.99.6（参考 OpenCode 2.3.1）：括号没配对的 pattern 以前静默返回"没找到"，模型会以为文件不存在
+            // 0.99.6：括号没配对的 pattern 以前静默返回"没找到"，模型会以为文件不存在
             const bad = globPatternProblem(String(input.pattern ?? ''));
             if (bad)
                 throw new Error(`Invalid "pattern" parameter: ${bad}. Fix the glob (escape a literal bracket as [[] or drop it) and retry — this is not a "no files found" result.`);
@@ -246,7 +246,7 @@ export function makeSearchTools(host) {
         async run(input, ctx) {
             const mode = input.output_mode ?? 'files_with_matches';
             const limit = Math.max(1, Number(input.head_limit) || 250);
-            // 0.99.47（参考 Claude Code 2.1.331）：关键词里有换行却没开 multiline —— 以前本机没有 rg 时逐行比、永远“没找到”，
+            // 0.99.47：关键词里有换行却没开 multiline —— 以前本机没有 rg 时逐行比、永远“没找到”，
             // 远程 grep -E 把每一行当成一个关键词（结果是“或”），rg 报错叫人加 --multiline（Grep 没这个参数）。
             // 现在自动按跨行搜（不带 dotall，. 还是不跨行），结果里说一声。
             const autoMultiline = !input.multiline && SPANS_LINES.test(String(input.pattern ?? ''));

@@ -238,7 +238,7 @@ a { color: var(--accent-ink); }
 
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-thumb { background: transparent; border-radius: 12px; border: 4px solid transparent; background-clip: padding-box; transition: background-color 0.2s; }
-*:hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--ink) 18%, transparent); }
+* 内部实现说明
 ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink) 30%, transparent) !important; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 
@@ -671,7 +671,7 @@ a { color: var(--accent-ink); }
 .ask .opt { display: flex; align-items: center; gap: 10px; text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 12px; transition: border-color var(--t-fast), background var(--t-fast); }
 .ask .opt:hover { border-color: var(--accent); background: var(--accent-soft); }
 .ask .opt .n { width: 20px; height: 20px; border-radius: 6px; background: var(--sunken); display: grid; place-items: center; font-size: 11.5px; color: var(--muted); flex: none; }
-/* 消息队列（参考 Codex）：运行中入队、可点开编辑 / ✕ 删除，轮末自动发送 */
+/* 内部实现说明 */
 .queue { display: flex; flex-direction: column; gap: 3px; }
 .queue[hidden] { display: none; }
 .q-head { display: flex; align-items: center; gap: 6px; padding: 1px 4px 2px; font-size: 11.5px; color: var(--ink-2); }
@@ -1482,7 +1482,7 @@ a { color: var(--accent-ink); }
 :root[data-dark="1"] { --splash-ink: #e8e6dc; --splash-max: 0.16; }
 :root[data-dark="0"] { --splash-ink: #3d3d3a; --splash-max: 0.13; }
 
-/* 0.22 输入栏「电脑操作」快捷开关（参考 ZCode） */
+/* 内部实现说明 */
 .cpill.comp { color: var(--muted); }
 .cpill.comp .lbl { font-size: 13px; }
 .cpill.comp:hover:not(:disabled) { color: var(--ink); background: var(--hover); }
@@ -1778,7 +1778,7 @@ a { color: var(--accent-ink); }
 .ev-item:hover .ev-loc, .ev-ans:hover .ev-loc, .nb-item:hover .nb-loc, .ev-loc:focus-visible, .nb-loc:focus-visible { opacity: 1; }
 .nb-loc { margin-left: 2px; }
 
-/* 0.34 效率体检（参考 HarnessPro 的轨迹诊断） */
+/* 内部实现说明 */
 .dg-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 4px; border: 0; background: transparent; border-radius: 8px; cursor: pointer; color: var(--ink-2); font-size: 13px; font-weight: 600; text-align: left; transition: background var(--t-fast); }
 .dg-head:hover { background: var(--hover); }
 .dg-head .chev { width: 13px; height: 13px; color: var(--faint); transition: transform var(--t-med) var(--spring); }
@@ -1802,7 +1802,7 @@ a { color: var(--accent-ink); }
 .dg-d { font-size: 11.5px; color: var(--muted); font-family: var(--mono); word-break: break-all; }
 .dg-tip { font-size: 11.5px; color: var(--ink-2); line-height: 1.5; }
 
-/* 0.34 运行档位 省 / 衡 / 强（参考 HarnessPro 的 Lite / Medium / Heavy） */
+/* 内部实现说明 */
 .hm { padding: 10px 14px 0; }
 .hm-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 11px; background: var(--sunken); border: 1px solid var(--line); }
 .hm-b { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 4px 5px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; transition: background var(--t-med) var(--ease), color var(--t-fast), box-shadow var(--t-med) var(--ease), scale var(--t-med) var(--spring); }

@@ -58,6 +58,7 @@ import { autoDetectAndSaveForensics, clearToolPathCache, forensicsConfigFile, lo
 import { buildInstallPlan, runInstallPlan } from '../../src/tool-installer.js';
 import { chooseExistingTool } from './existing-tool.js';
 import { nativeStackStatus, runAccelBench } from '../../src/native-accel.js';
+import { TEAM_PRESETS } from '../../src/agent-team.js';
 import { buildCaseIndex, findCaseIndexes, runChainCheck, searchCaseIndex, syncToCrossCase } from '../../src/forensics-index.js';
 import { applyImports, detectImports } from './importer.js';
 import { wslBackend } from './wsl.js';
@@ -839,7 +840,7 @@ async function start() {
         manager.reloadConfig();
         return cfgView();
     };
-    const skillArchive = createSkillArchive({ home: PATHS.home, sharedHome: path.join(os.homedir(), '.claude'), readSkill });
+    const skillArchive = createSkillArchive({ home: PATHS.home, sharedHome: path.join(PATHS.home, 'shared'), readSkill });
     const skillSettings = () => readSkillSettings(() => readJSON(PATHS.config, {}));
     const skillCatalog = loc => describeSkills(
         visit => loadSkills(parseLoc(loc).host ? null : loc, [], visit),
@@ -1482,7 +1483,7 @@ async function start() {
                 if (st.state.exploration) return manager.send(id, text, atts);
                 const m = text.match(/^\/([\w.-]+)\s*([\s\S]*)$/);
                 if (m && m[1] === 'dream') {
-                    // Anthropic 2026 "Dreaming" 记忆巩固：先执行确定性离线自愈（去死链/去重/补录/密钥脱敏），再把巩固提示词发给模型
+                    // 内部实现说明
                     const dir = memoryDir(st.state.cwd);
                     const report = auditAndHealMemory(dir);
                     const extra = m[2].trim();
@@ -1490,7 +1491,7 @@ async function start() {
                     text = extra ? `${dreamPrompt(dir, report)}\n\n额外重点：${extra}` : dreamPrompt(dir, report);
                 }
                 else if (m && m[1] === 'progress') {
-                    // Anthropic 2026 "Effective Harnesses for Long-Running Agents"：生成脱敏持久化进度账本 PROGRESS.md
+                    // 内部实现说明
                     const dir = memoryDir(st.state.cwd);
                     const live = manager.live.get(id);
                     const ag = live?.agent;
@@ -1536,6 +1537,24 @@ async function start() {
         'subagent.sync': (id, ref, mode, fallback) => manager.syncSubagent(id, ref, mode, fallback),
         'subagent.syncAll': (id, mode) => manager.syncAllSubagents(id, mode),
         'subagent.markdown': (id, ref, fallback) => manager.subagentMarkdown(id, ref, fallback),
+        'team.presets': () => TEAM_PRESETS,
+        'team.get': id => manager.getTeam(id),
+        'team.create': (id, opts) => manager.createTeam(id, opts),
+        'team.addTask': (id, task) => manager.addTeamTask(id, task),
+        'team.updateTask': (id, taskId, patch, expectedVersion) => manager.updateTeamTask(id, taskId, patch, expectedVersion),
+        'team.claimTask': (id, taskId, owner, expectedVersion) => manager.claimTeamTask(id, taskId, owner, expectedVersion),
+        'team.submitReview': (id, taskId, opts) => manager.submitTeamReview(id, taskId, opts),
+        'team.completeTask': (id, taskId, opts) => manager.completeTeamTask(id, taskId, opts),
+        'team.rejectTask': (id, taskId, opts) => manager.rejectTeamTask(id, taskId, opts),
+        'team.sendMessage': (id, msg) => manager.sendTeamMessage(id, msg),
+        'team.dispatchReady': id => manager.dispatchReadyTeamTasks(id),
+        'team.dissolve': (id, reason) => manager.dissolveTeam(id, reason),
+        'trajectory.query': (id, filter) => manager.queryTrajectory(id, filter),
+        'trajectory.export': (id, format) => manager.exportTrajectory(id, format),
+        'trajectory.togglePlugin': (id, pluginId, enabled) => manager.toggleHarnessPlugin(id, pluginId, enabled),
+        'trajectory.forkTurn': (id, turnIndex) => manager.forkFromTurn(id, turnIndex),
+        'ralph.start': (id, opts) => manager.startRalph(id, opts),
+        'ralph.stop': (id, reason) => manager.stopRalph(id, reason),
         'session.deliverables': id => manager.sessionDeliverables(id),
         'session.interrupted': ({ cwd = '', maxAgeHours = 72, limit = 6 } = {}) => {
             const safeHours = Math.max(1, Math.min(720, Number(maxAgeHours) || 72));

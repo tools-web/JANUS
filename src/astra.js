@@ -5,7 +5,7 @@ export const ASTRA_6 = Object.freeze({
     contextWindow: 1_050_000, maxTokens: 128_000, vision: true,
     source: 'official-docs-2026-11-10',
 });
-// A client-side estimate from the Codex catalog. Do not assume the extended
+// 内部实现说明
 // context, max output, service tiers or delegation modes of another client.
 export const ASTRA_63 = Object.freeze({
     id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra',

@@ -11,7 +11,7 @@ export { detectShell } from '../shell.js';
 const MAX_OUT = 30_000;
 /**
  * 一直运行、不会自己退出的命令（开发服务器、watch 模式）：模型忘了加 run_in_background 时自动转到后台，
- * 不然这一步要卡到超时才被杀掉（参考 arXiv 2603.05344：server-like commands are auto-promoted to background tasks）。
+ * 内部实现说明
  * 只认常见的写法，宁可漏掉也不误判；用 timeout 包着的、接了管道的、自己加了 & 的、带 --help / --version 的不算。
  */
 const LONG_RUNNING = [

@@ -1,5 +1,5 @@
 // 2.13.0：零编译 Java / Spring / MyBatis 白盒源码索引器、15 类漏洞预筛、增量快照比对与本机多 JDK 只读发现。
-// 纯 Node 零依赖 ESM 干净室原创实现（架构灵感参考 Gary-yang1/Corvus 公开 README，未复制任何上游源码或技能文本）。
+// 内部实现说明
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';

@@ -1,4 +1,4 @@
-// 2.11.0：同题多路 / 多模型并发竞速协调器（Clean-room，参考 verialabs/ctf-agent BSidesSF 2026 并行竞速思路）。
+// 内部实现说明
 // 多个并行 Task 传入相同的 race_group 时：
 //   - winOn = 'flag'（默认）：任一路在工具输出或回复中率先捕获非占位符 Flag，立刻广播 abort('race-won') 终止其余冗余轨道；
 //   - winOn = 'first_done'：任一路率先正常完成即宣告胜出并中止其余轨道（适合编程多模型竞速）。

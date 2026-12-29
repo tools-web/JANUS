@@ -1,5 +1,5 @@
 // 2.13.0：确定性证据胶囊验证与 Gap 阻断裁决账本（Java 白盒审计工作台状态层）。
-// 纯 Node 零依赖 ESM 干净室原创实现（设计理念参考 Gary-yang1/Corvus 公开 README 的核心原则：
+// 内部实现说明
 //   "LLMs never rubber-stamp security verdicts"——所有代码锚点须逐字+SHA-256 核验、未解决 Gap 硬阻断确认裁决、
 //   支持去偏见盲审复核、按根因去重合并，以及增量复审继承未变文件结论）。
 import crypto from 'node:crypto';

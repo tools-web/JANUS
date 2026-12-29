@@ -402,13 +402,6 @@ test('v2.6.74 agents, skill, slash commands, AGPL clean-room attribution & READM
     const keys = SHORTCUT_GROUPS.flatMap(g => g.items.flatMap(i => i.keys));
     assert.ok(keys.includes('/verify'));
 
-    const sourcesDoc = path.join(ROOT, 'docs', 'agent-integration-sources.md');
-    if (fs.existsSync(sourcesDoc)) {
-        const text = fs.readFileSync(sourcesDoc, 'utf8');
-        assert.match(text, /moyunseclab\/Gatyusha/);
-        assert.match(text, /AGPL/);
-    }
-
     // Privacy check on public top-level docs (skipped if running inside local app dir without public docs)
     for (const fn of ['README.md', 'DISCLAIMER.md', 'LICENSE']) {
         const p = path.join(ROOT, fn);

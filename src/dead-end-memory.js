@@ -1,5 +1,5 @@
 // 2.11.0：跨微压缩 / 跨全量压缩的死路经验去重账本（Dead-End Episodic Buffer，纯零依赖确定性实现）。
-// 参考 2026 自主攻防与长程 Agent 双记忆研究（PentestCode / A Matrix with Steps / Manus）：
+// 面向自主攻防与长程 Agent 的双记忆防重机制：
 //   - 记录已失败的命令 / HTTP 探测 / Edit 签名与简要原因（最多保留 40 条 LRU）；
 //   - 严格区分 HTTP 鉴权上下文标签（[auth] vs [no-auth]），避免把无凭证 401/403 误判为带凭证死路；
 //   - 再次撞上同一死路（attempts >= 2）时仅在尾部 tool_result 附加 1 行提示，零前缀缓存击穿；

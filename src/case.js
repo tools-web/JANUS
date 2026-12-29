@@ -1,5 +1,5 @@
 // 案件层：长任务（服务器/数据库/Web 取证、多题 CTF）的确定性记账。
-// 参考用户 WSL 里 Hermes 的 fcase（/root/hermes-work/tools/forensics_case.py），磁盘格式与它一致：
+// 内部实现说明
 //   case.json / evidence.json / commands.jsonl / 7 个 Markdown 状态文件 / raw/ exports/ artifacts/
 // 同一个案件目录 Solo 和 fcase 都能读写、互相续接。
 // 原则：模型只负责判断下一步；记录、哈希、截断、格式校验交给这里。
@@ -77,7 +77,7 @@ function writeJson(file, data) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-    // 案件目录可能同时被 WSL 里的 Hermes fcase / 索引 / 杀软打开读：Windows 的 rename 覆盖会瞬时报 EPERM，重试
+    // 内部实现说明
     renameSyncRetry(tmp, file);
 }
 const clip = (s, n) => {

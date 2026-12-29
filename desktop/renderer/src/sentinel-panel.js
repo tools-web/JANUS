@@ -1,11 +1,11 @@
 /**
- * 全链哨兵 v2.3.7 桌面端全功能面板集合：
+ * 内部实现说明
  * 1. 执行与审计 · 流量（Traffic Audit）
  * 2. MITM 中心与下游代理（MITM & Downstream Proxy）
  * 3. 报告中心、强制模板与沙箱化 HTML 预览（Report Center）
  * 4. 漏洞中枢（强制一键复现脚本 + 综合评比 + 通知条件）
  * 5. 持续目标与工程工作链路可视化（Persistent Goals & Work Links）
- * 6. 一体化全链哨兵工作台（Sentinel Hub）
+ * 内部实现说明
  */
 import { call } from './api.js';
 import { h, icon } from './dom.js';
@@ -1606,7 +1606,7 @@ export function createWorkLinkGoalView(el, { invoke = call, projectId = '', getG
 }
 
 // =========================================================================
-// 6. 全链哨兵一体化工作台（总控 5 子视图切换）
+// 内部实现说明
 // =========================================================================
 
 const HUB_TABS = [

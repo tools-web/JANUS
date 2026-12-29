@@ -28,7 +28,7 @@ export function carryInferredDomain(previous, next) {
 }
 
 /**
- * 全链哨兵安全交付工具。它们比一般的领域工具更窄：只有渗透 / 应急 / 取证这类「交付」才用得上，
+ * 内部实现说明
  * 纯 CTF 比赛用不着。所以普通会话里连名字都不列（请求逐字节不变），领域会话里先只列名字，成了交付才带完整定义。
  */
 export const SENTINEL_TOOL_NAMES = new Set(['SentinelVulnReport', 'SentinelTrafficQuery', 'SentinelReplay', 'SentinelBizModel']);
@@ -38,7 +38,7 @@ export const DOMAIN_TOOL_NAMES = new Set([
     'WslAnalyzeFile', 'WslDiscoverTools', 'WslEnvironment', 'WslPath', 'MutekiBridge', 'AwdpPatch', 'Competition', 'PortableCheck', 'CrsLedger', 'AdGraph', 'BinaryTriage', 'CyberDecode', 'WebFingerprint', 'CryptoSolve', 'StegoMedia',
     // 2.6.25：痕迹台账只用于授权 AWD / 渗透作业——写代码、日常会话里每次请求白带 ~730 token（本机模型约占工具定义的 1/10）
     'Trace',
-    // 全链哨兵安全交付工具（漏洞中枢 / 流量检索 / 授权重放 / 业务建模）：是领域工具，但还要再过一层 sentinel 门（见 wantsSentinelTools）
+    // 内部实现说明
     ...SENTINEL_TOOL_NAMES,
 ]);
 /** 结果来自目标 / 抓包记录的工具：输出按不可信外部内容处理（agent.js 里做注入检测） */
@@ -154,7 +154,7 @@ export function wantsDomainTools({ domain = 'auto', mode = 'work', messages = []
     return userTexts(messages).some(t => DOMAIN_SIGNAL.test(scanWindow(t)));
 }
 
-// ───────────────────────── 全链哨兵安全交付门（2.6.x 融合） ─────────────────────────
+// 内部实现说明
 // 领域会话里再分一层：是不是渗透 / 应急 / 取证这类「交付」，而不是纯 CTF 比赛。调用方先问过 wantsDomainTools（领域工具已激活），
 // 所以普通编程 / 日常会话永远走不到这里，请求逐字节不变。满足任一条即为交付：
 //   ① 顶栏明确选了攻防 / 应急 / 取证，且不在 CTF 比赛中；② 话里出现交付信号（漏洞中枢 / 一键复现 / 业务建模 …）；
@@ -178,7 +178,7 @@ export function usedSentinelTools(messages) {
 }
 /**
  * 2.10.0：攻防极速夺旗判定（Flag-First）。
- * 当会话处于 security 领域（显式选定、CTF 比赛/信号或自动推断为攻防）且未开启全链哨兵交付时，
+ * 内部实现说明
  * 启用精简提示词并跳过多余的核验/连通性探测/收口催促，专注于最快拿到真实 Flag。
  * 不影响 coding / forensics / ir / chat 模式。
  */
@@ -203,7 +203,7 @@ export function wantsSentinelTools({ domain = 'auto', messages = [], competition
         return false;
     if (userTexts(messages).some(t => SENTINEL_SIGNAL.test(scanWindow(t))))
         return true;
-    // 2.10.0：攻防模块默认走极速夺旗（Flag-First），不再自动拉起全链哨兵交付/建模/漏洞中枢；
+    // 内部实现说明
     // 仅在显式出现交付信号、已用过哨兵工具，或应急/取证领域时自动启用。
     if (domain !== 'auto' && ['ir', 'forensics'].includes(domain))
         return true;

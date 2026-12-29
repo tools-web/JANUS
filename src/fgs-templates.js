@@ -18,7 +18,7 @@ export const SCENARIO_IDS = Object.freeze([
     'sentinel-vuln-repro',
 ]);
 
-// 全链哨兵安全服务交付场景：与 workflow-presets.js 的 SENTINEL_DELIVERY_WORKFLOWS 一一对应。
+// 内部实现说明
 // reportTemplateId 是默认绑定（用户仍可在工作流启动时显式选别的合法模板）；
 // workflowId 让「场景 → 交付工作流」可以直接接线，不用在别处维护第二张映射表。
 export const SENTINEL_DELIVERY_SCENARIOS = Object.freeze([
@@ -236,7 +236,7 @@ export const BUILTIN_SCENARIOS = Object.freeze([
         id: 'crs-patch-loop',
         name: 'AIxCC 漏洞实证与自动热修场景（CRS）',
         shortName: 'CRS 实证热修',
-        description: '参考 DARPA AIxCC 决赛自主网络推理系统（CRS）：围绕「候选分诊 → 可运行 PoV 触发实证 → 最小补丁修复 → 回归测试全绿 → SARIF 2.1.0 交付」闭环推进。',
+        description: '自主漏洞分析闭环：围绕「候选分诊 → 可运行 PoV 触发实证 → 最小补丁修复 → 回归测试全绿 → SARIF 2.1.0 交付」闭环推进。',
         defaultTemplateId: 'tpl-crs-patch-loop',
         recommendedKickoffAgent: 'reviewer',
         defaultSeedIntent: '梳理高危候选点并登记 CrsLedger：用 scc / Semgrep / RepoMap 收敛可疑 Sink，去重聚类后按可触发性排序。',

@@ -16,6 +16,8 @@ import { foldShellOutput } from './output-fold.js';
 import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
 import { PromptCacheTracker } from './prompt-cache-guard.js';
 import { DeadEndBuffer } from './dead-end-memory.js';
+import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile } from './deepseek-harness.js';
+import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
 import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder, traceFromMessages } from './trace.js';
 import { validateInput, invalidInputMessage, recordToolError, toolRules } from './validate.js';
@@ -84,7 +86,7 @@ const MAX_INCOMPLETE_RETRIES = 2;
 /** 模型回空时提醒它接着做的次数 */
 const MAX_EMPTY_NUDGES = 2;
 const MAX_REJECT_NUDGES = 2;
-/** 0.99.28 + 2.6.49（参考 2026 子 Agent 看门狗与实战长程逆向/爆破耗时）：单个前台/后台子 Agent 运行墙钟看门狗上限 */
+/** 0.99.28 + 2.6.49（子 Agent 看门狗与实战长程逆向/爆破耗时）：单个前台/后台子 Agent 运行墙钟看门狗上限 */
 export const SUBAGENT_FG_TIMEOUT_MS = 900_000;
 export const SUBAGENT_BG_TIMEOUT_MS = 1_800_000;
 const MCP_UNHEALTHY_RE = /timed out|MCP\s+[^\n]*(?:超时|已断开|连接已关闭)|MCP request cancelled/i;
@@ -112,7 +114,7 @@ function editDistance(a, b) {
     return d[b.length];
 }
 /**
- * 0.99.32（参考 Claude Code 2.1.328 / 2.1.330）：服务商拒收某个工具的参数结构时，以前这一个工具（多半是 MCP）让每一轮请求都 400，
+ * 内部实现说明
  * 整个会话动不了。认出是哪个工具（报错里带名字，或者 tools[N] / tools.N / function_declarations[N] 下标），本会话先不给模型这个工具，重发。
  * 报错说的是历史消息（messages[…]）的不算；认不出就照旧报错。
  */
@@ -135,7 +137,7 @@ const MAX_SCHEMA_DROPS = 3;
 export { isInvalidImageError };
 export { stripCorruptImagesFromMessages } from './image-recovery.js';
 /**
- * 0.99.22：模型调用了不存在的工具时的回复（参考 Strata 0.2.16 的做法：附上最接近的真工具名，让它改了接着做）。
+ * 0.99.22：模型调用了不存在的工具时的回复（附上最接近的真工具名，让它改了接着做）。
  * 以前把全部工具名（含没发给模型的 MCP / 延后工具，可能上百个）一股脑列出来；现在只列这轮发给它的，外加最接近的那个。
  * read_file → Read、bash → Bash、web_search → WebSearch 这类常见写法先按“去掉下划线和大小写”认。
  */
@@ -228,7 +230,7 @@ export function delegateNudgeText(steps) {
 }
 /**
  * 0.99.14：服务端（Strata 0.1.66 的 strata_rejected_tool_calls / strata_unread_tool_markup）说这条回复里的工具调用没执行成。
- * 告诉模型错在哪、有哪些工具，让它重发；不是“答完了”。参考 Strata 自己的 Agent：“调用跑不了不再结束这一轮”（实测 20/20）。
+ * 告诉模型错在哪、有哪些工具，让它重发；调用未成功执行时不再草率结束这一轮。
  */
 export function rejectedCallsNote(rejected, unread, toolNames = []) {
     const lines = [];
@@ -245,7 +247,7 @@ export function rejectedCallsNote(rejected, unread, toolNames = []) {
     return `<system-reminder>\nYour last tool call did not run:\n${lines.join('\n')}\n${names ? `Your tools are exactly: ${names}.\n` : ''}If you meant to call a tool, call it again now with its exact name and complete, valid JSON arguments. If you were done, write your answer to the user.\n</system-reminder>`;
 }
 const EMPTY_NUDGE = '<system-reminder>\nYour last reply had no visible text and no tool call. Continue the task: call the next tool you need, or write your answer to the user.\n</system-reminder>';
-/** 防跑偏提醒（参考 arXiv 2603.05344 的事件驱动提醒）：任务清单未更新时按指数退避提醒（15 → +30 → +60，单轮最多 3 次，避免长任务反复刷屏） */
+/** 内部实现说明 */
 const TODO_NAG_SCHEDULE = [15, 30, 60];
 const MCP_QUOTA_EXHAUSTED_RE = /Weekly\/Monthly Limit Exhausted|Usage limit reached for|\b(?:1308|1310)\b.*(?:limit|quota|reset)/i;
 /** 一轮里调用了这么多次工具，把用户的原话再交给模型对一遍方向 */
@@ -291,7 +293,7 @@ export class Agent {
     serviceTier = 'default';
     lastServiceTier = null;
     showThinking;
-    /** 允许联网（Claude 服务端联网搜索） */
+    /** 允许联网搜索与抓取 */
     web = true;
     usage = emptyUsage();
     /** 最近一次请求的上下文大小（token），用于判断是否需要压缩 */
@@ -301,7 +303,7 @@ export class Agent {
     readState = new Map();
     /** 2.0.0：记录 Read / Write 时的文件内容 SHA-256，防止编译/校验工具仅刷新 mtime 但字节未变时误拦 Edit */
     readHashes = new Map();
-    /** 0.35 读取去重：路径|起始行|行数 → { mtime, callId, len, stubbed }（参考 HarnessPro 的工具使用策略） */
+    /** 内部实现说明 */
     readCache = new Map();
     sessionRules = [];
     allow;
@@ -541,6 +543,24 @@ export class Agent {
         this.foldStats = { calls: 0, savedChars: 0 };
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
+        // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
+        this.trajectory = o.trajectory ?? (o.isSubagent ? null : new TrajectoryStore(o.sessionId || 'mem', { persist: Boolean(o.sessionId) }));
+        this.harnessKernel = o.harnessKernel ?? (o.isSubagent ? null : createDefaultHarnessKernel({ trajectory: this.trajectory }));
+        this.team = o.team ?? (o.isSubagent ? null : new AgentTeam(o.sessionId || 'mem', { persist: Boolean(o.sessionId) }));
+        this.onTeamEvent = o.onTeamEvent;
+        this.onTrajectoryEvent = o.onTrajectoryEvent;
+        this.lastCacheSavings = null;
+        if (this.trajectory && !o.isSubagent) {
+            this.trajectory.subscribe(ev => {
+                try { this.onTrajectoryEvent?.(ev); } catch { }
+            });
+        }
+        if (this.team && !o.isSubagent) {
+            this.team.subscribe((ev, snap) => {
+                this.recordHarnessEvent(ev);
+                try { this.onTeamEvent?.(ev, snap); } catch { }
+            });
+        }
         this.allow = o.allow ?? [];
         this.deny = o.deny ?? [];
         this.hooks = o.hooks;
@@ -573,6 +593,27 @@ export class Agent {
     setGoal(goal) {
         this.goal = goal;
         this.onGoalChange?.();
+    }
+    /** 2.38.0：记录 DeepSeek Harness 事件轨迹（经可逆插件微内核分发，静默容错不中断主流程） */
+    recordHarnessEvent(ev) {
+        if (!ev)
+            return;
+        const root = this.root;
+        if (root.harnessKernel) {
+            void root.harnessKernel.runHook('onEvent', ev).catch(() => { });
+        }
+        else if (root.trajectory) {
+            try { root.trajectory.append(ev); } catch { }
+        }
+    }
+    getTrajectory() {
+        return this.root.trajectory;
+    }
+    getTeam() {
+        return this.root.team;
+    }
+    getHarnessPlugins() {
+        return this.root.harnessKernel?.list() ?? [];
     }
     /** OpenAI 2026 Prompt Cache Routing 键：同会话（含子 Agent）共享稳定路由键以提升 KV 缓存命中率 */
     get cacheKey() {
@@ -645,7 +686,7 @@ export class Agent {
         const key = `${ctx}|${this.tools.length}|${domainOn}|${sentinelOn}`;
         if (this._localSlimKey !== key) {
             this._localSlimKey = key;
-            // 全链哨兵工具在领域会话里还要过 sentinel 门，没过门时也只是列名字，不算进固定开销
+            // 内部实现说明
             const sent = this.tools.filter(t => !t.name.startsWith('mcp__') && !LOCAL_DEFER_NAMES.has(t.name) && (domainOn ? !(isSentinelTool(t.name) && !sentinelOn) : !isDomainTool(t.name)));
             const addon = domainOn ? domainSkillsList(this.o.domainSkills?.() ?? []).length + CTF_RULES.length : 0;
             const est = toolTokens(sent) + Math.round((String(this.system ?? '').length + addon) / 3);
@@ -663,13 +704,13 @@ export class Agent {
         if (this.parent || this.o.isSubagent || this.o.phasePolicy || (this.o.toolSearch?.() ?? 'off') === 'off')
             return [];
         if (this.domainActive())
-            // 领域会话里：其余领域工具已整组带上；全链哨兵工具要等这条会话确认是安全交付（sentinelActive）才带，在那之前只列名字
+            // 内部实现说明
             return this.sentinelActive() ? [] : this.tools.filter(t => isSentinelTool(t.name) && !this.loadedTools.has(t.name));
         return this.tools.filter(t => isDomainTool(t.name) && !this.loadedTools.has(t.name));
     }
     /** 一旦确认这条会话要用领域工具 / 规则就一直带着 */
     domainToolsOn = false;
-    /** 全链哨兵安全交付：工具 + 方法论 + 执行监督。领域会话里再判一次是不是渗透 / 应急 / 取证这类交付（单向，一旦是就一直是） */
+    /** 内部实现说明 */
     sentinelToolsOn = false;
     sentinelSupervisor;
     sentinelCloseNudged = false;
@@ -688,7 +729,7 @@ export class Agent {
         }
         return this.domainToolsOn;
     }
-    /** 2.6.45：同步判定当前会话是否满足全链哨兵挂载条件且尚未加载（避免在不需要加载时引入多余异步微任务） */
+    /** 内部实现说明 */
     shouldLoadSentinelTools() {
         const ensure = this.root.o.ensureSentinelTools;
         if (!ensure || this.parent || this.o.isSubagent)
@@ -702,7 +743,7 @@ export class Agent {
             return false;
         return wantsSentinelTools({ domain, messages: this.messages, competition: Boolean(this.root.o.competition?.active?.()) });
     }
-    /** 2.6.45：当会话满足全链哨兵安全交付条件但可选工具组尚未挂载时，在调模型或派子 Agent 前按需加载 */
+    /** 内部实现说明 */
     async maybeLoadSentinelTools() {
         if (!this.shouldLoadSentinelTools())
             return this.tools.some(t => isSentinelTool(t.name));
@@ -710,7 +751,7 @@ export class Agent {
         return this.tools.some(t => isSentinelTool(t.name));
     }
     /**
-     * 这条会话是不是全链哨兵的安全交付会话（渗透 / 应急 / 取证这类要出漏洞与复现的活，不是纯 CTF 比赛）。
+     * 内部实现说明
      * 先得是领域会话（domainActive），再按 tool-domains.js wantsSentinelTools 判；单向，一旦是就一直是，不来回切。
      */
     sentinelActive() {
@@ -762,7 +803,7 @@ export class Agent {
     requestSuffix() {
         return (this.o.systemSuffix?.(this.provider.r) ?? '') + this.domainPromptAddon();
     }
-    // ───────────────────────── 全链哨兵：执行监督（只在主 Agent 的安全交付会话里） ─────────────────────────
+    // 内部实现说明
     /** 这一批工具调用开始执行：记开始时间 */
     sentinelStart(uses) {
         if (!this.sentinelActive() || !this.behavior('sentinelSupervisor'))
@@ -1249,7 +1290,7 @@ export class Agent {
                 .map(t => ({ name: t.name, description: t.description, schema: t.schema }));
         }
         const deferred = new Set(this.deferredTools().map(t => t.name));
-        // 全链哨兵工具：主 Agent 这边只有确认是安全交付会话（或经 ToolSearch 按需加载过）才带完整定义。
+        // 内部实现说明
         // ToolSearch 关着时别的领域工具一律不延迟，这里是例外——否则普通会话会把它们整组带出来
         if (!this.parent && !this.o.isSubagent)
             this.sentinelActive();
@@ -1281,7 +1322,7 @@ export class Agent {
             // 2026 Prompt Caching 单调追加排序：固定内置工具在前，ToolSearch 紧随其后，
             // 通过 ToolSearch 新加载的 MCP 工具严格按首次加载顺序追加到数组末尾——加载第 2 个工具绝不挪动第 1 个工具的位置，保住全部前缀 KV 缓存！
             // ToolSearch 清单：全部 MCP 工具 + 还没带上的领域工具（领域工具整组带上后就不再列，清单最多变一次）。
-            // 全链哨兵工具：普通会话里连名字都不列；领域会话里过 sentinel 门之前只列名字
+            // 内部实现说明
             // 2.6.22：清单要列出所有可能按需加载的工具——以前本机模型延后的 Interactive / FastScan / OcrRead / RepoMap / ToolCheck 从没列出来，
             // 本机模型根本不知道它们存在；本机精简模式下的领域工具也要列。列表保持稳定（已加载的也照列），不随加载变化，保住缓存
             const local = isLocalRuntime(this.provider.r) && !this.parent && !this.o.isSubagent;
@@ -1355,6 +1396,11 @@ export class Agent {
             return;
         this.lastOutcome = { status: 'running' };
         this.messages.push(msg);
+        if (!this.o.isSubagent && !kind) {
+            const turnIdx = this.messages.filter(m => m.role === 'user' && !m.kind).length - 1;
+            const summaryTxt = blocks.filter(b => b?.type === 'text').map(b => b.text).join(' ').slice(0, 180);
+            this.recordHarnessEvent({ type: 'turn.start', actor: 'user', turnIndex: Math.max(0, turnIdx), status: 'ok', summary: summaryTxt || '新一轮对话' });
+        }
         this.abort = new AbortController();
         this.turnChanges = new Map();
         this.stopRequested = false;
@@ -1415,7 +1461,7 @@ export class Agent {
                 this.markInterrupted();
             else {
                 this.ui.error(e?.message ?? String(e));
-                // 2.12.0（参考 Claude Code v2.1.x）：非用户中止导致的回合异常结束，触发只读通知型 StopFailure 生命周期 hook（永不二次抛错）
+                // 2.12.0：非用户中止导致的回合异常结束，触发只读通知型 StopFailure 生命周期 hook（永不二次抛错）
                 const hk = this.hooks ?? this.o.hooks;
                 const category = String(e?.category || (e?.code ? String(e.code) : 'error'));
                 if (hk?.has?.('StopFailure', category)) {
@@ -1505,8 +1551,8 @@ export class Agent {
         this.ui.checkpoint?.();
     }
     /**
-     * 子目录里的说明文件（参考 Claude Code / gemini-cli / codex 的分层说明）：工具第一次碰到某个子目录里的文件时，
-     * 从那个目录往上到项目根（不含，根目录的说明已经在系统提示词里）找 SOLO.md / AGENTS.md / CLAUDE.md，找到就交给模型。
+     * 内部实现说明
+     * 从那个目录往上到项目根（不含，根目录的说明已经在系统提示词里）找 SOLO.md / AGENTS.md / DEEPSEEK.md，找到就交给模型。
      */
     async discoverInstructions(paths) {
         const h = this.host;
@@ -1527,7 +1573,7 @@ export class Agent {
             // 外层目录先交给模型
             for (const d of chain.reverse()) {
                 this.instrDirs.add(d);
-                for (const name of ['SOLO.md', 'AGENTS.md', 'CLAUDE.md']) {
+                for (const name of ['SOLO.md', 'AGENTS.md', 'DEEPSEEK.md']) {
                     const f = h.path.join(d, name);
                     const st = await h.stat(f).catch(() => null);
                     if (!st || st.isDir || st.size > 200_000)
@@ -1661,7 +1707,7 @@ export class Agent {
         }
     }
     /**
-     * 0.99.7（参考 ZCode「Summary 文件撤销安全预检」）：一轮结束时记下这一轮改过的每个文件"改完后"的指纹，
+     * 内部实现说明
      * 撤销 / 回滚还原文件前据此确认这些文件之后没被别人（你、别的程序）动过——动过就不还原，免得覆盖你的修改。
      */
     async recordAfterState(cp, paths = [...cp.changes.keys()]) {
@@ -1947,7 +1993,7 @@ export class Agent {
      * 在做决定的地方（下一次调用模型前）用 user 角色提醒，而不是只靠开头的系统提示词。
      */
     driftNotes() {
-        // 全链哨兵执行监督的纠偏提醒（重复 / 空转 / 长调用 / 阶段摘要）：安全交付会话之外恒为空数组
+        // 内部实现说明
         const out = this.sentinelNotes();
         if (this.errStreak >= ERROR_STREAK_AT && this.errNotes < ERROR_STREAK_MAX_NOTES && this.behavior('errorRecovery')) {
             this.errNotes++;
@@ -1971,7 +2017,7 @@ export class Agent {
                 out.push(`The task list hasn't been updated in the last ${this.sinceTodo} tool calls. If you have finished an item or moved on to the next one, update it with TodoWrite now; if it is still accurate, carry on. Remaining items:\n${compactList}`);
             }
         }
-        // 0.99.2：本机（较弱）模型更早建议列任务清单——实证研究（arXiv 2609.20804）里计划工具对弱模型提升最大
+        // 内部实现说明
         // （+11.6 分；没有它时 68.6% 的运行到结束都没改出东西），对强模型主要是省成本
         const suggestAt = isLocalRuntime(this.provider.r) ? TODO_SUGGEST_AT_LOCAL : TODO_SUGGEST_AT;
         if (hasTodoTool && !this.todoSuggested && this.turnTools >= suggestAt && !lastTodos(this.messages)) {
@@ -1996,7 +2042,7 @@ export class Agent {
             out.push(delegateNudgeText(this.turnExplore));
             this.ui.info(`这一轮 JANUS 已自己查了 ${this.turnExplore} 步，已提醒它把剩下的调研派给子 Agent 并行做`);
         }
-        // 上下文 85/90 交接节奏（参考 Hermes + sapper-v2 §5 85/90 Compaction Protocol）：
+        // 内部实现说明
         // 本地与云端长会话在逼近自动压缩线（85% compactAt）时，提前提醒把已确认事实、挂起方向与下一步外置到案件 / 笔记 / 事实图，
         // 压缩后靠磁盘上的持久化状态续接，不靠模型记忆复述。
         if (!this.o.phasePolicy && !this.rhythmWarned) {
@@ -2038,7 +2084,7 @@ export class Agent {
         return out;
     }
     /**
-     * Tier-1 软观测折叠（参考 NeurIPS "The Complexity Trap" & dsh compaction-tool-result-pruner）：
+     * 内部实现说明
      * 对较早且冗长的工具输出折叠中间冗余段、保留首尾关键行并存档原文，零模型开销且减少重复调工具。
      */
     async runObservationMask() {
@@ -2078,7 +2124,7 @@ export class Agent {
      */
     /**
      * 0.99.3：清理旧工具结果时，先请便宜模型（子 Agent 模型；没配就用当前模型）把这一批写成一段事实记录，
-     * 放进这批第一条占位里（最早被清理的位置）。依据 arXiv 2606.10209：保留最近 5 组 + 被淘汰部分的摘要，
+     * 内部实现说明
      * 比只留提要的完整完成率高约 12.6 个百分点，token 只多约 3%。
      * 本机模型不做（多一次很慢的生成、还要抢本机唯一的名额）；失败、超时、被打断都静默跳过，照旧只留提要。
      */
@@ -2228,7 +2274,7 @@ export class Agent {
             this.ui.status('思考中');
             this.ui.streamMark?.();
             let res;
-            // 0.99.8（参考 ZCode streaming-tool-input-preview）：长参数还在流时显示草稿卡；这次调用一结束就撤掉
+            // 内部实现说明
             const draft = this.ui.toolDraft ? draftThrottle(d => this.ui.toolDraft(d)) : null;
             // 2.11.0：云端会话闲置超过 ephemeral cache TTL 时，上游前缀缓存已自然过期——趁此刻免费做一次零 LLM 微压缩降低冷重建输入
             const onLocalNow = isLocalRuntime(this.provider.r);
@@ -2270,7 +2316,7 @@ export class Agent {
             catch (e) {
                 if (signal.aborted || this.o.phasePolicy)
                     throw e;
-                // 0.99.44（参考 Claude Code 2.1.332 “中转有请求大小上限时长会话每条都 413”）：请求体超过服务端 / 中转的
+                // 内部实现说明
                 // 大小上限 —— 先去掉早先的图片，还不行再压缩；以前直接报错，下一条消息更大，整条会话卡死
                 const tooBig = isRequestTooLarge(e);
                 if (tooBig && sizeRecovery < 2) {
@@ -2337,7 +2383,7 @@ export class Agent {
                     this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `[The tool ${culprit} is unavailable in this session: the model service rejected its input schema. Use other tools to get the job done.]` }] });
                     continue;
                 }
-                // 2.6.79（对齐 dsh-v0.2.3-alpha.4）：DeepSeek / OpenAI 收到无效工具调用参数 JSON（400）时重试而非直接结束回合
+                // 内部实现说明
                 if (invalidToolArgRetries < 2 && isInvalidToolArgsError(e)) {
                     invalidToolArgRetries++;
                     this.ui.endStream();
@@ -2414,6 +2460,32 @@ export class Agent {
                 this.lastSpeed = { ...res.timings, at: Date.now() };
             this.lastReplyAt = Date.now();
             this.cacheTracker.afterResponse(res.usage, pendingCacheCheck, this.lastReplyAt);
+            const dsSavings = estimateDeepSeekCacheSavings(res.usage, this.provider.r?.model);
+            this.root.lastCacheSavings = {
+                ...dsSavings,
+                model: this.provider.r?.model || '',
+                isDeepSeek: isDeepSeekProfile(this.provider.r),
+                at: this.lastReplyAt,
+            };
+            void this.root.harnessKernel?.runHook('afterResponse', {
+                model: this.provider.r?.model || '',
+                usage: res.usage,
+                isDeepSeek: isDeepSeekProfile(this.provider.r),
+            }).catch(() => { });
+            this.recordHarnessEvent({
+                type: 'llm.response',
+                actor: this.roleLabel || 'captain',
+                status: res.stopReason === 'aborted' ? 'warn' : 'ok',
+                summary: `${this.provider.r?.model || 'model'} · in=${res.usage?.input ?? 0} cache=${res.usage?.cacheRead ?? 0} (${dsSavings.hitPct}%) out=${res.usage?.output ?? 0}`,
+                data: {
+                    model: this.provider.r?.model || '',
+                    inputTokens: Number(res.usage?.input || 0),
+                    cacheReadTokens: Number(res.usage?.cacheRead || 0),
+                    outputTokens: Number(res.usage?.output || 0),
+                    cacheHitPct: dsSavings.hitPct,
+                    savedUsd: dsSavings.savedUsd,
+                },
+            });
             this.lastResponderProvider = this.provider;
             invalidToolArgRetries = 0;
             // 回复没收完整就断开了（流在结束事件之前关闭）：这半截不进历史、什么工具都不执行，自动重来这一步
@@ -2576,7 +2648,7 @@ export class Agent {
                         continue;
                     }
                 }
-                // 全链哨兵交付收口自检：安全交付会话里，回复提到了漏洞类结论、这一轮也干了不少活，但漏洞中枢这一轮一条没进 ——
+                // 内部实现说明
                 // 提醒一次（一轮一次）：已复现的先沉淀一键复现脚本再上报，没复现的标「未验证」，别把推断写成已确认的漏洞
                 if (!flagFast && !this.sentinelCloseNudged && this.mode !== 'plan' && !this.parent && !this.o.phasePolicy && this.sentinelToolsOn && this.behavior('sentinelClosing')) {
                     let closeNote = '';
@@ -2628,7 +2700,7 @@ export class Agent {
             }
             this.sentinelStart(uses);
             const results = await this.runTools(uses, signal);
-            // 全链哨兵执行监督：只记有完整结果的调用（停了 / 中断的这一批不算）；普通会话里是空操作
+            // 内部实现说明
             const outcomeLoop = !signal.aborted && !this.stopRequested ? this.loopGuard.recordOutcomes(uses, results) : null;
             if (!signal.aborted && !this.stopRequested)
                 this.sentinelObserve(uses, results);
@@ -3032,6 +3104,9 @@ export class Agent {
                         this.turnChanges.set(p, before);
                 },
                 callId: u.id,
+                actorRole: this.roleLabel || 'captain',
+                model: this.provider?.r?.model || '',
+                team: () => this.root.team,
                 // 案件层（Case 工具）：这条会话正在做的案件目录，记在主 agent 上并随会话保存
                 activeCase: () => this.root.caseDir,
                 setActiveCase: dir => { this.root.caseDir = dir; },
@@ -3083,7 +3158,7 @@ export class Agent {
             }
             catch (e) {
                 // 2.6.77：被一起停下的前台子 Agent 带上 agent_id 和已做的进度，用户说「继续」时主 Agent 能续跑而不是从头重派
-                // 2.6.79（对齐 dsh-v0.2.3-alpha.4）：取消/抛错对象缺少 message 时不再显示 [object Object]，并展开嵌套 cause
+                // 内部实现说明
                 const stopped = signal.aborted ? (tool.name === 'Task' ? this.interruptedTaskText(call.id) : 'Interrupted by user.') : '';
                 const errDetail = formatFailureDetail(e, { aborted: signal.aborted, defaultAbort: 'tool call aborted' });
                 const interrupted = signal.aborted || (tool.name === 'Computer' && (e?.name === 'AbortError' || e?.code === 'ABORT_ERR'));
@@ -3099,7 +3174,7 @@ export class Agent {
             // A tool can return an error during abort cleanup instead of throwing.
             if (tool.name === 'Computer' && out.isError && (signal.aborted || out.display === '已中断'))
                 out = { ...out, display: '已中断', ...computerFeedbackFields(tool.name, out, true) };
-            // 来自外部的内容（网页、MCP、浏览器、联网命令，以及全链哨兵的抓包记录 / 重放响应）像是在给 agent 下指令：界面上标出来，结果后面提醒模型
+            // 内部实现说明
             let injected = [];
             let ctfTraps = [];
             const rawToolText = !out.isError
@@ -3143,7 +3218,7 @@ export class Agent {
                 ended = true;
                 base.toolEnd(tool.name, out, Date.now() - t0, call);
             }
-            // 碰到子目录里的文件：那里有自己的 SOLO.md / AGENTS.md / CLAUDE.md 的话，下一步交给模型
+            // 碰到子目录里的文件：那里有自己的 SOLO.md / AGENTS.md / DEEPSEEK.md 的话，下一步交给模型
             if (!out.isError && tool.paths && !signal.aborted) {
                 try {
                     await this.discoverInstructions(tool.paths(input, this.cwd));
@@ -3178,7 +3253,7 @@ export class Agent {
                     content = typeof content === 'string' ? content + REDACT_NOTE(masked) : [...content, { type: 'text', text: REDACT_NOTE(masked).trim() }];
             }
             if (typeof content === 'string') {
-                // 2.12.0（受 rtk-ai/rtk 启发）：仅对发给模型的冗长 Shell 输出做确定性去噪折叠（精确读取/hex/diff 自动绕过，Flag 与报错行永不折叠）
+                // 内部实现说明
                 if (tool.shell && !this.o.phasePolicy && !out.pending && content.length >= 1600) {
                     const folded = foldShellOutput(content, {
                         command: String(input?.command ?? ''),
@@ -3204,7 +3279,7 @@ export class Agent {
                     content = '(empty)';
             }
             else if (Array.isArray(content)) {
-                // 0.99.35（参考 Claude Code 2.1.328 / 2.1.330 “大工具结果后 Prompt is too long”）：数组形式的结果
+                // 内部实现说明
                 // （MCP 工具、浏览器……）里的文字以前不截也不落盘——一个返回几 MB JSON 的 MCP 调用会原样塞进请求，
                 // 撞上下文上限，而且留在历史里每轮重发。现在和字符串结果一样：超过阈值就存文件、只给开头结尾；图片原位不动。
                 const total = content.reduce((n, b) => n + (b?.type === 'text' ? String(b.text ?? '').length : 0), 0);
@@ -3290,6 +3365,14 @@ export class Agent {
             }
             const elapsedMs = Date.now() - t0;
             audit(out.isError ? 'error' : 'allow', 'none', label, elapsedMs);
+            this.recordHarnessEvent({
+                type: 'tool.end',
+                actor: this.roleLabel || 'captain',
+                status: out.isError ? 'error' : 'ok',
+                ms: elapsedMs,
+                summary: `${tool.name}${label ? ` (${String(label).slice(0, 90)})` : ''} → ${out.isError ? 'error' : 'ok'}`,
+                data: { toolName: tool.name, isError: Boolean(out.isError) },
+            });
             if (!signal.aborted) {
                 const postEvents = isMcpTool ? ['PostMcpUse', 'PostToolUse'] : ['PostToolUse'];
                 for (const postEv of postEvents) {
@@ -3817,7 +3900,7 @@ export class Agent {
                 : activeDomain === 'security'
                     ? securityScopeGuard(tool.name, input, this.root.o.securityScope?.() ?? '')
                     : undefined;
-        // 全链哨兵：授权发包（SentinelReplay）是主动外联，在任何领域都过一遍 RoE——配了 /scope 时目标主机必须在范围内
+        // 内部实现说明
         // （攻防领域上面已经查过，不重复；越界走和 WebFetch 一样的路：转人工确认）
         const sentinelRoE = tool.name === 'SentinelReplay' && activeDomain !== 'security' ? securityScopeGuard(tool.name, input, this.root.o.securityScope?.() ?? '') : undefined;
         // 0.99.6：本机会话把项目目录带给危险判断——递归删除项目目录本身或它的上级也要先问
@@ -3841,7 +3924,7 @@ export class Agent {
         }
         const roots = (local ? [this.cwd, PATHS.home, ...(this.o.readRoots ?? [])] : [this.cwd, '/tmp']).map(real);
         const outside = paths.some(p => !roots.some(r => h.inside(r, p)));
-        // 0.99.18（参考 Claude Code 2.1.314 blockWritesOutsideWorkingDirectories）：开了「项目外写文件要确认」时，
+        // 内部实现说明
         // 写 / 改项目目录之外的文件在任何权限模式下（包括跳过权限）都先问一次
         if (!danger && outside && this.o.confirmOutsideWrites?.() === true && ['Write', 'Edit', 'NotebookEdit', 'LocalWrite', 'LocalEdit'].includes(tool.name))
             danger = '写项目目录之外的文件（设置里开了「项目外写文件要确认」）';
@@ -3903,7 +3986,7 @@ export class Agent {
         }
         const alwaysRule = computer ? (canTrustDesktop() ? 'Computer(desktop)' : '')
             : suggestRule(tool.name, arg, Boolean(tool.shell));
-        // 2.6.3（参考 Codex CLI 0.171）：停止之后才到的询问（自动模式 AI 审核、hook 正在跑时点了停止，子 Agent 慢一步）
+        // 内部实现说明
         // 以前照样弹卡 —— 卡属于已经停掉的那一轮，Agent 还在干等它。已经停了就不问；问着的时候停了也不再等
         const INTERRUPTED = { ok: false, message: 'Interrupted by user before this tool ran.' };
         if (signal?.aborted)
@@ -4150,11 +4233,30 @@ export class Agent {
         const basePrompt = recovered
             ? `[Recovered context from earlier sub-agent ${recovered.id} (its full message array was evicted from active RAM, so its preserved summary and findings are provided below):\n${recovered.summary}\n]\n\nContinue from these findings:\n${req.prompt}`
             : req.prompt;
-        // 全链哨兵交接：带哨兵工具的安全测试子 Agent 第一次接任务时，把指挥官这边已知的事实（授权范围 / 业务模型 / 中枢已有 / 抓包情况）
+        // 内部实现说明
         // 随首条消息带上；续用时不带（它已经有上下文了，也不用再占一份）
         const handoff = !prev && typeof sub.sentinelHandoff === 'string' ? `${sub.sentinelHandoff}\n\n---\n\n` : '';
+        const forkBlock = !prev && req.forkContext === true
+            ? buildSubagentForkContext({
+                messages: this.messages,
+                notesText: renderNotes(this.root.notesState()),
+                deadEndBrief: this.root.deadEnds.formatSubagentBrief(),
+                teamSummary: this.root.team?.active ? this.root.team.renderBoardPrompt({ memberId: type || 'teammate' }) : '',
+                readFiles: [...(this.readState?.keys?.() ?? [])],
+            })
+            : '';
+        const teamBoardBlock = !prev && !forkBlock && this.root.team?.active
+            ? `\n\n<active-agent-team>\n${this.root.team.renderBoardPrompt({ memberId: type || 'teammate' })}\n</active-agent-team>`
+            : '';
         const refineAppendix = interactiveRefine ? `\n\n${INTERACTIVE_REFINE_INSTRUCTION}` : '';
-        const effectivePrompt = handoff + (triageNote ? `${basePrompt}\n\n${triageNote}` : basePrompt) + refineAppendix;
+        const effectivePrompt = (forkBlock ? `${forkBlock}\n\n` : '') + handoff + (triageNote ? `${basePrompt}\n\n${triageNote}` : basePrompt) + teamBoardBlock + refineAppendix;
+        this.recordHarnessEvent({
+            type: req.forkContext === true ? 'subagent.fork' : 'subagent.spawn',
+            actor: type || 'agent',
+            status: 'ok',
+            summary: `${req.forkContext === true ? '[fork_context] ' : ''}${type || 'agent'}: ${String(req.description || '').slice(0, 120)}`,
+            data: { agentId: id, agentType: type || 'agent', forkContext: Boolean(req.forkContext), background: Boolean(req.background), model: sub.provider?.r?.model || '' },
+        });
         sub.messages.push({ role: 'user', content: [{ type: 'text', text: effectivePrompt }] });
         const background = Boolean(req.background) && this.allowBackground;
         sub.subId = id;
@@ -4444,7 +4546,7 @@ export class Agent {
                     if (errItem)
                         this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: errItem });
                 }
-                // 全链哨兵收口：安全交付会话里，看这个子 Agent 运行期间漏洞中枢有没有新记录，附在交给主 Agent 的报告后面；
+                // 内部实现说明
                 // 只在它正常做完时做（停掉 / 超时 / 失败的收口路径一字不动）
                 entry.closeout = '';
                 if (entry.status === 'done' && this.sentinelToolsOn) {
@@ -5252,7 +5354,7 @@ export class Agent {
     }
     // ───────────────────────── 压缩 ─────────────────────────
     /**
-     * 压缩上下文。upTo（参考 Claude Code 回滚菜单里的“Summarize up to here”）：只把第 upTo 条消息（你发的一轮）之前的对话
+     * 内部实现说明
      * 写成摘要，从这条开始原样保留——适合前面是探索 / 走弯路的过程、后面才是正事的会话。
      */
     async compact(focus, signal, trigger = 'manual', upTo) {
@@ -5290,7 +5392,7 @@ export class Agent {
         this.ui.status('压缩上下文');
         // 文字稿（工具结果截短）控制在窗口的一半左右，摘要请求不带工具定义
         const budget = Math.max(20_000, Math.floor((w - (this.provider.r.maxTokens ?? 16_000)) * 0.5) * 3);
-        // DeepSeek 前缀缓存复用压缩（对齐 dsh compaction-basic/summarizer.ts）：
+        // DeepSeek 前缀缓存复用压缩：
         // 复用完全相同的 system + tools + head 对话前缀，仅追加摘要指令，最大化命中 DeepSeek 90% 缓存折扣并避免截断工具细节；
         // 若超限或未完整返回则自动回退到文字稿摘要。
         const askPrefix = async () => {
@@ -5330,7 +5432,7 @@ export class Agent {
             }, { onText() { }, onThinking() { }, onRetry: (n, ms) => this.ui.status(`压缩上下文 · ${Math.ceil(ms / 1000)}s 后第 ${n} 次重试`) });
             addUsage(this.usage, res.usage);
             this.recordServiceTier(res.serviceTier);
-            // 0.99.44（参考 Claude Code 2.1.332）：摘要写超了输出上限被截断 —— 以前直接算压缩失败（连败 3 次就不再自动压缩，
+            // 0.99.44：摘要写超了输出上限被截断 —— 以前直接算压缩失败（连败 3 次就不再自动压缩，
             // 最后整轮“上下文超限”）。现在要它写短一点再来一次
             if (!signal?.aborted && (res.stopReason === 'max_tokens' || res.stopReason === 'context_full') && !shorter) {
                 this.ui.status('压缩上下文 · 摘要超出了输出上限，要求写短一点再试一次');
@@ -5340,7 +5442,7 @@ export class Agent {
                 throw new Error(`压缩回复未完整结束（${signal?.aborted ? 'aborted' : res.stopReason ?? 'unknown'}），已保留原始上下文。`);
             return formatSummary(res.content.filter(b => b.type === 'text').map(b => b.text).join('\n'));
         };
-        // 2.6.79（对齐 dsh-v0.2.3-alpha.1）：从大窗模型切到小窗模型后首轮超限或手动 /compact 时，
+        // 内部实现说明
         // 优先借用「本会话最近成功回答的更大窗口模型」生成摘要，避免小窗模型自己也装不下待压历史而卡死。
         const prevResponder = this.o.makeFallbackSummarizer?.() ?? this.lastResponderProvider;
         const usePrevForSummary = Boolean(
@@ -5709,7 +5811,7 @@ export function resumableSubagentsNote(entries, now = Date.now()) {
     return `The user's stop also stopped ${entries.length} sub-agent(s) before they finished. Each one kept its conversation and progress:\n${lines.join('\n')}\nIf the user asks you to continue (for example "继续" / "continue"), resume these with Task resume: "<agent_id>" — several Task calls in one message run in parallel — instead of re-dispatching the same work from scratch. If the user gives new directions, follow those instead.`;
 }
 /**
- * 0.99.10（参考 Tian Pan《Non-Blocking AI》的取消规则：分清"还没动手就停了"和"已经做了、结果在这"）。
+ * 内部实现说明
  * 以前点停止只显示"已打断"，不知道停之前做到了哪一步、文件动没动。现在按这一轮的步骤分四类统计，停下时说清楚。
  */
 export const newStepTally = () => ({ done: 0, failed: 0, cut: 0, notRun: 0, cutShell: 0, shellDone: 0 });

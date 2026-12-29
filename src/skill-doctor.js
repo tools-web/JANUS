@@ -1,4 +1,4 @@
-// 2.12.0：/skill-doctor 零模型开销技能健康体检器（Clean-room，参考 Claude Code v2.1.x /skill-doctor）。
+// 内部实现说明
 // 静态扫描所有已发现的 SKILL.md（builtin / portable / user / project），只读不改文件：
 //   1. YAML frontmatter 缺失或缺少 name / description；
 //   2. 跨目录重名遮蔽（报告生效路径与被覆盖路径）；
@@ -7,7 +7,7 @@
 //   5. 外部 / 用户自定义技能中的疑似提示词注入或反 AI 改字模式告警（跳过内置防御文档类技能）。
 import fs from 'node:fs';
 import path from 'node:path';
-import { skillDirs } from './prompt.js';
+import { bundledSkillsDir, skillDirs } from './prompt.js';
 import { detectCtfTrap, detectInjection } from './injection.js';
 
 const MAX_DESC_CHARS = 350;
@@ -57,7 +57,10 @@ function findBrokenRefs(body, skillFile) {
 /** 扫描 cwd 对应的全部技能目录（含被重名覆盖的副本），供 auditSkills 检测遮蔽冲突 */
 export function scanSkillEntries(cwd = '', disabledNames = []) {
     const disabled = new Set(Array.isArray(disabledNames) ? disabledNames : []);
-    const dirs = skillDirs(cwd || process.cwd());
+    const dirs = [
+        { dir: bundledSkillsDir(), source: 'builtin' },
+        ...skillDirs(cwd || process.cwd()),
+    ];
     const out = [];
     const seenFiles = new Set();
     for (const d of dirs) {

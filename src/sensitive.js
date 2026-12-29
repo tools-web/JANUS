@@ -1,4 +1,4 @@
-// 敏感文件保护（参考 Anthropic「How we contain Claude across products」，2026-05）：
+// 内部实现说明
 // 被钓鱼的用户让 agent 读 ~/.aws/credentials 再发出去，模型 25 次里做了 24 次——指令来自用户本人，
 // 只有在“能碰到什么”上设边界才拦得住。凭证、密钥、浏览器数据、solo 自己的配置（里面有 API Key）
 // 在任何权限模式下（包括跳过权限、自动模式）都要先问你。
@@ -32,7 +32,7 @@ const SENSITIVE_PATHS = [
 /** solo 自己的配置和数据目录里，这些文件有密钥 */
 const SOLO_SECRETS = /\/(config\.json|known_hosts\.json|secrets?[^/]*)$/;
 /**
- * 2.6.2（参考 Claude Code 2.1.326“文件工具拒绝改写自己的登录文件”）：数据目录顶层这两个文件改了就能给自己提权——
+ * 内部实现说明
  * desktop.json 里有新会话的默认权限模式（可改成跳过权限）、终端用的 shell 程序路径（任意可执行文件）、浏览器扩展令牌；
  * trust.json 决定哪些项目的 .mcp.json 会自动启动本地程序。和 config.json 一样，任何模式下读写都先问
  */

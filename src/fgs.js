@@ -243,7 +243,7 @@ function normalizeFactScope(raw) {
 }
 
 /**
- * CyberRadix 事实保真检测：识别未限定身份/条件的宽泛否定表述（如把单身份 403 压缩成「该接口无法访问」），
+ * 事实保真检测：识别未限定身份/条件的宽泛否定表述（如把单身份 403 压缩成「该接口无法访问」），
  * 防止后续 Planner/Worker 误剪枝尚未验证的身份、HTTP 方法与路径。
  */
 export function detectOverbroadFactClaim(factText = '', scope = null) {
@@ -275,7 +275,7 @@ function normalizeFrontierKey({ key, method, endpoint, identity, dimension }) {
 }
 
 /**
- * CyberRadix Active SLAM 覆盖率统计：显式区分已闭合（tested_clean / vulnerable / out_of_scope）
+ * Active SLAM 覆盖率统计：显式区分已闭合（tested_clean / vulnerable / out_of_scope）
  * 与未闭合盲区（untested / in_progress / blocked_partial）。
  */
 export function fgsCoverageStats(view) {
@@ -977,7 +977,7 @@ export function fgsSnapshot(state, { maxChars = 24_000 } = {}) {
 }
 
 /**
- * CyberRadix 控制论低开销局部/增量视野快照：
+ * 低开销局部/增量视野快照：
  * - execute 阶段：仅注入当前认领步骤、直接引用事实（+ 同子目标 1-hop 最近事实）、本步回执、活跃提示与相关盲区；
  * - decide 阶段：以 sinceRevision 为增量基线，聚焦本轮新增事实/发现、刚结束步骤、未限定作用域的宽泛否定告警与高优未覆盖盲区；
  *   大幅削减长链路下重读整张共享黑板图的 Token 与认知开销，同时保留 FGSRead 按需回查全量节点的通道。

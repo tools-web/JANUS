@@ -171,17 +171,15 @@ F7 和命令面板共用 `desktop/renderer/src/inbox.js`。列表与看板都从
 - `main.js` 在运行转为空闲时判断是否接续。停止、错误、等待响应、未成功完成的工作流、需在本地处理的指令都会暂停自动发送。空输入框显式发送时，逐条确认仅处理队首一条。普通对话运行期间可能将消息补充进本轮，工作流运行期间不接受队列插入。
 - `workflow-launch.js` 负责核对和定位输入、显示阶段及预览。工具管理的检索和选中状态由 `tool-setup-model.js` 分开维护，`tool-setup-review.js` 负责安装前确认。
 
-## 设计参考
+## 架构设计原则
 
-- 参考 [VS Code 的布局定制](https://code.visualstudio.com/docs/configure/custom-layout)和 [WAI-ARIA 的展开与收起模式](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/)，在窄窗保留导航栏并临时展开会话。标题栏定位见 [Electron 自定义标题栏](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar) 与 [CSS 环境变量](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/env)。
-- 参考 [n8n 的工作流版本说明](https://docs.n8n.io/workflows/history/)，将模板改动与运行记录分开。编辑时可检查当前改动并另存副本。
-- 参考 [VS Code 扩展管理](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace)的筛选和停用操作，以及 [Agent Skills 规范](https://agentskills.io/specification#progressive-disclosure)中按需展示技能信息的思路，设置页先展示名称、来源和摘要，展开后再查看路径与操作。
-- [agent-autoloop](https://github.com/KKKKhazix/agent-autoloop) 提供了遇到决策再找用户的思路。JANUS 把停点放在工作流步骤前，保存在原会话中。
-- [Saturn](https://github.com/Saturn-Universe/Saturn) 的模式切换和工具组织启发了按模式显示扩展入口。也参考了 VS Code 的[会话整理](https://code.visualstudio.com/docs/agents/run/sessions/organize-sessions)与[工具选择](https://code.visualstudio.com/docs/agents/run/tools)。本次没有引入这些项目的代码或额外运行依赖。
-
-- 参考 [Anthropic 对工作流与 Agent 的区分](https://www.anthropic.com/research/building-effective-agents)和 [OpenCode 的规划与执行入口](https://github.com/anomalyco/opencode#agents)，JANUS 将普通会话方案与有固定步骤的工作流分开，并沿用现有权限系统。
-- [VS Code 的队列交互](https://github.com/microsoft/vscode-docs/blob/main/docs/chat/chat-overview.md)区分了排队和运行中补充。JANUS 保留原有发送习惯，另提供逐条确认、键盘排序和撤销。
-- 结合 [Anthropic 的工具设计文章](https://www.anthropic.com/research/writing-tools-for-agents)，用筛选和摘要减少一次展示的无关信息。Windows 识别路径参考 [Scoop 目录结构](https://github.com/ScoopInstaller/Scoop/wiki/Scoop-Folder-Layout)、[7-Zip 清单](https://github.com/ScoopInstaller/Main/blob/master/bucket/7zip.json)、[SQLite 清单](https://github.com/ScoopInstaller/Main/blob/master/bucket/sqlite.json)及 [Chocolatey 安装说明](https://docs.chocolatey.org/en-us/choco/setup/)。发现文件后仍需自行核对来源与版本。
+- 窄窗布局保留左侧导航栏并支持临时展开会话抽屉，标题栏采用 Electron 自定义标题栏与 CSS 环境变量适配窗口控件区域。
+- 将工作流模板改动与单次运行记录分离，编辑模板时支持比对改动并另存副本。
+- 技能管理采用渐进式披露，先展示名称、来源和摘要，展开后再查看路径与具体操作。
+- 工作流在关键决策点设置显式停点，将等待状态保存在原会话中由用户按需介入。
+- 按工作模式动态组织扩展入口与工具视图，并将普通自由会话与固定步骤工作流清晰分离，统一复用现有权限体系。
+- 消息队列明确区分排队与运行中补充，支持逐条确认、键盘排序与撤销操作。
+- 工具展示采用筛选与摘要机制控制上下文体积；Windows 本地工具探测按常见包管理与标准安装目录自动发现，并保留版本核对机制。
 
 ## 如何验证
 

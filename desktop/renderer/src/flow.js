@@ -1,4 +1,4 @@
-// 流程图（0.26）：把工作流画成从上到下的图，参考 Dify / Flowise 的画布和 LangGraph 的条件边。
+// 内部实现说明
 // 运行时只更新状态（节点、连线的样式类），DOM 常驻、交给 CSS 过渡，所以不闪、动画不重来。
 import { h, icon } from './dom.js';
 export const FLOW_KIND = {

@@ -299,7 +299,7 @@ const KIMI_END = '<|tool_call_end|>';
 const MISTRAL = '[TOOL_CALLS]';
 // Llama 3.x：<|python_tag|>{"name":…,"parameters":…}（多个调用用 ; 分隔）
 const LLAMA = '<|python_tag|>';
-// Anthropic / DeepSeek V4 偶发 XML 泄漏：<function_calls><invoke name="..."><parameter name="...">...</parameter></invoke></function_calls>
+// 内部实现说明
 const XML_FC_OPEN = '<function_calls>';
 const XML_ANTML_FC_OPEN = '<antml:function_calls>';
 const XML_INVOKE_OPEN = '<invoke ';
@@ -335,7 +335,7 @@ export function endsWithMarkerPrefix(text) {
  * 从正文里解析工具调用。支持：
  * - DeepSeek：<｜tool▁call▁begin｜>[function<｜tool▁sep｜>]名字[<｜tool▁sep｜>|\n```json]参数<｜tool▁call▁end｜>
  * - GLM：<tool_call>名字<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>
- * - Qwen / Hermes：<tool_call>{"name": ..., "arguments": {...}}</tool_call>
+ * 内部实现说明
  * - Qwen3-Coder：<tool_call><function=名字><parameter=k>v</parameter></function></tool_call>
  * - Llama：<function=名字>{...}</function>
  * 只返回名字在 tools 里、参数能解析的调用。
@@ -490,7 +490,7 @@ export function extractTextToolCalls(text, tools) {
     }
     if (out.length)
         return out;
-    // Anthropic / MiniMax / DeepSeek V4 XML 泄漏：<invoke name="Tool" [extra...]><parameter name="k">v</parameter></invoke>（含 antml: / minimax: 外壳）
+    // 内部实现说明
     const ire = /<(?:antml:)?invoke\s+[^>]*?name=["']([\w.-]+)["'][^>]*>([\s\S]*?)(?:<\/(?:antml:)?invoke>|$)/g;
     while ((m = ire.exec(text))) {
         const name = m[1];

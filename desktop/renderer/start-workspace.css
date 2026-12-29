@@ -10,7 +10,7 @@
     .scroller:has(> .start-workspace) { scrollbar-color: auto; }
 }
 .start-workspace {
-    /* Keep the input's own scrolling independent of the workspace track. */
+    /* 内部实现说明 */
     scrollbar-color: auto;
     min-height: 100%;
     display: flex;

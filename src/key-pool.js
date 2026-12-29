@@ -1,4 +1,4 @@
-// API Key 轮换与冷却池（参考 N1nEmAn/sapper-v2 SAPPER_KEY_POOL，MIT License）。
+// 内部实现说明
 // 支持逗号/分号/换行分隔的多 Key 配置，遇到 429 限流 / 402 额度不足 / 401·403 鉴权失败 / 5xx 过载时自动冷却并切换；
 // 原始密钥保存在 ES private 字段中，status() / toJSON() / 日志仅输出脱敏指纹（如 sk-***1234），绝不泄露明文。
 

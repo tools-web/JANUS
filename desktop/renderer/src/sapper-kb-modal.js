@@ -1,4 +1,4 @@
-// 2.6.73：Sapper 离线攻防知识库（56+ 条，融合 N1nEmAn/sapper-v2 MIT）与零 Token 盲点审计弹窗
+// 2.6.73：Sapper 离线攻防知识库（56+ 条，内置离线知识库）与零 Token 盲点审计弹窗
 import { call } from './api.js';
 import { clear, debounce, h, icon } from './dom.js';
 import { copyText, openDialog, toast } from './ui.js';
@@ -52,7 +52,7 @@ function formatEntryForAi(entry) {
 function formatEntryMarkdown(entry) {
     const out = [
         `# [${entry.id}] ${entry.title}`,
-        entry.tags?.length ? `> Tags: ${entry.tags.join(', ')} (${entry.origin === 'user' ? '用户沉淀' : 'sapper-v2 MIT 内置'})` : '',
+        entry.tags?.length ? `> Tags: ${entry.tags.join(', ')} (${entry.origin === 'user' ? '用户沉淀' : '内置知识库'})` : '',
         '',
         entry.description || '',
     ];
@@ -376,7 +376,7 @@ export function openSapperKbModal({
                 h('div', { class: 'skb-detail-head' },
                     h('div', { class: 'skb-detail-meta' },
                         h('span', { class: `skb-id ${entry.origin === 'user' ? 'user' : ''}` }, entry.id),
-                        h('span', { class: 'skb-meta-src' }, entry.origin === 'user' ? '用户沉淀 (~/.solo/sapper-kb)' : (entry.source || 'N1nEmAn/sapper-v2 · MIT'))),
+                        h('span', { class: 'skb-meta-src' }, entry.origin === 'user' ? '用户沉淀 (~/.solo/sapper-kb)' : (entry.source || 'JANUS 内置知识库'))),
                     headActs),
                 h('h3', { class: 'skb-detail-title' }, entry.title),
                 entry.tags?.length
@@ -779,7 +779,7 @@ export function openSapperKbModal({
     });
 
     const foot = h('div', { class: 'skb-foot' },
-        h('span', { class: 'skb-attr' }, '离线知识库源自 sapper-v2 (MIT) · 可修订证据图/调度/三元组复核为 JANUS 纯 Node 原创实现，100% 本地无遥测'),
+        h('span', { class: 'skb-attr' }, '内置离线知识库与可修订证据图 / 多视角调度 / 三元组独立复核 · 100% 本地运行无遥测'),
         h('button', { type: 'button', class: 'btn sm ghost', onclick: () => closeDlg?.() }, icon('x'), '关闭'));
 
     closeDlg = openDialog({

@@ -1,6 +1,6 @@
 /**
- * 0.15.0：几条“在做决定的地方提醒模型”的规则（参考 arXiv 2603.05344 的 classified error recovery / event-driven reminders、
- * Anthropic 和 HumanLayer 关于“完成前先验证”“失败要说清楚原因”的经验）。都是纯函数，agent.js 负责计数和注入。
+ * 内部实现说明
+ * 内部实现说明
  */
 /** 连续这么多次工具调用失败，提醒模型停下来找原因 */
 export const ERROR_STREAK_AT = 3;

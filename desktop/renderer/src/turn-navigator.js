@@ -245,7 +245,7 @@ export class TurnNavigator {
     paintActive() {
         const activeBtn = this.btns.get(this.activeId);
         if (!activeBtn || this.painted === activeBtn) return;
-        // 只滚动刻度条。scrollIntoView 还会移动上层可滚动容器。
+        // 内部实现说明
         const rail = this.railEl;
         if (rail.scrollHeight > rail.clientHeight + 2) {
             const parent = rail.getBoundingClientRect(), tick = activeBtn.getBoundingClientRect();

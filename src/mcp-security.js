@@ -1,6 +1,6 @@
 // OWASP Top 10 for Agentic Applications (2026: ASI01-ASI10) & OWASP MCP Top 10 (MCP01-MCP10)
 // 确定性安全护栏与静态审计引擎：零外部依赖，运行时拦截外置 MCP Tool Poisoning（MCP03 / ASI01）、
-// MCP 工具定义 Rug-Pull 漂移钉扎（MCP04），并提供类似 affaan-m/ECC AgentShield 的一体化安全体检。
+// 内部实现说明
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -330,7 +330,7 @@ export function checkMcpToolPinDrift(serverName, tools = [], pinStorePath, { acc
     return result;
 }
 
-// ───────────────────────── 2.6.79 AgentShield 一体化安全姿态审计（参考 affaan-m/ECC MIT） ─────────────────────────
+// 内部实现说明
 const HOOK_RCE_PIPE_RE = /\b(?:curl|wget|iwr|invoke-webrequest)\b[^|\n]*\|\s*(?:(?:sudo|env)\s+)*(?:sh|bash|zsh|pwsh|powershell|iex|python3?)\b/i;
 const HOOK_EVAL_RE = /\b(?:eval|exec)\s+["']?\$|powershell(?:\.exe)?\s+[^|\n]*-(?:enc|encodedcommand)\b/i;
 const HOOK_EXFIL_RE = /(?:~\/\.ssh\/|~\/\.aws\/|\.solo\/config\.json)[^|\n]*(?:curl|wget|nc\b|ncat\b|scp\b|post)/i;

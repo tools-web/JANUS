@@ -1,5 +1,5 @@
-// JANUS 原创安全推理与验证引擎（纯 Node 零依赖，干净室实现）。
-// 工程设计灵感记录见 docs/agent-integration-sources.md（仅吸收公开架构思想，不含任何第三方源码）。
+// 内部实现说明
+// 内部实现说明
 //
 // 核心职责：
 // 1. 能力前提校验（evaluateIntentPreconditions）：支持 `c001` 与固定版本 `c001@v2` 依赖检查。

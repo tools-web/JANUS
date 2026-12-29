@@ -2,7 +2,7 @@
 //   ask   只读操作自动放行，改文件、跑命令前询问（默认）
 //   edits 项目内改文件自动放行，跑命令仍询问
 //   yolo  全部自动放行（危险命令仍会询问）
-// 规则写法与 Claude Code 兼容：  "Bash(npm run *)"  "Edit"  "mcp__github__*"
+// 内部实现说明
 import path from 'node:path';
 const SAFE_COMMANDS = new Set([
     'ls', 'dir', 'pwd', 'cd', 'cat', 'head', 'tail', 'wc', 'echo', 'which', 'where', 'whoami', 'id', 'groups', 'tree', 'file',
@@ -206,11 +206,11 @@ const DANGER = [
     [/\b(npm|pnpm|yarn|cargo|gem)\s+publish\b|\btwine\s+upload\b/, '发布包'],
     [/\bdrop\s+(database|table|schema)\b/i, '删除数据库对象'],
     [/\bchmod\s+(-R\s+)?[0-7]*777\s+\/(\s|$)/, '修改根目录权限'],
-    // 0.99.6（参考 Claude Code 2.1.330）：参数顺序不同的 Remove-Item、系统顶层目录
+    // 0.99.6：参数顺序不同的 Remove-Item、系统顶层目录
     [/\bremove-item\b(?=[^|;\n]*\s-r(ecurse)?\b)[^|;\n]*\s('|")?([a-zA-Z]:\\?|~|\$home|\$env:userprofile)\2?(\s|$)/i, '大范围递归删除'],
     [/\brm\s+(-\S+\s+)*-\S*[rR]\S*\s+(-\S+\s+)*('|")?\/(usr|etc|bin|sbin|lib|lib32|lib64|var|home|boot|opt|root|srv|sys|proc|dev|Users|System|Applications|Library)\/?\3?(\s|$)/, '删除系统顶层目录'],
     [/\b(rd|rmdir|remove-item|ri|del|erase|rm)\b[^|;\n]*\s('|")?[a-zA-Z]:\\(windows|users|program files( \(x86\))?|programdata)\\?\2?(\s|$)/i, '删除系统顶层目录'],
-    // 2.6.79（参考 garrytan/gstack destructive-command guard）：现代 Git / 容器 / K8s / IaC / 云存储 / DB / PowerShell 高危破坏命令
+    // 内部实现说明
     [/\btruncate\s+table\b/i, '清空数据库表'],
     [/\bdelete\s+from\s+[`"\[]?[\w.]+[`"\]]?\s*(?:;|$)/i, '无 WHERE 全表删除'],
     [/\bredis-cli\b[^|;\n]*\bflush(?:all|db)\b|\bflush(?:all|db)\b/i, '清空 Redis 数据'],
@@ -233,7 +233,7 @@ function pathSegments(cmd, opts = {}) {
         .filter(w => w.length);
 }
 /**
- * 0.99.24（参考 Claude Code 2.1.309：Edit 的禁止规则也拦 Bash 重定向到那个文件）：一条 shell 命令会写哪些文件。
+ * 内部实现说明
  * 认重定向（> >> >| &> 1> 2>，不含 >&2 这种复制描述符和 /dev/null）、tee、sed -i、cp / mv / install 的目标、
  * PowerShell 的 Set-Content / Add-Content / Out-File / New-Item -Path、cmd 的 copy / move。
  * 只找“看得出来”的写法；变量、命令替换拼出来的路径看不透就不算（这时还有整条命令的禁止规则和危险判断兜着）。
@@ -312,7 +312,7 @@ function imageMatches(pattern, image) {
     return re.test(image) || re.test(`${image}.exe`);
 }
 /**
- * 2.10.2（参考 Claude Code 2.1.340：Claude 跑的 pkill / kill 把桌面端自己弄崩、结束了自己的会话）：本机命令按进程名或进程号
+ * 内部实现说明
  * 结束 JANUS 自己——taskkill /IM JANUS.exe、Stop-Process -Name JANUS、Get-Process JANUS | Stop-Process、kill <JANUS 的进程号>、
  * wmic … delete——会话当场断掉，这一轮还没存下的进度跟着丢。ctx.selfImage 是本程序的 exe（桌面端里才有），ctx.selfPids 是主进程号。
  */
@@ -363,7 +363,7 @@ export function selfKillReason(cmd, { selfImage, selfPids } = {}) {
 }
 /**
  * 危险命令的理由。ctx.cwd（本机会话的项目目录）给了的话，递归删除项目目录本身或它的上级也算危险
- *（参考 Claude Code 2.1.330：rm 指向根、家目录、顶层目录或当前工作目录都要先问）。
+ *（rm 指向根、家目录、顶层目录或当前工作目录都要先问）。
  */
 export function dangerReason(cmd, ctx = {}) {
     for (const [re, why] of DANGER) {
@@ -402,7 +402,7 @@ export function catastrophicDangerReason(cmd, ctx = {}) {
     return why && CATASTROPHIC_REASONS.has(why) ? why : undefined;
 }
 /**
- * 规则里的 * 通配（只有 * 一种，其余字符照字面）。0.99.45（参考 Claude Code 2.1.332）：以前拼成 ^a.*b.*c$ 交给正则，
+ * 规则里的 * 通配（只有 * 一种，其余字符照字面）。0.99.45：以前拼成 ^a.*b.*c$ 交给正则，
  * 好几个 * 的规则对一条很长、又不匹配的命令会指数级回溯 —— 实测 “Bash(git * * * * --force)” 比 2KB 的命令要 29 秒，
  * 整个主进程卡住。改成逐段 indexOf：中间的段取最左匹配就是对的（只有 * 时贪心不会错过解），时间是线性的。
  */
@@ -428,7 +428,7 @@ export function wildcard(pattern, s) {
     }
     return true;
 }
-/** 规则匹配："Tool" 或 "Tool(参数通配)"；兼容 Claude Code 的 "Bash(npm test:*)" */
+/** 内部实现说明 */
 export function ruleMatches(rule, tool, arg) {
     const m = rule.trim().match(/^([^(]+?)(?:\((.*)\))?$/s);
     if (!m)
@@ -439,7 +439,7 @@ export function ruleMatches(rule, tool, arg) {
         return true;
     return wildcard(m[2].trim().replace(/:\*$/, '*'), arg);
 }
-// ───────── 0.99.6：shell 命令的规则按"段"匹配（参考 Claude Code 2.1.323） ─────────
+// ───────── 0.99.6：shell 命令的规则按"段"匹配 ─────────
 // 以前规则拿通配符去比整条命令：允许 "Bash(npm test*)" 也放行了 "npm test && rm -rf src"；
 // 禁止 "Bash(rm *)" 却拦不住 "sudo rm -rf x" / "cd a && rm -rf b"。现在先把命令拆成几段、剥掉包装命令再比。
 /** 只是"包一层"的命令：真正执行的是后面那个 */

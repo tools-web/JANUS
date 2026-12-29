@@ -1,6 +1,6 @@
 // 0.16.0 侦查笔记本：长任务里“知道了什么”的结构化记录（目标、已确认的事实和证据、待验证的假设、已排除的方向、flag 候选）。
-// 参考 Anthropic「Effective harnesses for long-running agents」（进度用 JSON 记、模型只改状态不整份重写）、
-// ConPAct（arXiv 2609.38891，结构化的状态断言）、Scaling Test-Time Compute for Agentic Coding（arXiv 2604.16529，
+// 内部实现说明
+// 内部实现说明
 // 轨迹压成“假设 / 进展 / 失败原因”）。
 // 笔记不单独存盘：由对话里的 Notes 调用按顺序重放得出，压缩时整份写进摘要消息的 meta，之后接着重放——会话保存、
 // 回滚、分叉都自动跟着走。条目 id 由调用 id 派生（并行调用、重放顺序不同也不会对不上）。
@@ -62,7 +62,7 @@ export function idPrefix(callId) {
  * add:    { action: 'add', kind, text, evidence? }
  * update: { action: 'update', id, status?, text?, evidence?, reason? }
  */
-/** 笔记过多时自动压缩重点（0.28，参考 DeepSeek harness 的“上下文管理”）：把旧的死路、已验证的假设
+/** 笔记过多时自动压缩重点（0.28，上下文管理）：把旧的死路、已验证的假设
  *  按题目归档成一条摘要，关键事实、答案、flag、还没验证的假设都原样保留。确定性：重放会得到同样结果。 */
 function archiveOld(items, pre) {
     if (items.length <= SOFT_CAP)
@@ -324,7 +324,7 @@ export function ruledOut(state, n = 8) {
 const FOOTHOLD_RE = /\b(shell|rce|foothold|ssh\s+access|webshell|lfi|sqli|ssrf|auth\s*bypass|admin\s+login|reverse\s+shell|ssti|xxe|deserializ)\b|拿[到下].{0,10}(shell|权限|后台|webshell|立足点)|突破口|命令执行/i;
 const CRED_RE = /\b(password|passwd|secret|api[_-]?key|token|jwt|private\s+key|cookie|credential|htpasswd|ntlm)\b|密码|口令|凭证|私钥/i;
 /**
- * 零模型开销的侦查笔记盲点与跨题情报审计（融合 sapper-v2 盲点检查与跨题凭证/手法迁移）。
+ * 零模型开销的侦查笔记盲点与跨题情报审计（盲点检查与跨题凭证/手法迁移）。
  * 不修改 state；输出 findings、topics 分配表与 transferableIntel。
  */
 export function auditNotesBlindspots(state) {

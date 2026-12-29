@@ -1,8 +1,7 @@
 /**
  * 2026 Active Directory & ADCS 域身份攻击路径图与防御咽喉点（Choke-Point）分析引擎
  *
- * 参考架构：SpecterOps BloodHound CE / BloodHound Hunter APM × Certipy ADCS (ESC1 / ESC4 / ESC8)
- * 无需部署重型 Neo4j / PostgreSQL 容器，直接只读解析 SharpHound / BloodHound v4–v6 JSON 导出目录：
+ * 支持直接只读解析 SharpHound / BloodHound v4–v6 JSON 导出目录与 ADCS 证书模板 (ESC1 / ESC4 / ESC8)：
  *   1. 构建有向身份权限图（MemberOf / AdminTo / HasSession / GenericAll / GenericWrite / WriteDacl / WriteOwner / ForceChangePassword / AddMember / AllExtendedRights / AllowedToDelegate / Enroll）；
  *   2. BFS 搜索从普通域用户 / 已控节点通往 Tier-0（Domain Admins / Enterprise Admins / Domain Controllers）的最短攻击路径；
  *   3. 自动检测 ADCS 证书模板与 CA 高危配置（ESC1 任意 SAN 客户端认证、ESC4 模板危险 ACL、ESC8 HTTP Web 注册中继）及 Kerberoasting / AS-REP Roasting / 非约束委派；

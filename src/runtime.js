@@ -1,6 +1,9 @@
 import { Agent } from './agent.js';
 import { PATHS, allProfiles, crossVerifyProfile, fastModelSpec, parseModelSpec, resolveProfile } from './config.js';
 import { EvidenceStore } from './evidence-store.js';
+import { TrajectoryStore, createDefaultHarnessKernel } from './deepseek-harness.js';
+import { AgentTeam } from './agent-team.js';
+import { makeAgentTeamTool } from './tools/agent-team.js';
 import { AwdpTransactions } from './awdp.js';
 import { makeAwdpTool } from './tools/awdp.js';
 import { createProvider } from './providers/index.js';
@@ -58,7 +61,7 @@ ${hybrid
 export const LOCAL_MODEL_GUIDE = localModelGuide('main');
 const EFFORT_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'];
 /**
- * 0.99.17：子 Agent 的思考力度（参考 Claude Code 2.1.316 / 2.1.317）。以前一律照搬主会话的力度——
+ * 0.99.17：子 Agent 的思考力度。以前一律照搬主会话的力度——
  * 主会话开 max 时，换到便宜快模型上的 explore 也按 max 想，又慢又贵。现在按顺序取：
  * 智能体定义里的 effort（.md 头部 effort: low）→ 设置的 subagentEffort → 子 Agent 换了模型时那个服务自己设的 effort → 主会话的力度。
  */
@@ -92,23 +95,28 @@ ${lines.join('\n')}
 - Do yourself only: 1-2 step lookups, the edits themselves, and the final verification run.`;
 }
 
-/** DeepSeek 联网模型专属执行守则（对齐 dsh deepseek-harness，保持静态前缀稳定以最大化 Prefix Cache 命中） */
+/** DeepSeek 专属执行、Harness 与多智能体协作团队守则 */
 export function deepseekGuide(role = 'main') {
     if (role === 'sub')
         return `
 
 # DeepSeek 协同守则
 - 思考简洁聚焦后立刻发起工具调用，不要只输出口头计划；独立的只读查询合并在同一次 \`tool_calls\` 中并发发出（单步可并发最多 10 个只读调用）。
+- 若主会话启用了 \`AgentTeam\` 共享任务板：先用 \`AgentTeam(action="read_mailbox")\` 查看交接，用 \`claim_task\`（携带 \`expected_version\`）原子认领就绪任务，完成后用 \`submit_review\` 或 \`complete_task\` 回写并通知下游。
 - 所有工具参数保持严格合法 JSON；汇报只给已验证的结论、文件路径与命令证据。`;
     return `
 
-# DeepSeek 执行与工作流优化守则
+# DeepSeek Harness 执行与多智能体团队协作守则
 - 思考收敛后立刻行动：需要查文件、跑命令或启动工作流时直接在当前轮发起 \`tool_calls\`，绝不以“接下来我将…”结束回复。
-- 高并发提速（在线模式无并发限制）：
-  - 多个互不依赖的只读探测（Read / Grep / Glob / 只读命令探针）尽量合并在同一轮回复中并发调用（单步可并发 10 个），大幅减少往返轮次。
-  - 遇到多文件调研、多检材取证、多角度攻防/逆向探索或独立子任务，可自由在同一轮回复中并发派出多个 \`Task\` 子 Agent（也可用 \`run_in_background: true\` 放后台），避免挤占主上下文并成倍提速；切勿让并行子 Agent 同时写同一个文件。
-- 自动工作流调度：遇到明显的多步骤 Work 任务（编程/审计/重构/取证/攻防/逆向/应急）或 Chat 任务（润色转 Word/PPT、视频/网页简报、规划与表格整理），优先调用 \`Workflow(action="recommend", query="...")\` 获取精准工作流 ID 与必填字段，高置信度匹配时直接 \`Workflow(action="run", id, inputs)\` 启动；简单单问直接回答。
-- 严守真实证据：涉及代码改动、取证结论或安全/CTF 核验，必须以工具真实返回为准，输出严格匹配格式要求。`;
+- 前缀缓存稳定优先：保持对话前缀与工具定义稳定以最大化 DeepSeek Prefix Cache 命中率（命中缓存可节省 90%+ 输入成本）。
+- 高并发与模型分层提速（在线模式无并发限制）：
+  - 多个互不依赖的只读探测（Read / Grep / Glob / 只读命令探针）尽量合并在同一轮回复中并发调用（单步可并发 10 个）。
+  - 主模型（如 \`deepseek-v4-pro\` / \`deepseek-reasoner\`）负责架构拆解、决策与复核；并行调研、实现与测试可派发 \`Task\` 子 Agent（自动路由至轻量快模型如 \`deepseek-v4.1-flash\`），需要复用当前会话完整分析成果时设置 \`fork_context: true\`（上下文继承派生）。
+- 多智能体协作团队（\`AgentTeam\`）：
+  - 面对跨模块开发、大型重构、深度研报或复杂攻防/取证攻坚，调用 \`AgentTeam(action="create_team", preset, goal, tasks)\` 建立共享任务 DAG（支持 \`blocked_by\` 依赖门控、CAS 乐观锁 \`expected_version\` 原子认领、队员点对点邮箱与交叉复核闸门），再在同一轮并发派出多个 \`Task\` 队员认领就绪任务；切勿让并行队员同时编辑同一个文件。
+  - 面对需要反复编译/测试收敛的顽固缺陷，使用 \`AgentTeam(action="ralph_init")\` 或 \`ralph-iterative-fix\` 工作流执行每轮全新上下文 + 结构化交接单 + 确定性验收命令的 Ralph 迭代纠错循环。
+- 自动工作流调度：遇到多步骤工程/研究/安全任务优先调用 \`Workflow(action="recommend", query="...")\`，高置信度匹配时直接启动（含 \`deepseek-agent-team\`、\`ralph-iterative-fix\`、\`deepseek-deep-architect\`）。
+- 严守真实证据：涉及代码改动、取证结论或安全核验，必须以工具真实返回为准，输出严格匹配格式要求。`;
 }
 
 /** 2.37.0：GLM-5.4（Loop Transformer 长思考旗舰）专属执行与工具调用守则 */
@@ -560,6 +568,9 @@ export function subUI(parent, req) {
 export async function createRuntime(o) {
     let cfg = o.cfg;
     const evidenceStore = o.evidenceStore ?? (o.sessionId ? new EvidenceStore({ baseDir: PATHS.home, sessionId: o.sessionId }) : undefined);
+    const trajectory = o.trajectory ?? new TrajectoryStore(o.sessionId || 'mem', { persist: Boolean(o.sessionId) });
+    const harnessKernel = o.harnessKernel ?? createDefaultHarnessKernel({ trajectory });
+    const team = o.team ?? new AgentTeam(o.sessionId || 'mem', { persist: Boolean(o.sessionId) });
     const host = o.host ?? localHost(cfg.shell);
     const local = host.kind === 'local';
     // 远程会话：项目级的 skills / agents / commands 在服务器上，只加载本机全局的
@@ -577,7 +588,11 @@ export async function createRuntime(o) {
             ? { content: '比赛工作流的平台写操作请通过 Competition 工具执行', isError: true }
             : tool.run(input, ctx) };
     });
+    let agentRef = null;
     const tools = buildTools(host, o.cwd, [...(o.extraTools ?? []), ...guardedMcp()], agents, readRoots);
+    const teamTool = makeAgentTeamTool(() => team, { isLocal: () => (agentRef ? isLocalRuntime(agentRef.provider.r) : false) });
+    const blockedIdx = tools.findIndex(t => t.name === 'Blocked');
+    tools.splice(blockedIdx >= 0 ? blockedIdx : tools.length, 0, teamTool);
     if (local)
         tools.push(makeAwdpTool(new AwdpTransactions({ baseDir: PATHS.home, sessionId: o.sessionId ?? 'local' })));
     if (competition)
@@ -593,7 +608,7 @@ export async function createRuntime(o) {
     tools.splice(tools.findIndex(t => t.name === 'WebFetch'), 0, webSearch);
     if (skills.length)
         tools.splice(tools.findIndex(t => t.name === 'TodoWrite'), 0, skillTool);
-    // 2.6.45：全链哨兵（Sentinel）4 个核心交付工具按需懒加载——普通 work/auto 会话启动零导入、零注册（守住离线契约），
+    // 内部实现说明
     // 一旦进入攻防/应急/取证非比赛会话或对话出现安全交付信号，立即动态挂载并打通执行监督与子 Agent 交接。
     let sentinelLoadPromise = null;
     let sentinelModelReader = null;
@@ -640,7 +655,7 @@ export async function createRuntime(o) {
     if (local && !o.isSubagent) {
         const wdInit = normalizeWorkDomain(typeof o.workDomain === 'function' ? o.workDomain() : o.workDomain);
         const wmInit = (typeof o.workspaceMode === 'function' ? o.workspaceMode() : o.workspaceMode) ?? 'work';
-        // 2.10.0：security 默认走 Flag-First 极速夺旗，启动时不预载全链哨兵 4 工具（若用户显式提及交付信号再由 maybeLoadSentinelTools 懒加载）
+        // 内部实现说明
         if (wmInit !== 'chat' && ['ir', 'forensics'].includes(wdInit) && !competition?.active?.())
             await ensureSentinelTools();
     }
@@ -783,6 +798,12 @@ export async function createRuntime(o) {
         host,
         ui: o.ui,
         evidenceStore,
+        sessionId: o.sessionId,
+        trajectory,
+        harnessKernel,
+        team,
+        onTeamEvent: o.onTeamEvent,
+        onTrajectoryEvent: o.onTrajectoryEvent,
         mode: o.mode,
         allow: cfg.allow,
         deny: cfg.deny,
@@ -846,7 +867,7 @@ export async function createRuntime(o) {
                 throw new Error(`Unknown subagent_type "${req.agentType}". Available: ${agents.map(a => a.name).join(', ')}`);
             // 模型：不写 / inherit = 和主会话一样；fast = 设置里的“子 Agent 模型”（没设就一样；主模型在本机且
             // 「本地模式下的子 Agent」选了本机时也一样，内容不出本机）；其他 = 智能体自己指定的模型名
-            // 2.11.0：云端会话支持 Task(model="Profile/model") 异构多模型并行竞速（参考 verialabs/ctf-agent）；
+            // 内部实现说明
             // 主模型在本机（含 Basalt / Strata / Ollama 等单槽引擎）时严格忽略 req.model，且竞速不切往本机单槽服务以免冲刷 KV 缓存。
             const reqModel = typeof req.model === 'string' && req.model.trim() && !isLocalRuntime(agent.provider.r)
                 ? req.model.trim()
@@ -867,7 +888,7 @@ export async function createRuntime(o) {
                         throw err;
                 }
             }
-            // 交叉核验（0.19）：核验员用和主模型不同的服务跑，实现“别让 GLM 核验 GLM”（观察者独立性，arXiv 2607.17044）
+            // 内部实现说明
             if (def.name === 'verifier' && cfg.crossVerify !== false) {
                 const cvName = crossVerifyProfile(cfg, agent.provider.r.name);
                 if (cvName) {
@@ -898,6 +919,12 @@ export async function createRuntime(o) {
                 host,
                 ui: subUI(agent.ui, req),
                 evidenceStore,
+        sessionId: o.sessionId,
+        trajectory,
+        harnessKernel,
+        team,
+        onTeamEvent: o.onTeamEvent,
+        onTrajectoryEvent: o.onTrajectoryEvent,
                 mode: agent.mode,
                 allow: agent.allow,
                 deny: agent.deny,
@@ -936,6 +963,7 @@ export async function createRuntime(o) {
             return sub;
         },
     });
+    agentRef = agent;
     currentChatMessages = () => agent.messages;
     // 0.99.3：清理旧工具结果时写摘要用的模型：evictSummary.model → 子 Agent 模型（便宜）→ 当前模型（返回 undefined 时 Agent 用自己的）
     let summarizerCache;
@@ -979,6 +1007,7 @@ export async function createRuntime(o) {
     }
     return {
         agent, host, tools, shell: host.shell, memory, skills, agents, commands, hooks, evidenceStore,
+        trajectory, harnessKernel, team,
         ensureSentinelTools,
         subagentsRunLocal,
         subagentsOff: subagentsRunLocal,

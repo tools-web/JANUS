@@ -1,6 +1,6 @@
 // 0.19.0 ToolCheck：在当前会话所在的机器（本机或 SSH 服务器）上查一批命令行工具装没装、版本多少，
 // 没装的给出大致的安装办法。让模型先查清楚再用，而不是凭记忆瞎写命令 / 瞎编参数
-// （参考 arXiv 2604.17159：给 agent 一个“查命令 / 查用法”的工具，取证类任务成功率 20%→46.7%）。
+// 内部实现说明
 import { cleanOutput, decodeOutput } from '../shell.js';
 const COMMON = ['python3', 'gdb', 'radare2', 'r2', 'objdump', 'readelf', 'binwalk', 'foremost', 'strings', 'exiftool', 'tshark', 'vol', 'fls', 'icat', 'sqlite3', 'nc', 'socat', 'openssl', 'john', 'hashcat', 'sqlmap', 'curl', 'jq', 'file', 'xxd', '7z', 'steghide', 'zsteg'];
 const SAFE = /^[A-Za-z0-9_.+-]+$/;

@@ -1,4 +1,4 @@
-// 2.12.0：终端输出确定性去噪折叠器（Clean-room，纯 Node 零依赖，受 rtk-ai/rtk Shell 输出降 Token 思路启发）。
+// 内部实现说明
 // 仅作用于回传给模型的冗长 Bash/Shell tool_result，不改写界面实时日志与完整原文：
 //   1. 严格跳过精确字节 / 源码 / 十六进制 / Diff 读取命令（cat / xxd / strings / objdump / git diff 等）；
 //   2. 归并 \r 覆盖型终端进度条（curl / wget / pip / git / docker）；

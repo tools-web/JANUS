@@ -6,7 +6,7 @@
 //   approval  暂停，等你确认（可以提修改意见）
 //   review    审查循环：交给审查员 → 有必须改的问题就修 → 再审，直到通过或达到轮数上限
 //   route     分支（0.26 流程图）：Agent 根据目前的情况从几条路线里选一条，按选择跳到对应步骤；
-//             最后一条路线兜底（没识别出选择时走它）。参考 Dify 的问题分类器 / IF-ELSE、LangGraph 的条件边。
+// 内部实现说明
 //
 // 每一步还可以写 next（某一步的 id / "end"）跳过去，用来汇合分支或回环重做；不写就接着下一步。
 // 不设步数上限（用户要求，避免做到一半被停）；回到同一个分支时会告诉 Agent 这是第几次，让它自己避免原地打转。
@@ -23,6 +23,7 @@ import { ENGINEERING_WORKFLOWS, SENTINEL_DELIVERY_WORKFLOWS } from './workflow-p
 import { assertWorkflowPreflightForRun, workflowInputValue } from './workflow-preflight.js';
 import { openWorkLink, pauseWorkLink, finishWorkLink, resolveWorkLinkRef, resumeWorkLink } from './sentinel-worklink.js';
 import { securityScopeGuard } from './work-modes.js';
+import { advanceRalphState, buildRalphRoundPrompt, createRalphState, parseRalphVerdict } from './deepseek-harness.js';
 import { checkpointPlan, workflowDefinition } from '../desktop/renderer/src/workflow-target.js';
 import { destinationResolver, workflowEdges } from '../desktop/renderer/src/workflow-graph.js';
 // ───────────────────────── 模板变量 ─────────────────────────
@@ -262,6 +263,39 @@ ${body}
 When it reports back, give the user a short summary of the result (keep important details such as file paths and findings).`,
         };
     }
+    if (step.kind === 'team') {
+        const preset = step.preset || 'fullstack-dev';
+        const goal = step.goal ? fill(step.goal, inputs) : step.title;
+        const tasks = (step.tasks ?? []).map((t, idx) => ({
+            id: t.id || `T${idx + 1}`,
+            title: fill(t.title, inputs),
+            prompt: fill(t.prompt, inputs),
+            role: t.role || t.agent || 'builder-a',
+            agent: isMain(t.agent) ? 'worker' : t.agent,
+            blockedBy: Array.isArray(t.blockedBy) ? t.blockedBy : [],
+            priority: t.priority || 'normal',
+        }));
+        const taskListText = tasks.map(t =>
+            `- [${t.id}] ${t.title}（角色: ${t.role} / subagent_type: "${t.agent}"${t.blockedBy.length ? `，依赖: ${t.blockedBy.join(', ')}` : '，立即可认领'}）：\n  ${t.prompt}`
+        ).join('\n');
+        const after = step.prompt?.trim() ? fill(step.prompt, inputs) : '汇总所有队员的交付物、改动文件与验证结果，给出清晰可验收的团队总结。';
+        const modeInstruction = opts.selfOnly || opts.sequential
+            ? '当前为本机单槽模型：先调用 `AgentTeam(action="create_team", ...)` 建立任务 DAG，再按依赖拓扑顺序**逐项**认领并亲自完成（禁止同时并发派发多个 Task），每项完成后调用 `AgentTeam(action="complete_task")` 解锁下游。'
+            : '请作为队长（Captain）统筹推进：\n1. 先调用 `AgentTeam(action="create_team", preset="' + preset + '", goal=..., tasks=[...])` 将下列任务图谱写入共享任务板；\n2. 针对所有就绪（READY、无未完成依赖）任务，在**同一轮回复**中并发调用 `Task` 派发对应队员（需要复用父会话分析时传 `fork_context: true`；切勿让并行队员同时编辑同一文件）；\n3. 队员完成回报后调用 `AgentTeam(action="submit_review" / "complete_task")` 更新任务板并自动解锁下游任务，循环推进直至全部任务完成。';
+        return {
+            display: `多智能体团队（${preset} · ${tasks.length} 项 DAG 任务）：${goal.slice(0, 80)}`,
+            text: `${head}
+【多智能体协作团队 · 预设：${preset}】
+团队总目标：${goal}
+
+${modeInstruction}
+
+共享任务 DAG 清单：
+${taskListText}
+
+全部任务完成后：${after}`,
+        };
+    }
     const items = step.branches.map((b, i) => `${i + 1}. ${b.title} — subagent_type "${isMain(b.agent) ? 'explore' : b.agent}":\n${fill(b.prompt, inputs)}`).join('\n\n');
     const after = step.prompt?.trim() ? fill(step.prompt, inputs) : 'combine their results into one clear summary for the user (deduplicate, keep file paths and important details).';
     const n = step.branches.length;
@@ -278,9 +312,12 @@ When all of them are done, ${after}`,
     const raceNote = !opts.sequential && (step.race === 'flag' || step.race === 'first_done')
         ? ` Pass the EXACT same race_group ("${wf.id}-${step.id}") and win_on ("${step.race}") on all ${n} Task calls so sibling tracks are automatically cancelled the instant one track ${step.race === 'flag' ? 'finds a real non-placeholder flag' : 'completes'}.`
         : '';
+    const forkNote = step.forkContext === true
+        ? ` Set fork_context: true on each Task call (subagent_fork) so every branch inherits a read-only snapshot of this session's confirmed context, Notes, and inspected files.`
+        : '';
     const how = opts.sequential
-        ? `Run these ${n} sub-agents one after another (the local model serves one request at a time, so parallel calls would only queue): call the Task tool once per response, wait for its report, then start the next. Each prompt must be complete and self-contained (they can't see this conversation).`
-        : `Run these ${n} sub-agents in parallel: put all ${n} Task tool calls in a single response, one per item, each with a complete self-contained prompt (they can't see this conversation).${raceNote}`;
+        ? `Run these ${n} sub-agents one after another (the local model serves one request at a time, so parallel calls would only queue): call the Task tool once per response, wait for its report, then start the next. Each prompt must be complete and self-contained (they can't see this conversation).${forkNote}`
+        : `Run these ${n} sub-agents in parallel: put all ${n} Task tool calls in a single response, one per item, each with a complete self-contained prompt (they can't see this conversation).${raceNote}${forkNote}`;
     return {
         display: step.branches.map((b, i) => `${i + 1}. ${b.title}（${label(isMain(b.agent) ? 'explore' : b.agent)}）`).join('\n'),
         text: `${head}
@@ -626,7 +663,7 @@ export async function runWorkflow(run, d) {
                 set(i, 'done', picked ? `选择：${route.label}` : `兜底：${route.label}`);
                 continue;
             }
-            if (step.kind === 'agent' || step.kind === 'parallel') {
+            if (step.kind === 'agent' || step.kind === 'parallel' || step.kind === 'team') {
                 const m = stepMessage(wf, step, i, stepVars(run, i), label, { sequential: Boolean(d.sequentialBranches?.()), selfOnly: Boolean(d.subagentsOff?.()) });
                 const backs = backRoutes();
                 const text = backs.length
@@ -652,6 +689,85 @@ export async function runWorkflow(run, d) {
                 }
                 set(i, 'done');
                 continue;
+            }
+            if (step.kind === 'ralph') {
+                const vars = stepVars(run, i);
+                const goalText = fill(step.goal, vars);
+                const checkCmd = step.checkCommand ? fill(step.checkCommand, vars).trim() : '';
+                const criteriaText = step.criteria ? fill(step.criteria, vars).trim() : '';
+                const ralph = createRalphState({
+                    goal: goalText,
+                    checkCommand: checkCmd,
+                    maxRounds: step.maxRounds ?? 5,
+                    criteria: criteriaText,
+                });
+                run.ralph = ralph;
+                const outputOf = result => typeof result?.output === 'string' ? result.output
+                    : [result?.stdout, result?.stderr].filter(text => typeof text === 'string').join('\n');
+                for (let round = 1; round <= ralph.maxRounds; round++) {
+                    set(i, 'running', `Ralph 第 ${round}/${ralph.maxRounds} 轮迭代中`);
+                    const roundPrompt = buildRalphRoundPrompt(ralph, round);
+                    const r = await d.send(withGuidance(roundPrompt), meta(`${step.title}（第 ${round}/${ralph.maxRounds} 轮）`));
+                    if (r.aborted || d.stopped()) {
+                        ralph.status = 'stopped';
+                        set(i, 'stopped', `Ralph 第 ${round} 轮已停止`);
+                        return finish('stopped');
+                    }
+                    if (r.error) {
+                        set(i, 'failed', r.error);
+                        return finish('failed');
+                    }
+                    keep(i, r.text);
+                    let passed = false;
+                    let checkOutput = '';
+                    const verdict = parseRalphVerdict(r.text ?? '');
+                    if (checkCmd && typeof d.run === 'function') {
+                        const scopeBlock = workflowCommandScopeBlock(checkCmd, commandScope(d, run));
+                        if (scopeBlock) {
+                            set(i, 'failed', scopeBlock);
+                            return finish('failed');
+                        }
+                        const chk = await d.run(checkCmd, step, round - 1);
+                        if (chk.aborted || d.stopped()) {
+                            ralph.status = 'stopped';
+                            set(i, 'stopped');
+                            return finish('stopped');
+                        }
+                        checkOutput = outputOf(chk);
+                        passed = chk.code === 0;
+                    }
+                    else {
+                        passed = verdict === 'PASS';
+                    }
+                    advanceRalphState(ralph, {
+                        summary: r.text ?? '',
+                        passed,
+                        checkOutput,
+                        deadEnd: !passed ? `第 ${round} 轮未通过${checkCmd ? ` (${checkCmd})` : ''}` : '',
+                    });
+                    d.update(run);
+                    if (ralph.status === 'converged') {
+                        set(i, 'done', `Ralph 第 ${round}/${ralph.maxRounds} 轮收敛通过`);
+                        break;
+                    }
+                    if (verdict === 'BLOCKED') {
+                        ralph.status = 'stopped';
+                        set(i, 'failed', `Ralph 第 ${round} 轮上报阻塞（BLOCKED）`);
+                        if (step.onFail === 'continue')
+                            break;
+                        return finish('failed');
+                    }
+                    if (round < ralph.maxRounds) {
+                        d.notice?.('warn', `Ralph 第 ${round}/${ralph.maxRounds} 轮未通过验收，携带交接简报进入下一轮全新上下文纠错`);
+                    }
+                }
+                if (ralph.status === 'converged')
+                    continue;
+                if (run.statuses[i] !== 'failed')
+                    set(i, 'failed', `Ralph 达到上限（${ralph.maxRounds} 轮）仍未收敛`);
+                if (step.onFail === 'continue')
+                    continue;
+                return finish('failed');
             }
             if (step.kind === 'review') {
                 const rounds = step.maxRounds ?? 3;
@@ -855,7 +971,7 @@ ${outputOf(r).slice(-6000)}
 export function edgesOf(wf) {
     return workflowEdges(wf);
 }
-/** 静态检查（参考 MermaidFlow：先保证图的结构正确再运行）：走不到的步骤、走不到结束的死循环、没有意义的分支 */
+/** 内部实现说明 */
 export function checkGraph(wf) {
     const edges = edgesOf(wf);
     const reach = new Set([0]);
@@ -893,7 +1009,7 @@ const runFile = id => {
     if (typeof id !== 'string' || !/^[\w.-]+$/.test(id) || id === '.' || id === '..') throw new Error('工作流 id 无效');
     return path.join(RUNS_DIR(), `${id}.json`);
 };
-/** 记下一次运行的轨迹（只有结构和简短说明，不存对话内容），给「AI 优化流程」当执行反馈（参考 AFlow / SEW） */
+/** 内部实现说明 */
 export function recordRun(run, context = {}) {
     const wf = run.workflow;
     if (!wf?.id)
@@ -993,7 +1109,41 @@ export function normalize(raw, fallbackId = '') {
                 if (branches.some((b) => !b.prompt))
                     throw new Error(`「${title}」：每个子任务都要写要做什么`);
                 const race = s.race === 'flag' || s.race === 'first_done' ? s.race : undefined;
-                return { id: sid, kind: 'parallel', title, branches, ...(race ? { race } : {}), prompt: s.prompt ? String(s.prompt) : undefined };
+                const forkContext = s.forkContext === true ? true : undefined;
+                return { id: sid, kind: 'parallel', title, branches, ...(race ? { race } : {}), ...(forkContext ? { forkContext } : {}), prompt: s.prompt ? String(s.prompt) : undefined };
+            }
+            case 'team': {
+                const tasks = (Array.isArray(s.tasks) ? s.tasks : []).map((t, ti) => ({
+                    id: String(t?.id || `T${ti + 1}`).trim(),
+                    title: String(t?.title ?? '').trim() || `团队任务 ${ti + 1}`,
+                    prompt: String(t?.prompt ?? '').trim(),
+                    role: t?.role ? String(t.role).trim() : undefined,
+                    agent: t?.agent ? String(t.agent).trim() : undefined,
+                    blockedBy: Array.isArray(t?.blockedBy) ? t.blockedBy.map(x => String(x).trim()).filter(Boolean) : [],
+                    priority: ['high', 'normal', 'low'].includes(t?.priority) ? t.priority : undefined,
+                }));
+                if (!tasks.length)
+                    throw new Error(`「${title}」：团队步骤至少需要 1 个任务节点`);
+                if (tasks.some(t => !t.prompt))
+                    throw new Error(`「${title}」：每个团队任务都要填写具体要求`);
+                const preset = ['fullstack-dev', 'deep-research', 'security-raid', 'dfir-squad'].includes(s.preset) ? s.preset : 'fullstack-dev';
+                return { id: sid, kind: 'team', title, preset, goal: s.goal ? String(s.goal) : undefined, tasks, prompt: s.prompt ? String(s.prompt) : undefined };
+            }
+            case 'ralph': {
+                const goal = String(s.goal ?? s.prompt ?? '').trim();
+                if (!goal)
+                    throw new Error(`「${title}」：Ralph 迭代步骤需要填写固定目标（goal）`);
+                const maxRounds = Math.max(1, Math.min(15, Number(s.maxRounds) || 5));
+                return {
+                    id: sid,
+                    kind: 'ralph',
+                    title,
+                    goal,
+                    checkCommand: s.checkCommand ? String(s.checkCommand).trim() : undefined,
+                    criteria: s.criteria ? String(s.criteria).trim() : undefined,
+                    maxRounds,
+                    onFail: s.onFail === 'continue' ? 'continue' : 'stop',
+                };
             }
             case 'command': {
                 const command = String(s.command ?? '').trim();
@@ -1568,7 +1718,7 @@ export const BUILTIN_WORKFLOWS = [
                     { title: '核心流程', agent: 'explore', prompt: '找出这个项目最核心的一两条业务流程（例如一个请求从入口到返回经过哪些代码），按顺序列出关键文件和函数。' },
                 ],
             },
-            { id: 'doc', kind: 'agent', title: '生成项目说明', prompt: '根据调研结果，在项目根目录创建或更新 SOLO.md：构建 / 测试命令、架构概览、重要约定，不超过 150 行（已有 AGENTS.md / CLAUDE.md 的话参考它们）。然后用几句话向我介绍这个项目。' },
+            { id: 'doc', kind: 'agent', title: '生成项目说明', prompt: '根据调研结果，在项目根目录创建或更新 SOLO.md：构建 / 测试命令、架构概览、重要约定，不超过 150 行（已有 AGENTS.md / DEEPSEEK.md 的话参考它们）。然后用几句话向我介绍这个项目。' },
         ],
     },
     {
@@ -1897,8 +2047,8 @@ export const BUILTIN_WORKFLOWS = [
     },
     {
         id: 'aixcc-crs-loop',
-        name: 'DARPA AIxCC 漏洞实证与自动热修（CRS）',
-        description: 'Work 攻防：对齐 DARPA AIxCC 决赛开源 CRS 架构——静态扫描与去重分诊 → 编写可运行 PoV 触发实证 → 最小补丁修复与双门禁回归 → 导出标准 OASIS SARIF 2.1.0 报告',
+        name: '漏洞实证与自动热修闭环（CRS）',
+        description: 'Work 攻防：静态扫描与去重分诊 → 编写可运行 PoV 触发实证 → 最小补丁修复与双门禁回归 → 导出标准 OASIS SARIF 2.1.0 报告',
         icon: 'target',
         mode: 'work',
         category: 'security',
@@ -1916,8 +2066,8 @@ export const BUILTIN_WORKFLOWS = [
     },
     {
         id: 'dfir-supertimeline',
-        name: '多源取证超级时间线与反取证溯源（OpenRelik）',
-        description: 'Work 取证/应急：对齐 Google OpenRelik × SANS 规范——ISO 27037 哈希保全 → 多工具提取 EVTX/MFT/Prefetch/LNK/Amcache/Shimcache → 自动关联超级时间线、识别 Timestomping 与 ATT&CK 攻击簇',
+        name: '多源取证超级时间线与反取证溯源',
+        description: 'Work 取证/应急：ISO 27037 哈希保全 → 多工具提取 EVTX/MFT/Prefetch/LNK/Amcache/Shimcache → 自动关联超级时间线、识别 Timestomping 与 ATT&CK 攻击簇',
         icon: 'clock',
         mode: 'work',
         category: 'forensics',
@@ -1934,8 +2084,8 @@ export const BUILTIN_WORKFLOWS = [
     },
     {
         id: 'ad-attack-path-audit',
-        name: '域内 BloodHound & ADCS 攻击路径与咽喉点审计',
-        description: 'Work 攻防/应急：免 Neo4j 直接解析 SharpHound/BloodHound JSON 导出 → BFS 搜索直达域管最短攻击路径 → 排查 ADCS ESC1/ESC4/ESC8 与 Kerberoasting → 输出 SpecterOps 防御咽喉点加固方案',
+        name: '域内 AD & ADCS 攻击路径与咽喉点审计',
+        description: 'Work 攻防/应急：免容器直接解析 SharpHound/BloodHound JSON 导出 → BFS 搜索直达域管最短攻击路径 → 排查 ADCS ESC1/ESC4/ESC8 与 Kerberoasting → 输出防御咽喉点（Choke Points）加固方案',
         icon: 'shield-check',
         mode: 'work',
         category: 'security',
@@ -1948,6 +2098,100 @@ export const BUILTIN_WORKFLOWS = [
             { id: 'choke_plan', kind: 'agent', title: '提炼防御咽喉点（Choke Points）与加固脚本', prompt: '基于 `AdGraph` 输出的 Choke Points 列表，按「修复单条边可切断最多 Tier-0 攻击路径」排定整改优先级，针对每项危险 ACL（WriteDacl / GenericAll / ForceChangePassword）、ADCS 模板（禁用 EnrolleeSuppliesSubject 或启用审批）与高危 SPN 给出可回滚的 PowerShell / 组策略加固指引。' },
             { id: 'verify', kind: 'review', title: '核查路径真实性与业务影响边界', maxRounds: 2, onFail: 'stop', prompt: '复核每条攻击路径的跳数与权限名是否完全忠实于原始 JSON 数据，确认加固方案已标注潜在业务影响（如禁用服务账户委派或证书模板前需盘点依赖业务）。不足判需要修改。' },
             { id: 'deliver', kind: 'agent', title: '交付 AD / ADCS 攻击路径与咽喉点治理报告', prompt: '输出「域身份风险概览 → ADCS ESC1-ESC8 与凭据风险表 → 直达域管最短路径拓扑 → 防御咽喉点（Choke Points）分步修复与回滚手册」。' },
+        ],
+    },
+    {
+        id: 'deepseek-agent-team',
+        name: '多智能体协作团队攻坚（AgentTeam DAG）',
+        description: 'DeepSeek Harness 旗舰协同：队长编排共享任务 DAG（blockedBy 依赖 + CAS 原子认领 + 队员邮箱），Pro 主控 + Flash 并行实现/测试 + 独立交叉审查闭环',
+        icon: 'layers',
+        mode: 'work',
+        category: 'coding',
+        inputs: [
+            { name: '任务目标', label: '要由多智能体团队协同完成的核心需求或改造目标', placeholder: '如：为当前服务新增多租户限流中间件、管理面板与完整单元测试', multiline: true, required: true },
+            { name: '验收命令', label: '最终验证或测试命令（可选）', placeholder: '如：npm test 或 pytest -q' },
+        ],
+        steps: [
+            {
+                id: 'team_exec',
+                kind: 'team',
+                title: '组建协作团队并执行共享任务 DAG',
+                preset: 'fullstack-dev',
+                goal: '{{任务目标}}',
+                tasks: [
+                    { id: 'T1', title: '架构测绘与接口边界设计', role: 'architect', agent: 'plan', priority: 'high', prompt: '结合代码库现状为「{{任务目标}}」设计清晰模块拆分、接口契约与文件边界，确保后续并行实现互不冲突。' },
+                    { id: 'T2', title: '核心逻辑与主模块实现', role: 'builder-a', agent: 'worker', blockedBy: ['T1'], priority: 'high', prompt: '严格按照 T1 架构方案实现核心业务与运行时模块，保持代码风格一致并做好错误处理。' },
+                    { id: 'T3', title: '外围集成 / 界面与配置适配', role: 'builder-b', agent: 'worker', blockedBy: ['T1'], priority: 'normal', prompt: '按照 T1 方案并行实现与 T2 文件不重叠的集成/UI/配置适配层（严禁修改 T2 正在编辑的文件）。' },
+                    { id: 'T4', title: '自动化测试编写与全量回归验证', role: 'tester', agent: 'tester', blockedBy: ['T2', 'T3'], priority: 'high', prompt: '为新增与改动功能编写全面单测/集成测试，实跑验证命令（{{验收命令|项目测试命令}}）并记录真实输出。' },
+                ],
+                prompt: '汇总 T1–T4 的真实产出、修改文件清单与测试通过回显，确认无遗留阻塞后进入独立审查。',
+            },
+            { id: 'cross_review', kind: 'review', title: '独立审查员质量门禁与回归把关', maxRounds: 2, onFail: 'stop', prompt: '以独立审查员视角全面核查本轮团队改动：检查逻辑边界、并发安全、回归风险与验收测试真实通过证据。若存在必须修复的问题判需要修改。' },
+            { id: 'deliver', kind: 'agent', title: '团队收口与交付清单汇总', prompt: '调用 `AgentTeam(action="status")` 汇总团队协作指标、最终改动文件、实跑验证证据与后续建议，给出清晰交付报告。' },
+        ],
+    },
+    {
+        id: 'ralph-iterative-fix',
+        name: 'Ralph 持久化迭代纠错闭环',
+        description: 'DeepSeek Harness 持久化收敛：固定验收目标 + 每轮全新干净上下文 + 结构化交接简报 + 确定性验收命令循环纠错，杜绝长上下文失忆与死循环',
+        icon: 'refresh',
+        mode: 'work',
+        category: 'coding',
+        inputs: [
+            { name: '修复目标', label: '需要持续迭代收敛直至通过的明确目标或缺陷描述', placeholder: '如：修复 test/auth.test.mjs 中的 3 处失败用例并保证全量测试 100% 通过', multiline: true, required: true },
+            { name: '验收命令', label: '确定性验收命令（退出码 0 视为通过，推荐填写）', placeholder: '如：npm test 或 node --test test/auth.test.mjs' },
+            { name: '验收标准', label: '补充验收要求（可选）', placeholder: '如：不得跳过已有测试，不引入新的外部依赖' },
+        ],
+        steps: [
+            { id: 'baseline', kind: 'agent', title: '基线复现与初始根因定位', prompt: '先读取相关代码与日志，复现目标问题（{{修复目标}}），明确当前失败基线与待修改文件范围；不要一次大改，整理清晰基线交给 Ralph 迭代环。' },
+            {
+                id: 'ralph_loop',
+                kind: 'ralph',
+                title: 'Ralph 多轮干净上下文迭代收敛',
+                goal: '{{修复目标}}',
+                checkCommand: '{{验收命令|}}',
+                criteria: '{{验收标准|所有相关测试真实运行通过，无回归错误}}',
+                maxRounds: 5,
+                onFail: 'stop',
+            },
+            { id: 'summary', kind: 'agent', title: '输出最终根因、修改文件与收敛报告', prompt: '总结最终根因、关键改动文件、每轮排除的错误路径以及最终确定性验收结果。' },
+        ],
+    },
+    {
+        id: 'deepseek-deep-architect',
+        name: '深度架构并行设计与分叉实现',
+        description: 'DeepSeek Pro + Flash 黄金搭档：上下文继承并行调研（subagent_fork）→ 人工架构审批 → 团队并行实现与测试 → 独立审查验收',
+        icon: 'layers',
+        mode: 'work',
+        category: 'coding',
+        inputs: [
+            { name: '设计主题', label: '需要做深度架构设计与落地的需求或子系统', placeholder: '如：重构异步任务调度器以支持优先级队列、持久化恢复与可视化监控', multiline: true, required: true },
+        ],
+        steps: [
+            {
+                id: 'fork_explore',
+                kind: 'parallel',
+                title: '上下文继承并行调研（subagent_fork）',
+                forkContext: true,
+                branches: [
+                    { title: '代码现状与依赖测绘', agent: 'explore', prompt: '测绘与「{{设计主题}}」相关的所有现有模块、调用链、数据结构与测试覆盖情况。' },
+                    { title: '架构方案与边界风险评估', agent: 'plan', prompt: '针对「{{设计主题}}」提出最优架构方案、接口契约、性能/并发风险点与回滚策略。' },
+                ],
+                prompt: '整合两路调研结果，输出简洁清晰的「架构设计方案 + 分步实施计划 + 风险清单」供用户审批。',
+            },
+            { id: 'approve', kind: 'approval', title: '确认架构与实施计划', message: '请核对以上架构方案与实施边界；确认后将启动多智能体团队并行实现与测试，或提出调整意见。' },
+            {
+                id: 'build_team',
+                kind: 'team',
+                title: '团队按确认方案并行实现与验证',
+                preset: 'fullstack-dev',
+                goal: '按已确认架构方案完整落地「{{设计主题}}」并通过回归测试',
+                tasks: [
+                    { id: 'T1', title: '核心模块编码实现', role: 'builder-a', agent: 'worker', priority: 'high', prompt: '按确认方案实现核心逻辑模块。' },
+                    { id: 'T2', title: '自动化测试与边界验证', role: 'tester', agent: 'tester', blockedBy: ['T1'], priority: 'high', prompt: '编写并实跑完整单测与回归测试套件。' },
+                ],
+            },
+            { id: 'final_review', kind: 'review', title: '最终代码审查与交付放行', maxRounds: 2, onFail: 'stop', prompt: '对照确认的架构方案独立审查所有改动与测试结果，确认零回归风险。' },
         ],
     },
 ];

@@ -43,6 +43,8 @@ import { wslBackend } from './wsl.js';
 import { makeWslAnalyzeTool } from '../../src/tools/wsl.js';
 import { ASK_NO_ANSWER } from '../../src/tools/agent.js';
 import { OcrReviewService } from '../../src/ocr-review.js';
+import { TEAM_PRESETS } from '../../src/agent-team.js';
+import { estimateDeepSeekCacheSavings, isDeepSeekProfile, synthesizeTrajectoryFromMessages } from '../../src/deepseek-harness.js';
 import { deleteCheckpoints, loadCheckpoints, saveCheckpoints } from './store.js';
 import { clearCandidates, continuationMessage, evictOldToolImages, slimArchivedToolResults, extractHandoffContext, extractPinnedConstraints, lastTodos, summaryOf, userWords } from '../../src/context.js';
 import { notesFromMessages, renderNotes } from '../../src/notes.js';
@@ -56,7 +58,7 @@ let seq = 0;
 /** 内存里最多保留的空闲会话数 */
 const MAX_IDLE_LIVE = 8;
 /**
- * 0.99.25（参考 Claude Code 2.1.318：被 API 错误截断的回复不再报成功）：工作流一步跑完后算不算失败。
+ * 内部实现说明
  * 以前只看 lastError——回复被截断 / 内容过滤 / 输出上限 / 原地打转被叫停 / 步数或预算到顶 / 声明做不下去，
  * 这些都不设 lastError，于是当成功、带着半截结果进下一步。你手动停止另算（interrupted）。
  */
@@ -1113,7 +1115,7 @@ export class Manager {
                 this.emitState(live);
             },
         };
-        live.rt = await createRuntime({ cwd: live.cwd, cfg: this.cfg, providerName: name, model, mode, serviceTier: selection.serviceTier, ui: live.ui, interactive: live.interactive, desktopCommands: live.interactive && live.host.kind === 'local', mcpClients: clients, host: live.host, extraTools: extra?.tools, backgroundAgents: true, sessionId: live.id, competition, workspaceMode: () => this.hooks.workspaceMode?.() ?? 'work', workDomain: () => this.hooks.workDomain?.() ?? 'auto', securityScope: () => this.hooks.securityScope?.() ?? '', budget: () => (live.data.runBudgetTokens ? { tokens: live.data.runBudgetTokens } : undefined) });
+        live.rt = await createRuntime({ cwd: live.cwd, cfg: this.cfg, providerName: name, model, mode, serviceTier: selection.serviceTier, ui: live.ui, interactive: live.interactive, desktopCommands: live.interactive && live.host.kind === 'local', mcpClients: clients, host: live.host, extraTools: extra?.tools, backgroundAgents: true, sessionId: live.id, competition, workspaceMode: () => this.hooks.workspaceMode?.() ?? 'work', workDomain: () => this.hooks.workDomain?.() ?? 'auto', securityScope: () => this.hooks.securityScope?.() ?? '', budget: () => (live.data.runBudgetTokens ? { tokens: live.data.runBudgetTokens } : undefined), onTeamEvent: (ev, snap) => { this.hooks.emit({ type: 'team', sid: live.id, event: ev, team: snap }); this.emitState(live); }, onTrajectoryEvent: (ev) => { this.hooks.emit({ type: 'trajectory', sid: live.id, event: ev }); } });
         Object.assign(live.agent, selection);
         live.rt.hooks.getSessionId = () => live.id;
         live.agent.onBackgroundDone = () => this.backgroundDone(live);
@@ -1334,6 +1336,29 @@ export class Manager {
             trace: l.trace,
             activeTopics: [...(a.subagents?.values?.() ?? [])].filter(e => e.status === 'running' && e.challengeTopic).map(e => ({ topic: e.challengeTopic, agent: e.type })),
             subagentsSummary: a.subagentsSummary?.() ?? undefined,
+            teamSummary: (() => {
+                const tm = a.team;
+                if (!tm || (!tm.active && !tm.state?.tasks?.length && !tm.state?.ralph))
+                    return undefined;
+                const snap = tm.snapshot();
+                return {
+                    active: Boolean(snap.active),
+                    name: snap.name,
+                    preset: snap.preset,
+                    memberCount: snap.members.length,
+                    ...snap.stats,
+                    ralph: snap.ralph ? {
+                        id: snap.ralph.id,
+                        goal: snap.ralph.goal,
+                        round: snap.ralph.round,
+                        maxRounds: snap.ralph.maxRounds,
+                        status: snap.ralph.status,
+                    } : null,
+                };
+            })(),
+            cacheSavings: a.lastCacheSavings ?? (isDeepSeekProfile(a.provider.r) && (a.usage.input || a.usage.cacheRead)
+                ? { ...estimateDeepSeekCacheSavings(a.usage, a.provider.r.model), model: a.provider.r.model, isDeepSeek: true }
+                : undefined),
             competition: l.competition ? campaignSummary(l.competition) : undefined,
             flags: displayFlags,
             resultTopics: knownResultTopics(l.competition,displayFlags,l.notes),
@@ -1496,7 +1521,7 @@ export class Manager {
         this.save(l, { async: true });
     }
     /**
-     * 2.10.3（参考 Claude Code 2.1.340“回复途中被结束后，续接的对话里少了消息”）：消息一发出就存一次盘。
+     * 2.10.3：消息一发出就存一次盘。
      * 以前要等第一批工具结果（checkpointSave）或这一轮结束才保存：模型想了几分钟、还没调用工具时 JANUS 被结束
      * （崩溃、断电、任务管理器结束进程），刚发的这条消息就没了，输入框也已经清空。异步写，不耽误发送。
      */
@@ -1735,7 +1760,7 @@ export class Manager {
             payload,
         }));
     }
-    /** 2.8.0：CyberRadix Active SLAM 暴露面前沿登记（用户手动或弹窗直写） */
+    /** 2.8.0：Active SLAM 暴露面前沿登记（用户手动或弹窗直写） */
     async explorationFrontierRegister(id, input = {}) {
         const l = await this.explorationLive(id);
         if (!l.data.fgs) throw new Error('这条会话未启用探索');
@@ -1751,7 +1776,7 @@ export class Manager {
             payload,
         }));
     }
-    /** 2.8.0：CyberRadix Active SLAM 暴露面前沿状态更新 */
+    /** 2.8.0：Active SLAM 暴露面前沿状态更新 */
     async explorationFrontierUpdate(id, input = {}) {
         const l = await this.explorationLive(id);
         if (!l.data.fgs) throw new Error('这条会话未启用探索');
@@ -2471,6 +2496,157 @@ export class Manager {
             throw new Error(`找不到对应的子 Agent（${ref}）`);
         return formatSubagentChatMarkdown(hist.meta, hist.items);
     }
+    /** 2.38.0：多智能体协作团队（AgentTeam）与 DeepSeek Harness 执行轨迹 / Ralph 迭代管理 */
+    async getTeam(id) {
+        const l = await this.ensure(id);
+        return {
+            team: l.agent.team.snapshot(),
+            presets: TEAM_PRESETS,
+            isLocal: isLocalRuntime(l.agent.provider.r),
+            model: l.agent.provider.r.model,
+        };
+    }
+    async createTeam(id, opts = {}) {
+        const l = await this.ensure(id);
+        const snap = l.agent.team.createTeam({
+            ...opts,
+            captainModel: l.agent.provider.r.model,
+        });
+        this.emitState(l);
+        return snap;
+    }
+    async addTeamTask(id, task = {}) {
+        const l = await this.ensure(id);
+        l.agent.team.addTask(task);
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
+    async updateTeamTask(id, taskId, patch = {}, expectedVersion) {
+        const l = await this.ensure(id);
+        l.agent.team.updateTask(taskId, patch, { expectedVersion });
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
+    async claimTeamTask(id, taskId, owner, expectedVersion) {
+        const l = await this.ensure(id);
+        l.agent.team.claimTask(taskId, owner, expectedVersion);
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
+    async submitTeamReview(id, taskId, opts = {}) {
+        const l = await this.ensure(id);
+        l.agent.team.submitForReview(taskId, opts);
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
+    async completeTeamTask(id, taskId, opts = {}) {
+        const l = await this.ensure(id);
+        const res = l.agent.team.completeTask(taskId, opts);
+        this.emitState(l);
+        return { team: l.agent.team.snapshot(), newlyUnblocked: res.newlyUnblocked };
+    }
+    async rejectTeamTask(id, taskId, opts = {}) {
+        const l = await this.ensure(id);
+        l.agent.team.rejectTask(taskId, opts);
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
+    async sendTeamMessage(id, msg = {}) {
+        const l = await this.ensure(id);
+        const sent = l.agent.team.sendMessage(msg);
+        this.emitState(l);
+        return { message: sent, team: l.agent.team.snapshot() };
+    }
+    async dissolveTeam(id, reason = '') {
+        const l = await this.ensure(id);
+        const snap = l.agent.team.dissolveTeam(reason);
+        this.emitState(l);
+        return snap;
+    }
+    async dispatchReadyTeamTasks(id) {
+        const l = await this.ensure(id);
+        const team = l.agent.team;
+        const ready = team.getReadyTasks();
+        if (!ready.length)
+            throw new Error('当前共享任务板没有处于就绪（READY）状态的待派发任务');
+        const onLocal = isLocalRuntime(l.agent.provider.r);
+        const taskLines = ready.map(t => `- [${t.id} v${t.version}] (${t.role}/${t.agentType}, priority=${t.priority}) ${t.title}${t.description ? `：${t.description}` : ''}`).join('\n');
+        const prompt = onLocal
+            ? `【多智能体团队任务板推进（本机单槽顺序执行）】\n当前就绪任务：\n${taskLines}\n\n请按优先级逐项使用 \`AgentTeam(action="claim_task")\` 认领并亲自完成（本地单槽引擎不并发派发子 Agent），每项完成后调用 \`AgentTeam(action="complete_task")\` 解锁下游依赖。`
+            : `【多智能体协作团队 · 并行派发全部就绪任务】\n当前共享任务板「${team.state.name}」有 ${ready.length} 项就绪（READY）任务：\n${taskLines}\n\n请作为队长（Captain）：\n1. 先对每项就绪任务在团队板上认领/分配，并在**同一轮回复**中并发调用 \`Task\`（按角色选择对应 \`subagent_type\`，需要复用前置分析时设置 \`fork_context: true\`）；\n2. 严禁让并行队员同时编辑同一个文件；\n3. 队员回报后用 \`AgentTeam(action="submit_review" / "complete_task")\` 更新共享板，如解锁下游任务继续推进直至目标验收通过。`;
+        if (this.isBusy(l)) {
+            const steered = await this.steer(id, prompt, []);
+            if (!steered)
+                l.agent.pendingNotes.push(prompt);
+            return { ok: true, count: ready.length, steered: Boolean(steered) };
+        }
+        await this.send(id, prompt, [], { display: `派发团队就绪任务（${ready.map(t => t.id).join(', ')}）` });
+        return { ok: true, count: ready.length, steered: false };
+    }
+    async queryTrajectory(id, filter = {}) {
+        const l = await this.ensure(id);
+        const a = l.agent;
+        let store = a.trajectory;
+        if (!store || (!store.events.length && (a.messages.length || a.archived?.length))) {
+            store = synthesizeTrajectoryFromMessages(l.id, [...(a.archived ?? []), ...(a.messages ?? [])], a.usage);
+        }
+        const res = store.query(filter);
+        return {
+            ...res,
+            plugins: a.getHarnessPlugins(),
+            ralph: a.team?.state?.ralph ?? null,
+            cacheSavings: a.lastCacheSavings ?? estimateDeepSeekCacheSavings(a.usage, a.provider.r.model),
+            isDeepSeek: isDeepSeekProfile(a.provider.r),
+            model: a.provider.r.model,
+        };
+    }
+    async exportTrajectory(id, format = 'markdown') {
+        const l = await this.ensure(id);
+        const a = l.agent;
+        let store = a.trajectory;
+        if (!store || (!store.events.length && (a.messages.length || a.archived?.length))) {
+            store = synthesizeTrajectoryFromMessages(l.id, [...(a.archived ?? []), ...(a.messages ?? [])], a.usage);
+        }
+        const isJsonl = String(format).toLowerCase() === 'jsonl';
+        return {
+            filename: `trajectory-${l.id}.${isJsonl ? 'jsonl' : 'md'}`,
+            mime: isJsonl ? 'application/x-ndjson' : 'text/markdown',
+            content: isJsonl ? store.exportJsonl() : store.exportMarkdown(this.stateOf(l).title),
+        };
+    }
+    async toggleHarnessPlugin(id, pluginId, enabled) {
+        const l = await this.ensure(id);
+        const ok = l.agent.harnessKernel?.setEnabled(pluginId, enabled) ?? false;
+        return { ok, plugins: l.agent.getHarnessPlugins() };
+    }
+    async startRalph(id, opts = {}) {
+        const l = await this.ensure(id);
+        const { ralph, nextPrompt } = l.agent.team.initRalph({
+            goal: opts.goal,
+            checkCommand: opts.checkCommand || '',
+            maxRounds: opts.maxRounds || 5,
+            criteria: opts.criteria || '',
+        });
+        this.emitState(l);
+        if (opts.autoRun !== false && !this.isBusy(l)) {
+            await this.send(id, nextPrompt, [], { display: `启动 Ralph 迭代纠错（上限 ${ralph.maxRounds} 轮）：${ralph.goal.slice(0, 80)}` });
+        }
+        return { ralph, nextPrompt };
+    }
+    async stopRalph(id, reason = '用户手动停止') {
+        const l = await this.ensure(id);
+        const ralph = l.agent.team.stopRalph(reason);
+        this.emitState(l);
+        return { ralph };
+    }
+    async forkFromTurn(id, turnIndex = 0) {
+        const l = await this.ensure(id);
+        const userTurns = l.agent.messages.filter(m => m.role === 'user' && !m.kind);
+        const target = userTurns[Math.max(0, Math.min(userTurns.length - 1, Number(turnIndex) || 0))];
+        if (!target?.ts)
+            throw new Error('找不到可分叉的对话轮次时间戳');
+        return this.fork(id, target.ts);
+    }
     /** 2.7.1：零模型开销汇总主会话与各子 Agent 的真实交付物清单及磁盘核验状态 */
     async sessionDeliverables(id) {
         const l = await this.ensure(id);
@@ -2735,7 +2911,7 @@ export class Manager {
     /** 提问自动继续的时间点（测试可以改小） */
     askTimings = { visible: 60_000, deadline: 300_000 };
     /**
-     * 0.99.7（参考 ZCode docs/ask-user-question-auto-resolution.md）：队首的普通提问 60 秒后界面显示倒计时，
+     * 内部实现说明
      * 5 分钟还没人回答就以"没回答"收口，让模型按最佳判断继续（不再无限卡住，夜里跑的定时任务也不会挂死）。
      * 你在卡片上有动作（打字、点倒计时）就永久暂停这一次。排在后面的提问等轮到队首才开始计时。
      */
@@ -2892,7 +3068,7 @@ export class Manager {
         });
     }
     /**
-     * 设定 / 取消目标（参考 Claude Code 的 /goal）。会话空闲时设定会马上开始一轮去做；
+     * 内部实现说明
      * 正在运行时只记下，这一轮结束时开始检查。
      */
     async setGoal(id, input) {
@@ -2990,7 +3166,7 @@ export class Manager {
         return nid;
     }
     /**
-     * 新会话续接（参考 Hermes 的 /new + “读取状态文件继续”）：同一项目、同一模型和权限开一条干净的会话，
+     * 内部实现说明
      * 第一条消息带上确定性的状态（有案件就是案件状态，否则是原始任务、笔记和任务清单），然后接着做。
      * 本地模型上下文越长每一步越慢，这比在长上下文里硬撑快得多。
      */
@@ -3135,7 +3311,7 @@ export class Manager {
             this.saveSoon(l);
     }
     /**
-     * 0.99.8（参考 ZCode docs/chat-model-change-notice.md）：会话中途换模型时在对话里留一条说明。
+     * 内部实现说明
      * 连着换几次、中间没发消息：只更新同一条，不刷屏。
      */
     modelChangeNotice(l, before) {
@@ -3158,7 +3334,7 @@ export class Manager {
         l.ui.add({ kind: 'notice', id: l.modelNoticeId, level: 'info', text });
     }
     /**
-     * 0.99.9（参考 ZCode docs/prompt-enhance.md）：润色输入框里的草稿。
+     * 内部实现说明
      * 用「子 Agent 模型」（便宜、快）；没设、或草稿里像是有密钥（只该发给你本来就要发的主模型）时用当前会话的主模型。
      * 带上最近几轮对话（打码）方便把"那个文件"之类说具体；用量计入这条会话。
      */
@@ -3575,7 +3751,7 @@ export class Manager {
                 // 这一步最后的回复（{{上一步}} / 审查结论用）
                 const reply = [...msgs].reverse().find(m => m.role === 'assistant' && (m.ts ?? 0) >= t0 && m.content.some(b => b.type === 'text'));
                 const replyText = reply?.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
-                // 0.99.25（参考 Claude Code 2.1.318）：这一步不是模型自己正常收尾的（回复被截断 / 内容过滤 / 输出上限 /
+                // 0.99.25：这一步不是模型自己正常收尾的（回复被截断 / 内容过滤 / 输出上限 /
                 // 原地打转被叫停 / 步数或预算到顶 / 声明做不下去），以前没有 lastError 就当成功、带着半截结果进下一步
                 const interrupted = last?.kind === 'interrupt';
                 return { aborted: interrupted, error: workflowStepError(l.lastError, l.agent.lastOutcome, interrupted), text: replyText };

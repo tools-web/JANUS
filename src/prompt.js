@@ -1,5 +1,4 @@
-// 系统提示词 + 项目上下文（SOLO.md / AGENTS.md / CLAUDE.md）+ Skills + 自定义命令。
-// 兼容 Claude Code 的目录约定：.claude/skills、.claude/commands、CLAUDE.md 直接可用。
+// 系统提示词 + 项目上下文（SOLO.md / AGENTS.md / DEEPSEEK.md）+ Skills + 自定义命令。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,7 +63,7 @@ export function loadMemory(cwd) {
     for (const d of dirs) {
         if (d === os.homedir() && d !== path.resolve(cwd))
             continue;
-        for (const f of ['SOLO.md', 'AGENTS.md', 'CLAUDE.md', path.join('.claude', 'CLAUDE.md')])
+        for (const f of ['SOLO.md', 'AGENTS.md', 'DEEPSEEK.md'])
             add(path.join(d, f));
     }
     return applyMemoryBudget(out);
@@ -72,7 +71,7 @@ export function loadMemory(cwd) {
 /** 项目说明每次请求都带，总量上限（字符） */
 export const MEMORY_BUDGET = 60_000;
 /**
- * 0.99.6（参考 Codex 0.168 的"项目说明超预算要提醒"）：以前超过上限的文件静默丢掉，而且按"根目录 → 项目目录"的顺序累加，
+ * 内部实现说明
  * 最先被丢的恰恰是离项目最近、最具体的那份。现在离项目近的优先保留（输出仍按原顺序，后面的覆盖前面的），
  * 没装下的记在返回数组的 .dropped 上（系统提示里列出来让模型需要时自己读，界面提醒一次）。
  */
@@ -90,8 +89,8 @@ export function applyMemoryBudget(out, budget = MEMORY_BUDGET) {
     kept.total = total;
     return kept;
 }
-const MEMORY_FILES = ['SOLO.md', 'AGENTS.md', 'CLAUDE.md', '.claude/CLAUDE.md'];
-/** 同 loadMemory，但项目说明从 Host 上读（SSH 会话读服务器上的 SOLO.md / AGENTS.md / CLAUDE.md） */
+const MEMORY_FILES = ['SOLO.md', 'AGENTS.md', 'DEEPSEEK.md'];
+/** 同 loadMemory，但项目说明从 Host 上读（SSH 会话读服务器上的 SOLO.md / AGENTS.md / DEEPSEEK.md） */
 export async function loadMemoryOn(host, cwd) {
     if (host.kind === 'local')
         return loadMemory(cwd);
@@ -133,8 +132,8 @@ function subdirs(dir) {
     }
 }
 /** cwd 为 null 时（远程会话）只看全局目录 */
-const withProject = (global, cwd, sub) => cwd ? [...global, path.join(cwd, '.solo', sub), path.join(cwd, '.claude', sub)] : global;
-export const skillDirs = (cwd) => withProject([path.join(PATHS.home, 'skills'), path.join(os.homedir(), '.claude', 'skills'), ...(PATHS.portableSkills ? [PATHS.portableSkills] : [])], cwd, 'skills');
+const withProject = (global, cwd, sub) => cwd ? [...global, path.join(cwd, '.solo', sub)] : global;
+export const skillDirs = (cwd) => withProject([path.join(PATHS.home, 'skills'), ...(PATHS.portableSkills ? [PATHS.portableSkills] : [])], cwd, 'skills');
 /** 随 solo 提供的内置 Skills */
 export const bundledSkillsDir = () => path.join(PATHS.bundled, 'skills');
 /** 读一个 Skill 目录的 SKILL.md 头部 */
@@ -159,9 +158,10 @@ export function loadSkills(cwd, disabled = [], onEntry) {
             record(s);
     }
     const dirs = skillDirs(cwd);
-    dirs.forEach((root, i) => {
+    const userSkillsRoot = path.join(PATHS.home, 'skills');
+    dirs.forEach((root) => {
         for (const d of subdirs(root)) {
-            const s = readSkill(d, root === PATHS.portableSkills ? 'portable' : i < 2 ? 'user' : 'project');
+            const s = readSkill(d, root === PATHS.portableSkills ? 'portable' : root === userSkillsRoot ? 'user' : 'project');
             if (s)
                 record(s);
         }
@@ -194,7 +194,7 @@ export function expandSkillInvocation(text, skills) {
 }
 export function loadCommands(cwd) {
     const byName = new Map();
-    const roots = withProject([path.join(PATHS.home, 'commands'), path.join(os.homedir(), '.claude', 'commands')], cwd, 'commands');
+    const roots = withProject([path.join(PATHS.home, 'commands')], cwd, 'commands');
     for (const root of roots) {
         let files = [];
         try {
@@ -212,7 +212,7 @@ export function loadCommands(cwd) {
     }
     return [...byName.values()];
 }
-export const agentDirs = (cwd) => withProject([path.join(PATHS.home, 'agents'), path.join(os.homedir(), '.claude', 'agents')], cwd, 'agents');
+export const agentDirs = (cwd) => withProject([path.join(PATHS.home, 'agents')], cwd, 'agents');
 /** 自定义子 agent：*.md，frontmatter 写 name / description / tools / model，正文是它的系统提示词 */
 export function loadAgents(cwd) {
     const byName = new Map();
@@ -255,7 +255,7 @@ export function buildCustomAgentPrompt(def, cwd, env = {}) {
     const platform = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[env.platform ?? process.platform] ?? env.platform;
     const tset = new Set(env.toolNames ?? []);
     const hasNativeArsenal = ['CryptoSolve', 'StegoMedia', 'CyberDecode', 'BinaryTriage'].some(n => tset.has(n));
-    // 全链哨兵：只给工具集里带安全交付工具的子 Agent（web / exploit / recon / verifier）附交付纪律；别的子 Agent 系统提示一字不变
+    // 内部实现说明
     const hasSentinel = [...SENTINEL_TOOL_NAMES].some(n => tset.has(n));
     let s = `${def.prompt}
 
@@ -339,7 +339,7 @@ function toolGuide(o) {
     return lines.filter(Boolean).join('\n');
 }
 /**
- * 项目结构概览（会话开始时的快照，参考 gemini-cli）：每个顶层目录的文件数和下一层的内容，加上顶层文件。
+ * 项目结构概览（会话开始时的快照）：每个顶层目录的文件数和下一层的内容，加上顶层文件。
  * 让模型一开始就知道代码大概在哪，少花几次 Glob。files 是相对路径（/ 分隔，已按 .gitignore 过滤）。
  */
 export function projectLayout(files, maxDirs = 40) {
@@ -521,7 +521,7 @@ export const INIT_PROMPT = `Analyze this codebase and create a SOLO.md file in t
 1. Build, test, lint and run commands (including how to run a single test).
 2. High-level architecture: the important directories/modules and how they fit together — the big picture that takes reading several files to understand.
 3. Project-specific conventions and gotchas.
-Keep it concise (well under 150 lines). Don't list every file or invent information. If SOLO.md, AGENTS.md, CLAUDE.md, README or similar files exist, use them as input and improve on them rather than duplicating. If SOLO.md already exists, update it.`;
+Keep it concise (well under 150 lines). Don't list every file or invent information. If SOLO.md, AGENTS.md, DEEPSEEK.md, README or similar files exist, use them as input and improve on them rather than duplicating. If SOLO.md already exists, update it.`;
 /** “# 内容”快速记忆：追加一行到项目的 SOLO.md（没有项目时写到全局 ~/.solo/SOLO.md）；返回文件路径 */
 export async function appendMemory(host, cwd, text) {
     const line = `- ${text.trim().replace(/\s*\n\s*/g, ' ')}`;

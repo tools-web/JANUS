@@ -1,4 +1,4 @@
-// Skill 工具：模型按需加载一个 Skill 的完整说明（和 Claude Code 的 Skill 工具一样）。
+// 内部实现说明
 // 系统提示词里只放名字和描述，正文在用到时才读，省上下文。
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,7 +1,7 @@
 ---
 name: ctf-playbook
 label: 解题套路库
-description: 累积你自己解过的 CTF 题套路 / 复盘 / 可复用脚本——每解出一题就把方法追加进来，下次遇到同类题先翻它。做题时可随时加载；解完一题后把这题的突破口 / 关键命令 / 坑追加到你自己的那份（写 ~/.claude/skills/ctf-playbook/SKILL.md，会覆盖这份内置启动模板）。
+description: 累积你自己解过的 CTF 题套路 / 复盘 / 可复用脚本——每解出一题就把方法追加进来，下次遇到同类题先翻它。做题时可随时加载；解完一题后把这题的突破口 / 关键命令 / 坑追加到你自己的那份（写 ~/.solo/skills/ctf-playbook/SKILL.md，会覆盖这份内置启动模板）。
 ---
 
 # 解题套路库（边做边长）
@@ -10,7 +10,7 @@ description: 累积你自己解过的 CTF 题套路 / 复盘 / 可复用脚本�
 
 ## 怎么用
 - **做题前 / 卡住时**：先翻一下有没有同类题的套路（按类别找），照着走。
-- **解出一题后**：把这题追加一条——用 Edit / Write 把下面「条目格式」写进**你自己的** `~/.claude/skills/ctf-playbook/SKILL.md`（用户目录的这份会覆盖内置启动模板，从此越积越多；也可写项目的 `.claude/skills/ctf-playbook/SKILL.md` 只对该项目生效）。一句话能说清就别写成长文；素材直接取自 Notes 证据和你的 exp。
+- **解出一题后**：把这题追加一条——用 Edit / Write 把下面「条目格式」写进**你自己的** `~/.solo/skills/ctf-playbook/SKILL.md`（用户目录的这份会覆盖内置启动模板，从此越积越多；也可写项目的 `.solo/skills/ctf-playbook/SKILL.md` 只对该项目生效）。一句话能说清就别写成长文；素材直接取自 Notes 证据和你的 exp。
 
 ## 条目格式（每题一条，追加到对应类别分区下）
 ```

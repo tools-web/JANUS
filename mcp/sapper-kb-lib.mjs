@@ -1,8 +1,8 @@
-// Built-in Sapper-v2 Fusion Library:
+// 内部实现说明
 // 1) Offline 56-entry CTF/Pentest Knowledge Base (+ user-evolvable ~/.solo/sapper-kb/)
 // 2) Three-layer Hierarchical Fact-Intent Engagement Graph (Title / Summary / Off-Context Evidence Doc)
 // 3) Cross-Challenge Intel Transfer, Blindspot Audit & Compact 85/90 Compaction Handover Generator
-// Adapted & engineered in pure Node.js from N1nEmAn/sapper-v2 (MIT License). Zero npm dependencies.
+// 内部实现说明
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

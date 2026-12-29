@@ -1,4 +1,4 @@
-/* The form and graph scroll independently. Editing controls stay in reach. */
+/* 内部实现说明 */
 .overlay:has(> .wfe) { align-items: center; padding: 10px; }
 .dialog.xwide.wfe {
     display: flex; flex-direction: column; overflow: hidden; padding: 0;

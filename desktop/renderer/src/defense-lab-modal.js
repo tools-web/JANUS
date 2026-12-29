@@ -1,8 +1,8 @@
 /**
- * 2.8.0：CyberRadix 双层抗 AI 渗透防御 & Active SLAM 覆盖率工作台（/defense · 零模型开销）
+ * 2.8.0：双层抗 AI 渗透防御 & Active SLAM 覆盖率工作台（/defense · 零模型开销）
  * - deception：第一层防线 · 前置欺骗防御（声明式 YAML/JSON、离线路由扫描、干跑模拟、本机回环代理、AI 行为画像、Nginx 导出）
  * - waf：第二层防线 · 主动自适应 WAF 闭环（绕过样本合成、0.00% 误报影子闸门、多轮收敛趋势、交叉验证、ModSecurity SecRule 导出）
- * - coverage：CyberRadix Active SLAM 覆盖率前沿（达成型 ∃ / 覆盖型 ∀、未覆盖盲区、blocked_partial 与宽泛否定事实告警）
+ * - coverage：Active SLAM 覆盖率前沿（达成型 ∃ / 覆盖型 ∀、未覆盖盲区、blocked_partial 与宽泛否定事实告警）
  */
 import { call } from './api.js';
 import { ago, h, icon } from './dom.js';
@@ -62,7 +62,7 @@ export function openDefenseLabModal(initialTab = 'deception', opts = {}) {
     const tabs = [
         { id: 'deception', label: 'Layer 1 · 前置欺骗防御', icon: 'shield' },
         { id: 'waf', label: 'Layer 2 · 自适应 WAF', icon: 'shield-check' },
-        { id: 'coverage', label: 'CyberRadix 覆盖率 (∀)', icon: 'target' },
+        { id: 'coverage', label: '覆盖率前沿 (∀)', icon: 'target' },
     ];
     const tabBtns = new Map();
     const tabBar = h('div', { class: 'ri-tabs', role: 'tablist' }, ...tabs.map(t => {
@@ -479,7 +479,7 @@ export function openDefenseLabModal(initialTab = 'deception', opts = {}) {
 
     async function renderCoverage(seq) {
         if (!sid) {
-            bodyEl.replaceChildren(h('div', { class: 'ri-empty' }, '请先打开一条已启用「深度探索（FGS）」的会话，即可查看与管理 CyberRadix Active SLAM 暴露面覆盖前沿。'));
+            bodyEl.replaceChildren(h('div', { class: 'ri-empty' }, '请先打开一条已启用「深度探索（FGS）」的会话，即可查看与管理 Active SLAM 暴露面覆盖前沿。'));
             return;
         }
         const state = await call('exploration.read', sid);

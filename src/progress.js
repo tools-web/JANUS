@@ -1,4 +1,4 @@
-// 2026 长程会话持久化进度账本（参考 Anthropic "Effective Harnesses for Long-Running Agents" — claude-progress.txt）：
+// 内部实现说明
 // 将正在进行的任务清单、已改动文件与验证状态、已确认事实与排除项、归档回查指针外置到 ~/.solo/memory/<project>/PROGRESS.md，
 // 既不污染用户 Git 工作树，又能跨上下文压缩与跨新会话无损续接（写入前自动脱敏密钥）。
 import fs from 'node:fs';
@@ -152,7 +152,7 @@ export function readProgressFile(dir) {
 }
 /** `/progress` 斜杠命令提示词：先落盘确定性账本，再让模型核对缺口并决定下一步 */
 export function progressPrompt(filePath, snapshot, extraFocus = '') {
-    return `【/progress · 持久化进度账本已刷新（参考 Anthropic Long-Running Agent Harness）】
+    return `【/progress · 持久化进度账本已刷新】
 已将当前会话的结构化状态（目标、任务清单、未验证代码改动、失败检查记录、侦查笔记与归档索引）脱敏写入 \`${filePath}\`。
 
 \`\`\`markdown

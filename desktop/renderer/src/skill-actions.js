@@ -8,7 +8,7 @@ const shared = '其他应用也可能使用这个共享目录。';
 const safeText = text => String(text).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ');
 
 /** The default focus is cancel, even with a long list of pending switches.
- * Keep the affected names above the actions in their own scroll area. */
+ * 内部实现说明 */
 export function confirmSkillChanges(changes, items, hidden, undo = false) {
     const verb = changes[0].enabled ? '启用' : '停用';
     const title = (undo ? '撤销上次操作，' : '') + verb + ' ' + changes.length + ' 个内置技能？';

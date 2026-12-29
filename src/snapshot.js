@@ -1,6 +1,6 @@
 // 文件快照：用一个“影子” git 仓库（放在 ~/.solo/snapshots，不碰项目自己的 .git）在命令运行前记下项目文件，
 // 这一轮结束后找出被命令改动过的文件，把改动前的内容放进检查点——撤销 / 回滚就能连命令的副作用一起还原。
-// 参考 opencode 的 snapshot。需要装了 git；项目文件太多（记一次超过 20 秒）时这条会话自动关闭。
+// 工作区文件变更快照。需要装了 git；项目文件太多（记一次超过 20 秒）时这条会话自动关闭。
 // 本机和 SSH 服务器都一样（服务器上的快照放在 ~/.solo/snapshots）。
 import crypto from 'node:crypto';
 import fs from 'node:fs';

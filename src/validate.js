@@ -1,6 +1,6 @@
 // 0.16.0 工具参数预校验 + 按模型记常犯的参数错误。
 // 调用工具前先按 schema 查一遍（缺字段、类型不对、枚举值不对），直接返回具体错误和正确示例，不白跑一次工具。
-// 同一个模型在同一个工具上反复犯同一种错，就把一条提醒加到这个模型看到的工具描述末尾（参考 Trace-Free+ / schema-first 工具 API）。
+// 内部实现说明
 import fs from 'node:fs';
 import path from 'node:path';
 import { PATHS } from './config.js';

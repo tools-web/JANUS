@@ -5,7 +5,7 @@ const valid = (s, n) => typeof s === 'string' && s.length <= n && s.length > 0 &
 
 function dashScopePreset(p,u) {
     // Metadata recognition only. Do not infer a region from names/keys, change
-    // the requested origin, or confuse trial/native/Anthropic routes with Chat.
+    // 内部实现说明
     if (p.type !== 'openai' || (p.apiMode && p.apiMode !== 'chat-completions') ||
         (p.integration && p.integration !== 'dashscope') || u.protocol !== 'https:' || u.port ||
         !/^https:\/\/[A-Za-z0-9.-]+\/compatible-mode\/v1(?:\/chat\/completions)?\/?$/.test(p.baseURL)) return null;

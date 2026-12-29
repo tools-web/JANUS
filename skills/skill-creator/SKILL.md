@@ -12,7 +12,6 @@ Skill 是一个文件夹，里面的 `SKILL.md` 告诉模型“做某一类事�
 
 - 全局（所有项目可用）：`~/.solo/skills/<名字>/SKILL.md`（Windows：`C:\Users\你\.solo\skills\<名字>\SKILL.md`）
 - 只给某个项目用：`<项目>/.solo/skills/<名字>/SKILL.md`
-- 也兼容 `~/.claude/skills/` 和 `<项目>/.claude/skills/`
 
 ## 第 1 步：弄清意图
 

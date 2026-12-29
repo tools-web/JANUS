@@ -740,7 +740,7 @@ export async function polishChallengeWriteup(system, user) {
         throw new Error('AI 精修未返回正文，请稍后重试');
     return md;
 }
-/** 0.35 效率体检 → 改进建议（参考 HarnessPro 的“进化 harness”）：把这次会话诊断出的问题变成几条以后都适用的规则，确认后写进项目说明 */
+/** 内部实现说明 */
 export async function harnessAdvice(findings, trace, cwd) {
     if (!findings?.length)
         throw new Error('没有发现可改进的地方');
@@ -781,9 +781,9 @@ Return ONLY a JSON object: {"name": "kebab-case-english-id", "label": "short Chi
         prompt: String(j.prompt),
     };
 }
-/** AI 优化流程（0.26）：把运行记录当执行反馈改进流程（参考 AFlow / SEW：同时改结构和提示词），
- *  遵循常见的 Agent 工作流模式（Anthropic《Building effective agents》），
- *  结果先过静态检查（参考 MermaidFlow），不合格就把问题告诉模型重写一次。 */
+/** AI 优化流程（0.26）：把运行记录当执行反馈改进流程（同时优化步骤结构和提示词），
+ * 内部实现说明
+ * 内部实现说明
 export async function optimizeWorkflow(wf, runs, agents) {
     const system = `You improve workflows for solo, a coding agent. A workflow is a graph of steps run in one conversation (later steps see earlier results).
 Step kinds:
@@ -981,7 +981,7 @@ export function saveAgent(a) {
     return file;
 }
 export function removeAgent(file, cwd) {
-    const roots = [path.join(PATHS.home, 'agents'), path.join(os.homedir(), '.claude', 'agents'), ...(cwd ? [path.join(cwd, '.solo', 'agents')] : [])];
+    const roots = [path.join(PATHS.home, 'agents'), ...(cwd ? [path.join(cwd, '.solo', 'agents')] : [])];
     if (!roots.some(r => path.resolve(file).startsWith(path.resolve(r) + path.sep)))
         throw new Error('只能删除 agents 目录里的文件');
     fs.rmSync(file, { force: true });

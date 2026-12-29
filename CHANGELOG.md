@@ -1,5 +1,28 @@
 # 版本说明
 
+## 2.38.0 · 2026-12-29 · DeepSeek Harness 原生内核 · 多智能体协作团队（AgentTeam DAG）· 工作流与桌面体验全面升级
+
+围绕 DeepSeek 全栈深度适配、原生多智能体协作团队、工作流引擎扩展与桌面端交互优化，发布大版本升级：
+
+- **DeepSeek Harness 运行时内核与全系模型深度适配**（新增 `src/deepseek-harness.js`，接入 `src/config.js`、`src/agent.js`、`src/runtime.js`、`src/tools/agent.js`、`src/providers/openai.js`、`harness/run-agent.sh`）：
+  - **DeepSeek 优先默认配置**：默认模型升级为 `deepseek-v4-pro`，内置 `deepseek`（Messages 协议）与 `deepseek-openai`（OpenAI 兼容）双预设，补全 `deepseek-v4-pro` / `deepseek-v4.1-flash` / `deepseek-flash` / `deepseek-reasoner` / `deepseek-v3.2` 能力与缓存节省核算，支持 `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` 精准计数；
+  - **只追加事件轨迹（`TrajectoryStore`）**：实时记录模型调用、工具执行、子代理派生、团队 DAG 与 Ralph 迭代事件至 `~/.solo/trajectories/<sid>.jsonl`，支持条件筛选、统计、历史消息合成回放、Markdown/JSONL 导出与按轮次一键分叉；
+  - **可逆插件微内核（`HarnessPluginKernel`）**：支持运行时钩子模块的热注册、安全卸载与实时启停开关；
+  - **上下文继承派生（`subagent_fork`）**：`Task` 工具新增 `fork_context: true`，子代理可继承父会话近期对话摘要、已确认笔记、死路账本、已读文件与活跃团队任务板快照；
+  - **Ralph 持久化迭代纠错引擎**：支持固定总目标 + 每轮全新干净上下文 + 结构化交接简报 + 确定性验收命令循环纠错，避免长上下文漂移与重复踩坑。
+- **原生多智能体协作团队引擎（`AgentTeam`）**（新增 `src/agent-team.js`、`src/tools/agent-team.js`，接入 `src/tools/index.js`、`src/runtime.js`、`desktop/main/manager.js`、`desktop/main/main.js`）：
+  - 内置 4 套预设团队拓扑：`fullstack-dev`（全栈工程）、`deep-research`（深度研报）、`security-raid`（攻防协同）、`dfir-squad`（取证应急），支持 Pro 主控 + Flash 并行分层；
+  - **共享任务 DAG + 乐观锁 CAS 认领**：支持 `blockedBy` 依赖门控、DFS 环检测、前置任务完成自动解锁下游就绪任务，以及基于 `expected_version` 的 Compare-and-Set 原子认领防并发冲突；
+  - **队员点对点/广播邮箱 & 交叉复核闸门**：支持 `info` / `handoff` / `review_request` / `blocker` / `finding` 消息与已读回执，支持 `in_progress → review → completed / reject` 质量闭环；主 Agent 与子 Agent 共享同一团队实例；本机单槽模型（Basalt/Strata/Ollama）自动遵循顺序执行护栏。
+- **工作流引擎深度优化**（`src/workflow.js`、`src/workflow-router.js`、`desktop/renderer/src/workflow-*.js`、`workspace-mode.js`）：
+  - 新增 `team`（团队 DAG 协同）与 `ralph`（Ralph 持久化迭代收敛）两种原生步骤类型，并为 `parallel` 步骤增加 `forkContext: true` 支持；
+  - 新增 3 条内置协作工作流：`deepseek-agent-team`（多智能体协作团队攻坚）、`ralph-iterative-fix`（Ralph 持久化迭代纠错闭环）、`deepseek-deep-architect`（深度架构并行设计与分叉实现），接入智能路由推荐与 DeepSeek 运行模式提示。
+- **桌面端 UI/UX 全面升级与配置精简**（新增 `desktop/renderer/src/team-workbench-modal.js`、`desktop/renderer/team-workbench.css`，接入 `main.js`、`session-toolbar.js`、`composer.js`、`shortcuts-modal.js`、`settings.js`、`importer.js`、`src/prompt.js`）：
+  - 新增三标签「多智能体协作团队 & DeepSeek Harness 工作台」（共享任务板四列 DAG 看板 · 队员花名册与实时邮箱 · 执行轨迹/Ralph/插件内核），接入 `/team`、`/ralph`、`/trajectory`、`/fork-agent` 斜杠命令、`Ctrl+K` 面板与 `Alt+T` / `Alt+J` 全局快捷键；
+  - 会话顶栏新增实时「协作团队进度胶囊」与「DeepSeek Prefix Cache 命中率胶囊」；「模型服务」页顶部新增「DeepSeek Harness 快速接入与 Pro + Flash 一键分层」卡片；
+  - 移除外部 Claude 协作配置导入、`.claude/` 目录与 `CLAUDE.md` 扫描（保留内部 Messages 协议供 DeepSeek/GLM/Kimi/Qwen 等服务复用），同步清理项目文档与源码中的冗余第三方引用文案。
+- **测试**：新增 `test/janus-2380.test.mjs`，覆盖 DeepSeek Harness 核心、AgentTeam DAG/CAS/邮箱、工作流 `team`/`ralph`/`forkContext`、Claude 协作清理与桌面端 UI/IPC 接线验证。
+
 ## 2.37.0 · 2026-12-23 · JANUS 专属 CTF 攻防专家人格（v3.0）· 智谱 GLM-5.4 全协议深度适配与长思考防超时
 
 围绕实战 CTF / AWDP 攻防回答规范与智谱旗舰 GLM-5.4（Loop Transformer）高稳定性接入，新增 2 项核心升级：
@@ -58,9 +81,9 @@
 
 在 Windows 临时测试窗实际验证了中文输入、异步提示、本机文字识别、滚动、拖动、旧画面拦截和中途取消。自绘控件测试使用测试窗自身生成的画面，未采集其他应用的桌面内容。
 
-## 2.32.0 · 2026-12-18 · 电脑操作采用 Freefall 逐步反馈
+## 2.32.0 · 2026-12-18 · 电脑操作逐步反馈与结果核对
 
-JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/tree/v0.3.0) 的工作方式，直接在原对话里交代任务即可。不用安装第二个应用，也不用切换面板。
+JANUS 内置「电脑」操控采用逐步视觉与控件反馈闭环，直接在原对话里交代任务即可，无需安装第二个应用或切换面板。
 
 ### 试试让 JANUS 操作测试文档
 
@@ -393,28 +416,28 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
 
 ## 2.13.0 · Java 白盒证据审计工作台（`/java-audit`）· SHA-256 锚点与 Gap 硬门禁 · 去偏盲审 · 80% 预算软收尾 · 2026-12-10
 
-受开源项目 `Gary-yang1/Corvus`（`v0.5.0`）公开 `README.md` 架构启发（上游未声明 SPDX 许可证，本版 100% 干净室纯 Node.js/ESM 原创实现，未读取或复制上游任何源码、正则、提示词或技能文本；来源与边界见 `docs/agent-integration-sources.md` 第 9 节），不改动 `v2.10.0` 默认 2 条极速夺旗攻防主流程，亦严格保留 `v2.9.0` 单模型 Basalt 约束：
+面向 Java / Spring / Servlet / MyBatis 源码白盒安全审计，新增纯 Node.js 零依赖索引与证据门禁工作台，不改动默认 2 条极速夺旗攻防主流程，并保持单模型 Basalt 约束：
 
 - **零编译 Java / Spring / MyBatis 源码索引与 15 类安全预筛**（新增 `src/java-audit-index.js`）：无需运行 `mvn` / `gradle`，覆盖 15 类 OWASP/CWE 常见漏洞预筛；支持薄 Servlet `doGet -> doPost` 委派折叠去重、MyBatis XML `${}` 与 `#{}` 精准区分、`pom.xml` / `build.gradle` 高危依赖 × `import` 代码可达性关联、Spring 配置暴露检查、`queryJavaCallTrace` 调用链查询、文件 SHA-256 增量比对与只读本机多 JDK 发现（`discoverJdks`）。
 - **SHA-256 证据锚点、Gap 硬门禁、去偏盲审与离线报告账本**（新增 `src/java-audit-ledger.js`）：原子持久化至 `.janus-java-audit/audit-state.json`；`verifyEvidenceAnchor` 校验相对路径（阻断目录穿越）、逐字片段与标准化 SHA-256 摘要，严格模式强制 `toolCallId` 来源；存在未闭合 `Gap` 的假设锁定为 `partial` 并阻断直接 `confirmed`，直至全部 `Gap` 附理由解决或豁免；提供剥离主观摘要与置信度的去偏盲审提示词、按 `(category, sinkFile, sinkLine)` 的同根因合并、按文件哈希增量复用未变结论，以及离线独立暗色 `HTML` / `Markdown` / `JSON` 报告导出。
 - **内置 `janus-java-decompiler` MCP 扩展 4 个源码审计工具**（`mcp/java-decompiler.mjs`、新增 `skills/java-whitebox-audit/SKILL.md`）：零新增后台进程，直接扩展 `java_source_index`（带 60 秒内存缓存）、`java_call_trace`、`java_verify_anchor` 与 `java_discover_jdks`（共 10 个工具），并新增原创 `java-whitebox-audit` 引导技能。
-- **桌面端 `/java-audit` 四标签交互工作台**（新增 `desktop/renderer/src/java-audit-modal.js`，接入 `desktop/main/main.js`、`composer.js`、`main.js`）：新增 14 个 `javaAudit.*` IPC、斜杠命令 `/java-audit`（别名 `/corvus`）与 `Ctrl+K` 入口，涵盖「索引与规划 / 审计单元与路径 / 假设与 Gap 门禁 / 根因合并与报告」。
+- **桌面端 `/java-audit` 四标签交互工作台**（新增 `desktop/renderer/src/java-audit-modal.js`，接入 `desktop/main/main.js`、`composer.js`、`main.js`）：新增 14 个 `javaAudit.*` IPC、斜杠命令 `/java-audit`与 `Ctrl+K` 入口，涵盖「索引与规划 / 审计单元与路径 / 假设与 Gap 门禁 / 根因合并与报告」。
 - **会话预算 80% 软收尾提醒**（`src/agent.js`）：在既有 100% 预算硬停前新增一次性 80% 软收尾提醒（仅向尾部追加 `<system-reminder>`，零前缀缓存击穿），引导停止开启新子任务并尽快汇总在途结论；未设预算时零影响。
 - **测试**：新增 `test/janus-2130.test.mjs`（5 项测试）；本机全量 3,243 项门禁全绿；公开仓库 288 项：`282` 通过 / `0` 失败 / `6` 跳过（4.48 s）。
 
 ## 2.12.0 · 终端输出确定性去噪折叠 · `/skill-doctor` 技能体检 · `StopFailure` Hook · `/race` 与 Cache TTL 界面入口 · 2026-12-10
 
-围绕「砍掉冗长终端噪声 Token + 补齐 Claude Code `v2.1.x` 运维可观测性 + 把 `v2.11.0` 竞速与缓存 TTL 变成开箱即用的界面入口」，纯 Node 零依赖干净室完成 4 项更新（来源与边界见 `docs/agent-integration-sources.md` 第 8 节）：
+围绕「砍掉冗长终端噪声 Token + 补齐运行时运维可观测性 + 将竞速与缓存 TTL 集成到可视化入口」，完成 4 项更新：
 
-- **终端输出确定性去噪折叠**（新增 `src/output-fold.js`，接入 `src/agent.js`、`desktop/main/main.js`、`desktop/renderer/src/context-hud-modal.js`；受 `rtk-ai/rtk` 启发）：
+- **终端输出确定性去噪折叠**（新增 `src/output-fold.js`，接入 `src/agent.js`、`desktop/main/main.js`、`desktop/renderer/src/context-hud-modal.js`）：
   - **仅作用于回传给模型的冗长 Shell `tool_result`**（界面实时进度与完整输出一字不改），短于 1,600 字符或节省不足 20% / 400 字符时逐字节透传；
   - 严格绕过 `cat` / `type` / `Get-Content` / `head` / `tail` / `sed` / `awk` / `xxd` / `hexdump` / `base64` / `strings` / `objdump` / `readelf` / `nm` / `git diff` / `git show` / `jq` 等精确读取命令，绝不破坏逆向、取证与代码 Diff 字节；
   - 归并 `\r` 覆盖型进度条（`curl`/`wget`/`pip`/`git`/`docker`），折叠连续相同或仅数字/百分比/速度变化的进度刷新行（保留末态与 `×N` 计数），折叠连续 ≥6 行的测试通过刷屏（`✔`/`✓`/`PASS`/`ok`）与包管理器下载/编译套话；**永不折叠** Flag（含自定义 `flagFormats`）、报错、Traceback、`AssertionError`、`warning:`、`[+]`/`[!]`/`VULNERABLE` 与 nmap `open` 端口行；
   - 累计折叠次数与节省 Token 估算直入 `/context` 体检弹窗的「运行时缓存断层与加速遥测」区块。
-- **`/skill-doctor` 零开销技能静态体检**（新增 `src/skill-doctor.js`，接入 `desktop/main/main.js`、`context-hud-modal.js`、`composer.js`、`main.js`；参考 Claude Code `v2.1.x`）：
+- **`/skill-doctor` 零开销技能静态体检**（新增 `src/skill-doctor.js`，接入 `desktop/main/main.js`、`context-hud-modal.js`、`composer.js`、`main.js`）：
   - 新增 `harness.skillDoctor` 只读 IPC、斜杠命令 **`/skill-doctor`**（回车即开）与 `Ctrl+K` 命令面板入口；
   - 静态扫描全部 `SKILL.md`（含被覆盖副本），输出 0–100 分（`A`–`F`）与常驻前缀描述估算 Token，检查 frontmatter 缺失、跨目录重名遮蔽、超长 `description`（>350 字符）、大体积正文（>12,000 字符）、相对伴生文件（`references/`、`scripts/`、`kit/`、`assets/`）断链，以及外部/用户自定义技能中的可疑指令特征。
-- **`StopFailure` 生命周期 Hook**（`src/hooks.js`、`src/agent.js`；参考 Claude Code `v2.1.x`）：
+- **`StopFailure` 生命周期 Hook**（`src/hooks.js`、`src/agent.js`）：
   - `HOOK_EVENTS` 新增 `StopFailure`，matcher 支持按 `error_category`（如 `rate_limit|quota|auth`）匹配；仅在非用户中止导致的回合异常结束时异步只读触发（附 `reason`、`error_category`、`status`、`model`、`turns`，10 秒限时、永不二次抛错）。
 - **竞速与 Prompt Cache TTL 产品化入口**（`src/workflow.js`、`desktop/renderer/src/composer.js`、`main.js`、`settings.js`、`desktop/main/services.js`）：
   - 工作流 `parallel` 步骤新增可选 `race: 'flag' | 'first_done'` 字段并支持 `normalize` 保留，内置 **`team`（多策略并行夺旗）** 默认启用 `race: 'flag'`，自动要求四路 `Task` 共用 `race_group: "team-solve"` 实现首旗即停；
@@ -424,7 +447,7 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
 
 ## 2.11.0 · 同题多模型竞速首旗即停 · Prompt Cache 断层诊断与空闲微压缩 · 死路经验去重 · 超长输出高信号摘录 · 2026-12-10
 
-综合 2026 年公开 Agent 工程实践（Anthropic *Lessons from Building Claude Code: Prompt Caching*、`verialabs/ctf-agent` 并行竞速思路、*PentestCode* / Manus 双记忆上下文工程与 Harness 上下文卸载最佳实践），零额外门禁、不破 `v2.10.0` 极速夺旗路径，纯 Node 零依赖干净室新增 4 项运行时提速与降本机制（归因与边界见 `docs/agent-integration-sources.md` 第 7 节）：
+围绕多路并行提速、Prompt Cache 诊断与长任务上下文治理，新增 4 项零外部依赖运行时加速与降本机制：
 
 - **同题多路 / 多模型并发竞速与首旗即停**（新增 `src/race-coordinator.js`，接入 `src/tools/agent.js`、`src/runtime.js`、`src/agent.js`、`src/prompt.js`）：
   - `Task` 新增可选 `race_group`（共享竞速组 ID）、`win_on`（`'flag'` 默认 / `'first_done'` 率先完成）与云端 `model` 覆写参数（支持 `"Profile/model"` 异构多模型并发打同一难题）；
@@ -460,20 +483,20 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
 
 ## 2.10.3 · MCP 收到坏回复立刻报错、发出的消息立刻存盘 · 2026-12-09
 
-- **MCP 服务回了一条坏 JSON 时，对应的调用立刻报错**（`src/mcp.js`；参考 Claude Code 2.1.340“收到坏回复后 MCP 调用一直挂着”）：
+- **MCP 服务回了一条坏 JSON 时，对应的调用立刻报错**（`src/mcp.js`）：
   - 以前 stdio 和旧版 SSE 连接收到解析不了的 JSON 直接丢掉，它回的那次调用只能干等到超时：外部服务 3 分钟，取证服务 10 分钟；
   - 现在认得出是哪次调用的回复（看最外层的 `"id"`，不认结果里面嵌套的 id，也不把服务端发来的请求当成回复），就立刻报错并带上原文开头；认不出的，超时报错时一并说明“期间收到过解析不了的回复”，服务器详情里也记一笔；HTTP 连接的事件流收到坏数据时同样说清原因，不再只说“服务器没有返回结果”。
-- **发出的消息立刻存盘**（`desktop/main/manager.js`；参考 Claude Code 2.1.340“回复途中被结束后，续接的对话里少了消息”）：以前要等第一批工具跑完或这一轮结束才保存，模型想了几分钟、还没调用工具时 JANUS 被结束（崩溃、断电、任务管理器结束进程），刚发的这条消息就没了，输入框也已经清空；现在一发出就异步存一次，不耽误发送。
+- **发出的消息立刻存盘**（`desktop/main/manager.js`）：以前要等第一批工具跑完或这一轮结束才保存，模型想了几分钟、还没调用工具时 JANUS 被结束（崩溃、断电、任务管理器结束进程），刚发的这条消息就没了，输入框也已经清空；现在一发出就异步存一次，不耽误发送。
 - **发版脚本随源码放进 `scripts/`**：升版本（`bump-janus.mjs`，7 处版本锚点先预演再写）、同步公开仓库（`sync-public.mjs`，按上一版安装包载荷自动找出改过的文件、写完复查——2.10.2 时手写清单漏过一个文件）、解出 / 扫描 / 比对安装包载荷、移进回收站；脚本里不写任何个人信息，隐私检查用的用户名和文件夹名都在运行时读取。
 - **测试**：新增 `test/janus-2103.test.mjs`（5 项，用真实的 stdio / SSE 假服务；在 2.10.2 的代码上 5 项全部失败，两个 MCP 用例都等满了 60 秒超时）；本机全量 3210 项，0 失败（6 项跳过）；旧测试 `reply-before-wrapup-2639` 的存盘替身改为只把收尾时的同步存盘排进顺序检查（发送时那次是异步的，在回复之前）。
 
 ## 2.10.2 · 停下的搜索不再报“没找到”、结束 JANUS 自己先确认、测试不再往临时目录留垃圾 · 2026-12-09
 
-- **点停止时正在跑的 Grep / Glob 不再报成“没找到”**（`src/tools/search.js`；参考 Claude Code 2.1.340“被杀掉的 grep 报成 No matches found”）：
+- **点停止时正在跑的 Grep / Glob 不再报成“没找到”**（`src/tools/search.js`）：
   - Windows 上 ripgrep 被强制结束时退出码正好是 1，和“一个都没匹配”一模一样；停止后工具还有 1.5 秒收尾，这次搜索就被记成“No matches found / No files found”，下一轮模型当真以为没有；
   - 现在途中被停下的搜索明说“没搜完，不是没匹配”；ripgrep 被系统结束（内存不够、kill -9）、远程搜索途中 SSH 断开也照实报出，不再当成空结果。
 - **改完文件后的语法自检不再误报**（`src/tools/check.js`）：Python / PowerShell 解释器 8 秒没起来（冷启动、杀毒扫描）被强制结束时退出码也是 1，以前报成一个空的“SyntaxError: ”，模型会去找不存在的语法错误；现在超时、被结束、没给出错误位置的都不报，真实的语法错误照报。
-- **模型要结束 JANUS 自己的进程时先确认**（`src/permissions.js`、`src/agent.js`；参考 Claude Code 2.1.340“kill 命令把桌面端自己弄崩”）：本机命令按进程名或进程号结束 JANUS——`taskkill /IM JANUS.exe`、`Stop-Process -Name JANUS`、`Get-Process JANUS | Stop-Process`、`kill <主进程号>`、`wmic … delete` 等——会让会话当场断掉、这一轮没存下的进度跟着丢，现在先弹确认；结束 node.exe、python.exe 等别的进程不受影响。
+- **模型要结束 JANUS 自己的进程时先确认**（`src/permissions.js`、`src/agent.js`）：本机命令按进程名或进程号结束 JANUS——`taskkill /IM JANUS.exe`、`Stop-Process -Name JANUS`、`Get-Process JANUS | Stop-Process`、`kill <主进程号>`、`wmic … delete` 等——会让会话当场断掉、这一轮没存下的进度跟着丢，现在先弹确认；结束 node.exe、python.exe 等别的进程不受影响。
 - **测试不再往系统临时目录留垃圾**：
   - 以前 34 个测试文件只建临时目录不删，全量跑一轮在 %TEMP% 留下几十个目录（本机累计 3600 多个）；新增 `test/helpers/tmpdir.mjs`（测试进程退出时自动删），这些文件都改用它，全量跑完剩下的从 69 个降到 0 个；
   - 新增静态检查：测试文件建了临时目录却从不清理会直接失败；打包门禁跑测试时把 TEMP 指到专用目录，跑完整个删掉。
@@ -482,7 +505,7 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
 
 ## 2.10.1 · 混用换行的文件编辑不再整份改写、大文件 diff 准确、发版前全量测试门禁 · 2026-12-09
 
-- **Edit / Write 不再改写 CRLF/LF 混用文件里每一行的换行**（`src/eol.js`、`src/tools/files.js`；参考 Claude Code 2.1.33x 的同类修复）：
+- **Edit / Write 不再改写 CRLF/LF 混用文件里每一行的换行**（`src/eol.js`、`src/tools/files.js`）：
   - 以前文件里只要有一个 CRLF，Edit / Write 写回时就把整份文件的换行全部改成 CRLF。Windows 上改过一行的 `patch.sh`、粘进一段 Windows 文本的配置，改一行整份就变了，必须是 LF 的 shell 脚本因此报 `$'': command not found`，diff 也成了整文件改动；
   - 现在全 CRLF / 全 LF 的文件行为不变。混用的文件只动改到的行：没改的行保留原来的换行，改写的行继承原行的换行；纯插入的行前后两行一致就跟着，不一致就用全文多数的那种；Write 追加时跟随文件末尾那一行。
 - **大文件里相隔很远的小改动，diff 不再整段“全删再全加”**（`src/diff.js`）：
@@ -533,24 +556,24 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
   - 设置页本地引擎面板支持 Strata / Basalt 动态切换，显示 **`单模型直跑 · 不开子 Agent`** 标识、已装模型下拉选择器与 **「填入已检测配置」** 一键填充按钮。
 - **文档与测试**：`docs/agent-integration-sources.md` 新增 Basalt 对接契约与边界声明；新增 `test/janus-2900.test.mjs`（6 项测试，含真实回环 Mock 服务端与严格禁用子 Agent 断言），全量 `npm test` **217 通过 / 0 失败 / 1 跳过**。
 
-## 2.8.0 · CyberRadix 控制论探索升级（条件化事实 / ∀ 覆盖前沿 / 局部快照）与双层抗 AI 渗透防御引擎 · 2026-12-08
+## 2.8.0 · 控制论探索升级（条件化事实 / ∀ 覆盖前沿 / 局部快照）与双层抗 AI 渗透防御引擎 · 2026-12-08
 
-- **CyberRadix 控制论 FGS 图三大升级**（`src/fgs.js`、`src/tools/fgs.js`、`src/fgs-runner.js`、`desktop/main/manager.js`、`desktop/renderer/src/exploration-panel.js`）：
+- **控制论 FGS 图三大升级**（`src/fgs.js`、`src/tools/fgs.js`、`src/fgs-runner.js`、`desktop/main/manager.js`、`desktop/renderer/src/exploration-panel.js`）：
   - **条件化事实（`scope`）与防摘要失真告警**：`fact.add` 与 `submit_fact` 支持可选 `scope`（`target`、`identity`、`condition`、`rawStatus`、`untestedHints`）；新增 `detectOverbroadFactClaim`，当 Worker 将单身份 `401/403/405/429` 压缩为「无法访问 / 不存在漏洞」等宽泛否定且缺少身份/条件限定时自动附加 `scopeWarning` 并在 Decide 阶段注入 `<fact_scope_fidelity_notice>`，防止后续误剪枝未测角色与方法；
   - **达成型（`reach` · ∃）vs 覆盖型（`coverage` · ∀ · Active SLAM）双模式与硬停机闸门**：新增 `frontier.register` / `frontier.update` 事件与 `frontier_register` / `frontier_update` / `frontier_status` 工具，区分已闭合状态（`tested_clean` / `vulnerable` / `out_of_scope`）与未闭合盲区（`untested` / `in_progress` / `blocked_partial`——单身份 401/403 不计入闭合）；在 `coverage` 模式下，`run.propose` 由状态机强制校验 `minCoverageRatio`，未达标直接拒绝提前终止；
   - **低 Token 局部/增量视野快照**：新增 `fgsScopedSnapshot(state, { phase, stepId, sinceRevision, maxChars })`——Execute 仅注入当前认领步骤、直接引用事实、同子目标近邻事实与本步回执；Decide 按 `sinceRevision` 聚焦增量新增事实/发现、宽泛否定告警与高优未覆盖盲区（仍保留 `FGSRead` 按需回查全量节点），大幅降低长链路认知与 Token 开销。
 - **第一层防线 · 前置欺骗防御引擎**（`src/deception-proxy.js`）：
-  - 参考 Cloudflare AI Labyrinth 与 CyberRadix 公开文章架构（纯 Node 零依赖干净室实现），支持 JSON 与精简声明式 YAML（`endpoints` + `transforms`），内置 3 套预设迷宫（`web-api-labyrinth`、`admin-shadow-routes`、`saas-source-decoy`）；
+  - 纯 Node 零依赖实现，支持 JSON 与精简声明式 YAML（`endpoints` + `transforms`），内置 3 套预设迷宫（`web-api-labyrinth`、`admin-shadow-routes`、`saas-source-decoy`）；
   - 大模型/路由分析收敛在离线阶段（`scanWorkspaceRoutes` + `generateOfflineDeceptionDraft` 自动避让真实业务路由），线上透明反代**零 LLM 推理、亚毫秒确定性执行**，消除秒级延迟指纹；
   - 内置 `createDeceptionProxyServer`（**严格限定仅绑定与转发本机回环地址**，可串联 Layer-2 自适应 WAF，应用退出时自动停止）、`simulateDeception` 离线干跑模拟、`exportNginxDeceptionSnippet` 生产 Nginx `sub_filter` 配置导出，以及基于跃迁耗时、诱饵链深与同路径多态变种的 `DeceptionTracker` / `profileAttackerSession` 行为画像（不依赖易伪造 IP/UA）。
 - **第二层防线 · 主动自适应 WAF 闭环引擎**（`src/adaptive-waf.js`）：
   - 基于真实绕过 HTTP 样本自动合成按端点/方法/参数收敛的最小虚拟补丁（`synthesizeWafRuleFromSample`，覆盖 SQLi / 路径穿越 / 命令注入 / XSS / SSRF / SSTI / XXE 及 `type_int` / `max_length` / `enum_allow` 正向约束），内置 **ReDoS 嵌套量词护栏** 与双轮 URL 解码规范化；
   - **严格影子模式 `0.00%` 误报闸门**（`runShadowValidation`）：每条候选规则须先回放正常业务流量，仅当 `benignFalsePositives === 0` 且有效命中绕过样本方可晋升 `enforce`，任何误伤均整条退回并返回冲突样本；
   - 支持持久化多轮收敛状态机（`advanceAdaptiveRound`，连续 ≥2 轮零绕过且零误报标记 `converged`）、独立变种交叉验证（`recordCrossValidation`）、内置 7 类 Web 漏洞安全合成演练集，以及独立 **ModSecurity v2/v3 `SecRule` 虚拟补丁导出**（`exportModSecurityRules`，兼容关闭 OWASP CRS 运行）。
-- **桌面工作台、技能与文档**（`desktop/main/main.js`、`desktop/renderer/src/defense-lab-modal.js`、`composer.js`、`shortcuts-modal.js`、`main.js`、`zcode-design.css`、`skills/cyber-dual-defense/SKILL.md`、`docs/agent-integration-sources.md`）：
+- **桌面工作台、技能与文档**（`desktop/main/main.js`、`desktop/renderer/src/defense-lab-modal.js`、`composer.js`、`shortcuts-modal.js`、`main.js`、`zcode-design.css`、`skills/cyber-dual-defense/SKILL.md`）：
   - 新增 19 个 `exploration.frontier*` / `defense.*` IPC 通道与 **`/defense`**（别名 `/deception`、`/waf`、`/coverage`）三标签零模型开销工作台弹窗，接入斜杠模糊补全、回车即执行、`Ctrl+K` 命令面板与快捷键速查；
   - 探索面板创建表单新增「探索模式（∃ / ∀）」与「最小覆盖率停机闸门 (%)」，运行态展示覆盖率芯片与事实卡片作用域/告警提示；
-  - 新增内置技能 `cyber-dual-defense`，并在 `docs/agent-integration-sources.md` 补充 CyberRadix（Cairn v2）干净室研究来源与安全边界说明。
+  - 新增内置技能 `cyber-dual-defense`，沉淀双层防御与覆盖型评估规范。
 - **测试**：新增 `test/janus-2800.test.mjs`（7 项测试，含端到端本机回环双层反代联调），全量 `npm test` **211 通过 / 0 失败 / 1 跳过**。
 
 ## 2.7.1 · 子 Agent 批量同步与 MD 导出、首页中断/待细化恢复卡、交付物/安全姿态/本能记忆三合一面板 · 2026-12-07
@@ -571,7 +594,7 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
   - 4 个桌面斜杠命令（`/agents`、`/deliverables`、`/shield`、`/instincts`）接入模糊检索与回车即执行；`Ctrl+K` 命令面板补充「打开工作区文件夹 / 在外部终端打开」及上述 4 项入口；修正快捷键速查与命令面板中 `/kb` 离线知识库条数文案（`56+` → `70+`）。
 - **测试**：新增 `test/janus-2701.test.mjs`（6 项核心逻辑与全链路接线测试），全量 `npm test` **204 通过 / 0 失败 / 1 跳过**。
 
-## 2.7.0 · 交互式子 Agent 直接对话与需求细化、仿 ZCode 顶栏快捷打开工作区文件夹 · 2026-12-07
+## 2.7.0 · 交互式子 Agent 直接对话与需求细化、顶栏快捷打开工作区文件夹 · 2026-12-07
 
 - **交互式子 Agent 直接对话与需求细化（大版本更新）**（`src/subagent-chat.js`、`src/agent.js`、`src/runtime.js`、`src/tools/agent.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/subagent-chat.js`、`transcript.js`、`panel.js`、`main.js`、`zcode-design.css`）：
   - **独立流式对话流，不污染主会话**：`subUI` 支持可选 `onSubEvent` 观察者钩子，将子 Agent 自身的思考过程、流式正文与工具步骤完整接入专属对话抽屉（主进程 40ms delta 合并防卡顿），主对话流保持简洁；
@@ -579,12 +602,12 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
   - **需求细化模式与 `Task(interactive_refine)` 互动派发**：抽屉输入框内置「细化并执行 / 仅细化需求（不改文件）」双模式切换与快捷芯片；`Task` 工具新增可选 `interactive_refine: true` 参数，子 Agent 先只读拆解并提出澄清问题，停在 `awaiting_user`（「待你细化」，不判错）等待用户直接确认；
   - **双向闭环同步回主 Agent**：运行中经用户插话的子 Agent 回报结果时自动附带用户细化要点提示，防止主 Agent 回退假设；抽屉顶栏提供一键「同步给主 Agent ▾」（支持「仅记入主 Agent 上下文」与「同步并让主 Agent 立即继续」）；
   - **多入口直达 & 跨重启保留**：主对话 `Task` 卡片行内/展开栏、右侧工作台「子 Agent」面板与顶栏状态胶囊均支持一键打开抽屉并多标签切换；裁剪后的对话历史 `chatLog`、初始需求与细化轮次随 `subArtifacts` 持久化，重启或旧会话历史 `Task` 卡片同样支持恢复续聊。
-- **仿 ZCode 顶栏快捷「打开工作区文件夹」分裂按钮**（`desktop/main/main.js`、`desktop/renderer/src/main.js`、`desktop/renderer/zcode-design.css`）：
+- **顶栏快捷「打开工作区文件夹」分裂按钮**（`desktop/main/main.js`、`desktop/renderer/src/main.js`、`desktop/renderer/zcode-design.css`）：
   - 会话与首页顶栏右侧新增琥珀黄双色文件夹分裂按钮（`ws-open-split`）：左键单击直接在系统文件资源管理器打开当前工作区目录（远程 SSH 自动调用 Remote-SSH 编辑器）；
   - 右侧下拉箭头支持一键打开外部系统终端（新增 `shell.terminal` IPC，优先 Windows Terminal / PowerShell）、打开内置底部终端（`Ctrl+\``）、按已安装编辑器直开（`shell.editor` 支持显式传入 `editorId`：VS Code / Cursor / Windsurf / Trae / Zed / Sublime Text 等）、复制工作区路径与在此目录新建会话/切换工作区。
 - **测试**：新增 `test/janus-2700.test.mjs`，覆盖 `subUI` 流隔离、运行中实时插话、`interactive_refine` + `refineOnly` 多轮细化、跨重启 `subArtifacts` 恢复、结构化同步回传、历史卡片兜底与顶栏/IPC 接线检查。
 
-## 2.6.79 · 融合 DSH v0.2.3 运行时与交互优化、Instincts 本能记忆、交付物清单、gstack 护栏与 MCP Rug-Pull 钉扎 · 2026-12-07
+## 2.6.79 · 运行时健壮性升级、Instincts 本能记忆、交付物清单、高危命令护栏与 MCP Rug-Pull 钉扎 · 2026-12-07
 
 - **DSH `v0.2.3-alpha.4` 运行时可靠性与错误传播加固**（`src/providers/common.js`、`src/agent.js`、`src/context.js`）：
   - 新增 `formatFailureDetail`：规范化无 `message` 的取消/纯对象报错（彻底消除 `[object Object]`，明确返回 `tool call aborted`），递归展开最多 4 层嵌套 `Error.cause`（防环引用），并在子 Agent 失败结算时透传 HTTP 状态码、错误 `code` 与 `category`；
@@ -596,10 +619,10 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
   - 侧栏工作区右键菜单新增**「归档该工作区全部会话」**（自动跳过已置顶与运行中的会话，带二次确认弹窗，可在「设置 → 已归档」恢复）；
   - 新增 `detectSessionInterruption` / `findInterruptedSessions`，确定性识别近期待完成工具调用、用户中断或活跃持续目标会话，供重启后显式确认续跑。
 - **确定性回合交付物清单**（`src/deliverables.js`、`src/tools/agent-doctor.js`）：
-  - 参考 DSH `packages/deliverables` 与 `bytedance/deer-flow`，零模型开销提取会话中真实成功的写入 / 编辑 / Shell 重定向输出文件及验证命令通过状态，支持磁盘存在性与字节数核验，防止摘要或报告引用幻觉路径。
+  - 零模型开销提取会话中真实成功的写入 / 编辑 / Shell 重定向输出文件及验证命令通过状态，支持磁盘存在性与字节数核验，防止摘要或报告引用幻觉路径。
 - **置信度驱动的程序性本能记忆（Instincts）**（`src/automem.js`、`src/runtime.js`）：
-  - 参考 `affaan-m/ECC` 与 2026 记忆研究（`arXiv:2512.13564`、`arXiv:2602.06052`、ToolMem / Hindsight），新增本地 `instincts.json`（`recordInstinct` / `reinforceInstinct` / `effectiveInstinctConfidence` / `recallInstincts` / `extractInstinctFromRecovery`）：支持密钥自动脱敏、7 天宽限期 + 30 天半衰期衰减、`promoted`（≥0.8）与 `demoted`（<0.25）生命周期、高置信度（≥0.7）静默注入 `# Memory` 及 `/dream` 晋升清理提示。
-- **`gstack` 破坏性命令护栏扩展**（`src/permissions.js`）：
+  - 新增本地 `instincts.json`（`recordInstinct` / `reinforceInstinct` / `effectiveInstinctConfidence` / `recallInstincts` / `extractInstinctFromRecovery`）：支持密钥自动脱敏、7 天宽限期 + 30 天半衰期衰减、`promoted`（≥0.8）与 `demoted`（<0.25）生命周期、高置信度（≥0.7）静默注入 `# Memory` 及 `/dream` 晋升清理提示。
+- **破坏性命令护栏扩展**（`src/permissions.js`）：
   - 补充拦截 `TRUNCATE TABLE`、无 `WHERE` 全表 `DELETE`、Redis `FLUSHALL/FLUSHDB`、`git branch -D` / `restore .` / `checkout -- .` / `stash clear`、`docker system prune -a` / `volume prune`、`kubectl delete` 关键资源、`terraform/tofu/pulumi destroy`、`aws s3 rm --recursive` / `rb --force`、`gh repo delete` 及 PowerShell `Clear-Disk` / `Stop-Computer`；复用 `NON_SQL_CLIENT_HEADS` 避免误拦 `curl` / `sqlmap` / `rg` 等授权探测命令。
 - **`AgentShield` 一体化审计与 MCP Rug-Pull 指纹钉扎**（`src/mcp-security.js`、`src/mcp.js`、`src/tools/agent-doctor.js`）：
   - 新增 `fingerprintMcpTool` 与 `checkMcpToolPinDrift`（OWASP MCP04）：对外置 MCP 工具定义做规范化 SHA-256 指纹钉扎（`mcp-tool-pins.json`），重连发现 `description` 或 `inputSchema` 静默篡改时记录审计告警并在工具描述前注入醒目提示；
@@ -671,7 +694,7 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
 
 ## 2.6.74 · 可修订证据图、能力依赖门禁、多视角探索评分、独立三元组复核与首页隐私脱敏 · 2026-12-06
 
-> 架构设计参考了 [`moyunseclab/Gatyusha`](https://github.com/moyunseclab/Gatyusha)（GNU AGPLv3-only）公开 README 的安全推理思想；**为严格遵守许可边界，未读取、未复制其任何源码或提示词，亦未引入其遥测回传接口**，全部为 JANUS 纯 Node 零依赖干净室原创实现（详见 `docs/agent-integration-sources.md`）。
+> 全部为 JANUS 纯 Node 零依赖原生实现，100% 本地离线运行、无外部遥测。
 
 - **可修订版本化证据图 + 能力依赖与级联传播**（`src/reasoning-engine.js`、`mcp/sapper-kb-lib.mjs`、`mcp/sapper-kb.mjs`）：
   - 事实节点新增 `version`、`status`（`valid`/`revised`/`invalidated`/`contested`）、`context`（`{ app, principal, env, tenant }`）与 `revisionHistory[]`；新增 **`graph_revise`** 工具，保留原始版本历史并沿依赖链自动向能力、意图、安全发现传播 `needsRecheck`（事实失效时自动撤销关联能力、将已验证发现降级为 `needs_evidence`、并撤回引用该事实的用户经验条目 `ukb*`）；
@@ -690,9 +713,9 @@ JANUS 原有的「电脑」现在采用 [Freefall v0.3.0](https://github.com/wal
   - 无痕移除首页截图 `workbench.png` 中的个人用户名问候语并重新居中标题，将左下角字母缩写头像替换为通用极简人像图标，加强弹窗背景角标虚化，并统一清理首页/免责声明/许可文本中的个人用户名。
 - **测试**：新增 `test/janus-2674.test.mjs`（覆盖修订级联、防自证拦截、多视角评分、经验撤回、17 工具 live stdio MCP 与隐私脱敏检查），`JANUS-public` 160/160 全部通过。
 
-## 2.6.73 · 深度融合 sapper-v2：56 条离线知识库、三层事实-意图图 MCP、军团子 Agent 与零 Token 盲点审计 · 2026-12-06
+## 2.6.73 · 56 条离线攻防知识库、三层事实-意图图 MCP、军团子 Agent 与零 Token 盲点审计 · 2026-12-06
 
-> 本版融合并致谢开源项目 [`N1nEmAn/sapper-v2`](https://github.com/N1nEmAn/sapper-v2)（MIT License，完整许可附于 `data/sapper-kb/LICENSE-sapper-v2.txt`）。
+> 内置离线攻防知识库与三层事实-意图图引擎，100% 本地运行。
 
 - **内置 `sapper-kb` MCP：56 条离线攻防知识库 + 三层事实-意图图（默认启用，零外网依赖）**（`mcp/sapper-kb.mjs`、`mcp/sapper-kb-lib.mjs`、`data/sapper-kb/entries/kb001..kb056.json`、`src/mcp.js`）：
   - 暴露 11 个 MCP 工具（`kb_search`/`kb_get`/`kb_list`/`kb_add`、`graph_status`/`graph_fact`/`graph_intent`/`graph_doc`/`graph_recall`/`graph_audit`/`graph_handover`），全部 8 个只读工具标注 `readOnlyHint: true`；

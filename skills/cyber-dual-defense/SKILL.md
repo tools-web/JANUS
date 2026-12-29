@@ -1,6 +1,6 @@
 ---
 name: cyber-dual-defense
-description: 面向自动化 AI 渗透 Agent（Cairn / ARTEX / CyberRadix 等范式）的双层防御与覆盖型安全评估规范：第一层离线生成确定性前置欺骗防御（Nginx / 透明反代），第二层主动自适应 WAF 虚拟补丁（严格影子模式 0.00% 误报闸门 + ModSecurity SecRule 导出），以及全站安全评估中的条件化事实与 Active SLAM 覆盖前沿约束。仅用于授权防御加固与演练环境。
+description: 面向自动化 AI 渗透 Agent 的双层防御与覆盖型安全评估规范：第一层离线生成确定性前置欺骗防御（Nginx / 透明反代），第二层主动自适应 WAF 虚拟补丁（严格影子模式 0.00% 误报闸门 + ModSecurity SecRule 导出），以及全站安全评估中的条件化事实与 Active SLAM 覆盖前沿约束。仅用于授权防御加固与演练环境。
 ---
 
 # 双层抗 AI 渗透防御 & 覆盖型评估工作流
@@ -33,7 +33,7 @@ description: 面向自动化 AI 渗透 Agent（Cairn / ARTEX / CyberRadix 等范
 
 ## 3. 覆盖型安全评估（∀ Active SLAM）与事实保真规范
 
-在进行授权全站/全接口安全评估时，避免 Cairn-Like 共享图的三类常见失真：
+在进行授权全站/全接口安全评估时，避免共享图的三类常见失真：
 
 1. **条件化事实（禁止宽泛否定压缩）**：
    - 错误：`GET /api/admin/export 返回 403 → "该接口无法访问"`。

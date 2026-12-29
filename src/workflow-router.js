@@ -41,6 +41,8 @@ export function isLocalWorkflowFriendly(wf) {
     for (const s of steps) {
         if (s.kind === 'parallel')
             branches += Array.isArray(s.branches) ? s.branches.length : 0;
+        if (s.kind === 'team')
+            branches += Array.isArray(s.tasks) ? s.tasks.length : 0;
         if (s.kind === 'review')
             reviewRounds += Number.isInteger(s.maxRounds) ? s.maxRounds : 3;
     }
@@ -215,6 +217,24 @@ const RULES = [
     },
 
     // ── Work · 编程开发（核心高频项） ──
+    {
+        id: 'deepseek-agent-team',
+        reason: '多智能体协作团队攻坚（共享任务 DAG + CAS 认领 + 并行实现与交叉审查）',
+        strong: [/多智能体|agent\s*team|共享任务板/i, /协作团队|协同攻坚|组建.*(?:协作|开发).*团队|团队协作.*(?:开发|重构|实现)/i],
+        medium: [/多角色.*并行.*实现|并行.*拆解.*实现/i],
+    },
+    {
+        id: 'ralph-iterative-fix',
+        reason: 'Ralph 持久化迭代纠错闭环（全新干净上下文 + 交接单 + 确定性验收循环）',
+        strong: [/\bralph\b|迭代纠错|持续迭代.*(?:修复|通过)|循环.*(?:跑测试|修复).*直到通过|自动纠错闭环/i],
+        medium: [/反复.*修复.*测试.*通过|修到.*全部通过/i],
+    },
+    {
+        id: 'deepseek-deep-architect',
+        reason: '深度架构并行设计与分叉实现（subagent_fork 并行调研 + 审批 + 团队落地）',
+        strong: [/深度架构.*设计|并行.*架构.*(?:调研|设计)|架构设计.*并.*实现|subagent.?fork/i],
+        medium: [/重构.*架构.*落地|系统架构.*方案.*实现/i],
+    },
     {
         id: 'code-security-audit',
         reason: '代码安全审计与修复（Gitleaks / ast-grep / 危险汇点 / 回归测试）',

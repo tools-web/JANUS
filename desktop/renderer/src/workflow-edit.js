@@ -25,7 +25,7 @@ export function workflowDraft(source, newId) {
         step.id = String(step.id || 's' + (index + 1));
         if (ids.has(step.id)) step.id = newId();
         ids.add(step.id);
-        if (!['agent', 'approval', 'command', 'parallel', 'route', 'review'].includes(step.kind)) step.kind = 'agent';
+        if (!['agent', 'approval', 'command', 'parallel', 'route', 'review', 'team', 'ralph'].includes(step.kind)) step.kind = 'agent';
         step.title = String(step.title ?? '');
         if (step.kind === 'parallel' || step.kind === 'route') {
             const key = step.kind === 'route' ? 'routes' : 'branches';

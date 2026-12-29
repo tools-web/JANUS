@@ -1,5 +1,5 @@
 // Read / Write / Edit —— 文件三件套。读写都经过 Host，所以本机和 SSH 服务器上的文件用法一样。
-// 安全规则（来自 Claude Code）：编辑前必须读过、读后被外部改过要重读、old_string 必须唯一。
+// 内部实现说明
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,7 +49,7 @@ export function decodeText(buf) {
     if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf)
         return { text: buf.subarray(3).toString('utf8'), enc: 'utf8bom' };
     // 2.6.28：字节数是奇数的 UTF-16（末尾多一个字节——截断或损坏）照样能读，但不能写回：toString('utf16le') 会悄悄丢掉那个字节，
-    // 以前 Edit 写回后文件就少了它（参考 Claude Code 2.1.333 同类修复）
+    // 内部实现说明
     if (buf[0] === 0xff && buf[1] === 0xfe)
         return { text: buf.subarray(2).toString('utf16le'), enc: (buf.length - 2) % 2 ? 'utf16le-odd' : 'utf16le' };
     if (isBinary(buf) && looksUtf16le(buf))
@@ -324,7 +324,7 @@ export function makeFileTools(host, localRoots = []) {
             }
             if (st.size > 50 * 1024 * 1024)
                 throw new Error(`File too large (${st.size} bytes). Use Grep, or Bash with head/tail.`);
-            // 0.35 读取去重（参考 HarnessPro 的工具使用策略）：同一范围、文件没改过、上次的结果还完整地留在对话里
+            // 内部实现说明
             // → 只回一句话，省掉重复内容。坚持再读一次就照常给全文，不会卡住。
             const dk = `${abs}|${Number(input.offset) || 1}|${Number(input.limit) || 2000}`;
             const prev = ctx.readCache?.get(dk);
@@ -607,7 +607,7 @@ export function makeFileTools(host, localRoots = []) {
                 ? ` ${multi ? `${fuzzy.length} of the edits` : 'old_string'} did not match exactly; matched ${fuzzy.map(r => r.how).join(' / ')}${fuzzy.some(r => r.replacement !== r.newS) ? ', with new_string adjusted to the file\'s indentation' : ''}. Check the result.`
                 : '';
             return {
-                // 0.99.8（ZCode edit-tool contract）：干净的编辑明说"不用回读"，省一次 Read
+                // 内部实现说明
                 content: `Edited ${wslFriendly(abs)}${count > 1 ? ` (${count} replacements)` : ''}.${note} Result:\n${snippets.join('\n…\n')}${done.length > 3 ? `\n… (${done.length - 3} more edits)` : ''}${problem ? syntaxWarning(problem) : ''}${!problem && !fuzzy.length ? '\n(File state is current in your context — no need to Read it back.)' : ''}`,
                 display: `+${added} -${removed}${fuzzy.length ? ' · 容错匹配' : ''}${problem ? ' · 语法错误' : ''}`,
             };

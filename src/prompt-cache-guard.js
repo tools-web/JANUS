@@ -1,5 +1,5 @@
 // 2.11.0：Prompt Cache 分层断层根因追踪器与 TTL-Aware 空闲微压缩判定（零 LLM 调用，零原文留存）。
-// 参考 Anthropic *Lessons from Building Claude Code: Prompt Caching* 倒金字塔分层原则：
+// 内部实现说明
 //   model -> effort -> systemBase -> tools (逐工具指纹，精确定位增删改工具名) -> systemSuffix -> message prefix head -> TTL
 // 1. 每次请求前用 12 位 SHA-256 摘要对比上一轮，精确归因静默缓存击穿；
 // 2. 云端会话闲置超过 ephemeral cache TTL（默认 5m，可配置 '1h'）时，上游缓存已自然失效，
@@ -22,7 +22,7 @@ export function parseCacheTtlMs(raw) {
     return DEFAULT_CACHE_TTL_MS;
 }
 
-/** Anthropic cache_control 构造：仅在显式配置 '1h' 且未因上游 400 降级时附加 ttl 字段 */
+/** 内部实现说明 */
 export function anthropicCacheControl(ttl, droppedTtl = false) {
     if (!droppedTtl && (ttl === '1h' || ttl === '60m' || ttl === 3600 || ttl === ONE_HOUR_CACHE_TTL_MS))
         return { type: 'ephemeral', ttl: '1h' };

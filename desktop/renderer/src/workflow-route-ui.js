@@ -5,6 +5,7 @@ import { destinationResolver, previewRoute } from './workflow-graph.js';
 const kinds = new Map([
     ['agent', 'AI 步骤'], ['approval', '人工确认'], ['route', '分支选择'],
     ['review', '审查循环'], ['parallel', '并行步骤'], ['command', '命令步骤'],
+    ['team', '多智能体团队'], ['ralph', 'Ralph 迭代'],
 ]);
 const short = (value, fallback) => typeof value === 'string' && value.trim()
     ? value.trim().replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 160) : fallback;

@@ -150,7 +150,7 @@ export function createMcpCatalog({ read, active, current, selection }) {
     function available() {
         return selection && active() && current() && !selection.locked() && !pending;
     }
-    // Keep an expanded tool list, search focus and scroll position intact
+    // 内部实现说明
     // while reviewing individual servers. No connection is opened here.
     function syncSelection() {
         if (!selection || panel.hidden) return;

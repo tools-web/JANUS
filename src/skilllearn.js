@@ -1,5 +1,5 @@
 // 0.16.0 经验沉淀：把当前会话里行之有效的做法提炼成一个可复用的 Skill，写到 ~/.solo/skills/learned-<slug>/SKILL.md，
-// 下次同类任务自动带上。参考 SkillOS / MUSE-Autoskill（从轨迹里提炼技能、同名合并）。
+// 内部实现说明
 // 由 /learn 手动触发（用户发起 = 用户认可）；提炼用一次模型调用，默认用子 Agent 模型（便宜）。
 import fs from 'node:fs';
 import path from 'node:path';

@@ -12,7 +12,7 @@ import { effectiveHomeOptions } from './home-options.js';
 import { clear, fmtTokens, h, icon, imgSrc, modelLabel } from './dom.js';
 import { confirmDialog, errorToast, promptDialog, skillPreviewDialog, showMenu, closeMenu, toast } from './ui.js';
 import { matchSlashCommands } from './command-fuzzy.js';
-/** 权限模式，按自主程度从低到高排（参考 Smashing Magazine 的「Autonomy Dial」：信任是一个刻度，不是开关） */
+/** 权限模式，按自主程度从低到高排 */
 export const MODES = [
     { id: 'plan', label: '计划模式', short: '计划模式', icon: 'map', desc: '只调研、出方案，不动任何文件；你批准后再动手', level: 1 },
     { id: 'ask', label: '询问权限', short: '询问权限', icon: 'shield', desc: '只读操作直接做；改文件、跑命令前先问你', level: 2 },
@@ -101,8 +101,7 @@ function usageRows(days, st) {
         line('今天', td, td.sessions),
         line('最近 7 天', wk, wk.sessions))];
 }
-/** 0.34 运行档位（参考 HarnessPro 的 Lite / Medium / Heavy：同一套 harness 在性能和成本之间取三个点，按需选一个）。
- *  一键同时设好思考强度、收尾验证、flag 核验、交叉核验、子 Agent 并发。 */
+/** 运行档位：在同一套执行引擎中按性能与成本取三个平衡点，一键设好思考强度、收尾验证、flag 核验、交叉核验与并发上限。 */
 export const HARNESS_MODES = [
     { id: 'lite', label: '省', name: '省钱', effort: 'low', cfg: { verifyNudge: false, flagVerify: false, crossVerify: false, maxParallelAgents: 4 }, desc: '低思考强度，不做收尾验证和 flag 核验，在线模型最多 4 个子 Agent 并行——快、省' },
     { id: 'medium', label: '衡', name: '均衡', effort: 'medium', cfg: { verifyNudge: true, flagVerify: true, crossVerify: true, maxParallelAgents: 16 }, desc: '中等思考强度，收尾验证、flag 核验、交叉核验全开，在线模型最多 16 个子 Agent 并行' },
@@ -116,7 +115,7 @@ function activeMode(effort, cfg) {
 function modePicker(getEffort, onPick) {
     const desc = h('div', { class: 'hm-desc' });
     const btns = HARNESS_MODES.map(m => h('button', { class: 'hm-b', title: m.desc, onclick: () => onPick(m) }, h('b', null, m.label), h('small', null, m.name)));
-    const root = h('div', { class: 'hm' }, h('div', { class: 'esl-top' }, h('span', { class: 'esl-h' }, '运行档位'), h('span', { class: 'grow' }), h('span', { class: 'esl-kbd', title: '参考 HarnessPro：性能和成本之间的三个取舍点' }, '省 · 衡 · 强')), h('div', { class: 'hm-seg' }, ...btns), desc);
+    const root = h('div', { class: 'hm' }, h('div', { class: 'esl-top' }, h('span', { class: 'esl-h' }, '运行档位'), h('span', { class: 'grow' }), h('span', { class: 'esl-kbd', title: '在速度、成本与核验深度之间一键切换' }, '省 · 衡 · 强')), h('div', { class: 'hm-seg' }, ...btns), desc);
     root._sync = () => {
         const m = activeMode(getEffort(), S.config);
         btns.forEach((b, i) => b.classList.toggle('on', HARNESS_MODES[i] === m));
@@ -125,7 +124,7 @@ function modePicker(getEffort, onPick) {
     root._sync();
     return root;
 }
-/** 思考强度滑块（0.24 重写，参考 ZCode）：拖动时滑钮和渐变连续跟手，松手用弹簧吸附到最近一档。
+/** 思考强度滑块：拖动时滑钮和渐变连续跟手，松手用弹簧吸附到最近一档。
  *  位置由 CSS 变量 --p（0~1，用 @property 注册，可以过渡）驱动，滑钮和填充永远同步；
  *  只在松手 / 键盘停下后才提交，拖动过程中不发请求。 */
 export function effortSlider(cur, onPick, levels = EFFORTS) {
@@ -297,9 +296,9 @@ export class Composer {
     compBtn = h('button', { class: 'cpill comp', hidden: true });
     /** 0.25：联网从顶栏挪到这里，和「电脑操作」并排 */
     webBtn = h('button', { class: 'cpill web' });
-    /** 0.23.2 用量 · 额度圆环（参考 ZCode：放在模型旁边，点开是上下文 / 额度 / 用量 / 思考强度） */
+    /** 内部实现说明 */
     ringBtn = h('button', { class: 'cpill ring cring', hidden: true });
-    /** 0.99.9（参考 ZCode prompt-enhance）：润色草稿。只有输入框里有字时出现 */
+    /** 内部实现说明 */
     enhanceBtn = h('button', { class: 'icon-btn enhance-btn', type: 'button', hidden: true, title: '润色草稿（Ctrl+Shift+E）：让模型把这段话写清楚、补全要点，发之前你看一眼；Ctrl+Z 或「撤销」恢复原文', 'aria-label': '润色草稿' }, icon('wand'));
     enhanceNote = h('div', { class: 'enhance-note', hidden: true, role: 'status', 'aria-live': 'polite' });
     enhancing = false;
@@ -873,6 +872,10 @@ export class Composer {
         const ticket = this.commandRequest = {};
         const current = () => ticket === this.commandRequest && cwd === this.hk.cwd();
         const extra = [
+            { name: 'team', description: '多智能体协作团队工作台（共享任务 DAG · CAS 原子认领 · 队员邮箱 · Alt+T）' },
+            { name: 'ralph', description: '启动 Ralph 持久化迭代纠错循环（固定目标 + 每轮全新上下文 + 验收命令 · /ralph <目标>）' },
+            { name: 'trajectory', description: '打开 DeepSeek Harness 执行轨迹时间线、KV 缓存统计、轮次分叉与插件内核（Alt+J）' },
+            { name: 'fork-agent', description: '上下文继承式派生子代理（subagent_fork · /fork-agent <任务描述>）' },
             { name: 'agents', description: '打开子 Agent 直接对话抽屉（实时插话与需求细化 · Alt+A）' },
             { name: 'deliverables', description: '查看本会话真实交付物清单与磁盘/验证核对（零开销）' },
             { name: 'shield', description: 'AgentShield 安全姿态评分与 MCP 指纹钉扎管理' },
@@ -1035,7 +1038,7 @@ export class Composer {
     scheduleAutosize() {
         const len = this.ta.value.length;
         const maxH = Math.floor(window.innerHeight * 0.4);
-        // 0.99.28：超长草稿已经顶到最大高度时，继续打字不再每次强制 height=auto + scrollHeight 同步重排
+        // 内部实现说明
         if (this.autosizeMaxed && len > 2000 && this.ta.style.height === `${maxH}px`)
             return;
         if (this.autosizeRaf)
@@ -1121,7 +1124,7 @@ export class Composer {
                 toast('请先完成附件读取，或重试/移除失败项，再编辑队列或历史输入');
                 return;
             }
-            // ↑ 且输入框为空：先把队列最后一条取回来编辑（参考 Codex 的 history-up），没有队列再翻历史
+            // 内部实现说明
             if (e.key === 'ArrowUp' && this.hi < 0 && !this.ta.value && !this.atts.length) {
                 const q = this.hk.editLastQueued?.();
                 if (q) {
@@ -1257,7 +1260,7 @@ export class Composer {
         this.autosize();
         this.updateSend();
         // 选中无参数的内置命令时直接执行
-        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts ', '/skill-doctor ', '/java-audit ', '/persona ', '/env ', '/muteki ', '/codec '].includes(it.value))
+        if (p.kind === 'slash' && ['/doctor ', '/learn ', '/prune ', '/compact ', '/context ', '/handoff ', '/lesson ', '/worktree ', '/diff ', '/forensics ', '/undo ', '/clear ', '/memory ', '/dream ', '/progress ', '/plan ', '/init ', '/goal ', '/wf ', '/ctf ', '/wp ', '/team ', '/trajectory ', '/agents ', '/deliverables ', '/shield ', '/defense ', '/instincts ', '/skill-doctor ', '/java-audit ', '/persona ', '/env ', '/muteki ', '/codec '].includes(it.value))
             this.submit();
     }
     // ───────── 附件 ─────────

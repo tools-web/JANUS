@@ -12,10 +12,8 @@ import { learnedContextLimit } from './context-limits.js';
 import { resolveSoloHome } from './solo-home.js';
 export const SOLO_HOME = resolveSoloHome(); // 2.6.1：测试进程没指定时用临时目录，见 solo-home.js
 /**
- * 2.6.9（参考 Cline 4.1.19）：Windows 的 cmd.exe 找程序时先看当前目录、再看 PATH。solo 经 cmd 启动的东西
- * （相对命令名的本机 MCP 如 npx / uvx / node、Strata 脚本、编辑器、hook，以及模型脚本里 shell=True 的子进程）
- * 在 CTF 附件、别人的仓库这类不可信目录里跑时，目录里放一个 git.exe / node.exe / python.exe 就会被当成真程序执行。
- * 实测：没设这个变量时 cmd /c git 跑了目录里的冒牌 git.exe，设了就跑 PATH 里的真 git。所有子进程都继承
+ * Windows 下关闭当前目录优先查找可执行文件，防止不可信目录里的同名程序被误执行。
+ * 所有子进程都继承该环境变量。
  */
 if (process.platform === 'win32' && !process.env.NoDefaultCurrentDirectoryInExePath)
     process.env.NoDefaultCurrentDirectoryInExePath = '1';
@@ -35,16 +33,21 @@ export const PATHS = {
     /** 随程序一起提供的内容（内置 Skills、内置 MCP 服务器）：源码运行时是仓库根目录，打包后是 resources/app */
     bundled: path.resolve(import.meta.dirname, '..'),
 };
-export const DEFAULT_MODEL = 'claude-opus-5-5';
+export const DEFAULT_MODEL = 'deepseek-v4-pro';
 const env = process.env;
 function builtinProfiles() {
     return {
-        claude: {
+        deepseek: {
             type: 'anthropic',
-            baseURL: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com',
-            apiKey: 'env:ANTHROPIC_API_KEY',
-            authToken: 'env:ANTHROPIC_AUTH_TOKEN',
-            model: env.ANTHROPIC_MODEL || DEFAULT_MODEL,
+            baseURL: env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/anthropic',
+            apiKey: 'env:DEEPSEEK_API_KEY',
+            model: env.DEEPSEEK_MODEL || DEFAULT_MODEL,
+        },
+        'deepseek-openai': {
+            type: 'openai',
+            baseURL: env.DEEPSEEK_OPENAI_BASE_URL || 'https://api.deepseek.com',
+            apiKey: 'env:DEEPSEEK_API_KEY',
+            model: env.DEEPSEEK_OPENAI_MODEL || 'deepseek-reasoner',
         },
         openai: {
             type: 'openai',
@@ -56,10 +59,9 @@ function builtinProfiles() {
 }
 /** 常用服务的预设：地址、推荐模型（“获取模型列表”拿不到时用这里的候选） */
 export const PRESETS = [
-    { group: 'Claude', label: 'Claude 官方 API', name: 'claude', profile: { type: 'anthropic', baseURL: 'https://api.anthropic.com' }, modelHint: DEFAULT_MODEL, models: [DEFAULT_MODEL, 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'], keyUrl: 'https://console.anthropic.com/settings/keys' },
-    { group: 'Claude', label: 'Claude 中转站 / Anthropic 兼容服务', name: 'claude-relay', profile: { type: 'anthropic' }, modelHint: DEFAULT_MODEL, models: [DEFAULT_MODEL, 'claude-sonnet-5-5'] },
-    { group: 'DeepSeek', label: 'DeepSeek（Messages 协议 · dsh 推荐）', name: 'deepseek-anthropic', profile: { type: 'anthropic', baseURL: 'https://api.deepseek.com/anthropic' }, modelHint: 'deepseek-v4-pro', models: ['deepseek-v4-pro', 'deepseek-flash', 'deepseek-reasoner', 'deepseek-chat'], note: '已按 DeepSeek 官方 dsh（deepseek-harness）最新协议适配：1M 上下文、原生思考与 low/high/max effort、前缀缓存复用压缩（省 90% 缓存费）、EMPTY_RESPONSE 透明重试、V4.1-Flash 看图与高并发子 Agent', keyUrl: 'https://platform.deepseek.com/api_keys' },
-    { group: 'DeepSeek', label: 'DeepSeek（OpenAI 协议）', name: 'deepseek', profile: { type: 'openai', baseURL: 'https://api.deepseek.com' }, modelHint: 'deepseek-reasoner', models: ['deepseek-reasoner', 'deepseek-chat', 'deepseek-v4-pro', 'deepseek-flash', 'deepseek-v4.1-flash'], note: '已深度适配 DeepSeek OpenAI 协议：自动匹配 8K/64K 输出上限、仅当前轮回传 reasoning_content（高命中 Prefix Cache 省 90% 输入费）、5 分钟深度思考防断流与高并发子 Agent', keyUrl: 'https://platform.deepseek.com/api_keys' },
+    { group: 'DeepSeek', label: 'DeepSeek（Messages 协议 · 推荐）', name: 'deepseek', profile: { type: 'anthropic', baseURL: 'https://api.deepseek.com/anthropic' }, modelHint: 'deepseek-v4-pro', models: ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-reasoner', 'deepseek-chat'], note: '推荐默认接入：原生支持 1M 上下文、思考模式与 low/high/max 力度映射、前缀缓存复用压缩（省约 90% 输入费）、EMPTY_RESPONSE 透明重试、多模态看图（Flash）、高并发多智能体协作团队与 Ralph 迭代纠错', keyUrl: 'https://platform.deepseek.com/api_keys' },
+    { group: 'DeepSeek', label: 'DeepSeek（OpenAI 兼容协议）', name: 'deepseek-openai', profile: { type: 'openai', baseURL: 'https://api.deepseek.com' }, modelHint: 'deepseek-reasoner', models: ['deepseek-reasoner', 'deepseek-chat', 'deepseek-v4-pro', 'deepseek-v4.1-flash', 'deepseek-flash'], note: '适配 DeepSeek OpenAI 协议：自动匹配 8K/64K 输出上限、仅当前轮回传 reasoning_content 以最大化 Prefix Cache 命中、实时统计 prompt_cache_hit_tokens、5 分钟长思考防断流与高并发团队协作', keyUrl: 'https://platform.deepseek.com/api_keys' },
+    { group: 'DeepSeek', label: 'DeepSeek 兼容网关 / 自定义 Messages 服务', name: 'deepseek-relay', profile: { type: 'anthropic' }, modelHint: 'deepseek-v4-pro', models: ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'deepseek-reasoner', 'deepseek-chat'], note: '用于自建或中转的 DeepSeek Messages 兼容网关，支持自定义地址、双鉴权头与流式工具参数自愈' },
     { group: 'GLM', label: '智谱 GLM（开放平台）', name: 'glm', profile: { type: 'openai', baseURL: 'https://open.bigmodel.cn/api/paas/v4' }, modelHint: 'glm-5.4', models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5v-turbo', 'glm-5.1', 'glm-5', 'glm-4.7', 'glm-4.6', 'glm-4.5-air'], note: '按量计费 API Key；GLM-5.4 支持 1M 上下文、多模态看图、Loop Transformer 深度思考与长思考防断流', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
     { group: 'GLM', label: '智谱 GLM Coding Plan（Anthropic 协议，推荐）', name: 'glm-anthropic', profile: { type: 'anthropic', baseURL: 'https://open.bigmodel.cn/api/anthropic' }, modelHint: 'glm-5.4', models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.1', 'glm-4.7'], note: '智谱官方给编程工具的接入方式（用套餐额度）；已专项适配 GLM-5.4 1M 上下文、多模态看图、low/high/max 思考力度与 240s/300s 长思考防超时', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
     { group: 'GLM', label: '智谱 GLM Coding Plan（OpenAI 协议）', name: 'glm-coding', profile: { type: 'openai', baseURL: 'https://open.bigmodel.cn/api/coding/paas/v4' }, modelHint: 'glm-5.4', models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.1', 'glm-5', 'glm-4.7', 'glm-4.6'], note: '编程套餐专用地址（用套餐额度）；GLM-5.4 自动启用保留式思考、tool_stream 与长思考防超时', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
@@ -184,20 +186,19 @@ export function activeProviderName(cfg) {
         return env.SOLO_PROVIDER;
     if (cfg.provider)
         return cfg.provider;
-    if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN)
-        return 'claude';
+    if (env.DEEPSEEK_API_KEY)
+        return 'deepseek';
     if (env.OPENAI_API_KEY)
         return 'openai';
-    return 'claude';
+    return 'deepseek';
 }
 const isLocal = isLoopbackURL;
 export function isClaude5(model) {
     return /claude-(opus|sonnet|fable|mythos|haiku)-[5-9]/.test(model) || /claude-(opus|sonnet)-4-[6-9]/.test(model);
 }
 /** 按模型名（其次按地址）判断模型家族 */
-// 0.16.0 上下文档位：按模型强弱决定“留多少、多早压缩、单条结果多大就存盘”。
-// 参考 AdaCoM（arXiv 2605.30785）：强模型留更多细节更好，弱模型压得更狠反而更稳。
-// 名字里带 flash/mini/lite/air/8b/… 的归弱档；claude / gpt / deepseek / glm / qwen 的大模型归强档；其余标准档。
+// 上下文档位：按模型强弱决定“留多少、多早压缩、单条结果多大就存盘”。
+// 名字里带 flash/mini/lite/air/8b/… 的归弱档；deepseek / glm / qwen / gpt 等旗舰大模型归强档；其余标准档。
 export const CONTEXT_PROFILES = {
     strong: { keep: 8, compact: 0.80, micro: 0.85, spill: 48_000, result: 110_000 },
     standard: { keep: 5, compact: 0.72, micro: 0.82, spill: 30_000, result: 80_000 },
@@ -217,7 +218,7 @@ export function resolveContextProfile(explicit, model = '', family = '', integra
     return { key, ...CONTEXT_PROFILES[key] };
 }
 // 0.18.0 采样档位：按用途给 temperature / top_p 一个合理默认，可在设置里切换、在配置里细调。
-// 参考 2026 多篇实测：agentic 工具调用与「拿 flag」类精确任务，略微降温能减少工具参数出错和瞎编答案；
+// 针对 agentic 工具调用与精确验证任务，略微降温可减少工具参数出错与幻觉；
 // 多路试解 / 头脑风暴则要升温求多样。思考模型（Claude 5、OpenAI o/gpt-5 推理档）不接受自定义温度，provider 层会自动跳过。
 /** 本地模型的默认输出上限：小窗口保守（窗口的 1/4、最多 4096）；64K 以上的窗口放到 1/8、最多 16384，够一次写完一个文件。 */
 export function localMaxTokens(contextWindow) {
@@ -306,7 +307,7 @@ export function modelFamily(baseURL, model) {
 }
 /**
  * 已知模型的能力：上下文窗口、最大输出、能否看图（按顺序匹配，第一条命中为准）。
- * 数据参考 ZCode 内置的模型表（2026-09）；没列到的模型按下面的家族规则推断。
+ * 未列到的模型按下面的家族规则推断。
  */
 const MODEL_RULES = [
     { re: /grok-4[.\d]*-fast/, ctx: 2_000_000, vision: true },
@@ -324,10 +325,10 @@ const MODEL_RULES = [
     { re: /glm-4\.5/, ctx: 131_072, out: 98_304, vision: false },
     { re: /kimi-k3|(^|\/)k3(-|$)/, ctx: 1_048_576, out: 131_072, vision: true },
     { re: /kimi-k2\.[5-9]/, ctx: 262_144, out: 98_304, vision: true },
-    // 对齐 dsh（deepseek-ai/deepseek-harness）官方模型表：V4.1-Flash 支持 1M（1048576）上下文与图片输入，V4-Pro 支持 1M 上下文
+    // DeepSeek 全系列能力表：V4.1-Flash / V4-Pro 支持 1M 上下文，V4.1-Flash 支持原生看图；Reasoner / V3.2 / Chat 适配对应上下文与输出上限
     { re: /deepseek-v4[.-]1-flash|deepseek-flash/, ctx: 1_048_576, out: 256_000, vision: true },
     { re: /deepseek-v4/, ctx: 1_048_576, out: 256_000, vision: false },
-    { re: /deepseek-reasoner|deepseek-r1|deepseek-v3.*(?:reason|think)/, ctx: 128_000, out: 64_000, vision: false },
+    { re: /deepseek-reasoner|deepseek-r1|deepseek-v3[.-]2.*(?:reason|think)|deepseek-v3.*(?:reason|think)/, ctx: 128_000, out: 64_000, vision: false },
     { re: /deepseek-chat|deepseek-v3/, ctx: 128_000, out: 8_192, vision: false },
     { re: /minimax-m3/, ctx: 1_000_000, out: 32_000, vision: true },
     { re: /minimax-m2/, ctx: 204_800, out: 32_000, vision: false },
@@ -522,7 +523,7 @@ export function resolveProfile(cfg, name, modelOverride) {
         headers: p.headers ?? {},
         extraBody: p.extraBody ?? {},
         webSearch: p.webSearch ?? (type === 'anthropic' && /api\.anthropic\.com/.test(baseURL)),
-        // 2.11.0：可选 Prompt Cache TTL（'5m' | '1h'），供 Anthropic cache_control 与 TTL 过期空闲微压缩使用
+        // 内部实现说明
         ...(['5m', '1h'].includes(p.promptCacheTtl ?? cfg.promptCacheTtl)
             ? { promptCacheTtl: p.promptCacheTtl ?? cfg.promptCacheTtl }
             : {}),

@@ -4,7 +4,7 @@
 const normQuotes = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
 const HASH_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
 /**
- * 2026 Hashline 确定性 2 字符行内容哈希（参考 Can Bölük "The Harness Problem"）：
+ * 内部实现说明
  * 忽略首尾及连续空白差异，用 FNV-1a 映射到 2 位 [0-9a-z]（1296 空间），既极短省 token 又能第一时间拦下过期行号。
  */
 export function lineHash(line) {
@@ -194,7 +194,7 @@ export function applyEdit(text, oldS, newS, replaceAll, shown) {
         if (n === 1)
             return fuzzy('after removing an extra level of escaping', text.indexOf(u), text.indexOf(u) + u.length, unescape(newS));
     }
-    // 3b. 0.99.8（ZCode edit-tool contract）：old_string 把字符写成了 \uXXXX 转义（如 < 代表 <）
+    // 内部实现说明
     if (/\\u[0-9a-fA-F]{4}/.test(oldS)) {
         const u = decodeUnicodeEscapes(oldS);
         const n = text.split(u).length - 1;

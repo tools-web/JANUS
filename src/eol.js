@@ -1,4 +1,4 @@
-// 2.10.1：换行风格（参考 Claude Code 2.1.33x「Edit 不再改写 CRLF/LF 混用文件里每一行的换行」）。
+// 内部实现说明
 // 以前 Edit / Write 只要原文件里出现过一个 CRLF，就把写回的整份文件全改成 CRLF：
 // 混用文件（Windows 上改过一行的 patch.sh、粘进来一段 Windows 文本的配置）改一行，整份文件的换行都变了——
 // 必须是 LF 的 shell 脚本因此跑不起来（$'\r': command not found），diff / 版本库里也成了整文件改动。

@@ -24,7 +24,7 @@ export function presetModelsFor(r, name) {
     const preset = named ?? presetByURL(r.baseURL, r.type ?? 'openai');
     return preset?.name === 'openai' ? [] : preset?.models ?? [];
 }
-/** Anthropic 兼容地址多半没有 /v1/models：换成同一家 OpenAI 协议的模型列表地址再试（同一个 Key 通用） */
+/** 内部实现说明 */
 export function altModelEndpoints(baseURL) {
     const u = String(baseURL ?? '').replace(/\/+$/, '');
     const out = [];
@@ -50,8 +50,8 @@ export function altModelEndpoints(baseURL) {
 const NOT_CHAT = /embed|embedding|tts|whisper|audio|speech|dall-e|image-gen|cogview|cogvideo|rerank|moderation|search-?only/i;
 const MAX_PAGES = 10;
 /**
- * 下一页的地址（0.99.13）。以前只读第一页：Anthropic 格式默认一页 20 个，新型号可能在第二页。
- * 认这几种：Anthropic has_more + last_id → after_id；OpenAI 风格 has_more → after；
+ * 内部实现说明
+ * 内部实现说明
  * next_page_token / nextPageToken；next / next_page / links.next 链接；page + total。
  * 服务器不认翻页参数、又把同一页发回来时，调用方按“没有新 id”停下。
  */
@@ -130,7 +130,7 @@ function endpointLabel(url) {
 const errText = (e) => String(e?.cause?.code ?? e?.message ?? e);
 /**
  * 向服务商查询可用模型（0.99.13 起：同一家的几个列表接口都查、合起来，每个接口都翻页）。
- * 以前按顺序查、第一个有结果就停——智谱 Anthropic 地址的列表和编程套餐 / 通用接口的列表不一样，
+ * 内部实现说明
  * 只在后面那个接口里的新型号就永远看不到。
  * 返回 models（合并、新版本在前）、source（'api' 或 'preset'）、endpoints（每个接口各返回了多少 / 什么错），
  * extra（只在其他接口里、当前地址自己的列表里没有的型号）。
@@ -244,7 +244,7 @@ export async function probeModel(r, onResult) {
     const localLabel = localIntegrationLabel(r);
     const source = managedLocal ? `${localLabel} 本地服务：以下为显式自检，未声明能力保持未知`
         : r.capabilitySource === 'user-configured' ? '使用自定义能力配置'
-        : r.capabilitySource === ASTRA_63.source ? '参考 Codex 模型目录估算，实际限制以当前服务为准'
+        : r.capabilitySource === ASTRA_63.source ? '按内置模型目录估算，实际限制以当前服务为准'
         : r.capabilitySource === 'v058-plan-pending-revalidation' ? '沿用 0.58 计划档案，官方资料待复核'
         : '使用已有模型家族默认值';
     push({ id: 'protocol', name: '接口与能力来源', status: 'warn', ms: 0,

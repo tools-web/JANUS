@@ -28,7 +28,7 @@ export function isInside(cwd, abs) {
     return !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 /**
- * 2.6.4（参考 Claude Code 2.1.332“Read 读到没人写的命名管道会挂住”）：读了会一直挂住或永远读不完的路径。
+ * 内部实现说明
  * - Windows 命名管道 \\.\pipe\…：stat 报成“大小 0 的普通文件”，readFile 永远不返回，还占住 libuv 的文件线程池
  *   （默认 4 个）—— 读几次主进程里所有文件读写都会卡死（实测进程连 exit 都退不出）。只能按路径认
  * - stat 说既不是普通文件也不是目录的：FIFO、字符 / 块设备、socket（远程 /dev/urandom 会无限读到内存耗尽）
@@ -297,7 +297,7 @@ export function truncateMiddle(s, max) {
         return s;
     let head = Math.floor(max * 0.6);
     let tail = max - head;
-    // 2.6.34（对照 T3 Code 0.1.13「不再切出半个 emoji」）：切点不落在代理对中间——否则留下孤立代理项，发给模型会 400
+    // 内部实现说明
     const hi = c => c >= 0xd800 && c <= 0xdbff, lo = c => c >= 0xdc00 && c <= 0xdfff;
     if (head > 0 && hi(s.charCodeAt(head - 1))) head--;
     if (tail > 0 && lo(s.charCodeAt(s.length - tail))) tail--;

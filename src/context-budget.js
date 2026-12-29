@@ -1,5 +1,5 @@
 // 2026 Agent Harness Engineering：上下文预算与工具 Schema 开销审计器
-// 参考 Anthropic "Effective Context Engineering for AI Agents" 与 Claude Code / Codex / Cursor Harness 最佳实践：
+// 内部实现说明
 // 将上下文视为稀缺注意力预算而非无限缓存，量化静态提示、外置 MCP Schema 与对话历史占比并给出可执行的防 Context Rot 建议。
 
 /** 估算文本 token 数（兼容中英混排） */
@@ -95,7 +95,7 @@ export function analyzeContextBudget({
             level: 'medium',
             code: 'MANY_EXTERNAL_MCPS',
             title: `已同时启用 ${activeExternalMcps} 个外置 MCP 服务器`,
-            action: '参考 2026 Harness 工程准则：保持活跃外置 MCP ≤ 5 个可显著提升工具选择准确率并降低注意力稀释。',
+            action: '建议：保持活跃外置 MCP ≤ 5 个可显著提升工具选择准确率并降低注意力稀释。',
         });
     }
 

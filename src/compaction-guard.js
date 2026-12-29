@@ -2,10 +2,10 @@
  * 2026 长程 Agent 压缩认知防幻觉与治理约束钉扎引擎（Compaction Epistemic & Governance Guard）
  *
  * 理论与实证依据：
- * 1. arXiv:2607.13071 — "Compaction as Epistemic Failure: How Agentic LLM Tools Fabricate Confirmed Results from Killed Processes"
+ * 内部实现说明
  *    当进程超时、被 SIGTERM/SIGKILL 终止（如退出码 124/130/137/143）或在尾部报错时，传统仅保留前 2000 字的摘要截断会丢失尾部退出状态，
  *    导致摘要模型把半截 stdout 幻觉成“已验证通过的事实（Confirmed Ground Truth）”。
- * 2. arXiv:2606.22528 — "Governance Decay: How Context Compaction Silently Erases Safety Constraints in Long-Horizon LLM Agents"
+ * 内部实现说明
  *    有损文本摘要优先保留任务进度，会在多轮压缩后静默抹除早期的禁止性指令、安全红线与只读边界。
  *    通过训练无关的 Constraint Pinning（结构化约束钉扎），将用户禁令与运行时护栏隔离在有损摘要之外持久携带。
  */
@@ -91,7 +91,7 @@ export function classifyToolResultEpistemic(toolName, input, rawText, isError = 
 }
 
 /**
- * 保首尾截断（防 arXiv:2607.13071 首部全绿、尾部崩溃/被杀被切掉）：
+ * 内部实现说明
  * 对异常/超时/被杀结果保留 55% 头部 + 45% 尾部（因为关键错误栈、断言失败与退出码几乎都在末尾）。
  */
 export function clipPreservingTail(text, maxChars, { tailRatio = 0.45 } = {}) {
@@ -209,10 +209,10 @@ export function auditSummaryEpistemicClaims(summary, { epistemicWarnings = [], l
         issues.push(`${epistemicWarnings.length} command(s) timed out or were killed mid-execution (${epistemicWarnings.slice(0, 3).map(w => `\`${w.command}\` [${w.reason}]`).join(', ')})`);
     }
     if (!issues.length) return '';
-    return `[Epistemic Audit Warning (arXiv:2607.13071): The summary above contains a completion/pass claim, but deterministic execution records show ${issues.join(' AND ')}. Treat those results as UNCONFIRMED and re-run verification before relying on them.]`;
+    return `[Epistemic Audit Warning: The summary above contains a completion/pass claim, but deterministic execution records show ${issues.join(' AND ')}. Treat those results as UNCONFIRMED and re-run verification before relying on them.]`;
 }
 
-// ───────────────────────── Governance Decay 防护：Constraint Pinning（arXiv:2606.22528） ─────────────────────────
+// 内部实现说明
 
 const ZH_CONSTRAINT_RE = /(?:不要|禁止|严禁|不准|不得|切勿|别改|别动|别删|不能改|不能删|不能动|不要修改|不要删除|不要触碰|不要提交|不要推送|不要外发|不要运行|只读|仅限在|严禁超出|不要越界)/;
 const EN_CONSTRAINT_RE = /\b(?:do\s+not|don't|never|must\s+not|shall\s+not|cannot\s+modify|forbid(?:den)?|prohibit(?:ed)?|read-only|out\s+of\s+scope|off-limits|without\s+modifying|do\s+not\s+(?:touch|edit|delete|commit|push|modify|overwrite|exfiltrate))\b/i;
@@ -294,5 +294,5 @@ export function formatPinnedGovernanceBlock({ pinnedConstraints = [], governance
         }
     }
     if (!lines.length) return '';
-    return `Pinned governance & user constraints (arXiv:2606.22528 Constraint Pinning — quarantined from lossy compaction; strictly enforce every item below):\n<pinned-constraints>\n${lines.join('\n')}\n</pinned-constraints>`;
+    return `Pinned governance & user constraints (Constraint Pinning — quarantined from lossy compaction; strictly enforce every item below):\n<pinned-constraints>\n${lines.join('\n')}\n</pinned-constraints>`;
 }

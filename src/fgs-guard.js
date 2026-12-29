@@ -3,7 +3,7 @@ const GOV_EDU_HOST_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:gov|edu
 const DESTRUCTIVE_SHELL_RE = /\b(?:rm\s+-rf\s+\/|mkfs\b|dd\s+if=.*of=\/dev\/|shutdown\b|reboot\b|drop\s+(?:database|table)\b|truncate\s+table\b|format\s+[a-z]:)/i;
 
 /**
- * Hinln/ARTEX v0.3.15 风格：识别 GET/POST/curl 等请求中的「删除类接口路径」
+ * 内部实现说明
  * 仅在动词后跟分隔符或结尾时命中，避免误伤 /delivery、/details、/delta、/delegate。
  */
 export function detectDestructiveHttpPath(input = '') {
@@ -14,7 +14,7 @@ export function detectDestructiveHttpPath(input = '') {
 }
 
 /**
- * Hinln/ARTEX 风格：识别 .gov / .gov.cn / .edu / .edu.cn 敏感域名范围（支持任务白名单放行）
+ * 内部实现说明
  */
 export function detectRestrictedAssetScope(input = '', allowlist = []) {
     const text = String(input ?? '');
@@ -33,7 +33,7 @@ export function detectRestrictedAssetScope(input = '', allowlist = []) {
 }
 
 /**
- * jaykwok/ARTEX v1.0.4 风格：审计预审对过高数值参数（扫描速率/线程数/大网段）给出安全收窄建议
+ * 内部实现说明
  */
 export function suggestNarrowedParams(text = '') {
     const raw = String(text ?? '');
@@ -54,7 +54,7 @@ export function suggestNarrowedParams(text = '') {
 }
 
 /**
- * 执行阶段静态安全闸门检查（融合 jaykwok/ARTEX 靶场自由模式 与 Hinln/ARTEX 红队严格模式）
+ * 内部实现说明
  * - guardProfile === 'off' | 'lab'：不做 .gov/.edu 与删除类接口拦截（适配靶场/CTF/无限制环境）
  * - guardProfile === 'redteam-strict'：强制拦截未授权 .gov/.edu 目标、删除类 HTTP 接口路径与高危破坏命令
  */

@@ -192,7 +192,7 @@ export class Transcript {
     changeTs = [];
     /**
      * 0.20 对话视图：verbose 详细（步骤全部展开，思考过程、命令输出也展开）/ normal 标准 / summary 精简（只看结论：
-     * 步骤收成一行、隐藏思考和中间的旁白）。参考 Claude Code 桌面端 2026 的 Verbose / Normal / Summary。
+     * 内部实现说明
      */
     get view() {
         const v = document.documentElement.dataset.view;
@@ -599,7 +599,7 @@ export class Transcript {
         this.statusRaw = null;
     }
     /**
-     * 0.99.8（参考 ZCode streaming-tool-input-preview）：模型还在写长参数（大文件 Write、长命令）时的草稿卡，
+     * 内部实现说明
      * 紧挨在状态行上面；只是预览——真正的步骤卡片出现、或这次模型调用结束就撤掉。原地更新文字，转圈动画不重启。
      */
     draft = null;
@@ -644,7 +644,7 @@ export class Transcript {
         return last === this.status ? this.status.previousElementSibling : last;
     }
     /**
-     * 0.99.9（参考 ZCode docs/ui-error-boundaries.md）：一条记录渲染出错只影响它自己。
+     * 内部实现说明
      * 以前某一条的数据不对（旧版本存档、异常的工具结果）会让 add 抛出，打开会话时后面的内容全都不显示、看起来像白屏。
      * 现在这一条换成一行说明（可复制错误），其余照常显示；patch / 流式刷新同样兜住。
      */
@@ -831,7 +831,7 @@ export class Transcript {
         }
         if (!this.pendingOut.size)
             return;
-        // Read geometry before writing. Scrolling up in a long result pauses
+        // 内部实现说明
         // auto-follow for that result without affecting the main transcript.
         const changes = [];
         for (const id of this.pendingOut) {

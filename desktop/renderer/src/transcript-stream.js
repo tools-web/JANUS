@@ -22,7 +22,7 @@ function appendTarget(st, text) {
         const tail = text.slice(st.done);
         return /^\p{L}/u.test(tail) && !delimiter.test(tail) ? { plain: last.firstChild } : null;
     }
-    // Keep the toolbar and horizontal scroll position stable during long
+    // 内部实现说明
     // code blocks. The closing fence (or final patch) restores full highlighting.
     if (!last.matches?.('.codeblock') || text.slice(st.scan).trimStart().startsWith(st.blocks.fence)) return null;
     const meta = last.querySelector('.cb-meta');
@@ -58,7 +58,7 @@ function appendDelta(st, text, delta) {
     return true;
 }
 
-// Keep the scrolling <pre>, fold state and focused buttons when the complete
+// 内部实现说明
 // highlighter catches up. A language change needs an entirely new toolbar.
 function updateCode(old, fresh) {
     if (!old?.matches?.('.codeblock') || !fresh?.matches?.('.codeblock') ||

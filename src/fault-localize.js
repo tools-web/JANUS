@@ -1,7 +1,7 @@
 /**
  * 2026 分层栈追踪与编译错误故障定位引擎（Hierarchical Fault Localization）
  *
- * 参考架构：Agentless (UIUC) × RepoGraph (ICLR) × Moatless Tools (SWE-bench SOTA)
+ * 内部实现说明
  * 解决痛点：面对报错栈（Node/V8、Python Traceback、Go panic、Rust backtrace、Java/C#、TS/C++ 编译报错），
  *           传统 Agent 往往盲目 Grep/通读整文件浪费 5~12 轮上下文。
  *           本模块确定性剥离第三方库/运行时噪声帧，精准定位仓库内源码帧 → 所属外层函数签名 → 行号上下文切片 → 本地导入依赖。

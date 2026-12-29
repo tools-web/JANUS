@@ -206,7 +206,7 @@ export function showMenu(anchor, items, opts = {}) {
     if (opts.width)
         el.style.width = `${opts.width}px`;
     let sel = -1;
-    // Keep the popover itself, scroll position and keyboard focus across live plan updates.
+    // 内部实现说明
     const update = items => {
         const focusIndex = buttons.indexOf(document.activeElement), scroll = el.scrollTop;
         const wasFooter = focusIndex >= 0 && focusIndex === buttons.length - 1;

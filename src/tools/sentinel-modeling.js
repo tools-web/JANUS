@@ -1,4 +1,4 @@
-// 业务建模工具（全链哨兵双视角建模的 Agent 入口，逻辑在 ../sentinel-modeling.js）。
+// 内部实现说明
 // 模型落盘 ${SOLO_HOME}/sentinel/models/<id>.json，主 / 子 Agent 按同一个 id 共享读；不指定 id 时用「本工作目录」对应的那一个。
 // 另挂本地 POC 模板检索（poc_search / poc_read）：参考材料，不是现成的攻击。
 import fs from 'node:fs';

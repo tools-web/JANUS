@@ -159,7 +159,7 @@ export function saveSessionAsync(s) {
     return tracked;
 }
 /**
- * 2.6.6（参考 Claude Code 2.1.330“末条消息时间戳缺失 / 无效时恢复会话打开是空的”）：时间统一成毫秒数字。
+ * 内部实现说明
  * 数字原样；纯数字字符串、ISO 日期字符串解析；其他（null、"abc"、NaN、负数）用 fallback。
  * 以前会话文件里的 updated 是字符串或缺失时，侧栏出“NaN 年 NaN 月”“NaNmo”，排序也乱（今天的会话排到最底下）。
  */
@@ -384,7 +384,7 @@ export function listSessions(cwd, limit = 20, host, includeIds = []) {
     return out.sort((a, b) => (toMs(b.updated, 0) - toMs(a.updated, 0))).slice(0, limit);
 }
 /**
- * 2.6.79（对齐 dsh-v0.2.3-alpha.4 会话续跑发现能力）：
+ * 内部实现说明
  * 确定性判断一条已保存会话是否处于“上次运行被中断 / 等待工具完成 / 持续目标仍未收尾”的可续跑状态。
  * 绝不自动发请求，只返回结构化诊断供界面或启动恢复提示用户显式确认继续。
  */

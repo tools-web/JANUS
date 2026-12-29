@@ -39,7 +39,7 @@
 .wfd-caption { display: grid; gap: 6px; }
 .wfd-save .wfd-actions { padding-top: 14px; border-top: 1px solid var(--line); }
 
-/* The list and the step summary each have a scroll area. */
+/* 内部实现说明 */
 .dialog.wfd-window:has(.wfd-library) > h3 { display: none; }
 .wfd-library { display: flex; flex-direction: column; min-height: 0; height: min(670px, 82dvh); }
 .wfd-head { flex: none; border-bottom: 1px solid var(--line); padding: 13px 17px 13px 20px; }

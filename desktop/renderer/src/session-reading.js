@@ -110,7 +110,7 @@ export function sessionReading({ scroller, transcript, following, setFollowing, 
     }
 
     // Native window resizing reports its new width after layout. Capture a
-    // resting anchor once at scroll end, never while the wheel is moving.
+    // 内部实现说明
     scroller.addEventListener('scrollend', () => {
         resting = rendered && !following() ? held || locate(scroller, transcript) : null;
     });

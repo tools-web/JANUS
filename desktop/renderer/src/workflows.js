@@ -437,7 +437,7 @@ function bindDailyDraft(keyFor, loc, fields, invalidate, busy) {
         undoBtn.hidden = !undo;
     }
     // The user may be editing the short second field while reading a long first one.
-    // Keep selections and scroll offsets per field, not just for the last focused input.
+    // 内部实现说明
     function snapshot() {
         return { values: fields.map(f => f.el.value), active,
             views: fields.map(({ el }) => ({
@@ -464,7 +464,7 @@ function bindDailyDraft(keyFor, loc, fields, invalidate, busy) {
     function focus(data) {
         fields[active].el.focus();
         // Setting a selection before mounting the dialog, or focusing a field,
-        // can reset its scroll offset. Reapply after layout and focus.
+        // 内部实现说明
         restoreScroll(data);
     }
     function restore(message) {
@@ -1663,7 +1663,7 @@ export function workflowCard(run, a) {
                 a.jumpStep ? h('button', { class: 't clickable', type: 'button', title: s.title + ' · 跳到对话中的这一步',
                     'aria-label': '跳到第 ' + (i + 1) + ' 步 ' + s.title, onclick: () => a.jumpStep(i) }, s.title)
                     : h('span', { class: 't', title: s.title }, s.title),
-                s.kind === 'agent' && s.agent ? agentChip(s.agent) : s.kind === 'parallel' ? h('span', { class: 'achip ag-gray' }, h('i'), (s.branches ?? []).join(' · ') || '并行') : s.kind === 'command' ? h('span', { class: 'achip ag-gray' }, h('i'), '命令') : s.kind === 'approval' ? h('span', { class: 'achip ag-gray' }, h('i'), '确认') : s.kind === 'review' ? agentChip(s.agent ?? 'reviewer') : null,
+                s.kind === 'agent' && s.agent ? agentChip(s.agent) : s.kind === 'parallel' ? h('span', { class: 'achip ag-gray' }, h('i'), (s.branches ?? []).join(' · ') || '并行') : s.kind === 'team' ? h('span', { class: 'achip ag-blue' }, h('i'), `团队 · ${(s.tasks ?? []).length || 1}任务`) : s.kind === 'ralph' ? h('span', { class: 'achip ag-purple' }, h('i'), `Ralph ×${s.maxRounds ?? 5}`) : s.kind === 'command' ? h('span', { class: 'achip ag-gray' }, h('i'), '命令') : s.kind === 'approval' ? h('span', { class: 'achip ag-gray' }, h('i'), '确认') : s.kind === 'review' ? agentChip(s.agent ?? 'reviewer') : null,
                 visits ? h('span', { class: 'wf-visits', title: `已执行 ${visits} 次` }, `×${visits}`) : null,
                 h('span', { class: 'grow' }),
                 s.durationMs ? h('span', { class: 'wf-dur' }, fmtDur(s.durationMs)) : null,

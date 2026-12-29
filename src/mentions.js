@@ -9,7 +9,7 @@ const MAX_DIR_ENTRIES = 300;
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} bytes`);
 const hex = (buf) => [...buf.subarray(0, 16)].map(b => b.toString(16).padStart(2, '0')).join(' ');
 /**
- * 0.99.46（参考 Claude Code 2.1.332 “@ 提到的文件被悄悄丢掉”）：以前这几种情况模型什么都收不到，连用户提了个文件都不知道 ——
+ * 内部实现说明
  * 二进制文件（CTF 的 .bin / .elf / .pcap 最常见）、读失败（Windows 上被别的程序占用）。现在都留一行说明：
  * 多大、开头几个字节、该用什么工具看。目录超过 300 项写明还有多少没列；图片先缩进模型上限（以前 ≥5MB 的图
  * 被说成“太大，用 Read 的 offset/limit”）。
@@ -17,7 +17,7 @@ const hex = (buf) => [...buf.subarray(0, 16)].map(b => b.toString(16).padStart(2
 function binaryNote(shown, bytes, head) {
     return `[${shown} is a binary file (${size(bytes)}), not attached as text${head?.length ? `; first bytes: ${hex(head)}` : ''}. Inspect it with tools (e.g. Bash: file / xxd / strings, or the analysis tools).]`;
 }
-/** 0.99.47（参考 Claude Code 2.1.331）：@file#10-12 / @file#L10-L12 / @file#42 只附这几行（以前找一个叫 “file#10-12” 的文件，找不到就悄悄跳过） */
+/** 0.99.47：@file#10-12 / @file#L10-L12 / @file#42 只附这几行（以前找一个叫 “file#10-12” 的文件，找不到就悄悄跳过） */
 const RANGE = /^(.+?)#L?(\d+)(?:-L?(\d+))?$/i;
 const MAX_RANGE_LINES = 2000;
 function lineRange(shown, text, from, to) {

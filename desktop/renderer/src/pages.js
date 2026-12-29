@@ -80,7 +80,7 @@ export async function editInstructions(loc) {
         ta.value = m.project;
         const close = openDialog({
             title: `${locName(loc)} 的项目说明`,
-            message: `${m.projectPath}\nJANUS 每次在这个项目里开会话都会读它（同目录的 AGENTS.md、CLAUDE.md 也会读）。`,
+            message: `${m.projectPath}\nJANUS 每次在这个项目里开会话都会读它（同目录的 AGENTS.md、DEEPSEEK.md 也会读）。`,
             wide: true,
             body: h('div', null, ta, h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => close() }, '取消'), h('button', { class: 'btn primary', onclick: async () => {
                     try {
@@ -246,7 +246,7 @@ export function taskForm(t, done) {
         runnable.map(p => h('option', { value: p.name }, `${p.name} · ${p.model}${isLocalProfile(p) ? '（本机）' : ''}`)),
         t?.provider && !runnable.some(p => p.name === t.provider) ? h('option', { value: t.provider }, `${t.provider}（已不可用）`) : null);
     modelSel.value = t?.provider ?? '';
-    // 前置检查（参考 Agent-Autoloop）：没变化就不叫醒模型
+    // 内部实现说明
     const check = h('input', { class: 'input', value: t?.check ?? '', placeholder: '可选，例如 python check_new.py', style: 'font-family: var(--mono)' });
     const checkField = h('div', { style: 'display:flex; flex-direction:column; gap:6px' }, check, h('div', { class: 'field-hint' }, '到点先在项目目录里跑这条命令（和 Agent 同一个 shell）：退出码 0 才叫醒模型，输出作为资料附在提示词后；非 0 就跳过这一次，不花 token。适合“有新题 / 新告警才处理”这类轮询。'));
     // 做什么：提示词，或者一个工作流（带输入）

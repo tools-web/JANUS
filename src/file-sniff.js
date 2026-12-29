@@ -1,4 +1,4 @@
-// 0.99.53（参考 Claude Code 2.1.329 “MCP 服务器或网站以 application/octet-stream 发来的 PDF、图片、docx/xlsx/pptx
+// 内部实现说明
 // 被存成 .bin，Claude 读不了”）：按文件头认出常见格式，存盘时给对扩展名 —— Read 是按扩展名决定怎么打开的。
 /** 按开头的字节认格式，返回扩展名（带点）；认不出返回 undefined。可执行文件不给 .exe 之类（免得被双击运行） */
 export function sniffExt(buf) {
@@ -37,7 +37,7 @@ export function sniffExt(buf) {
         return '.rar';
     if (ascii(257, 262) === 'ustar')
         return '.tar';
-    // 1.1.3（参考 OpenCode 2.4.2）：PDF 规范允许文件头前有最多 1024 字节别的数据（CTF 题常故意在前面塞东西）。
+    // 内部实现说明
     // 放在最后：开头就是 PNG / ZIP 等签名的（多格式拼接文件）按开头的算
     if (buf.subarray(0, 1024).includes('%PDF-'))
         return '.pdf';

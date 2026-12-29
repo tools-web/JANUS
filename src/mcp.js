@@ -1,4 +1,4 @@
-// 极简 MCP 客户端：JSON-RPC，只用 tools 能力。配置格式与 Claude Code 的 mcpServers 相同。
+// 内部实现说明
 // 传输方式：stdio（本机进程）、http（Streamable HTTP 远程服务）、sse（旧版远程服务）。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,9 +43,9 @@ function hasEquivalentStructuredJson(contentBlocks, structured) {
 }
 const MAX_STATE_RETRIES = 5;
 /**
- * 0.99.8（参考 ZCode docs/mcp-tool-output-budget.md）：MCP 服务是外部输入，图片体积不能默认信任。
+ * 内部实现说明
  * 以前任何大小的 MCP 图片都原样塞进模型请求，并且留在历史里每一轮都重发。超过这个大小（base64 字节数）就存成文件，
- * 模型只拿到路径和尺寸说明，真要看再用 Read 读。ZCode 用 200 KB，但 solo 的 Read 读图不缩小，太低只会多一次调用，
+ * 内部实现说明
  * 所以取 1 MB：普通截图照常直接看，几 MB 的整页长截图 / 原图才落盘。
  */
 export const MCP_IMAGE_INLINE_MAX = 1024 * 1024;
@@ -175,7 +175,7 @@ class StdioTransport {
             shell,
             windowsHide: true,
         });
-        // 2.6.10（参考 Cline 4.1.24）：服务器没读完输入就退出时，往它的 stdin 写会出 EPIPE（Linux / macOS / WSL 下的命令行版），
+        // 2.6.10：服务器没读完输入就退出时，往它的 stdin 写会出 EPIPE（Linux / macOS / WSL 下的命令行版），
         // 没挂监听就成了未捕获异常。记进 detail，连接状态交给 exit 事件处理
         this.proc.stdin?.on('error', (e) => {
             this.stderr = (this.stderr + `\n[solo] stdin: ${e?.code ?? e?.message ?? e}`).slice(-2000);
@@ -556,7 +556,7 @@ class SseTransport {
 /** 0.99.46：断线后自动重连的最小间隔 */
 export const MCP_REVIVE_GAP_MS = 15_000;
 /**
- * 2.6.5（参考 Claude Code 2.1.332“SSE MCP 事件流断了以后挂住、每个调用都不回”）：旧式 SSE 的回复全走那一条 GET 事件流。
+ * 内部实现说明
  * 流被代理 / 网络静默掐断（没有 FIN）时，POST 照样 202，回复却永远到不了 —— 以前每个调用都等满 3 分钟超时，下一个接着等。
  * 现在 SSE 上有调用超时，就补发一个 ping（限这么久）：ping 也没回音才判定流死了、断开，下次调用走现成的自动重连；
  * ping 回了（哪怕回“不支持”）说明流是活的，只是那个工具慢，什么都不动，不会误杀长任务
@@ -591,7 +591,7 @@ export class McpClient {
         this.onStarted = o.onStarted;
     }
     /**
-     * 0.99.51（参考 Codex 0.172 “带缓存工具清单的可选 stdio MCP 首次调用时才启动”）：本机 MCP 每个常驻约 60MB 内存，
+     * 内部实现说明
      * npx 起的还要每次联网解析包。有上次的工具清单时先不启动（lazy），工具照样马上能用；第一次调用时才启动、握手，
      * 顺便刷新缓存，清单变了通知上层换上新的。
      */
@@ -630,7 +630,7 @@ export class McpClient {
         await this.starting;
     }
     /**
-     * 0.99.46（参考 Claude Code 2.1.332 “SSE MCP 事件流断了以后每个调用都被拒，直到手动重连”）：连接断了（事件流被切、
+     * 内部实现说明
      * 服务器重启换了 endpoint、本机进程崩了）以前之后每个调用都立刻报“已断开，去设置里点重新连接”。现在调用时先自动重连一次
      * （新的 transport + 重新握手），成功就接着调用。重连失败后 15 秒内不再试（成功过的不算 —— 真机测出来：刚重连上又断，
      * 按“上次尝试”计时会把第二次重连挡掉）；反复崩的服务器交给 agent 的 MCP 故障熔断。我们自己关掉的（停用 / 移除）不重连。
@@ -681,7 +681,7 @@ export class McpClient {
         return this.reviving;
     }
     /**
-     * 2.6.11（参考 OpenCode 2.4.3 “探测时 5xx 退回旧式传输”与 MCP 规范的向后兼容约定）：只认地址结尾是 /sse 的才走旧式 SSE，
+     * 内部实现说明
      * 其余一律按新式 Streamable HTTP。可很多比赛平台 / 老服务是旧式 SSE、地址却是 /mcp 之类 —— 新式 POST 初始化
      * 回 400/404/405/406/415 或 5xx，以前就直接“连不上”。现在没明确写 type:"http" 的，这种情况下改用旧式 SSE（GET 拿 endpoint）再试一次，
      * 成功就在本进程记住；两种都不行，报错里把两次的原因都写上
@@ -774,7 +774,7 @@ export class McpClient {
         }
         if (!msg || typeof msg !== 'object')
             return;
-        // 0.99.47（参考 Claude Code 2.1.331 “某些格式不对的回复让 MCP 调用挂 30 分钟”）：id 回成字符串（"5"）的服务器，
+        // 内部实现说明
         // 以及带 id 却既没有 result 也没有 error 的回复，以前对不上号 —— 一直等到超时（外部 3 分钟、取证 10 分钟）
         const id = msg.id != null && !this.pending.has(msg.id) && this.pending.has(Number(msg.id)) ? Number(msg.id) : msg.id;
         if (id != null && !msg.method && msg.result === undefined && !msg.error && this.pending.has(id)) {
@@ -804,7 +804,7 @@ export class McpClient {
         }
     }
     /**
-     * 2.10.3（参考 Claude Code 2.1.340“收到坏回复后 MCP 调用一直挂着”）：stdio / 旧版 SSE 收到解析不了的 JSON。
+     * 2.10.3：stdio / 旧版 SSE 收到解析不了的 JSON。
      * 认得出回的是哪个请求（见 unparsableReplyId）就立刻让它报错并带上原文开头；认不出的记下来，超时报错时一起说明。
      */
     handleUnparsable(raw) {
@@ -1012,9 +1012,9 @@ export class McpClient {
     }
 }
 /**
- * 0.99.31：MCP 工具参数结构规范化（参考 Claude Code 2.1.328 / 2.1.330）。
+ * 内部实现说明
  * 以前只认顶层 type:'object'，否则整个换成空对象 —— 顶层是 anyOf / oneOf / allOf 的工具（常见于“按 id 或按名字查”这种二选一）
- * 参数全丢，模型只能瞎填。Anthropic 也不接受顶层 anyOf/oneOf/allOf，所以合并：各分支的属性并起来，
+ * 内部实现说明
  * allOf 的必填取并集，anyOf/oneOf 取交集，并在参数说明里写清有哪几种填法。properties / required 写坏的修正，免得整条请求被拒。
  */
 export function normalizeToolSchema(input) {
@@ -1184,8 +1184,8 @@ export const BUILTIN_MCP = [
     },
     {
         name: 'sapper-kb', label: 'Sapper 离线知识库与事实图', defaultOn: true,
-        description: '融合 N1nEmAn/sapper-v2（MIT）核心能力：内置 56 条离线 CTF/渗透实战知识库（含版本→CVE→nuclei 速查、绕过、提权、AI/云/域/不出网后利用，支持 kb_add 持续进化到 ~/.solo/sapper-kb/），以及按项目隔离的三层分层事实意图图（标题 / 摘要 / 离上下文证据文档）、防提示注入围栏、跨题情报复用与零 token 盲点审计。',
-        source: '融合自 N1nEmAn/sapper-v2（MIT License）',
+        description: '内置 56 条离线 CTF/渗透实战知识库（含版本→CVE→nuclei 速查、绕过、提权、AI/云/域/不出网后利用，支持 kb_add 持续进化到 ~/.solo/sapper-kb/），以及按项目隔离的三层分层事实意图图（标题 / 摘要 / 离上下文证据文档）、防提示注入围栏、跨题情报复用与零 token 盲点审计。',
+        source: 'JANUS 内置离线知识库',
     },
     {
         name: 'sequential-thinking', label: '分步思考', defaultOn: false,

@@ -296,7 +296,7 @@ async function settleFGSWorkLink(link, { status = 'paused', reason = '' } = {}) 
 }
 
 /**
- * One bounded FGS controller supporting ARTEX 4-stage controllable orchestration
+ * 内部实现说明
  * (opt-in: when orchestration is unset, behavior 100% identical to original FGS).
  */
 export async function runFGS({
@@ -427,7 +427,7 @@ export async function runFGS({
             if (parsed) {
                 const verdict = ['approve', 'reject', 'discuss'].includes(parsed.verdict) ? parsed.verdict : heuristics.verdict;
                 const relevance = ['high', 'medium', 'low'].includes(parsed.relevance) ? parsed.relevance : heuristics.relevance;
-                // Static high-risk floor cannot be downgraded by model output (jaykwok/ARTEX v1.0.4 static re-check)
+                // 内部实现说明
                 const risk = heuristics.risk === 'high'
                     ? 'high'
                     : (['low', 'medium', 'high'].includes(parsed.risk) ? parsed.risk : heuristics.risk);

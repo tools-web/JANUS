@@ -871,8 +871,8 @@ function armWait(r, delay=WAIT_MS) {
             '可以继续等待或停止请求；不会自动重试。';
     },delay);
 }
-// Rewrapping a long plain-text reply and measuring its scroll region on every
-// display frame competes with scrolling/typing, particularly on high-Hz screens.
+// 内部实现说明
+// 内部实现说明
 // Keep the first fragment on the next frame. Coalesce only an already-long
 // visible reply; terminal events and explicit stop still call flush directly.
 const LONG_REPLY_CHARS=8192, LONG_REPLY_PAINT_MS=50;
@@ -888,7 +888,7 @@ function queuePaint(owner) {
     }
     frame=requestAnimationFrame(onFrame);
 }
-// The existing node owns the selection, find highlights, code ranges and scroll
+// 内部实现说明
 // position. Keep it until actual replacement text is painted. Never copy that
 // reply into the pending request, especially after a one-turn private exchange.
 function beginReply() {
@@ -911,7 +911,7 @@ function flush() {
         if (!run.buffer.isWellFormed()) return;
         beginReply();
     }
-    // Read the real position before writing: a wheel/key scroll can precede its scroll event.
+    // 内部实现说明
     syncReplyScroll(); const follow=following;
     const text = run.buffer; run.buffer = ''; draft().reply += text;
     if (!output.firstChild) output.append(document.createTextNode(text));

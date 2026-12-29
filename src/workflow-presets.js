@@ -44,14 +44,14 @@ export const ENGINEERING_WORKFLOWS = [
     },
 ];
 
-// 全链哨兵（Full-Chain Sentinel v2.3.7）安全服务交付场景编排预设：
+// 内部实现说明
 // 覆盖 Web 渗透、攻防批量打点、自动化应急响应、业务建模、漏洞复现 5 类标准交付场景；
 // 每条默认绑定推荐 HTML 报告模板且标记 requiresReportTemplate: true，严格保留现有 RoE 护栏与复核门禁。
 export const SENTINEL_DELIVERY_WORKFLOWS = [
     {
         id: 'sentinel-web-pentest',
         name: '全链哨兵 · Web 深度渗透交付',
-        description: 'Work 攻防交付：吸收全链哨兵 Web 渗透规范——RoE 范围核验 → 资产测绘与指纹收敛 → 入口与鉴权边界建模 → 零破坏深度漏洞挖掘（RCE 仅无害验证）→ 复核与一键复现脚本检查 → 绑定 HTML 渗透报告模板交付。',
+        description: 'Work 攻防交付：RoE 范围核验 → 资产测绘与指纹收敛 → 入口与鉴权边界建模 → 零破坏深度漏洞挖掘（RCE 仅无害验证）→ 复核与一键复现脚本检查 → 绑定 HTML 渗透报告模板交付。',
         icon: 'shield',
         mode: 'work',
         category: 'security',
@@ -91,7 +91,7 @@ export const SENTINEL_DELIVERY_WORKFLOWS = [
     {
         id: 'sentinel-attack-defense',
         name: '全链哨兵 · 攻防批量打点工程',
-        description: 'Work 攻防工程：吸收全链哨兵攻防 Web 打点指挥思路——目标去重与优先级分级（自研系统 > 通用系统/OA > CMS/门户）→ 人工确认清单与红线 → 分层打点与立足点验证 → 独立复核 → 绑定红队演练 HTML 模板交付。',
+        description: 'Work 攻防工程：目标去重与优先级分级（自研系统 > 通用系统/OA > CMS/门户）→ 人工确认清单与红线 → 分层打点与立足点验证 → 独立复核 → 绑定红队演练 HTML 模板交付。',
         icon: 'target',
         mode: 'work',
         category: 'security',
@@ -130,7 +130,7 @@ export const SENTINEL_DELIVERY_WORKFLOWS = [
     {
         id: 'sentinel-auto-ir',
         name: '全链哨兵 · 自动化应急响应与取证',
-        description: 'Work 应急取证：吸收全链哨兵应急响应硬性只读边界——范围与只读红线确认 → 主机/Web/日志只读取证与哈希留存 → 跨源时间线与 IOC 研判 → 证据复核 → 绑定应急响应 HTML 模板交付（只出建议、绝不动生产）。',
+        description: 'Work 应急取证：范围与只读红线确认 → 主机/Web/日志只读取证与哈希留存 → 跨源时间线与 IOC 研判 → 证据复核 → 绑定应急响应 HTML 模板交付（只出建议、绝不动生产）。',
         icon: 'alert',
         mode: 'work',
         category: 'forensics',
@@ -170,7 +170,7 @@ export const SENTINEL_DELIVERY_WORKFLOWS = [
     {
         id: 'sentinel-business-model',
         name: '全链哨兵 · 业务建模与逻辑漏洞审计',
-        description: 'Work 代码与业务审计：吸收全链哨兵源代码审计与业务建模方法——架构与入口识别 → 接口/实体/状态机/鉴权矩阵业务建模 → RCE 与 OWASP Source→Sink 审计 → 跨接口越权与逻辑漏洞审计 → 复核 → 绑定 Web 审计 HTML 模板交付。',
+        description: 'Work 代码与业务审计：架构与入口识别 → 接口/实体/状态机/鉴权矩阵业务建模 → RCE 与 OWASP Source→Sink 审计 → 跨接口越权与逻辑漏洞审计 → 复核 → 绑定 Web 审计 HTML 模板交付。',
         icon: 'code',
         mode: 'work',
         category: 'security',
@@ -210,7 +210,7 @@ export const SENTINEL_DELIVERY_WORKFLOWS = [
     {
         id: 'sentinel-vuln-repro',
         name: '全链哨兵 · 漏洞复现与 1day 对照实证',
-        description: 'Work 实证交付：吸收全链哨兵开源 1day 复现指挥思路——漏洞版/修复版源码 Diff 定位 → 隔离构造最小一键复现脚本 → 双版本实跑对照（触发 vs 阻断）→ 独立核验裁决 → 绑定 HTML 报告模板交付。',
+        description: 'Work 实证交付：漏洞版/修复版源码 Diff 定位 → 隔离构造最小一键复现脚本 → 双版本实跑对照（触发 vs 阻断）→ 独立核验裁决 → 绑定 HTML 报告模板交付。',
         icon: 'bug',
         mode: 'work',
         category: 'security',
@@ -249,8 +249,8 @@ export const SENTINEL_DELIVERY_WORKFLOWS = [
     },
 ];
 
-// ───────────────────────── 全链哨兵 · 安全服务交付预设 ─────────────────────────
-// 对照全链哨兵 v2.3.7 的「交付场景 → 报告模板」绑定：五类服务（Web 渗透、攻防批量打点、
+// 内部实现说明
+// 内部实现说明
 // 自动化应急响应、业务建模、漏洞复现）都产出 HTML 报告，所以每个预设都带
 // requiresReportTemplate + reportTemplate.required，workflow.js 的 newRun 会强制校验
 // reportTemplateId（内置 tpl-* 或经 registerReportTemplate 注册、外部校验器放行的模板）。

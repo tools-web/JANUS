@@ -1,5 +1,5 @@
-// 从 Claude Code / Codex 导入配置：权限规则、Hooks、MCP 服务器、模型服务、全局说明。
-// 只读取它们的配置文件，导入时合并进 solo 的配置（已有的同名项不覆盖）。
+// 从本机 DeepSeek Harness (~/.dsh) 导入配置：权限规则、Hooks、MCP 服务器、模型服务、全局说明。
+// 只读取本地配置文件，导入时合并进 JANUS 的配置（已有的同名项不覆盖）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +24,7 @@ const json = (p) => {
         return null;
     }
 };
-// ── 极简 TOML 解析（够读 Codex 的 config.toml：表、字符串、数字、布尔、字符串数组、行内表） ──
+// ── 极简 TOML 解析（表、字符串、数字、布尔、字符串数组、行内表） ──
 export function parseToml(text) {
     const root = {};
     let cur = root;
@@ -66,7 +66,6 @@ export function parseToml(text) {
         const eq = line.indexOf('=');
         if (eq < 0)
             continue;
-        // 多行数组 / 行内表：凑齐括号
         let raw = line.slice(eq + 1);
         while (depth(raw) > 0 && i + 1 < lines.length)
             raw += ' ' + stripComment(lines[++i]).trim();
@@ -143,70 +142,48 @@ function splitTop(s) {
         out.push(cur.trim());
     return out;
 }
-function claudeCode() {
+function deepseekHarnessConfig() {
     const out = {};
-    const settings = json(path.join(home, '.claude', 'settings.json')) ?? {};
-    const allow = (settings.permissions?.allow ?? []).filter((x) => typeof x === 'string');
-    const deny = (settings.permissions?.deny ?? []).filter((x) => typeof x === 'string');
+    const dshDir = path.join(home, '.dsh');
+    const settings = json(path.join(dshDir, 'config.json')) ?? json(path.join(dshDir, 'settings.json')) ?? {};
+    const allow = (settings.permissions?.allow ?? settings.allow ?? []).filter((x) => typeof x === 'string');
+    const deny = (settings.permissions?.deny ?? settings.deny ?? []).filter((x) => typeof x === 'string');
     if (allow.length || deny.length)
         out.permissions = { allow, deny };
     if (settings.hooks && typeof settings.hooks === 'object') {
-        const supported = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop', 'SessionStart'];
+        const supported = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop', 'StopFailure', 'SessionStart', 'PreCompact', 'SubagentStop'];
         const hooks = Object.fromEntries(Object.entries(settings.hooks).filter(([k, v]) => supported.includes(k) && Array.isArray(v)));
         if (Object.keys(hooks).length)
             out.hooks = hooks;
     }
     const env = settings.env ?? {};
-    const key = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
-    if (env.ANTHROPIC_BASE_URL || key) {
-        const p = { type: 'anthropic', baseURL: env.ANTHROPIC_BASE_URL || undefined, model: env.ANTHROPIC_MODEL || settings.model || undefined };
-        if (env.ANTHROPIC_AUTH_TOKEN)
-            p.authToken = env.ANTHROPIC_AUTH_TOKEN;
-        if (env.ANTHROPIC_API_KEY)
-            p.apiKey = env.ANTHROPIC_API_KEY;
-        out.provider = { name: 'claude-code', profile: p };
+    const key = env.DEEPSEEK_API_KEY || settings.apiKey || settings.deepseekApiKey;
+    const baseURL = env.DEEPSEEK_BASE_URL || settings.baseURL || settings.baseUrl;
+    const model = env.DEEPSEEK_MODEL || settings.model;
+    if (baseURL || key || model) {
+        const isMessages = !baseURL || /\/anthropic\b/i.test(baseURL);
+        const p = {
+            type: isMessages ? 'anthropic' : 'openai',
+            baseURL: baseURL || (isMessages ? 'https://api.deepseek.com/anthropic' : 'https://api.deepseek.com'),
+            model: model || (isMessages ? 'deepseek-v4-pro' : 'deepseek-reasoner'),
+            ...(key ? { apiKey: key } : {}),
+        };
+        out.provider = { name: 'deepseek-dsh', profile: p };
     }
-    const cj = json(path.join(home, '.claude.json')) ?? {};
+    const mcpSrc = { ...(settings.mcpServers ?? {}), ...(json(path.join(dshDir, 'mcp.json'))?.mcpServers ?? {}) };
     const mcp = {};
-    for (const [name, s] of Object.entries(cj.mcpServers ?? {})) {
+    for (const [name, s] of Object.entries(mcpSrc)) {
         if (s?.command && (!s.type || s.type === 'stdio'))
             mcp[name] = { command: s.command, args: s.args, env: s.env };
     }
     if (Object.keys(mcp).length)
         out.mcp = mcp;
-    const md = read(path.join(home, '.claude', 'CLAUDE.md'));
-    if (md?.trim())
-        out.memory = { path: path.join(home, '.claude', 'CLAUDE.md'), text: md.trim() };
-    return out;
-}
-function codex() {
-    const out = {};
-    const t = read(path.join(home, '.codex', 'config.toml'));
-    if (t) {
-        let c = {};
-        try {
-            c = parseToml(t);
-        }
-        catch { }
-        const mcp = {};
-        for (const [name, s] of Object.entries(c.mcp_servers ?? {})) {
-            if (s?.command)
-                mcp[name] = { command: s.command, args: s.args, env: s.env };
-        }
-        if (Object.keys(mcp).length)
-            out.mcp = mcp;
-        const pname = c.model_provider;
-        const prov = pname ? c.model_providers?.[pname] : undefined;
-        if (prov?.base_url) {
-            out.provider = {
-                name: `codex-${String(pname).replace(/[^\w-]/g, '-')}`,
-                profile: { type: 'openai', baseURL: prov.base_url, model: c.model, apiKey: prov.env_key ? `env:${prov.env_key}` : undefined },
-            };
-        }
+    const mdPath = [path.join(dshDir, 'AGENTS.md'), path.join(dshDir, 'DEEPSEEK.md')].find(p => read(p)?.trim());
+    if (mdPath) {
+        const md = read(mdPath);
+        if (md?.trim())
+            out.memory = { path: mdPath, text: md.trim() };
     }
-    const md = read(path.join(home, '.codex', 'AGENTS.md'));
-    if (md?.trim())
-        out.memory = { path: path.join(home, '.codex', 'AGENTS.md'), text: md.trim() };
     return out;
 }
 function candidates(src, source, prefix) {
@@ -218,18 +195,18 @@ function candidates(src, source, prefix) {
     if (src.mcp)
         out.push({ id: `${prefix}:mcp`, source, title: 'MCP 服务器', detail: Object.keys(src.mcp).join('、') });
     if (src.provider)
-        out.push({ id: `${prefix}:provider`, source, title: '模型服务', detail: `${src.provider.profile.baseURL ?? '官方地址'} · ${src.provider.profile.model ?? '默认模型'}（导入为「${src.provider.name}」）` });
+        out.push({ id: `${prefix}:provider`, source, title: '模型服务', detail: `${src.provider.profile.baseURL ?? '默认地址'} · ${src.provider.profile.model ?? '默认模型'}（导入为「${src.provider.name}」）` });
     if (src.memory)
         out.push({ id: `${prefix}:memory`, source, title: '全局说明', detail: `${src.memory.path}（${src.memory.text.length} 字），追加到 ~/.solo/SOLO.md` });
     return out;
 }
 export function detectImports() {
-    return [...candidates(claudeCode(), 'Claude Code', 'cc'), ...candidates(codex(), 'Codex', 'codex')];
+    return [...candidates(deepseekHarnessConfig(), 'DeepSeek Harness', 'dsh')];
 }
 export function applyImports(ids) {
     const raw = readJSON(PATHS.config, {});
     const done = [];
-    const sources = { cc: [claudeCode(), 'Claude Code'], codex: [codex(), 'Codex'] };
+    const sources = { dsh: [deepseekHarnessConfig(), 'DeepSeek Harness'] };
     for (const id of ids) {
         const [prefix, what] = id.split(':');
         const [src, label] = sources[prefix] ?? [];

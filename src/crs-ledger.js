@@ -1,7 +1,7 @@
 /**
- * 2026 DARPA AIxCC 自主网络推理系统（CRS）漏洞生命周期账本与 OASIS SARIF 2.1.0 导出引擎
+ * 内部实现说明
  *
- * 参考架构：DARPA AI Cyber Challenge (AIxCC) 决赛开源 CRS（Trail of Bits Buttercup / Shellphish ARTIPHISHELL / FuzzingBrain）
+ * 内部实现说明
  * 核心闭环：Bug Candidate（候选发现与去重聚类）→ Triage（分诊定级）→ PoV Verified（可运行触发脚本 + 崩溃/回执实证）
  *           → Patched（最小修复补丁）→ Regression Passed（PoV 已阻断且回归测试全绿）→ SARIF 2.1.0 标准化交付。
  */

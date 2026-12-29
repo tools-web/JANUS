@@ -26,7 +26,7 @@ function render(res, label) {
 export function makeWebFingerprintTool(host) {
     return {
         name: 'WebFingerprint',
-        description: `Offline, zero-network web/service fingerprinting (inspired by ChainReactors gogo / fingerprinthub): identify the exact product, framework and tech stack from an HTTP response you ALREADY captured, and compute the Shodan/FOFA/ZoomEye \`http.favicon.hash\` (MurmurHash3) from a favicon.
+        description: `Offline, zero-network web/service fingerprinting: identify the exact product, framework and tech stack from an HTTP response you ALREADY captured, and compute the Shodan/FOFA/ZoomEye \`http.favicon.hash\` (MurmurHash3) from a favicon.
 - Recon / asset-identification only (red & blue alike). It contacts NOTHING and sends no request; it only analyzes data you pass in, so it is always in-scope.
 - Use it FIRST to pin the stack, then drive targeted, minimal, in-scope authorized verification — don't blind-fuzz before the surface is fingerprinted.
 - Inputs: \`response\` (raw HTTP response or HTML/header text), or \`path\` (a saved response/page file, ≤512 KB), and/or \`favicon_path\` (a favicon.ico to hash). Optional \`url\` adds path-based signatures.`,

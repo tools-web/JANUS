@@ -73,7 +73,7 @@ export async function runGoalCheck(host, cwd, command, signal, onData) {
     };
 }
 // ───────────────────────── 持续目标（Persistent Goal）生命周期 ─────────────────────────
-// 对照全链哨兵 v2.3.7（f69ac3a 持续目标生命周期修复）把「谁在跑、跑到第几轮、这一轮算谁的用量、
+// 内部实现说明
 // 进程重启后怎么收尾」从 agent 循环里拆出来，做成纯状态机。agent.js 只负责发消息与计时，
 // 这里负责转换，所以五类问题都能在没有 Agent 的单测里复现和验证：
 //
@@ -90,7 +90,7 @@ export const GOAL_ROUNDS_MIN = 1;
 export const GOAL_ROUNDS_MAX = 99;
 /** 连续这么多轮一个工具都没调用，就认为模型在空转，暂停等用户。 */
 export const GOAL_NO_PROGRESS_LIMIT = 3;
-/** 同一个阻塞连续这么多轮才真正停下（与全链哨兵一致）。 */
+/** 内部实现说明 */
 export const GOAL_BLOCKED_STREAK_LIMIT = 3;
 /** 时间线只保留最近这么多轮；索引不能跟着数组长度走，否则压缩后会重号。 */
 export const GOAL_ROUNDS_KEPT = 60;
@@ -181,7 +181,7 @@ function newGoalId() {
 }
 
 /**
- * 新建持续目标。初始轮不占自动续跑预算（与全链哨兵一致）：
+ * 内部实现说明
  * roundLimit 是「续跑上限」，roundsUsed 只统计 continue 轮。
  */
 export function newPersistentGoal(input = {}) {
@@ -305,7 +305,7 @@ export function normalizePersistentGoal(raw) {
         .filter(Boolean)
         .slice(-GOAL_ROUNDS_KEPT);
     const limitRaw = raw.roundLimit ?? raw.maxRounds;
-    // 对照全链哨兵 f69ac3a：已通过续跑扩容超过 99 轮的上限在持久化恢复时不能被截断回 99，仅校验下界 >= 1（0 表示不限）。
+    // 内部实现说明
     const limitNum = Number(limitRaw);
     const roundLimit = limitRaw === 0
         ? 0
@@ -483,7 +483,7 @@ export function recordGoalProgress(goal, progress = {}, at = Date.now()) {
     return { ...next, rounds };
 }
 
-/** 同一轮内重复申报只算一次；跨轮同一阻塞才累加（与全链哨兵一致的轮次口径）。 */
+/** 内部实现说明 */
 export function recordGoalBlocker(goal, reason, at = Date.now()) {
     const current = normalizePersistentGoal(goal);
     if (!current) throw new Error('持续目标状态无效');
@@ -537,7 +537,7 @@ export function resumePersistentGoal(goal, extraRounds = GOAL_ROUNDS_DEFAULT, at
     if (!current) throw new Error('持续目标状态无效');
     if (current.status === 'active') return current;
     const extra = clampGoalRounds(extraRounds, GOAL_ROUNDS_DEFAULT);
-    // 对照全链哨兵 f69ac3a：显式续跑全量追加 extraRounds，允许突破 99 轮初始上限且重启恢复后保留。
+    // 内部实现说明
     const limit = current.roundLimit === 0 ? 0 : current.roundLimit + extra;
     const { endedAt: _endedAt, completion: _completion, blocked: _blocked, lastBlocker: _lastBlocker, noticeKey: _noticeKey, pauseReason: _pauseReason, pauseNote: _pauseNote, ...rest } = current;
     return {
@@ -874,7 +874,7 @@ export function goalSnapshot(goal, live = {}) {
 }
 
 /**
- * 会话级持续目标生命周期控制器（对照全链哨兵 v2.3.7 f69ac3a）：
+ * 内部实现说明
  * 统一封装停止屏障（stopping）、单飞调度、普通对话边界、用量/子 Agent 归属隔离、
  * 过期失败隔离、通知去重与自动模式联动；供 agent.js / manager.js 收口直连。
  */

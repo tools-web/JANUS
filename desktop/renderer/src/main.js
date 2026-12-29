@@ -57,6 +57,7 @@ import { openSapperKbModal } from './sapper-kb-modal.js';
 import { openShortcutsModal } from './shortcuts-modal.js';
 import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
 import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
+import { notifyTeamWorkbenchEvent, openTeamWorkbenchModal } from './team-workbench-modal.js';
 import { openDefenseLabModal } from './defense-lab-modal.js';
 import { openJavaAuditModal } from './java-audit-modal.js';
 import { openEnvCockpitModal } from './env-cockpit-modal.js';
@@ -105,7 +106,7 @@ const titleBtn = h('button', { class: 'ttl no-drag', title: '会话菜单' });
 const domainPill = h('button', { class: 'top-domain-pill no-drag', hidden: true });
 const wsBtn = h('button', { class: 'ws no-drag' });
 const crumbSep = h('span', { class: 'top-crumb-sep no-drag', hidden: true, 'aria-hidden': 'true' }, '/');
-// 0.80 UI：点步骤胶囊弹出整份执行计划（参考 Agent UI 的 Plan 卡），不用先开工作台
+// 0.80 UI：点步骤胶囊弹出整份执行计划卡，不用先开工作台
 const stepsPill = h('button', { class: 'steps-pill no-drag', hidden: true, onclick: () => planMenu() });
 // 2.6.65：赛题投放与平台自动爬题入口（会话顶栏常驻，支持中途加新题与盯新题徽标）
 const challengeBadge = h('span', { class: 'chal-badge', hidden: true });
@@ -132,7 +133,7 @@ const kbBtn = h('button', {
     title: '离线攻防知识库（Ctrl+Shift+K · Shift+点开盲点审计 · Alt+点开推理验证台）',
     onclick: (e) => openSapperModal(e.altKey ? 'reasoning' : e.shiftKey ? 'blindspot' : 'kb'),
 }, icon('shield'), h('span', { class: 'lbl' }, '知识库'));
-// 0.80 UI：运行状态（参考 Agent UI 的 Run 状态区）——在做什么 · 跑了多久；需要你处理时变琥珀色
+// 0.80 UI：运行状态区——在做什么 · 跑了多久；需要你处理时变琥珀色
 const runPill = h('button', { class: 'run-pill no-drag', hidden: true });
 // 2.10.4：顶栏运行胶囊里的呼吸点只建一次，每秒只改文字。以前每秒重画整个胶囊，点的动画每秒从头开始
 // （1.4 秒一呼吸永远播不完一轮，看着一跳一跳的）；窗口在后台时，新建的点也要等下一轮扫描才会停下
@@ -151,6 +152,21 @@ const termBtn = iconBtn('terminal', '终端（Ctrl+`）', () => toggleTerminal()
 termBtn.hidden = true;
 termBtn.setAttribute('aria-pressed', 'false');
 const topSep = h('span', { class: 'top-sep', hidden: true });
+// 2.38.0：多智能体协作团队状态胶囊 + DeepSeek Prefix Cache 实时命中率胶囊
+const teamPill = h('button', {
+    type: 'button',
+    class: 'team-pill no-drag',
+    hidden: true,
+    title: '打开多智能体协作团队工作台（Alt+T）',
+    onclick: () => openTeamWorkbench('board'),
+});
+const cachePill = h('button', {
+    type: 'button',
+    class: 'cache-pill no-drag',
+    hidden: true,
+    title: '打开 DeepSeek Harness 执行轨迹与缓存统计（Alt+J）',
+    onclick: () => openTeamWorkbench('trajectory'),
+});
 // 2.7.0：子 Agent 待细化 / 对话快捷胶囊（有子 Agent 处于 awaiting_user 或运行/待同步时显示）
 const subagentsPill = h('button', {
     class: 'pillbtn sc-top-pill no-drag',
@@ -158,7 +174,7 @@ const subagentsPill = h('button', {
     title: '打开子 Agent 对话抽屉，直接与子 Agent 对话并细化需求',
     onclick: () => openSubagentChat(),
 });
-// 2.7.0：仿 ZCode 顶栏快捷「打开工作区文件夹」分裂按钮（左键直开资源管理器，右侧箭头下拉选终端/编辑器/复制路径）
+// 2.7.0：顶栏快捷「打开工作区文件夹」分裂按钮（左键直开资源管理器，右侧箭头下拉选终端/编辑器/复制路径）
 function zcodeFolderSvg() {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
@@ -265,7 +281,7 @@ const focusBtn = h('button', {
 }, icon('eye'), h('span', null, '退出专注'));
 const { el: topbar, anchor: toolbarAnchor } = createSessionToolbar({
     leadBtns, wsBtn, crumbSep, titleBtn, domainPill, runPill, statusBar,
-    subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
+    teamPill, cachePill, subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
     focusBtn, topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
 });
 const scroller = h('div', { class: 'scroller' });
@@ -1027,6 +1043,42 @@ function openSubagentChat(taskOrRef = null) {
     }
     return void subagentChat.open(sid, typeof taskOrRef === 'string' ? taskOrRef : '');
 }
+function openTeamWorkbench(tab = 'board', extra = {}) {
+    const v = currentView();
+    openTeamWorkbenchModal(tab, {
+        sid: v?.sid || '',
+        onOpenSession: sid => void openSession(sid),
+        ...extra,
+    });
+}
+function syncTeamAndCachePills(v) {
+    const ts = v?.state?.teamSummary;
+    if (ts && (ts.active || ts.total > 0 || ts.ralph)) {
+        teamPill.hidden = false;
+        const working = (ts.inProgress || 0) > 0 || ts.ralph?.status === 'active';
+        teamPill.classList.toggle('is-running', working);
+        const lbl = ts.active
+            ? `团队 ${ts.completed || 0}/${ts.total || 0}`
+            : ts.ralph
+                ? `Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}`
+                : `团队 ${ts.completed || 0}/${ts.total || 0}`;
+        teamPill.replaceChildren(icon('layers'), h('span', null, lbl));
+        teamPill.title = `${ts.name || '多智能体团队'} · 完成 ${ts.completed || 0}/${ts.total || 0}${ts.ready ? ` · ${ts.ready} 就绪` : ''}${ts.ralph ? ` · Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}` : ''}（Alt+T）`;
+    }
+    else {
+        teamPill.hidden = true;
+    }
+    const cs = v?.state?.cacheSavings;
+    if (cs && cs.totalInputTokens > 0 && (cs.isDeepSeek || cs.hitPct >= 20)) {
+        cachePill.hidden = false;
+        cachePill.classList.toggle('is-hot', cs.hitPct >= 60);
+        cachePill.replaceChildren(h('span', null, `⚡ 缓存 ${cs.hitPct}%`));
+        cachePill.title = `${cs.isDeepSeek ? 'DeepSeek Prefix Cache' : '前缀缓存'} 命中 ${cs.hitPct}%（${(cs.cacheReadTokens || 0).toLocaleString()} tokens${cs.savedUsd > 0 ? ` · 约省 $${cs.savedUsd.toFixed(4)}` : ''}）— 点击查看轨迹时间线（Alt+J）`;
+    }
+    else {
+        cachePill.hidden = true;
+    }
+}
 function syncSubagentsPill(v) {
     const sum = v?.state?.subagentsSummary;
     const taskCount = v ? v.items.filter(i => i.kind === 'tool' && i.name === 'Task').length : 0;
@@ -1148,7 +1200,7 @@ function shown(key) {
     shownKey = key;
     return changed;
 }
-/** 0.25：工作流 + 定时任务 + 全链哨兵合并成「自动化」页签区 */
+/** 内部实现说明 */
 let autoTab = 'workflows';
 let workflowInitFilter = 'all';
 let sentinelInitTab = 'traffic';
@@ -1389,7 +1441,7 @@ function renderTopForPage(title) {
     wsBtn.hidden = true;
     crumbSep.hidden = true;
     subagentChat.onSessionSwitch(null);
-    for (const el of [domainPill, subagentsPill, challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, wsOpenSplit, termBtn, panelBtn, topDock])
+    for (const el of [domainPill, teamPill, cachePill, subagentsPill, challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, wsOpenSplit, termBtn, panelBtn, topDock])
         el.hidden = true;
     if (panel.isOpen) {
         panel.hide({ silent: true });
@@ -1565,6 +1617,8 @@ function showShortcuts() {
         jumpTurn: () => jumpTranscriptTurn(-1),
         toggleGroups: () => toggleAllTranscriptGroups(),
         subagentChat: () => openSubagentChat(),
+        teamWorkbench: () => openTeamWorkbench('board'),
+        trajectoryWorkbench: () => openTeamWorkbench('trajectory'),
         deliverables: () => openInsightsModal('deliverables'),
         shield: () => openInsightsModal('shield'),
         defenseLab: () => openDefenseModal('deception'),
@@ -1749,6 +1803,7 @@ function renderTop(v) {
         stepsPill.setAttribute('aria-label', progress.hint);
     }
     // 联网
+    syncTeamAndCachePills(v);
     syncSubagentsPill(v);
     syncWsOpenSplit(st.cwd, Boolean(st.remote), true);
     topDock.hidden = false;
@@ -1770,7 +1825,7 @@ function renderTop(v) {
     const effL = st.effort ? (EFFORT_LABEL[st.effort] ?? st.effort) : null;
     statusBar.replaceChildren(...[h('span', { class: 'sb-seg', title: `模型：${st.model ?? '未设置'}` }, icon('spark'), h('span', null, modelLabel(st.model))), pct != null ? h('span', { class: `sb-seg${pct > 70 ? ' hot' : ''}`, title: `上下文 ${fmtTokens(st.lastContext ?? 0)} / ${fmtTokens(st.contextWindow)}（${pct}%）` }, h('i', { class: 'sb-dot' }), h('span', null, `上下文 ${pct}%`)) : null, modeInfo ? h('span', { class: 'sb-seg', title: `自主度：${modeInfo.label}` }, icon(modeInfo.icon), h('span', null, modeInfo.short)) : null, st.caseName ? h('span', { class: 'sb-seg', title: `当前案件：${st.caseDir}` }, icon('target'), h('span', null, `案件 ${st.caseName}`)) : null, effL ? h('span', { class: 'sb-seg', title: `思考力度：${effL}` }, h('span', { class: 'sb-k' }, '思考'), h('span', null, effL)) : null].filter(node => node != null));
 }
-/** 上下文的组成（类似 Claude Code 的 /context） */
+/** 上下文的组成（/context） */
 function wsMenu(st) {
     const remote = Boolean(st.remote);
     showMenu(toolbarAnchor(wsBtn), [
@@ -1837,7 +1892,7 @@ function renderDock(v) {
         paintRun(v);
     // 待确认的权限、模型的提问（同一张卡片原地保留：后台子 Agent 刷新状态时，你打到一半的字和焦点不会被冲掉）
     syncAsks(v);
-    // 消息队列（参考 Codex）：运行中 Enter 入队，点一条放回输入框改、✕ 删除，这一轮结束后按顺序自动发送
+    // 内部实现说明
     renderQueueAndHints(v);
 }
 /** 0.81：确认 / 提问卡片按 id 复用，只在卡片增减时动 DOM（替换节点会让正在输入的框失焦、内容丢失） */
@@ -2065,7 +2120,7 @@ function questionCard(v, q) {
             if (e.key === 'Enter' && !e.isComposing && free.value.trim())
                 answer(free.value.trim());
         });
-        // 0.99.7（参考 ZCode「AskUserQuestion 五分钟自动继续」）：倒计时胶囊；打字或点它就这一次不再自动继续
+        // 内部实现说明
         let pill = null;
         if (q.auto && !q.auto.snoozed) {
             const snooze = () => {
@@ -2452,7 +2507,7 @@ async function connectSession(id, shown, stillWanted = () => true) {
     }
 }
 /**
- * 0.99.10（参考 Tian Pan《Non-Blocking AI》的乱序响应规则）：每次点开会话领一个序号（openSeq，声明在文件开头），
+ * 内部实现说明
  * 只有最新那次点击能把会话显示出来。以前快速连点 A、B 时，A 的记录读得慢、晚到，就会把屏幕又切回 A；
  * 现在晚到的只进缓存，下次点 A 秒开。切到首页 / 其他页面（renderTopForPage）也会让还在路上的打开作废。
  */
@@ -2611,7 +2666,7 @@ function needsLocalDispatch(item) {
     return !!chatInstant(item.text, item.atts) || (!item.atts?.length && /^#\s+[^\n]+$/.test(item.text))
         || BUILTIN_LOCAL.has(/^\/([\w.-]+)/.exec(item.text)?.[1]);
 }
-/** 运行中 Enter 把消息放进消息队列，这一轮结束后自动按顺序发送（参考 Codex）；若其实已空闲就直接发 */
+/** 内部实现说明 */
 async function enqueue(text, atts) {
     const owner = inputOwner();
     try {
@@ -2652,7 +2707,7 @@ function editQueued(v, i) {
     renderDock(v);
     composer.setText(q.text, q.atts ?? []);
 }
-/** 输入框为空时按 ↑：把队列最后一条取出来放回输入框编辑（参考 Codex 的 history-up 编辑队列） */
+/** 内部实现说明 */
 function editLastQueued() {
     const v = currentView();
     if (v && flushing.has(v.sid)) return null;
@@ -2807,6 +2862,29 @@ async function send(text, atts) {
         }
         if (cmd[1] === 'kb' || cmd[1] === 'sapper-kb') {
             return void openSapperModal('kb', arg.trim());
+        }
+        if (cmd[1] === 'team' || cmd[1] === 'teams' || cmd[1] === 'dag') {
+            return void openTeamWorkbench('board');
+        }
+        if (cmd[1] === 'trajectory' || cmd[1] === 'trace-view' || cmd[1] === 'timeline') {
+            return void openTeamWorkbench('trajectory');
+        }
+        if (cmd[1] === 'ralph') {
+            const goalArg = arg.trim();
+            return void openTeamWorkbench('trajectory', { ralphGoal: goalArg });
+        }
+        if (cmd[1] === 'fork-agent') {
+            const taskArg = arg.trim();
+            const prompt = taskArg
+                ? `请调用 Task 工具并设置 fork_context: true（上下文继承式子代理 subagent_fork）来执行以下子任务：\n${taskArg}`
+                : '请调用 Task 工具并设置 fork_context: true（subagent_fork）派生子代理：';
+            composer.ta.value = prompt;
+            composer.autosize();
+            composer.updateSend();
+            composer.ta.focus();
+            if (taskArg)
+                return void send(prompt, []);
+            return;
         }
         if (cmd[1] === 'agents' || cmd[1] === 'subagents') {
             return void openSubagentChat(arg.trim() || null);
@@ -3463,7 +3541,7 @@ async function archive(id) {
         await refreshSessions();
     });
 }
-/** 2.6.79（对齐 dsh-v0.2.3-alpha.4）：一键归档指定工作区下全部未置顶、未运行的会话 */
+/** 一键归档指定工作区下全部未置顶、未运行的会话 */
 async function archiveWorkspace(loc, ids) {
     const candidates = Array.isArray(ids) ? ids.filter(Boolean) : [];
     if (!candidates.length) return;
@@ -3651,6 +3729,8 @@ function paletteCommands() {
         { label: '设置攻防授权靶标范围（RoE Scope）…', icon: 'shield', hint: S.prefs?.securityScope || '/scope', run: () => void openSecurityScopeDialog() },
         { label: '赛题投放 / CTF 平台自动爬题…', icon: 'target', hint: '/ctf · 加新题 / 自动登录做题', run: () => openChallengeHub(challengeHubHooks) },
         ...(v ? [
+            { label: '多智能体协作团队工作台（共享 DAG · CAS · 邮箱）…', icon: 'layers', keys: 'Alt+T', hint: '/team · 预设组建 / 派发就绪任务', run: () => openTeamWorkbench('board') },
+            { label: 'DeepSeek Harness 执行轨迹 · Ralph · 插件内核…', icon: 'pulse', keys: 'Alt+J', hint: '/trajectory · /ralph · 轮次分叉与导出', run: () => openTeamWorkbench('trajectory') },
             { label: '打开子 Agent 直接对话抽屉（需求细化）…', icon: 'message', keys: 'Alt+A', hint: '/agents · 运行中插话 / 多轮细化', run: () => openSubagentChat() },
             { label: '查看本会话真实交付物核验清单…', icon: 'check', hint: '/deliverables · 零开销磁盘与验证核对', run: () => openInsightsModal('deliverables') },
             { label: '一键导出某个题目 Writeup (WP)…', icon: 'book', hint: '/wp · 选定单题秒出或 AI 精修', run: () => openChallengeWriteupModal(v.sid) },
@@ -3665,7 +3745,7 @@ function paletteCommands() {
         { label: 'JANUS 专属 CTF 攻防专家人格预览与开关…', icon: 'target', hint: '/persona · /ctf-persona · 攻防时按 CTF 工程化模板作答', run: () => openCtfPersonaModal() },
         { label: '本机融合环境驾驶舱（Windows · GPU · WSL2 代理 · 逆向 MCP · Muteki）…', icon: 'terminal', hint: '/env · 120+ 工具链 / 显存建议 / MCP 桥接', run: () => openEnvCockpitModal('overview', { fillComposer: (val) => { const cur = composer.ta.value.trim(); composer.ta.value = cur ? `${cur}\n${val}` : val; composer.autosize(); composer.updateSend(); composer.ta.focus(); } }) },
         { label: 'Muteki 编排清单与 Harness 竞赛镜像工作台…', icon: 'spark', hint: '/muteki · /fusion · Handoff 生成/零密钥校验 / Docker 速查', run: () => openEnvCockpitModal('muteki', { fillComposer: (val) => { const cur = composer.ta.value.trim(); composer.ta.value = cur ? `${cur}\n${val}` : val; composer.autosize(); composer.updateSend(); composer.ta.focus(); } }) },
-        { label: '随手编解码、经典密码与熵值工作台（Magic · JWT · XOR · Caesar）…', icon: 'code', hint: '/codec · 0ms 零 LLM 本地 CyberChef-Lite', run: () => openCodecModal('', { fillComposer: (val) => { const cur = composer.ta.value.trim(); composer.ta.value = cur ? `${cur}\n${val}` : val; composer.autosize(); composer.updateSend(); composer.ta.focus(); } }) },
+        { label: '随手编解码、经典密码与熵值工作台（Magic · JWT · XOR · Caesar）…', icon: 'code', hint: '/codec · 0ms 本地零 LLM 编解码与密码分析台', run: () => openCodecModal('', { fillComposer: (val) => { const cur = composer.ta.value.trim(); composer.ta.value = cur ? `${cur}\n${val}` : val; composer.autosize(); composer.updateSend(); composer.ta.focus(); } }) },
         { label: '程序性本能记忆（Instincts）管理…', icon: 'spark', hint: '/instincts · 置信度强化与清理', run: () => openInsightsModal('instincts') },
         { label: '技能库健康体检（Skill Doctor）…', icon: 'check', hint: '/skill-doctor · 缺头/重名/断链/注入静态检查', run: () => openSkillDoctorModal(currentLoc()) },
         { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 70+ 条实战卡与现成命令', run: () => openSapperModal('kb') },
@@ -3844,7 +3924,7 @@ const reading = sessionReading({
     },
 });
 let pinned = true;
-// scrollTop can be fractional. A rounding pixel is not a request to follow
+// 内部实现说明
 // from several lines above the bottom.
 const atBottom = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
 let returnFrame = 0, followedTop = null;
@@ -3877,8 +3957,8 @@ toBottomBtn.addEventListener('click', () => {
     pinned = true;
     syncToBottom();
     const start = scroller.scrollTop, began = performance.now();
-    // Track a moving end while replies stream in. Intermediate scroll events
-    // are not manual scrolls; an explicit gesture can still interrupt the trip.
+    // 内部实现说明
+    // 内部实现说明
     const step = now => {
         if (!pinned || S.screen !== 'session') { returnFrame = 0; return; }
         const t = Math.max(0, Math.min(1, (now - began) / 200));
@@ -3891,7 +3971,7 @@ toBottomBtn.addEventListener('click', () => {
 });
 scroller.addEventListener('scroll', () => {
     // A queued event from our own write may arrive after the next chunk grew
-    // the transcript. Do not mistake that for the reader scrolling up.
+    // 内部实现说明
     if (!returnFrame && !(pinned && scroller.scrollTop === followedTop && !atBottom())) {
         pinned = atBottom();
         followedTop = pinned ? scroller.scrollTop : null;
@@ -3914,7 +3994,7 @@ scroller.addEventListener('keydown', e => {
 });
 scroller.addEventListener('wheel', e => {
     if (e.ctrlKey || e.defaultPrevented || e.deltaY >= 0) return;
-    // Let an inner scrollable region consume its own wheel events.
+    // 内部实现说明
     for (let el = e.target; el && el !== scroller; el = el.parentElement) {
         if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
     }
@@ -3971,6 +4051,8 @@ function applyEvent(ev) {
         return terminal.onEvent(ev.tid, ev.chunk, ev.exit);
     if (ev.type === 'subagent')
         return subagentChat.onEvent(ev);
+    if (ev.type === 'team' || ev.type === 'trajectory')
+        return notifyTeamWorkbenchEvent(ev.sid, ev.type);
     if (ev.type === 'computer.takeover') {
         if (!ev.sid || typeof ev.sid !== 'string' || !['escape', 'pointer'].includes(ev.reason)) return;
         // The main process has already requested the stop. Only pause the
@@ -4318,6 +4400,14 @@ document.addEventListener('keydown', e => {
         else
             openSubagentChat();
     }
+    else if (e.altKey && !mod && e.key.toLowerCase() === 't' && S.screen === 'session') {
+        e.preventDefault();
+        openTeamWorkbench('board');
+    }
+    else if (e.altKey && !mod && e.key.toLowerCase() === 'j' && S.screen === 'session') {
+        e.preventDefault();
+        openTeamWorkbench('trajectory');
+    }
     else if (mod && e.key === ',') {
         e.preventDefault();
         if (settingsOpen())
@@ -4500,7 +4590,7 @@ async function boot() {
     if (S.current && S.prefs.panelOpen && !panel.isOpen && !focusMode && window.innerWidth >= 1024)
         togglePanel(undefined, true);
     if (S.boot.needsSetup) {
-        openSettings('providers', '欢迎使用 JANUS！先添加一个模型服务（Claude 官方 API、中转站或 OpenAI 兼容服务都可以），保存后就能开始。');
+        openSettings('providers', '欢迎使用 JANUS！先添加一个模型服务（推荐 DeepSeek，也支持智谱 GLM、OpenAI 兼容或本机引擎），保存后就能开始。');
     }
     else if (!S.prefs.forensicsEnvNotified) {
         void call('forensics.startupCheck').then(r => {

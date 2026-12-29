@@ -1,4 +1,4 @@
-/* The sheet owns one scroll area so return and save feedback stay reachable. */
+/* 内部实现说明 */
 .overlay:has(> .dialog > .wfp-sheet) { align-items: center; padding: 12px; }
 .dialog:has(> .wfp-sheet) {
     width: min(535px, calc(100vw - 32px)); max-height: calc(100dvh - 36px);

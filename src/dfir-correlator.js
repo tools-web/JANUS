@@ -1,7 +1,7 @@
 /**
  * 2026 Agentic DFIR 多源证据超级时间线、Timestomping 反取证检测与 MITRE ATT&CK 攻击链关联引擎
  *
- * 参考架构：Google OpenRelik 模块化取证流水线 × Velociraptor VQL × SANS Cross-Artifact Super-Timeline 规范
+ * 内部实现说明
  * 支持直接只读摄入并归一化异构取证工具产物（无需手工用 Excel 拼表）：
  *   - Yamato Hayabusa CSV / JSONL
  *   - WithSecure Chainsaw / wagga40 Zircolite JSON / JSONL

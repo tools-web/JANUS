@@ -1,4 +1,4 @@
-// 漏洞中枢 · Agent 上报工具（融合全链哨兵 v2.3.7「上报必须携带一键复现脚本」+ 评比自检）。
+// 内部实现说明
 // 只写 ${SOLO_HOME}/sentinel/vulns.json（四路共享契约：单条字段固定 19 个），与后端线的漏洞中枢面板读同一份文件。
 // 三道门：
 //   ① 强制复现：pocScript / pocLang / verifyCmd / evidence 缺一个、或只是路径 / 占位 / 伪代码 → 拒绝并逐条说缺什么；
@@ -13,7 +13,7 @@ import { listReportTemplates, validateReportTemplate, exportReportHtml } from '.
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export const SEVERITY_LABELS = { critical: '严重', high: '高危', medium: '中危', low: '低危', info: '信息' };
-/** CVSS v3.1 基础分落在哪一档（与全链哨兵 vulnerabilities.ts 一致） */
+/** 内部实现说明 */
 export function severityForCvss(cvss) {
     const c = Number(cvss);
     if (!Number.isFinite(c))

@@ -110,7 +110,7 @@ function collect(p, o) {
         let aborted = false;
         let settled = false;
         // 0.99.19：输出超过 maxBuffer 后多出来的部分以前悄悄丢掉、照样当“成功”返回——Grep / Glob 会把残缺结果当完整的交给模型
-        // （NeurIPS 2026“残缺结果让 Agent 编造”）。现在记下 overflow，工具据此明说“结果不完整”。
+        // 内部实现说明
         let overflow = false;
         let timer;
         let forceTimer;

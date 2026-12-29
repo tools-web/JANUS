@@ -33,7 +33,7 @@ export function mapDeepSeekEffort(effort) {
         return 'max';
     return 'high';
 }
-/** 2.37.0：GLM-5.3+ / GLM-5.4（含 glm-5-4 别名）固定思考模式与 Anthropic 思考力度映射 */
+/** 内部实现说明 */
 export function isGlmForcedThinking(model) {
     return /glm-(?:5[.-][3-9]|[6-9])/i.test(String(model ?? ''));
 }
@@ -83,7 +83,7 @@ export class AnthropicProvider {
             this.dropped.add(k);
             return true;
         }
-        // 2.11.0：部分 Anthropic 兼容代理尚未支持 cache_control.ttl（如 '1h'），收到 400/422 自动回退标准 ephemeral 断点
+        // 内部实现说明
         if (!this.dropped.has('cache_control_ttl') && (/\bttl\b/i.test(msg) && /cache_control|ephemeral|extra inputs|unknown field|unsupported|invalid/i.test(msg))) {
             this.dropped.add('cache_control_ttl');
             return true;
@@ -129,7 +129,7 @@ export class AnthropicProvider {
         else if (/claude-(opus|sonnet)-4-[6-9]/.test(model)) {
             body.thinking = { type: 'adaptive' };
         }
-        // DeepSeek Messages API（对齐 dsh llm-deepseek/serialize.ts）：显式 thinking 与 low|high|max effort
+        // DeepSeek Messages API：显式 thinking 与 low|high|max effort
         if (this.r.family === 'deepseek') {
             if (this.r.thinking === false || req.effort === 'off')
                 body.thinking = { type: 'disabled' };
@@ -158,7 +158,7 @@ export class AnthropicProvider {
         else if (req.effort && this.r.family === 'claude') {
             body.output_config = { effort: req.effort };
         }
-        // 0.18.0 采样档：思考开启时 Anthropic / DeepSeek / GLM 推理模型不传自定义温度
+        // 内部实现说明
         const samp = this.r.sampling;
         const dsThinkingOn = this.r.family === 'deepseek' && (body.thinking?.type === 'enabled' || /deepseek-(?:reasoner|r1)/.test(mLow));
         const glmThinkingOn = this.r.family === 'glm' && (body.thinking?.type === 'enabled' || isGlmForcedThinking(mLow));
@@ -262,7 +262,7 @@ export class AnthropicProvider {
                 b._sent = safe;
             }
         };
-        /** 2.6.72：兼容忽略 stream:true、直接返回整包 application/json 的 Anthropic 兼容中转网关或本机代理 */
+        /** 内部实现说明 */
         const readJsonMessage = async (res) => {
             const raw = await res.text();
             let d;
@@ -526,7 +526,7 @@ export class AnthropicProvider {
 }
 /** 换到 DeepSeek 时，别家留下的工具调用消息补的占位思考（0.99.37） */
 export const FOREIGN_THINKING = '(This step was taken by a different model earlier in the session; its reasoning was not kept.)';
-/** 内部消息 → Anthropic / DeepSeek Messages 请求格式（对齐 dsh llm-deepseek/serialize.ts） */
+/** 内部实现说明 */
 export function toAnthropic(messages, model, o = {}) {
     const claude = o.claude ?? /claude/.test(model);
     const deepseek = o.family === 'deepseek' || (!claude && /deepseek/i.test(model ?? ''));
@@ -556,7 +556,7 @@ export function toAnthropic(messages, model, o = {}) {
                         copy.signature = b.signature;
                     return copy;
                 });
-                // 0.99.37（DeepSeek Anthropic 接口文档：思考模式下要把 assistant 的 thinking 原样传回，没传就按工具调用 id
+                // 内部实现说明
                 // 去找，找不到 400）：会话中途从 GLM 等别家换到 DeepSeek（手动切换，或余额用完自动换备用）时，
                 // 别家的工具调用没有 DeepSeek 的思考、id 也不是它发的 —— 补一段占位思考，不让它去找。它自己的消息不动（缓存不变）。
                 if (o.deepseekThinking !== false && m.model !== model && content.some(b => b.type === 'tool_use') && !content.some(b => b.type === 'thinking'))

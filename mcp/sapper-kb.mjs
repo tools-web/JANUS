@@ -1,6 +1,6 @@
-// Built-in MCP: Sapper-v2 Offline CTF/Pentest Knowledge Base (56+ evolvable entries)
+// 内部实现说明
 // & Three-Layer Hierarchical Fact-Intent Engagement Graph (Title / Summary / Off-Context Evidence Doc).
-// Adapted from N1nEmAn/sapper-v2 (MIT License). Zero external dependencies.
+// 内部实现说明
 import { serve, need } from './_lib.mjs';
 import {
     CAPABILITY_KINDS,

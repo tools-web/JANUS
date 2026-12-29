@@ -22,7 +22,7 @@ function decodeEntities(s) {
  * 网页 → 纯文字（标题、链接、列表、表格保留成 Markdown 样子）。
  * 0.99.33：以前是一串 [\s\S]*? 正则，遇到大量没闭合的 <a> / <h2> / 正文里写着 "<script" 的页面，每一处都扫到文末——
  * 实测 1MB 页面 0.35–0.7 秒、输入翻倍耗时翻四倍，10MB 页面要卡几十秒；WebFetch 跑在主进程里，整个界面跟着卡死
- * （Claude Code 2.1.330 修过同样的“WebFetch 让会话卡住好几分钟”）。现在一遍扫过去，耗时和页面大小成正比。
+ * 内部实现说明
  */
 export function htmlToText(html) {
     const lower = html.toLowerCase();
@@ -356,7 +356,7 @@ export const WebFetchTool = {
     danger: i => {
         try {
             const u = new URL(String(i.url));
-            // 0.99.6（参考 OpenCode 2.2.6）：网址里带 用户名:密码@ 会原样发给对方服务器——可能是被网页诱导外带密钥，先问你
+            // 0.99.6：网址里带 用户名:密码@ 会原样发给对方服务器——可能是被网页诱导外带密钥，先问你
             if (u.username || u.password)
                 return '网址里带着用户名 / 密码（会发给对方服务器）';
             return isPrivateHost(u.hostname) ? '访问本机或内网地址' : undefined;

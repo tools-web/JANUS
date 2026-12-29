@@ -1,4 +1,4 @@
-// 常用 Hooks 一键预设（参考 Claude Code Hooks 最佳实践：用确定性脚本替代“靠提示词碰运气”）
+// 内部实现说明
 export const HOOK_PRESETS = [
     {
         id: 'protect-secrets',

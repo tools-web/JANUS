@@ -769,7 +769,7 @@ export function analyzePcapForensicsBuffer(buf, { outDir = '', maxFiles = 32, ex
             return;
         }
 
-        // 4) POP3 / IMAP / Redis Cleartext Auth
+        // 内部实现说明
         if (serverPort === 110 || /^\+OK\b/m.test(s2cHead)) {
             const u = c2sHead.match(/^USER\s+([^\r\n]+)/im)?.[1]?.trim();
             const p = c2sHead.match(/^PASS\s+([^\r\n]+)/im)?.[1]?.trim();

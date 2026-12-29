@@ -1,5 +1,5 @@
 /**
- * 全链哨兵 v2.3.7 渲染层共享 IPC 适配、强校验与安全降级工具。
+ * 内部实现说明
  * 全部经由既有 window.solo.invoke(method, payload) 通信，不修改 preload.cjs。
  */
 import { call } from './api.js';

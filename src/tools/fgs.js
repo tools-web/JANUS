@@ -129,7 +129,7 @@ function collectionPage(view, collection, offset, limit, maxChars) {
 }
 
 /**
- * ARTEX 支撑底座：意图全生命周期工具组（仅在启用编排增强或自定义编排器中挂载，默认关闭时零侵入）
+ * 内部实现说明
  * 包含 list_intents / set_intent_status / add_review_intent / spawn_task
  */
 export function createIntentLifecycleTools({ phase, current, update, onSpawnTask }) {
@@ -561,7 +561,7 @@ export function createFGSTools({ phase, getState, commit, runId, stepId, claimTo
                 receiptIds: { ...IDS, minItems: 1 },
                 scope: {
                     type: 'object',
-                    description: 'Optional CyberRadix conditional scope preventing summary distortion (e.g. single-role 403 must record identity & untestedHints).',
+                    description: 'Optional conditional scope preventing summary distortion (e.g. single-role 403 must record identity & untestedHints).',
                     properties: {
                         target: { type: 'string', maxLength: 400 },
                         identity: { type: 'string', maxLength: 160 },

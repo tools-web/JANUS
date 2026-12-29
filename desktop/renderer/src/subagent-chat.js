@@ -1,6 +1,6 @@
 /**
  * 2.7.0：交互式子 Agent 直接对话抽屉（主 Agent 派发 → 用户直接与子 Agent 多轮对话细化需求 → 一键同步回主 Agent）。
- * 遵循 ZCode 设计系统：纯黑基底、hairline 细边分层、绿色等待确认语义、无多余光晕。
+ * 内部实现说明
  */
 import { call } from './api.js';
 import { fmtMs, h, icon } from './dom.js';

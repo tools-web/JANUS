@@ -1,4 +1,4 @@
-// RepoMap（代码结构地图与符号大纲）：参考 Aider Repo Map 与 SWE-agent 代码导航设计。
+// 内部实现说明
 // 本机自动启用 Rust 原生加速侧车（solo-accel 多核并行解析 + 跨文件引用重要度排序 + query 聚焦），远程/无二进制时无缝回退纯 JS 实现。
 import path from 'node:path';
 import { listFiles } from './search.js';

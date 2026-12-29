@@ -1,13 +1,12 @@
 /* ==========================================================================
-   solo 0.99.7 · ZCode 设计系统融合层（最后加载；删掉 index.html 里这一行即可整体回退）
-   参考 zai-org/ZCode v3.18.2 DESIGN.md（Apache-2.0）：calm / dense / operational——
+   JANUS 深色设计系统层（calm / dense / operational）
    靠背景层次和细边分层而不是大阴影；品牌色少量点缀、不铺满；不用装饰性渐变当默认语言；
    语义 token：hairline 边 10% / 强调 15%、hover 5% / 选中 10%；主按钮白底黑字；
    "等你确认"统一用绿色确认色；圆角按嵌套逐级递减（首个容器 12px → 8 → 6 → 4，输入主壳 / 对话框 16px）。
-   颜色基底按用户偏好保持纯黑（0.90 的 #0b0b0c / #08080a），不用 ZCode 的中性灰（#161616 / #202020）。
+   纯黑深色基底（#0b0b0c / #08080a），兼顾长时间专注阅读与低视觉疲劳。
    ========================================================================== */
 
-/* ---------- 1. 深色 token：纯黑基底 + ZCode 语义层级 ---------- */
+/* 内部实现说明 */
 :root[data-dark="1"] {
   --bg: #0b0b0c; --side: #08080a; --surface: #131315; --raised: #18181b; --sunken: #0e0e10; --bubble: #18181b;
   --hover: rgba(255, 255, 255, 0.05); --active: rgba(255, 255, 255, 0.10);
@@ -20,7 +19,7 @@
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   --shadow-input: none;
   /* 装饰性领域光晕关掉；领域色（--dom）只留给小指示 */
-  /* ZCode 语义：等你确认（绿）、进行中（蓝）、状态色 */
+  /* 内部实现说明 */
   --wait-soft: rgba(70, 191, 114, 0.16); --wait-ink: #87d9a4;
   --progress-soft: rgba(70, 130, 240, 0.16); --progress-ink: #9cc0ff;
   --ok: #46bf72; --warn: #ff8a30; --bad: #ff5c5c;
@@ -48,12 +47,12 @@
   --progress-soft: rgba(37, 99, 235, 0.10); --progress-ink: #1d4ed8;
 }
 
-/* ---------- 3. 输入主壳（ZCode 允许的 16px 例外）：安静、靠边框表达焦点，不发光 ---------- */
+/* 内部实现说明 */
 .dock .composer { border-radius: 16px !important; border-color: var(--line-strong) !important; box-shadow: none !important; background: var(--surface); }
 .dock .composer:focus-within { border-color: rgba(255, 255, 255, 0.26) !important; box-shadow: none !important; }
 [data-dark="0"] .dock .composer:focus-within { border-color: rgba(25, 26, 29, 0.28) !important; }
 
-/* 发送：主按钮白底黑字（ZCode primary），不再带彩色光晕 */
+/* 内部实现说明 */
 .composer .send:not(:disabled):not(.stop) { background: var(--primary) !important; color: var(--on-primary) !important; box-shadow: none !important; }
 .composer .send:not(:disabled):not(.stop):hover { transform: none; filter: brightness(0.9); box-shadow: none !important; }
 .composer .send:disabled { background: var(--hover) !important; color: var(--faint) !important; }
@@ -63,13 +62,13 @@
 .nav-new { background: var(--surface) !important; border-color: var(--line) !important; box-shadow: none !important; border-radius: 10px !important; }
 .nav-new:hover { background: var(--raised) !important; border-color: var(--line-strong) !important; }
 
-/* ---------- 6. 菜单 / 弹层 / 对话框（ZCode：菜单 8px、选项 6px、对话框 16px，紧凑、阴影克制） ---------- */
+/* 内部实现说明 */
 .menu { border-radius: 8px !important; border: 1px solid var(--line) !important; background: var(--raised) !important; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important; padding: 4px !important; }
 .menu .mi { border-radius: 6px !important; }
 .menu .mi:hover, .menu .mi.sel { background: var(--hover) !important; }
 .dialog { border-radius: 16px !important; border: 1px solid var(--line) !important; background: var(--raised) !important; }
 
-/* ---------- 7. 等你处理的卡片：统一绿色"等待确认"语义（ZCode interaction-confirmation） ---------- */
+/* 内部实现说明 */
 .ask { border-radius: 12px !important; border-color: var(--line-strong) !important; background: var(--surface) !important; box-shadow: none !important; }
 .ask .ask-title > .i:first-child, .ask .ask-title > svg:first-child { color: var(--wait-ink); }
 /* 同一个"等你处理"状态在顶栏、侧栏、工作流里用同一种绿色确认色（以前是警告用的琥珀色） */
@@ -82,7 +81,7 @@
 .wf-t.s-waiting .note, .fn.s-waiting .fn-st { color: var(--wait-ink) !important; }
 .fn.s-waiting { border-color: var(--wait-ink) !important; animation: none !important; }
 
-/* 提问自动继续的倒计时胶囊（ZCode：60 秒后出现，填充从右往左收；点一下 / 打字就永久暂停） */
+/* 内部实现说明 */
 .ask-title { position: relative; }
 .auto-pill {
   margin-left: auto; position: relative; overflow: hidden; flex-shrink: 0;
@@ -95,7 +94,7 @@
 .auto-pill .auto-label, .auto-pill .auto-time { position: relative; }
 .auto-pill:hover { border-color: color-mix(in srgb, var(--wait-ink) 45%, transparent); }
 
-/* ---------- 8. 0.99.8 草稿卡：模型还在写长参数时（ZCode streaming-tool-input-preview） ---------- */
+/* 内部实现说明 */
 .tool-draft { margin: 6px 0 2px; border: 1px dashed var(--line-strong); border-radius: 8px; background: transparent; animation: fadein 0.18s var(--ease-out, ease-out); }
 .tool-draft > .act-line { cursor: default; }
 .tool-draft > .act-line:hover { background: transparent; }
@@ -103,7 +102,7 @@
 .tool-draft .meta .draft-tag { color: var(--progress-ink); }
 .tool-draft .meta .draft-lines { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 
-/* ---------- 9. 0.99.9 润色草稿（ZCode prompt-enhance） ---------- */
+/* 内部实现说明 */
 .composer .enhance-btn { color: var(--muted); }
 .composer .enhance-btn:hover { color: var(--ink); background: var(--hover); }
 .composer .enhance-btn .spinner { width: 13px; height: 13px; }
@@ -116,14 +115,14 @@
 .composer .enhance-note .en-undo:hover { background: var(--hover); color: var(--ink); }
 .composer .enhance-note .en-x { width: 22px; height: 22px; }
 
-/* ---------- 10. 0.99.9 单条记录渲染出错的占位（ZCode ui-error-boundaries） ---------- */
+/* 内部实现说明 */
 .render-error { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding: 6px 10px; border: 1px dashed color-mix(in srgb, var(--bad) 45%, transparent); border-radius: 8px; color: var(--muted); font-size: 12.5px; }
 .render-error > .i { width: 14px; height: 14px; color: var(--bad); flex: none; }
 .render-error .re-t { flex: 1; min-width: 0; }
 .render-error .re-copy { border: 0; background: transparent; color: var(--ink-2); font-size: 12px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
 .render-error .re-copy:hover { background: var(--hover); }
 
-/* ---------- 11. 2.7.0 仿 ZCode 顶栏快捷打开工作区文件夹分裂按钮 ---------- */
+/* 内部实现说明 */
 .ws-open-split {
   display: inline-flex; align-items: stretch; flex: none;
   height: 28px; border-radius: 8px;
@@ -508,7 +507,7 @@
 .ri-inst-rule b { color: var(--ink); font-weight: 560; }
 .ri-inst-ev { font-size: 11.2px; color: var(--faint); font-family: var(--mono); }
 
-/* ── 14. v2.8.0 CyberRadix 双层防御与 Active SLAM 工作台 (/defense) ── */
+/* 内部实现说明 */
 .dl-modal { width: min(860px, 94vw); }
 .dl-body { display: flex; flex-direction: column; gap: 11px; }
 .dl-lead { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.55; }

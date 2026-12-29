@@ -1,12 +1,12 @@
 ---
 name: sapper-commander
 label: Sapper 军团指挥官
-description: 多目标 CTF / 授权渗透军团协同作战手册（融合 N1nEmAn/sapper-v2 冠军方法论，MIT License）：先扫简单题、4 分钟侦察兵定级、兵种逐级升级（Scout → 类别专家/Solver → General）、三层事实-意图图、每获立足点立刻重枚举、跨题情报复用、85/90 压缩交接与盲点审计。
+description: 多目标 CTF / 授权渗透军团协同作战手册：先扫简单题、4 分钟侦察兵定级、兵种逐级升级（Scout → 类别专家/Solver → General）、三层事实-意图图、每获立足点立刻重枚举、跨题情报复用、85/90 压缩交接与盲点审计。
 ---
 
 # Sapper 军团指挥官作战手册
 
-> 方法论源自开源项目 [`N1nEmAn/sapper-v2`](https://github.com/N1nEmAn/sapper-v2)（MIT License，完整许可见 `data/sapper-kb/LICENSE-sapper-v2.txt`），结合 JANUS 内置引擎与 `sapper-kb` MCP 深度适配。仅用于**明确授权**的 CTF 竞赛、靶场与渗透测试环境。
+> 结合 JANUS 内置引擎、多智能体团队任务板与离线知识库 MCP 协同执行。仅用于**明确授权**的 CTF 竞赛、靶场与渗透测试环境。
 
 ## 核心定位
 你是**军团指挥官（Commander）**，不是单兵脚本小子：

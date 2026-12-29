@@ -15,6 +15,8 @@ export const SHORTCUT_GROUPS = [
             { keys: ['Alt', '↑ / ↓'], label: '在用户提问轮次之间快速跳转', action: 'jumpTurn' },
             { keys: ['Alt', 'C'], label: '一键折叠 / 展开全部过程与思考组', action: 'toggleGroups' },
             { keys: ['Alt', 'A'], label: '打开 / 关闭子 Agent 对话抽屉（需求细化）', action: 'subagentChat' },
+            { keys: ['Alt', 'T'], label: '打开多智能体协作团队工作台（共享 DAG / 邮箱）', action: 'teamWorkbench' },
+            { keys: ['Alt', 'J'], label: '打开 DeepSeek Harness 执行轨迹 · Ralph · 插件内核', action: 'trajectoryWorkbench' },
             { keys: ['Ctrl', '/'], label: '打开本快捷键速查表' },
         ],
     },
@@ -50,6 +52,8 @@ export const SHORTCUT_GROUPS = [
     {
         title: '高频斜杠指令（点击直达）',
         items: [
+            { keys: ['/team'], label: '多智能体协作团队工作台（DAG 任务板 · CAS · 邮箱）', action: 'teamWorkbench' },
+            { keys: ['/trajectory'], label: '执行轨迹时间线 · KV 缓存节省 · 轮次分叉 · Ralph', action: 'trajectoryWorkbench' },
             { keys: ['/context'], label: '上下文 · KV 缓存 · 轨迹深度体检', action: 'contextHud' },
             { keys: ['/wp'], label: '一键导出单题 / 批量导出全部已解 WP', action: 'exportWp' },
             { keys: ['/ctf'], label: '赛题投放与 CTF 平台自动爬题', action: 'challengeHub' },

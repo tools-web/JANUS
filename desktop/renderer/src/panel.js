@@ -122,7 +122,7 @@ const shortTarget = (s) => {
 const firstLine = (s) => String(s ?? '').split('\n').map(l => l.trim()).find(Boolean) ?? '';
 /** 笔记 id 前缀 = 记录它的那次 Notes 调用 id 的后 4 位（和 src/notes.js 的 idPrefix 一致），据此从证据找回原始调用 */
 const notePrefix = (callId) => String(callId ?? '').replace(/[^A-Za-z0-9]/g, '').slice(-4).toLowerCase();
-/** 0.34 效率体检（参考 HarnessPro 的轨迹诊断）：从这次会话的调用记录里找出重复调用、成串失败、慢步骤，每条给改进提示 */
+/** 内部实现说明 */
 const READ_ONLY = new Set(['Read', 'LocalRead', 'Grep', 'Glob', 'RepoMap', 'ForensicsIndex', 'MobileForensics', 'WebFetch', 'WebSearch', 'Recall']);
 const WRITES = new Set(['Edit', 'Write', 'MultiEdit', 'LocalEdit', 'LocalWrite', 'NotebookEdit']);
 const isShell = (n) => /^(Bash|PowerShell|Shell)$/.test(n);
@@ -589,10 +589,10 @@ function flagsSection(rows, {rename, save, organize}) {
     return h('section',{class:'panel-section result-section','aria-label':'按题目整理的本地结果'},head,notice,board);
 }
 
-// Live results have their own wheel scroller inside panel-body. Keep it mounted
+// 内部实现说明
 // and anchor to a visible record rather than to a pixel count before a prepend.
 const resultOwner = new WeakMap();
-// Each mounted scroll port owns its own unread set. A session change mounts a
+// 内部实现说明
 // fresh port; nothing is persisted or shared between Steps and the board.
 const resultUpdates = new WeakMap(), observedResultParents = new WeakSet();
 function updateNotice(list, next, reading, outer, sid) {
@@ -649,7 +649,7 @@ function observeResultStart(list,outer) {
     observedResultParents.add(outer);
     outer.addEventListener('scroll',()=>clearAtStart(outer.querySelector('.result-list'),outer),{passive:true});
 }
-// Preserve subpixel changes across layout passes; scrollTop can round .5px in
+// 内部实现说明
 // Chromium. Otherwise a long sequence of prepends silently walks the page.
 const resultFractions = new WeakMap();
 function readingFraction(el, sid, at) {
@@ -739,8 +739,8 @@ function updateResultRegion(host, children, sid, outer) {
     const focus=document.activeElement, focusRow=list.contains(focus) ? focus?.closest?.('.flag-item') : null;
     const focused=focusRow && {key:resultReadKey(focusRow).key,label:focus.getAttribute('title')};
     const noticeFocused=focus?.classList?.contains('result-new-count') && previous.contains(focus);
-    // Browser scroll anchoring must not compete with our explicit reading anchor.
-    // Keep live listeners/scrollbar/gesture target on this container during updates.
+    // 内部实现说明
+    // 内部实现说明
     list.style.overflowAnchor='none';
     mountResultGroups(list,next);
     const notice=previous.querySelector('.result-announcement');
@@ -1339,15 +1339,15 @@ export class Panel {
                         toast('这一处已经不在对话里了（可能被压缩了）', 'info', 2400);
                     k++;
                 } }, h('span', { class: 'dg-ic' }, icon(f.icon)), h('span', { class: 'dg-c' }, h('b', null, f.title), f.detail ? h('span', { class: 'dg-d' }, f.detail) : null, h('span', { class: 'dg-tip' }, f.tip)));
-        }), h('button', { class: 'btn sm dg-advise', disabled: Boolean(this.diagAdvicePending), title: '参考 HarnessPro：把诊断出的问题变成以后都适用的规则', onclick: () => void this.adviseFromDiag(found) }, icon('spark'), '生成改进建议，写进项目说明…'));
-        const head = h('button', { class: `dg-head ${this.diagOpen ? 'open' : ''}`, title: '参考 HarnessPro 的轨迹诊断：从这次的调用记录里找可以省掉的步骤', onclick: () => {
+        }), h('button', { class: 'btn sm dg-advise', disabled: Boolean(this.diagAdvicePending), title: '把诊断出的问题提炼成后续自动遵循的项目规则', onclick: () => void this.adviseFromDiag(found) }, icon('spark'), '生成改进建议，写进项目说明…'));
+        const head = h('button', { class: `dg-head ${this.diagOpen ? 'open' : ''}`, title: '轨迹效率诊断：从本次调用记录中找出可节省的步骤', onclick: () => {
                 this.diagOpen = !this.diagOpen;
                 slide(body, this.diagOpen);
                 head.classList.toggle('open', this.diagOpen);
             } }, icon('right', 'chev'), icon('pulse'), h('span', { class: 'dg-t' }, `效率体检 · ${found.length} 处可改进`), h('span', { class: 'grow' }), ...chips);
         return h('div', { class: 'panel-section dg' }, head, body);
     }
-    /** 0.35 体检 → 改进建议 → 写进项目说明（参考 HarnessPro 的“进化 harness”）：模型根据诊断写几条规则，你确认 / 修改后逐条追加到项目的 SOLO.md */
+    /** 内部实现说明 */
     async adviseFromDiag(found) {
         if (this.diagAdvicePending)
             return;
@@ -2233,7 +2233,7 @@ export class Panel {
     }
     openAgents = new Set();
     /**
-     * 活动记录（参考 Smashing Magazine「Action Audit & Undo」、Microsoft HAX 指南）：按时间列出会改东西、联网、
+     * 内部实现说明
      * 被拦下或带可疑内容的每一步，以及它凭什么执行——你允许的、规则允许的、权限模式放行的、自动模式 AI 审核的。
      */
     log() {

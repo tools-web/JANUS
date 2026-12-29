@@ -20,6 +20,8 @@ export function workflowWeight(w) {
     for (const s of steps) {
         if (s.kind === 'parallel')
             branches += Array.isArray(s.branches) ? s.branches.length : 0;
+        if (s.kind === 'team')
+            branches += Array.isArray(s.tasks) ? s.tasks.length : 0;
         if (s.kind === 'review')
             reviewRounds += Number.isInteger(s.maxRounds) ? s.maxRounds : 3;
     }
@@ -39,8 +41,14 @@ export function runModeHint(w, profile, config) {
     if (!profile)
         return '';
     const { steps, branches, reviewRounds } = workflowWeight(w);
-    if (!isLocalProfile(profile))
+    if (!isLocalProfile(profile)) {
+        const isDs = profile.family === 'deepseek' || /deepseek/i.test(String(profile.model ?? ''));
+        if (isDs)
+            return branches
+                ? `DeepSeek Harness 在线模式：${branches} 个并行/团队分支同步推进，主模型统筹 + Flash 并发提速并自动最大化 Prefix Cache 命中。`
+                : 'DeepSeek Harness 在线模式：按工作流原样执行，自动保持对话前缀稳定以最大化 KV Cache 命中率。';
         return branches ? `在线模型：${branches} 个并行分支会同时执行（支持高并发子 Agent）。` : '在线模型：按工作流原样执行（支持自由并发子 Agent）。';
+    }
     const parts = ['本机模型：每步按本地守则执行（少而准、一步一验），引擎没开会先自动拉起。'];
     if (branches)
         parts.push(subagentsStayLocal(config)

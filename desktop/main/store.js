@@ -77,7 +77,7 @@ function readPrefsText(file) {
 }
 const stampNow = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 /**
- * 2.6.2（参考 Claude Code 2.1.329“~/.claude.json 保存被打断后不再重置”）：以前 desktop.json 一坏（截断、手改出错），
+ * 内部实现说明
  * main.js 顶层的 loadPrefs 直接抛错 —— 进程在、窗口永远不出来，用户只能自己找到这个文件删掉。
  * 现在：坏文件另存为 desktop.json.corrupt-时间（不删），尽量捞回 Chrome 扩展配对令牌，用默认设置把窗口开出来；
  * 读不了（被独占、权限）就不动原文件，这次先用默认值。

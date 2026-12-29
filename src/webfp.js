@@ -1,4 +1,4 @@
-// WebFingerprint：零依赖、零联网的 Web / 服务指纹识别（借鉴 ChainReactors gogo / fingerprinthub 的「先指纹、再按面突破」思路）。
+// WebFingerprint：零依赖、零联网的 Web / 服务指纹识别（先锁指纹、再按面分析）。
 // 只对你已经拿到的响应数据做识别，自己不发起任何网络请求，不接触任何目标——是纯侦察 / 资产测绘能力（红蓝通用）。
 // 产出：favicon mmh3 哈希（Shodan/FOFA/ZoomEye 的 http.favicon.hash 透视值）+ 按响应头/Cookie/正文/标题识别出的产品与技术栈。
 

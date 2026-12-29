@@ -204,7 +204,7 @@ export function createInputQueue(root, {
             mode = '正在暂存，请稍候…';
             hint = '首次使用本机加密可能需要几秒。请等暂存成功后再退出。';
         }
-        // Status ticks also refresh the dock. Leave the list, scroll and focus
+        // 内部实现说明
         // untouched when the immutable entries and their order haven't changed.
         const header = `${n}:${mode}:${hint}:${one}:${waiting}:${state.folded}:${state.removed.length}`;
         if (header === lastHeader && queue.every((item, i) => rows.get(item)?.el === list.children[i])) return;

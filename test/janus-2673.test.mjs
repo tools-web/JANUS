@@ -384,7 +384,7 @@ test('v2.6.73 registration: sapper-kb MCP, scout/general/blindspot agents, comma
     assert.equal(fs.existsSync(skillPath), true);
     const skillText = fs.readFileSync(skillPath, 'utf8');
     assert.match(skillText, /^---\r?\nname: sapper-commander/m);
-    assert.match(skillText, /N1nEmAn\/sapper-v2/);
+    assert.match(skillText, /军团指挥官/);
 
     assert.equal(toolName('mcp__sapper-kb__kb_search'), 'Sapper知识库 · kb_search');
 

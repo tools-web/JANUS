@@ -70,7 +70,7 @@ const parentOnly = new Set(['Task', 'AskUserQuestion', 'TodoWrite', 'Blocked', '
 /** 子 agent 的工具：默认只读，自定义 agent 可以从可委派的工具中选择。 */
 export function subagentTools(all, def) {
     if (!def)
-        return all.filter(t => ['Read', 'LocalRead', 'Glob', 'Grep', 'RepoMap', 'FastScan', 'BinaryTriage', 'CyberDecode', 'CryptoSolve', 'StegoMedia', 'CrsLedger', 'AdGraph', 'WebFetch', 'WebSearch', 'Skill', 'Recall', 'ToolCheck', 'LocalCapabilities', 'MutekiBridge', 'WslAnalyzeFile', 'WslDiscoverTools', 'WslEnvironment', 'WslPath', 'OcrRead', 'Pcap', 'Memory', 'Disk', 'ForensicsIndex', 'MobileForensics'].includes(t.name));
+        return all.filter(t => ['Read', 'LocalRead', 'Glob', 'Grep', 'RepoMap', 'FastScan', 'BinaryTriage', 'CyberDecode', 'CryptoSolve', 'StegoMedia', 'CrsLedger', 'AdGraph', 'WebFetch', 'WebSearch', 'Skill', 'Recall', 'ToolCheck', 'LocalCapabilities', 'MutekiBridge', 'WslAnalyzeFile', 'WslDiscoverTools', 'WslEnvironment', 'WslPath', 'OcrRead', 'Pcap', 'Memory', 'Disk', 'ForensicsIndex', 'MobileForensics', 'AgentTeam'].includes(t.name));
     // 子 agent 不能再派子 agent，也不能直接向用户提问；任务清单是主 agent 的。
     // 0.28：Notes 对子 agent 开放——子 agent 查到的证据也要记进共享的证据板。
     // 发起工作流（会开新会话）只给主 agent，子 agent 不能起
@@ -84,6 +84,7 @@ export function subagentTools(all, def) {
     want.add('Skill');
     want.add('Notes');
     want.add('Trace');
+    want.add('AgentTeam');
     if (want.has('Read')) {
         want.add('Recall');
         want.add('RepoMap');

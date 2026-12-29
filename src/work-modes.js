@@ -1,5 +1,5 @@
 // Work 工作台三大专业领域模式（自动 / 编程 / 攻防 / 取证）与确定性护栏引擎。
-// 融合 2026 前沿实践：
+// JANUS 原生多模式执行策略：
 //   - 编程：Architect → Plan → Execute/TDD → Debug → Verify → Review 状态机与 Hashline/RepoMap 精准改造；
 //   - 攻防：PentestGPT PTT 假设树 / CAI / Strix 范式 + RoE 授权靶标范围护栏（Scope Enforcement）；
 //   - 取证：AgentDFIR / AgentTrace 证据链与只读写保护护栏（Evidence Write-Blocker + SHA-256 溯源）。
@@ -112,7 +112,7 @@ ${scopeLine}${pyLine}
   - 排查阶段坚持**先保全易失性证据、后遏制处置**：严禁擅自清空日志、删除可疑样本或执行不可逆隔离动作（底层护栏会强制拦截杀进程、改防火墙、禁用账号、删服务/计划任务、清日志与重启命令并等待人工确认）。
   - 未知二进制样本**严禁运行**，仅静态分析并保留 SHA-256 哈希。
 - **NIST SP 800-61 Rev.3（CSF 2.0 六大职能 GV/ID/PR/DE/RS/RC）× MITRE D3FEND × CISA Playbook 蓝队闭环**：
-  1. **治理与影响定级（Govern / Identify）**：建案记录事件范围、关键资产角色、业务不可中断边界与合规通报节点（参考 CISA 响应手册）。
+  1. **治理与影响定级（Govern / Identify）**：建案记录事件范围、关键资产角色、业务不可中断边界与合规通报节点。
   2. **快速分诊与易失现场固定（Detect / Triage）**：先用 Rust \`FastScan(action="ioc")\` 秒提公/私网 IP、URL、脱敏密钥与哈希，用 \`FastScan(action="timeline")\` 或 \`ForensicsIndex(action="correlate_timeline")\` 锁定爆发时间窗与 Timestomping；配合 \`$SOLO_TOOL_OSQUERY\` / \`$SOLO_TOOL_SYSINTERNALS\`（Autoruns）/ \`$SOLO_TOOL_HOLLOWSHUNTER\` + \`$SOLO_TOOL_PESIEVE\`（内存注入）/ \`$SOLO_TOOL_HAYABUSA\` / \`$SOLO_TOOL_ZIRCOLITE\` / \`$SOLO_TOOL_LOKI\` / \`$SOLO_TOOL_SURICATA\` / \`$SOLO_TOOL_ZEEK\` 梳理进程树、外连、启动项、内存注入与告警。
   3. **ATT&CK 攻击映射 → MITRE D3FEND 防御对策（Protect / Respond）**：每条已证实行为不仅映射到 **MITRE ATT&CK**（如 \`T1059.001\` / \`T1053.005\` / \`T1505.003\` / \`T1003\`），还必须给出对应的 **MITRE D3FEND 防御技术**（如 \`D3-PSA\` / \`D3-SJA\` / \`D3-NI\` / \`D3-CR\`）与可回滚分层止血命令，经人工审批后逐步执行。
   4. **根除与检测规则工程（Eradication & Hunting）**：提取高信噪比 IOC，编写并通过 \`$SOLO_TOOL_SIGMA\` / \`$SOLO_TOOL_YARAX\` 校验可上线的 **Sigma YAML** 与 **YARA** 规则，用于同网段横向复查。
@@ -136,7 +136,7 @@ ${scopeLine}${pyLine}
 - 优先工作流：\`dfir-supertimeline\` / \`dfir-competition\` / \`disk-forensics\` / \`memory-forensics\` / \`traffic-analysis\` / \`server-forensics\` / \`mobile-forensics\` / \`apk-malware-reverse\` / \`data-crypto-forensics\`。`;
 }
 
-// ───────────────────────── 全链哨兵安全交付方法论（2.6.x 融合） ─────────────────────────
+// 内部实现说明
 // 先指纹 / 建模 → 授权验证 → 必须沉淀一键复现 PoC 再报漏洞 → 派发与收口。
 // 只追加到系统提示的动态后缀（agent.js domainPromptAddon），且只在安全交付会话里（tool-domains.js wantsSentinelTools）；
 // 静态前缀不变，普通编程 / 日常会话一个字都不带。
@@ -350,7 +350,7 @@ function extractReplayHosts(input) {
 /**
  * 攻防模式（workDomain === 'security'）授权靶标范围护栏：
  * 当用户通过 /scope 配置了授权靶标范围时，拦截任何访问范围外主机的 WebFetch / Browser / ChromeBrowser 或网络探测/脚本外连命令。
- * SentinelReplay（全链哨兵授权发包）同时按 url 与 raw 原始报文里的请求行 / Host 头查；flow 复现与 302 跳转在发每一跳前再逐跳核对。
+ * 内部实现说明
  */
 export function securityScopeGuard(toolName, input, rawScope) {
     const entries = Array.isArray(rawScope) ? rawScope : parseSecurityScope(rawScope);

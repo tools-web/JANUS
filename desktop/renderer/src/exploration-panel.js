@@ -115,7 +115,7 @@ const DEFAULT_SCENARIOS = [
         id: 'crs-patch-loop',
         name: 'AIxCC 漏洞实证与自动热修场景（CRS）',
         shortName: 'CRS 实证热修',
-        description: '参考 DARPA AIxCC 决赛自主网络推理系统（CRS）：围绕「候选分诊 → 可运行 PoV 触发实证 → 最小补丁修复 → 回归测试全绿 → SARIF 2.1.0 交付」闭环推进。',
+        description: '自主漏洞分析闭环：围绕「候选分诊 → 可运行 PoV 触发实证 → 最小补丁修复 → 回归测试全绿 → SARIF 2.1.0 交付」闭环推进。',
         defaultTemplateId: 'tpl-crs-patch-loop',
         recommendedKickoffAgent: 'reviewer',
         defaultSeedIntent: '梳理高危候选点并登记 CrsLedger：用 scc / Semgrep / RepoMap 收敛可疑 Sink，去重聚类后按可触发性排序。',
@@ -334,7 +334,7 @@ export class ExplorationPanel {
         this.stepsInput = h('input', { class: 'input', type: 'number', min: 1, max: 12, step: 1, value: '6', 'aria-label': '每阶段最多模型步骤' });
         this.tokensInput = h('input', { class: 'input', type: 'number', min: 1000, max: 200000, step: 1000, value: '50000', 'aria-label': '探索累计 token 上限' });
 
-        // ARTEX 4-stage orchestration controls (opt-in, default off)
+        // 内部实现说明
         this.scenarioSelect = makeSelect(
             { class: 'input exploration-select', 'data-exploration': 'scenario-select', 'aria-label': '作战与探索场景' },
             this.scenarios.map(s => ({ value: s.id, label: s.name })),
@@ -476,7 +476,7 @@ export class ExplorationPanel {
                         h('label', { class: 'fld' }, h('span', null, '目标与工具安全防线'), this.guardProfileSelect),
                         h('label', { class: 'fld' }, h('span', null, '完成证明最少证据数 (0–20)'), this.minProofInput)),
                     h('div', { class: 'exploration-limits-grid' },
-                        h('label', { class: 'fld' }, h('span', null, 'CyberRadix 探索模式（∃ / ∀）'), this.explorationModeSelect),
+                        h('label', { class: 'fld' }, h('span', null, '探索模式（∃ / ∀）'), this.explorationModeSelect),
                         h('label', { class: 'fld' }, h('span', null, '最小覆盖率停机闸门 (%)'), this.minCoverageInput))),
                 h('div', { class: 'exploration-orch-block' },
                     h('span', { class: 'exploration-subhead' }, '阶段四 · 生成 Finding 后自动切换场景派生子任务'),
