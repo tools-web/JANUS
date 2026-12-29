@@ -217,12 +217,17 @@ export class TrajectoryStore {
         };
     }
 
+    analyze() {
+        return analyzeTrajectory(this.events);
+    }
+
     exportJsonl() {
         return this.events.map(ev => JSON.stringify(ev)).join('\n') + (this.events.length ? '\n' : '');
     }
 
     exportMarkdown(title = '') {
         const st = this.stats();
+        const an = this.analyze();
         const lines = [
             `# 会话执行轨迹报告${title ? ` · ${title}` : ''}`,
             '',
@@ -231,9 +236,14 @@ export class TrajectoryStore {
             `- 子 Agent: ${st.subagents} · 团队事件: ${st.teamEvents} · Ralph 迭代: ${st.ralphRounds}`,
             ...(st.avgCacheHitPct != null ? [`- 前缀缓存命中率: **${st.avgCacheHitPct}%**（命中 ${st.totalCacheRead.toLocaleString()} / 输入 ${(st.totalInput + st.totalCacheRead).toLocaleString()} tokens）`] : []),
             '',
-            '| # | 时间 | 类型 | 执行体 | 状态 | 耗时 | 摘要 |',
-            '| --- | --- | --- | --- | --- | --- | --- |',
         ];
+        if (an.tools.length) {
+            lines.push('## 工具调用与耗时 Top 列表', '| 工具 | 调用次数 | 错误 | 错误率 | 平均耗时 | 累计耗时 |', '| --- | --- | --- | --- | --- | --- |');
+            for (const t of an.tools.slice(0, 10))
+                lines.push(`| \`${t.name}\` | ${t.calls} | ${t.errors} | ${t.errorPct}% | ${t.avgMs}ms | ${t.totalMs}ms |`);
+            lines.push('');
+        }
+        lines.push('| # | 时间 | 类型 | 执行体 | 状态 | 耗时 | 摘要 |', '| --- | --- | --- | --- | --- | --- | --- |');
         for (const ev of this.events) {
             const clk = new Date(ev.ts).toISOString().slice(11, 19);
             const ms = ev.ms != null ? `${ev.ms}ms` : '—';
@@ -768,5 +778,90 @@ export function diagnoseDeepSeekCache(events = [], model = '') {
         totalSavedUsd: Number(totalSavedUsd.toFixed(6)),
         grade,
         hints,
+    };
+}
+
+/** 2.43.0：事件轨迹深度性能剖析（按工具聚合耗时/错误率、按执行体分布统计与前缀缓存命中趋势） */
+export function analyzeTrajectory(events = []) {
+    const list = Array.isArray(events) ? events : [];
+    const toolMap = new Map();
+    const actorMap = new Map();
+    const cacheTrend = [];
+    let totalToolMs = 0;
+    let prevHitPct = null;
+
+    const getActor = (name) => {
+        const key = String(name || 'captain');
+        if (!actorMap.has(key))
+            actorMap.set(key, { actor: key, events: 0, llmCalls: 0, toolCalls: 0, toolErrors: 0, inputTokens: 0, cacheReadTokens: 0 });
+        return actorMap.get(key);
+    };
+
+    for (const ev of list) {
+        if (!ev || typeof ev !== 'object')
+            continue;
+        const a = getActor(ev.actor);
+        a.events++;
+        if (ev.type === 'tool.end') {
+            a.toolCalls++;
+            const isErr = ev.status === 'error' || Boolean(ev.data?.isError);
+            if (isErr)
+                a.toolErrors++;
+            const toolName = String(ev.data?.toolName || String(ev.summary || '').split(/[\s(→]/)[0] || 'Tool');
+            if (!toolMap.has(toolName))
+                toolMap.set(toolName, { name: toolName, calls: 0, errors: 0, totalMs: 0, maxMs: 0 });
+            const t = toolMap.get(toolName);
+            t.calls++;
+            if (isErr)
+                t.errors++;
+            const ms = Number.isFinite(ev.ms) && ev.ms >= 0 ? Math.round(ev.ms) : 0;
+            t.totalMs += ms;
+            totalToolMs += ms;
+            if (ms > t.maxMs)
+                t.maxMs = ms;
+        }
+        else if (ev.type === 'llm.response') {
+            a.llmCalls++;
+            const inp = Math.max(0, Number(ev.data?.inputTokens || 0));
+            const cr = Math.max(0, Number(ev.data?.cacheReadTokens || 0));
+            a.inputTokens += inp;
+            a.cacheReadTokens += cr;
+            const sum = inp + cr;
+            if (sum > 0) {
+                const hitPct = Math.round((cr / sum) * 100);
+                const drop = prevHitPct != null && prevHitPct >= 50 && hitPct <= prevHitPct - 30;
+                prevHitPct = hitPct;
+                cacheTrend.push({ seq: ev.seq || cacheTrend.length + 1, hitPct, model: String(ev.data?.model || ''), drop });
+            }
+        }
+    }
+
+    const tools = [...toolMap.values()]
+        .map(t => ({
+            ...t,
+            avgMs: t.calls > 0 ? Math.round(t.totalMs / t.calls) : 0,
+            errorPct: t.calls > 0 ? Math.round((t.errors / t.calls) * 100) : 0,
+        }))
+        .sort((a, b) => b.totalMs - a.totalMs || b.calls - a.calls);
+
+    const actors = [...actorMap.values()]
+        .map(a => {
+            const denom = a.inputTokens + a.cacheReadTokens;
+            return {
+                actor: a.actor,
+                events: a.events,
+                llmCalls: a.llmCalls,
+                toolCalls: a.toolCalls,
+                toolErrors: a.toolErrors,
+                cacheHitPct: denom > 0 ? Math.round((a.cacheReadTokens / denom) * 100) : null,
+            };
+        })
+        .sort((a, b) => b.events - a.events);
+
+    return {
+        tools,
+        actors,
+        cacheTrend: cacheTrend.slice(-24),
+        totalToolMs,
     };
 }

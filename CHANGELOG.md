@@ -1,5 +1,20 @@
 # 版本说明
 
+## 2.43.0 · 2026-12-29 · 工作流 `team` 0ms 预建图 · 自定义团队模板库与 Harness 轨迹性能剖析
+
+进一步消除多智能体工作流首轮建团延迟，沉淀可复用团队配置并提供可视化性能与缓存剖析：
+
+- **工作流 `team` 步骤 0ms 确定性预初始化**（`src/workflow.js`、`desktop/main/manager.js`、`src/main.js`）：
+  - 新增 `resolveTeamStepSpec()` 与工作流驱动 `driver.setupTeam`：运行内置 `deepseek-agent-team` 或任意含 `team` 步骤的自定义工作流（桌面端与 CLI 双端生效）时，引擎在首轮请求发出前即 0ms 确定性建立 `AgentTeam` 共享任务板、完整 DAG 依赖与 `autoAdvance` 全自动波次开关；
+  - `stepMessage` 自动切换直跑模式，省去队长先调 `create_team` 的额外轮次与漏抄依赖风险，第一轮即直接并发派发 Wave 1 READY 任务并由 `pursueTeam` 自动跑完后续波次。
+- **可跨会话复用的自定义团队模板库**（`src/agent-team.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/team-workbench-modal.js`）：
+  - 新增 `listTeamTemplates()` / `saveTeamTemplate()` / `deleteTeamTemplate()`（原子写入 `~/.solo/teams/_templates.json`，自动敏感词脱敏）与 `team.exportAsTemplate()`，接入 `team.templates` / `team.saveTemplate` / `team.deleteTemplate` 三个 IPC 通道；
+  - 协作工作台活跃顶栏新增「存为模板」按钮，建团页新增「我的自定义团队模板」专区，支持一键「从模板组建」（自动恢复自定义队员、Pro/Flash 模型层级、思考力度与 DAG 蓝图）及删除管理。
+- **DeepSeek Harness 轨迹性能剖析 & 缓存命中趋势可视化**（`src/deepseek-harness.js`、`desktop/main/manager.js`、`desktop/renderer/src/team-workbench-modal.js`、`desktop/renderer/team-workbench.css`）：
+  - 新增 `analyzeTrajectory()` 与 `TrajectoryStore.analyze()`，按工具聚合调用次数、错误率、平均/峰值/累计耗时，按执行体（Captain / 队员）统计事件与缓存命中分布，并生成最近 24 次响应的前缀缓存命中率序列（标注单轮骤降 ≥30% 的断层点）；
+  - 执行轨迹页新增纯零依赖趋势柱图与 Top 5 工具耗时/执行体分布面板，导出 Markdown 轨迹报告同步包含工具耗时统计表。
+- **测试**：新增 `test/janus-2430.test.mjs`，端到端验证工作流 `team` 步骤 0ms 预建图直跑、自定义团队模板持久化与密钥脱敏、`analyzeTrajectory()` 性能与断层趋势剖析及桌面端/CLI 全接线。
+
 ## 2.42.0 · 2026-12-29 · 多智能体全自主多波次推进（`pursueTeam`）· 看板内联 CAS 编辑器与 CLI `/team` 全量对齐
 
 补齐多智能体协作团队的全自主多波次闭环、可视化内联编辑与终端 CLI 全量运维能力：

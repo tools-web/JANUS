@@ -227,6 +227,30 @@ export function reviewFixMessage(wf, step, index, round) {
 请根据上面的审查意见修复所有必须修改的问题（确认不同意的，说明理由），不要顺手做无关的改动；修完运行相关的测试或检查。不用再派审查员——工作流会自动再审一次。最后简要说明每个问题是怎么处理的。`;
 }
 const isMain = (agent) => !agent || agent === 'main';
+/** 2.43.0：解析 team 步骤的预设、目标与任务图谱（用于 0ms 确定性预初始化 AgentTeam） */
+export function resolveTeamStepSpec(step, inputs = {}) {
+    const preset = step.preset || 'fullstack-dev';
+    const goal = step.goal ? fill(step.goal, inputs) : step.title;
+    const tasks = (step.tasks ?? []).map((t, idx) => ({
+        id: t.id || `T${idx + 1}`,
+        title: fill(t.title, inputs),
+        description: fill(t.prompt, inputs),
+        prompt: fill(t.prompt, inputs),
+        role: t.role || t.agent || 'builder-a',
+        agentType: isMain(t.agent) ? 'worker' : t.agent,
+        agent: isMain(t.agent) ? 'worker' : t.agent,
+        blockedBy: Array.isArray(t.blockedBy) ? t.blockedBy : [],
+        files: Array.isArray(t.files) ? t.files : [],
+        priority: t.priority || 'normal',
+    }));
+    return {
+        preset,
+        name: step.title || '',
+        goal,
+        autoAdvance: step.autoAdvance !== false,
+        tasks,
+    };
+}
 /**
  * 一步发给主 Agent 的完整消息（界面上只显示 display）。
  * opts.sequential：主模型和子 Agent 都在本机时，并行分支改成逐个派发——本机一次只算一个请求，
@@ -264,24 +288,19 @@ When it reports back, give the user a short summary of the result (keep importan
         };
     }
     if (step.kind === 'team') {
-        const preset = step.preset || 'fullstack-dev';
-        const goal = step.goal ? fill(step.goal, inputs) : step.title;
-        const tasks = (step.tasks ?? []).map((t, idx) => ({
-            id: t.id || `T${idx + 1}`,
-            title: fill(t.title, inputs),
-            prompt: fill(t.prompt, inputs),
-            role: t.role || t.agent || 'builder-a',
-            agent: isMain(t.agent) ? 'worker' : t.agent,
-            blockedBy: Array.isArray(t.blockedBy) ? t.blockedBy : [],
-            priority: t.priority || 'normal',
-        }));
+        const spec = resolveTeamStepSpec(step, inputs);
+        const { preset, goal, tasks } = spec;
         const taskListText = tasks.map(t =>
             `- [${t.id}] ${t.title}（角色: ${t.role} / subagent_type: "${t.agent}"${t.blockedBy.length ? `，依赖: ${t.blockedBy.join(', ')}` : '，立即可认领'}）：\n  ${t.prompt}`
         ).join('\n');
         const after = step.prompt?.trim() ? fill(step.prompt, inputs) : '汇总所有队员的交付物、改动文件与验证结果，给出清晰可验收的团队总结。';
-        const modeInstruction = opts.selfOnly || opts.sequential
-            ? '当前为本机单槽模型：先调用 `AgentTeam(action="create_team", ...)` 建立任务 DAG，再按依赖拓扑顺序**逐项**认领并亲自完成（禁止同时并发派发多个 Task），每项完成后调用 `AgentTeam(action="complete_task")` 解锁下游。'
-            : '请作为队长（Captain）统筹推进：\n1. 先调用 `AgentTeam(action="create_team", preset="' + preset + '", goal=..., tasks=[...])` 将下列任务图谱写入共享任务板；\n2. 针对所有就绪（READY、无未完成依赖）任务，在**同一轮回复**中并发调用 `Task` 并传入 `team_task_id`（例如 `team_task_id: "T1"`，系统将自动完成 CAS 认领、上游产物注入与完成后自动解锁下游波次；需要复用父会话分析时传 `fork_context: true`；切勿让并行队员同时编辑同一文件）；\n3. 根据每次回告的新解锁 READY 任务波次持续并发推进，直至全部 DAG 任务完成验收。';
+        const modeInstruction = opts.teamBootstrapped
+            ? (opts.selfOnly || opts.sequential
+                ? '共享任务板与 DAG 已自动初始化就绪（无需重复调用 `create_team`）。当前为本机单槽模型：按依赖拓扑顺序**逐项**使用 `AgentTeam(action="claim_task")` 认领并亲自完成（禁止同时并发派发多个 Task），每项完成后调用 `AgentTeam(action="complete_task")` 解锁下游。'
+                : '共享任务板与全部 DAG 节点已由工作流引擎自动初始化就绪（已开启全自动多波次推进，**无需重复调用 `create_team`**）。请作为队长（Captain）直接开始执行：\n1. 针对所有立即可认领（READY、无未完成依赖）的波次任务，在**本轮同一回复**中并发调用 `Task` 并传入 `team_task_id`（例如 `team_task_id: "' + (tasks[0]?.id || 'T1') + '"`，系统将自动按花名册分层 Pro/Flash 完成 CAS 认领、上游产物注入与完成后自动解锁下游波次；需要复用父会话分析时传 `fork_context: true`；切勿让并行队员同时编辑同一文件）；\n2. 根据每次回告的新解锁 READY 任务波次持续并发推进，直至全部 DAG 任务完成验收。')
+            : (opts.selfOnly || opts.sequential
+                ? '当前为本机单槽模型：先调用 `AgentTeam(action="create_team", ...)` 建立任务 DAG，再按依赖拓扑顺序**逐项**认领并亲自完成（禁止同时并发派发多个 Task），每项完成后调用 `AgentTeam(action="complete_task")` 解锁下游。'
+                : '请作为队长（Captain）统筹推进：\n1. 先调用 `AgentTeam(action="create_team", preset="' + preset + '", goal=..., tasks=[...])` 将下列任务图谱写入共享任务板；\n2. 针对所有就绪（READY、无未完成依赖）任务，在**同一轮回复**中并发调用 `Task` 并传入 `team_task_id`（例如 `team_task_id: "T1"`，系统将自动完成 CAS 认领、上游产物注入与完成后自动解锁下游波次；需要复用父会话分析时传 `fork_context: true`；切勿让并行队员同时编辑同一文件）；\n3. 根据每次回告的新解锁 READY 任务波次持续并发推进，直至全部 DAG 任务完成验收。');
         return {
             display: `多智能体团队（${preset} · ${tasks.length} 项 DAG 任务）：${goal.slice(0, 80)}`,
             text: `${head}
@@ -664,7 +683,17 @@ export async function runWorkflow(run, d) {
                 continue;
             }
             if (step.kind === 'agent' || step.kind === 'parallel' || step.kind === 'team') {
-                const m = stepMessage(wf, step, i, stepVars(run, i), label, { sequential: Boolean(d.sequentialBranches?.()), selfOnly: Boolean(d.subagentsOff?.()) });
+                const vars = stepVars(run, i);
+                let teamBootstrapped = false;
+                if (step.kind === 'team' && typeof d.setupTeam === 'function') {
+                    try {
+                        const spec = resolveTeamStepSpec(step, vars);
+                        await d.setupTeam(spec, step);
+                        teamBootstrapped = true;
+                    }
+                    catch { }
+                }
+                const m = stepMessage(wf, step, i, vars, label, { sequential: Boolean(d.sequentialBranches?.()), selfOnly: Boolean(d.subagentsOff?.()), teamBootstrapped });
                 const backs = backRoutes();
                 const text = backs.length
                     ? `${m.text}\n\n（如果你发现之前在分支${backs.map(b => `「${b.title}」`).join('、')}选的路线其实走不通，不要硬做下去：在回复最后单独一行写「回退：分支名」，流程会回到那个分支，带着这次的教训重新选。）`

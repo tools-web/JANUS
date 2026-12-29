@@ -147,6 +147,47 @@
 }
 :root:not([data-dark="1"]) .tw-conflict-bar { color: #b45309; }
 
+/* 2.43.0 Trajectory performance analytics & cache sparkline */
+.tw-analytics {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.tw-an-block { display: flex; flex-direction: column; gap: 5px; }
+.tw-an-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.tw-sparkline {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 36px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+}
+.tw-spark-bar {
+  flex: 1 1 0;
+  max-width: 18px;
+  min-width: 5px;
+  border-radius: 3px 3px 0 0;
+  background: rgba(59, 130, 246, 0.72);
+}
+.tw-spark-bar.is-ok { background: rgba(34, 197, 94, 0.78); }
+.tw-spark-bar.is-info { background: rgba(59, 130, 246, 0.78); }
+.tw-spark-bar.is-warn { background: rgba(245, 158, 11, 0.78); }
+.tw-spark-bar.is-drop { background: rgba(239, 68, 68, 0.85); outline: 1px solid #f87171; }
+
 :root:not([data-dark="1"]) .tw-badge.ok { color: #15803d; }
 :root:not([data-dark="1"]) .tw-badge.info { color: #1d4ed8; }
 :root:not([data-dark="1"]) .tw-badge.warn { color: #b45309; }

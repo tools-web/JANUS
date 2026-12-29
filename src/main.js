@@ -23,7 +23,7 @@ import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
 import { diagnoseDeepSeekCache } from './deepseek-harness.js';
 import { isLocalRuntime } from './local-provider.js';
-const VERSION = '2.42.0';
+const VERSION = '2.43.0';
 /** /tries：让主 agent 并行试 N 条路再核验结果。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：
@@ -1024,6 +1024,10 @@ async function main() {
                 return { feedback: ans };
             },
             update: () => { },
+            setupTeam: (spec) => {
+                const snap = agent.team.createTeam({ ...spec, captainModel: agent.provider.r.model });
+                say(c.green(`✓ 已预初始化协作团队「${snap.name}」（${snap.members.length} 名队员 / ${snap.tasks.length} 项 DAG 任务${snap.autoAdvance ? ' / 全自动波次' : ''}）`));
+            },
             notice: (level, text) => (level === 'error' ? origError(text) : level === 'warn' ? ui.warn(text) : ui.info(text)),
             agentLabel: n => rt.agents.find(a => a.name === n)?.label ?? n,
             stopped: () => stopped,

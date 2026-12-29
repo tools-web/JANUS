@@ -43,8 +43,8 @@ import { wslBackend } from './wsl.js';
 import { makeWslAnalyzeTool } from '../../src/tools/wsl.js';
 import { ASK_NO_ANSWER } from '../../src/tools/agent.js';
 import { OcrReviewService } from '../../src/ocr-review.js';
-import { TEAM_PRESETS } from '../../src/agent-team.js';
-import { diagnoseDeepSeekCache, estimateDeepSeekCacheSavings, isDeepSeekProfile, synthesizeTrajectoryFromMessages } from '../../src/deepseek-harness.js';
+import { TEAM_PRESETS, deleteTeamTemplate, listTeamTemplates, saveTeamTemplate } from '../../src/agent-team.js';
+import { analyzeTrajectory, diagnoseDeepSeekCache, estimateDeepSeekCacheSavings, isDeepSeekProfile, synthesizeTrajectoryFromMessages } from '../../src/deepseek-harness.js';
 import { deleteCheckpoints, loadCheckpoints, saveCheckpoints } from './store.js';
 import { clearCandidates, continuationMessage, evictOldToolImages, slimArchivedToolResults, extractHandoffContext, extractPinnedConstraints, lastTodos, summaryOf, userWords } from '../../src/context.js';
 import { notesFromMessages, renderNotes } from '../../src/notes.js';
@@ -2506,9 +2506,23 @@ export class Manager {
         return {
             team: l.agent.team.snapshot(),
             presets: TEAM_PRESETS,
+            templates: listTeamTemplates(),
             isLocal: isLocalRuntime(l.agent.provider.r),
             model: l.agent.provider.r.model,
         };
+    }
+    listTeamTemplates() {
+        return listTeamTemplates();
+    }
+    async saveTeamTemplate(id, opts = {}) {
+        const l = await this.ensure(id);
+        const tpl = l.agent.team.exportAsTemplate(opts);
+        const saved = saveTeamTemplate(tpl);
+        return { template: saved, templates: listTeamTemplates() };
+    }
+    deleteTeamTemplate(tplId) {
+        const ok = deleteTeamTemplate(tplId);
+        return { ok, templates: listTeamTemplates() };
     }
     async createTeam(id, opts = {}) {
         const l = await this.ensure(id);
@@ -2642,6 +2656,7 @@ export class Manager {
             ralph: a.team?.state?.ralph ?? null,
             cacheSavings: a.lastCacheSavings ?? estimateDeepSeekCacheSavings(a.usage, a.provider.r.model),
             cacheDiag: diagnoseDeepSeekCache(store.events, a.provider.r.model),
+            analytics: analyzeTrajectory(store.events),
             isDeepSeek: isDeepSeekProfile(a.provider.r),
             model: a.provider.r.model,
         };
@@ -3889,6 +3904,13 @@ export class Manager {
                 return { feedback: ans };
             },
             update,
+            setupTeam: (spec) => {
+                l.agent.team.createTeam({
+                    ...spec,
+                    captainModel: l.agent.provider.r.model,
+                });
+                this.emitState(l);
+            },
             securityScope: () => this.hooks.securityScope?.(),
             notice: (level, text) => (level === 'error' ? l.ui.error(text) : level === 'warn' ? l.ui.warn(text) : l.ui.info(text)),
             agentLabel: n => l.rt.agents.find(a => a.name === n)?.label ?? n,

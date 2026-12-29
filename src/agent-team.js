@@ -119,6 +119,80 @@ export function teamFilePath(sid, home = PATHS.home) {
     return path.join(teamsDir(home), `${safeId(sid)}.json`);
 }
 
+// ─── 2.43.0：可复用自定义团队模板持久化（~/.solo/teams/_templates.json） ───
+
+const MAX_TEAM_TEMPLATES = 30;
+
+export function teamTemplatesPath(home = PATHS.home) {
+    return path.join(teamsDir(home), '_templates.json');
+}
+
+export function listTeamTemplates(home = PATHS.home) {
+    try {
+        const fp = teamTemplatesPath(home);
+        if (!fs.existsSync(fp))
+            return [];
+        const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
+        return Array.isArray(raw) ? raw.filter(t => t && typeof t === 'object' && typeof t.id === 'string' && Array.isArray(t.members)) : [];
+    }
+    catch {
+        return [];
+    }
+}
+
+export function saveTeamTemplate(tpl = {}, home = PATHS.home) {
+    const cleanName = redactSecrets(clip(tpl.name || '', 60)).text;
+    if (!cleanName)
+        throw new Error('团队模板名称不能为空');
+    const cleanId = safeId(tpl.id || cleanName.toLowerCase().replace(/\s+/g, '-'), `tpl-${Date.now().toString(36)}`);
+    const members = (Array.isArray(tpl.members) ? tpl.members : []).slice(0, 16).map((m, idx) => ({
+        id: safeId(m.id || `member-${idx + 1}`, `member-${idx + 1}`),
+        name: clip(m.name || m.id || `队员 ${idx + 1}`, 40),
+        role: clip(m.role || '专职协作队员', 120),
+        agentType: String(m.agentType || 'worker').trim(),
+        model: String(m.model || 'fast').trim(),
+        effort: /^(?:off|low|medium|high|xhigh|max)$/.test(String(m.effort || '')) ? String(m.effort) : 'medium',
+    }));
+    if (!members.length)
+        throw new Error('团队模板至少需要 1 名队员');
+    const tasks = (Array.isArray(tpl.tasks) ? tpl.tasks : []).slice(0, 40).map((t, idx) => ({
+        id: String(t.id || `T${idx + 1}`).trim(),
+        title: redactSecrets(clip(t.title || `任务 ${idx + 1}`, 160)).text,
+        description: redactSecrets(String(t.description || '').slice(0, 600)).text,
+        role: String(t.role || members[0].id).trim(),
+        agentType: String(t.agentType || 'worker').trim(),
+        blockedBy: Array.isArray(t.blockedBy) ? [...new Set(t.blockedBy.map(x => String(x).trim()).filter(Boolean))] : [],
+        files: normalizeTargetFiles(t.files),
+        priority: PRIORITY_RANK[t.priority] != null ? t.priority : 'normal',
+    }));
+    const entry = {
+        id: cleanId,
+        name: cleanName,
+        description: redactSecrets(clip(tpl.description || `${members.length} 名队员${tasks.length ? ` · ${tasks.length} 项预设 DAG 蓝图` : ''}`, 220)).text,
+        preset: String(tpl.preset || 'custom').trim(),
+        autoAdvance: Boolean(tpl.autoAdvance),
+        members,
+        tasks,
+        updatedAt: Date.now(),
+    };
+    const all = listTeamTemplates(home).filter(x => x.id !== entry.id);
+    all.unshift(entry);
+    atomicWriteJson(teamTemplatesPath(home), all.slice(0, MAX_TEAM_TEMPLATES));
+    return entry;
+}
+
+export function deleteTeamTemplate(id, home = PATHS.home) {
+    const cleanId = String(id || '').trim();
+    if (!cleanId)
+        return false;
+    const all = listTeamTemplates(home);
+    const next = all.filter(x => x.id !== cleanId);
+    if (next.length === all.length)
+        return false;
+    atomicWriteJson(teamTemplatesPath(home), next);
+    return true;
+}
+
 function emptyTeamState(sid) {
     return {
         version: 1,
@@ -861,6 +935,39 @@ export class AgentTeam {
             if (r.deadEnds?.length) lines.push(`- 已排除死路：${r.deadEnds.join('；')}`);
         }
         return lines.join('\n') + '\n';
+    }
+
+    /** 2.43.0：将当前活跃团队（自定义花名册、分层模型/力度与可选 DAG 蓝图）导出为可复用模板对象 */
+    exportAsTemplate({ id, name, description = '', includeTasks = true } = {}) {
+        const members = (this.state.members || []).map(m => ({
+            id: m.id,
+            name: m.name,
+            role: m.role,
+            agentType: m.agentType,
+            model: m.model,
+            effort: m.effort,
+        }));
+        const tasks = includeTasks
+            ? (this.state.tasks || []).map(t => ({
+                id: t.id,
+                title: t.title,
+                description: t.description,
+                role: t.role,
+                agentType: t.agentType,
+                blockedBy: [...(t.blockedBy || [])],
+                files: [...(t.files || [])],
+                priority: t.priority,
+            }))
+            : [];
+        return {
+            id: id || undefined,
+            name: String(name || this.state.name || '自定义协作团队').trim(),
+            description: String(description || this.state.goal || '').trim(),
+            preset: this.state.preset || 'custom',
+            autoAdvance: Boolean(this.state.autoAdvance),
+            members,
+            tasks,
+        };
     }
 
     sendMessage({ from = 'captain', to = 'all', kind = 'info', content = '', taskId = '' } = {}) {

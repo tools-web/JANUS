@@ -151,6 +151,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         cachedTeamData = data;
         const team = data?.team;
         const presets = Array.isArray(data?.presets) ? data.presets : [];
+        const templates = Array.isArray(data?.templates) ? data.templates : [];
         const isLocal = Boolean(data?.isLocal);
         const nodes = [];
 
@@ -169,7 +170,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                             isLocal ? h('span', { class: 'tw-badge warn' }, '本机单槽模式 · 顺序执行') : h('span', { class: 'tw-badge ok' }, '云端并行就绪'),
                         ),
                         h('div', { class: 'tw-banner-goal' },
-                            '选择预设拓扑组建团队：队长负责拆解 DAG 依赖与复核，队员通过乐观锁 CAS 原子认领就绪任务并在邮箱内直接交接。'),
+                            '选择预设拓扑或复用已保存的自定义团队模板：队长负责拆解 DAG 依赖与复核，队员通过乐观锁 CAS 原子认领就绪任务并在邮箱内直接交接。'),
                         h('div', { style: 'margin-top:6px' }, goalInput),
                     ),
                 ),
@@ -201,6 +202,57 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     ),
                 )),
             );
+            if (templates.length) {
+                nodes.push(
+                    h('div', { style: 'font-size:12px;font-weight:600;color:var(--ink);margin-top:4px' }, `我的自定义团队模板（${templates.length} 套）`),
+                    h('div', { class: 'tw-presets' }, ...templates.map(tpl =>
+                        h('div', { class: 'tw-preset-card' },
+                            h('h4', null,
+                                tpl.name,
+                                h('span', { class: 'tw-badge purple' }, `${tpl.members.length} 队员`),
+                                tpl.tasks?.length ? h('span', { class: 'tw-badge ok' }, `${tpl.tasks.length} DAG 蓝图`) : null,
+                            ),
+                            h('p', null, tpl.description || '自定义花名册与 DAG 蓝图模板'),
+                            h('div', { class: 'tw-preset-roles' }, ...(tpl.members || []).map(m =>
+                                h('span', { class: 'tw-badge' }, `${m.name} · ${m.model === 'fast' ? '⚡fast' : m.model}`),
+                            )),
+                            h('div', { style: 'margin-top:4px;display:flex;justify-content:flex-end;gap:6px' },
+                                h('button', {
+                                    type: 'button',
+                                    class: 'btn sm ghost',
+                                    onclick: async () => {
+                                        try {
+                                            await call('team.deleteTemplate', tpl.id);
+                                            toast(`已删除模板「${tpl.name}」`, 'info', 1600);
+                                            await render();
+                                        }
+                                        catch (e) { errorToast(e); }
+                                    },
+                                }, icon('x'), '删除'),
+                                h('button', {
+                                    type: 'button',
+                                    class: 'btn sm primary',
+                                    onclick: async () => {
+                                        try {
+                                            await call('team.create', sid, {
+                                                preset: tpl.preset || 'custom',
+                                                name: tpl.name,
+                                                goal: goalInput.value.trim() || tpl.description || '',
+                                                members: tpl.members,
+                                                tasks: tpl.tasks || [],
+                                                autoAdvance: Boolean(tpl.autoAdvance),
+                                            });
+                                            toast(`已按模板「${tpl.name}」组建团队`, 'ok', 2000);
+                                            await render();
+                                        }
+                                        catch (e) { errorToast(e); }
+                                    },
+                                }, icon('play'), '从模板组建'),
+                            ),
+                        ),
+                    )),
+                );
+            }
             bodyEl.replaceChildren(...nodes);
             return;
         }
@@ -269,6 +321,26 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                             catch (e) { errorToast(e); }
                         },
                     }, team.autoAdvance ? '停自动波次' : '自动波次:关'),
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm ghost',
+                        title: '将当前团队花名册（含模型/力度分层）与 DAG 蓝图保存为可跨会话复用的模板',
+                        onclick: async () => {
+                            const tplName = await promptDialog({
+                                title: '保存为自定义团队模板',
+                                message: '输入模板名称（将保存当前花名册、Pro/Flash 模型分层与任务 DAG 蓝图）：',
+                                placeholder: '例如：Go 微服务并发研发小队',
+                                value: team.name || '',
+                                ok: '保存模板',
+                            });
+                            if (!tplName || !tplName.trim()) return;
+                            try {
+                                await call('team.saveTemplate', sid, { name: tplName.trim(), includeTasks: true });
+                                toast(`已保存团队模板「${tplName.trim()}」`, 'ok', 2000);
+                            }
+                            catch (e) { errorToast(e); }
+                        },
+                    }, icon('layers'), '存为模板'),
                     h('button', {
                         type: 'button',
                         class: 'btn sm ghost',
@@ -780,6 +852,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         const st = res?.stats || {};
         const cs = res?.cacheSavings || {};
         const cd = res?.cacheDiag || null;
+        const an = res?.analytics || null;
         const ralph = res?.ralph || null;
         const plugins = Array.isArray(res?.plugins) ? res.plugins : [];
         const items = Array.isArray(res?.items) ? res.items : [];
@@ -983,7 +1056,48 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             )
             : null;
 
-        bodyEl.replaceChildren(kpis, cacheDiagCard, ralphCard, filterBar, timeline, pluginBox);
+        const analyticsCard = an && (an.tools?.length || an.cacheTrend?.length)
+            ? h('div', { class: 'tw-analytics' },
+                an.cacheTrend?.length
+                    ? h('div', { class: 'tw-an-block' },
+                        h('div', { class: 'tw-an-head' },
+                            h('b', null, `前缀缓存命中趋势（最近 ${an.cacheTrend.length} 次调用）`),
+                            h('span', { class: 'tw-task-ver' }, `累计工具耗时 ${an.totalToolMs || 0}ms`),
+                        ),
+                        h('div', { class: 'tw-sparkline', title: '每根柱代表一次模型响应的 Prefix Cache 命中率（红框表示单轮骤降 ≥30%）' },
+                            ...an.cacheTrend.map(pt => {
+                                const tone = pt.drop ? 'is-drop' : pt.hitPct >= 75 ? 'is-ok' : pt.hitPct >= 45 ? 'is-info' : 'is-warn';
+                                return h('span', {
+                                    class: `tw-spark-bar ${tone}`,
+                                    style: `height:${Math.max(10, pt.hitPct)}%`,
+                                    title: `#${pt.seq} ${pt.model || 'model'} · 命中 ${pt.hitPct}%${pt.drop ? '（⚠ 缓存断层）' : ''}`,
+                                });
+                            }),
+                        ),
+                    )
+                    : null,
+                an.tools?.length
+                    ? h('div', { class: 'tw-an-block' },
+                        h('div', { class: 'tw-an-head' }, h('b', null, '工具耗时 & 错误率 Top 5')),
+                        h('div', { class: 'tw-preset-roles' }, ...an.tools.slice(0, 5).map(t =>
+                            h('span', { class: `tw-badge ${t.errors > 0 ? 'warn' : ''}`, title: `平均 ${t.avgMs}ms · 峰值 ${t.maxMs}ms · 累计 ${t.totalMs}ms` },
+                                `${t.name} ×${t.calls} · ${t.avgMs}ms${t.errors ? ` (${t.errors}错)` : ''}`),
+                        )),
+                    )
+                    : null,
+                an.actors?.length > 1
+                    ? h('div', { class: 'tw-an-block' },
+                        h('div', { class: 'tw-an-head' }, h('b', null, '执行体分布（Captain / 队员）')),
+                        h('div', { class: 'tw-preset-roles' }, ...an.actors.slice(0, 6).map(a =>
+                            h('span', { class: 'tw-badge info' },
+                                `${a.actor}: ${a.events}事件${a.toolCalls ? `/${a.toolCalls}工具` : ''}${a.cacheHitPct != null ? ` · ${a.cacheHitPct}%缓存` : ''}`),
+                        )),
+                    )
+                    : null,
+            )
+            : null;
+
+        bodyEl.replaceChildren(kpis, cacheDiagCard, analyticsCard, ralphCard, filterBar, timeline, pluginBox);
     }
 
     const modalRoot = h('div', { class: 'tw-modal' }, tabBar, bodyEl);

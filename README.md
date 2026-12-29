@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.42.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.43.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.43.0**　新增 **工作流 `team` 步骤 0ms 确定性预初始化**（运行多智能体工作流时引擎自动预建共享 DAG 与开启全自动波次，省去首轮建团开销并直发 Wave 1）、**可跨会话复用的自定义团队模板库**（一键将自定义花名册、Pro/Flash 模型分层与 DAG 蓝图「存为模板」/「从模板组建」），以及 **DeepSeek Harness 轨迹性能剖析与前缀缓存趋势柱图**（工具耗时/错误率 Top 5、执行体分布与红框断层趋势可视化）。
 
 **v2.42.0**　新增 **多智能体团队全自主多波次推进引擎（`Agent.pursueTeam` / `autoAdvance`）**（一键「全自动跑完」多波次 DAG，自动解锁并续推下游波次直至全部完工，内建复核/失败自动暂停、防空转停滞熔断与同波次写冲突护栏）、**看板任务内联 CAS 编辑器**、**执行轨迹「缓存断层」快捷过滤**、**右侧常驻团队卡全自动/写冲突状态徽标**，以及 **CLI `/team waves` · `/team dispatch --auto` · `/team auto` · `/team report` 与 `/trajectory` 缓存健康度诊断**。
 
