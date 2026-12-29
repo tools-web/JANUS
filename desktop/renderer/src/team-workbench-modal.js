@@ -6,7 +6,19 @@
  */
 import { call } from './api.js';
 import { h, icon } from './dom.js';
-import { copyText, errorToast, openDialog, toast } from './ui.js';
+import { copyText, errorToast, openDialog, promptDialog, toast } from './ui.js';
+
+function downloadTextFile(filename, text, mime = 'text/markdown;charset=utf-8') {
+    const blob = new Blob([String(text ?? '')], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 const MSG_KIND_LABEL = {
     info: '同步',
@@ -239,7 +251,20 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                             }
                             catch (e) { errorToast(e); }
                         },
-                    }, icon('copy'), '导出战报'),
+                    }, icon('copy'), '复制战报'),
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm ghost',
+                        title: '下载团队协作战报为本地 .md 文件',
+                        onclick: async () => {
+                            try {
+                                const exp = await call('team.exportReport', sid);
+                                downloadTextFile(exp.filename || 'team-report.md', exp.content, 'text/markdown;charset=utf-8');
+                                toast(`已下载 ${exp.filename || 'team-report.md'}`, 'ok', 1800);
+                            }
+                            catch (e) { errorToast(e); }
+                        },
+                    }, icon('download'), '下载 .md'),
                     h('button', {
                         type: 'button',
                         class: 'btn sm ghost',
@@ -267,11 +292,13 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                 h('option', { value: 'low' }, '低优先级'),
             );
             const depsIn = h('input', { class: 'input mono', placeholder: '前置依赖任务 ID（逗号分隔，如 T1,T2）' });
+            const filesIn = h('input', { class: 'input mono', placeholder: '目标改动文件（逗号分隔，可选，用于同波次写冲突检测）' });
             const descIn = h('input', { class: 'input', placeholder: '详细要求与验收标准（可选）', style: 'width:100%' });
             nodes.push(
                 h('div', { class: 'tw-form' },
                     h('div', { class: 'tw-form-row' }, titleIn, roleSel, prioSel),
-                    h('div', { class: 'tw-form-row' }, depsIn, descIn),
+                    h('div', { class: 'tw-form-row' }, depsIn, filesIn),
+                    h('div', { class: 'tw-form-row' }, descIn),
                     h('div', { style: 'display:flex;justify-content:flex-end;gap:6px' },
                         h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { showAddTask = false; void renderBoard(seq); } }, '取消'),
                         h('button', {
@@ -282,6 +309,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                                 if (!title) { toast('请填写任务标题', 'warn', 1600); return; }
                                 const m = (team.members || []).find(x => x.id === roleSel.value);
                                 const blockedBy = depsIn.value.split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
+                                const files = filesIn.value.split(/[,\n]+/).map(x => x.trim()).filter(Boolean);
                                 try {
                                     await call('team.addTask', sid, {
                                         title,
@@ -290,6 +318,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                                         agentType: m?.agentType || 'worker',
                                         priority: prioSel.value,
                                         blockedBy,
+                                        files,
                                     });
                                     showAddTask = false;
                                     toast('任务节点已加入 DAG', 'ok', 1600);
@@ -344,12 +373,21 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     ),
                 );
             });
+            const conflicts = Array.isArray(dag.fileConflicts) ? dag.fileConflicts : [];
             nodes.push(
                 h('div', { class: 'tw-dag-box' },
                     h('div', { class: 'tw-dag-head' },
                         h('span', null, `DAG 依赖波次拓扑（关键路径 ${dag.criticalPathDepth} 层 · ${dag.edges?.length || 0} 条依赖边）`),
-                        h('span', { class: 'tw-badge info' }, '同层可并行'),
+                        conflicts.length
+                            ? h('span', { class: 'tw-badge warn' }, `⚠ ${conflicts.length} 处同波次写冲突`)
+                            : h('span', { class: 'tw-badge info' }, '同层可并行'),
                     ),
+                    conflicts.length
+                        ? h('div', { class: 'tw-conflict-bar' },
+                            icon('alert'),
+                            h('span', null, `同波次目标文件重叠（建议加 blockedBy 串行化）：${conflicts.slice(0, 3).map(c => `Wave ${c.wave + 1} ${c.file} (${c.taskIds.join(' / ')})`).join('；')}`),
+                        )
+                        : null,
                     h('div', { class: 'tw-dag-waves' }, ...waveChildren),
                 ),
             );
@@ -409,21 +447,20 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     h('button', {
                         type: 'button',
                         class: 'btn sm ghost',
-                        title: '复制完整团队协作战报（Markdown）',
                         onclick: async () => {
+                            const reason = await promptDialog({
+                                title: `退回返工 · ${t.id}`,
+                                message: `填写发给 ${t.owner || t.role || '队员'} 的具体修改意见（将在下次派发时自动注入上下文）：`,
+                                placeholder: '例如：缺少空令牌边界单测，请补充并通过 npm test',
+                                value: t.reviewNote || '',
+                                ok: '确认退回',
+                            });
+                            if (reason === null) return;
                             try {
-                                const exp = await call('team.exportReport', sid);
-                                await copyText(exp.content);
-                                toast('已复制多智能体团队战报（Markdown）', 'ok', 1800);
+                                await call('team.rejectTask', sid, t.id, { reviewer: 'reviewer', reason: reason.trim() || '需补充修订' });
+                                toast(`已退回 ${t.id} 并邮件通知原负责人`, 'info', 1800);
+                                await render();
                             }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('copy'), '导出战报'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm ghost',
-                        onclick: async () => {
-                            try { await call('team.rejectTask', sid, t.id, { reviewer: 'reviewer', reason: '需补充修订' }); await render(); }
                             catch (e) { errorToast(e); }
                         },
                     }, '退回'),
@@ -466,7 +503,14 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                 h('div', { class: 'tw-task-title' }, t.title),
                 t.description ? h('div', { class: 'tw-task-desc' }, t.description.slice(0, 120)) : null,
                 t.owner ? h('div', { class: 'tw-task-desc' }, `负责人：${t.owner}`) : null,
+                t.reviewNote ? h('div', { class: 'tw-task-desc', style: 'color:var(--warn, #f59e0b)' }, `复核意见：${t.reviewNote.slice(0, 120)}`) : null,
                 t.resultSummary ? h('div', { class: 'tw-task-desc' }, `摘要：${t.resultSummary.slice(0, 120)}`) : null,
+                t.files?.length ? h('div', { class: 'tw-task-deps' }, ...t.files.slice(0, 4).map(f =>
+                    h('span', { class: 'tw-badge mono', title: `目标文件：${f}` }, f.split('/').slice(-2).join('/')),
+                )) : null,
+                t.deliverables?.length ? h('div', { class: 'tw-task-deps' }, ...t.deliverables.slice(0, 4).map(f =>
+                    h('span', { class: 'tw-badge ok mono', title: `已交付：${f}` }, `✓ ${String(f).split(/[\\/]/).slice(-2).join('/')}`),
+                )) : null,
                 t.blockedBy?.length ? h('div', { class: 'tw-task-deps' }, ...t.blockedBy.map(dep =>
                     h('span', { class: `tw-badge ${(t.unmetDeps || []).includes(dep) ? 'warn' : 'ok'}` }, `依赖 ${dep}`),
                 )) : null,
@@ -575,7 +619,35 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     h('div', { class: 'tw-member-role' }, m.role),
                     h('div', { class: 'tw-preset-roles' },
                         h('span', { class: 'tw-badge' }, m.agentType),
-                        h('span', { class: 'tw-badge info' }, m.model === 'fast' ? '快模型分层' : m.model),
+                        h('button', {
+                            type: 'button',
+                            class: 'tw-badge info tw-chip-btn',
+                            title: '点击切换模型层级（fast 快模型分层 ↔ inherit 旗舰主模型）',
+                            onclick: async () => {
+                                const nextModel = m.model === 'fast' ? 'inherit' : 'fast';
+                                try {
+                                    await call('team.updateMember', sid, m.id, { model: nextModel });
+                                    toast(`队员「${m.name}」已切换为 ${nextModel === 'fast' ? '快模型分层 (fast)' : '旗舰主模型 (inherit)'}`, 'ok', 1600);
+                                    await render();
+                                }
+                                catch (e) { errorToast(e); }
+                            },
+                        }, m.model === 'fast' ? '⚡ 快模型分层' : `★ ${m.model}`),
+                        h('button', {
+                            type: 'button',
+                            class: 'tw-badge tw-chip-btn',
+                            title: '点击循环切换思考力度（low → medium → high）',
+                            onclick: async () => {
+                                const order = ['low', 'medium', 'high'];
+                                const nextEff = order[(order.indexOf(m.effort) + 1) % order.length];
+                                try {
+                                    await call('team.updateMember', sid, m.id, { effort: nextEff });
+                                    toast(`队员「${m.name}」思考力度已设为 ${nextEff}`, 'ok', 1500);
+                                    await render();
+                                }
+                                catch (e) { errorToast(e); }
+                            },
+                        }, `力度:${m.effort || 'medium'}`),
                         h('span', { class: 'tw-badge ok' }, `已完成 ${m.completedCount || 0}`),
                         m.currentTaskId ? h('span', { class: 'tw-badge purple' }, m.currentTaskId) : null,
                     ),
@@ -734,15 +806,28 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             h('button', {
                 type: 'button',
                 class: 'btn sm ghost',
+                title: '下载执行轨迹报告为本地 .md 文件',
                 onclick: async () => {
                     try {
-                        const exp = await call('trajectory.export', sid, 'jsonl');
-                        await copyText(exp.content);
-                        toast('已复制原始 JSONL 轨迹日志', 'ok', 1800);
+                        const exp = await call('trajectory.export', sid, 'markdown');
+                        downloadTextFile(exp.filename || 'trajectory.md', exp.content, 'text/markdown;charset=utf-8');
+                        toast(`已下载 ${exp.filename || 'trajectory.md'}`, 'ok', 1800);
                     }
                     catch (e) { errorToast(e); }
                 },
-            }, icon('code'), '复制 JSONL'),
+            }, icon('download'), '下载 MD'),
+            h('button', {
+                type: 'button',
+                class: 'btn sm ghost',
+                onclick: async () => {
+                    try {
+                        const exp = await call('trajectory.export', sid, 'jsonl');
+                        downloadTextFile(exp.filename || 'trajectory.jsonl', exp.content, 'application/x-ndjson;charset=utf-8');
+                        toast(`已下载 ${exp.filename || 'trajectory.jsonl'}`, 'ok', 1800);
+                    }
+                    catch (e) { errorToast(e); }
+                },
+            }, icon('code'), '下载 JSONL'),
         );
 
         const timeline = h('div', { class: 'tw-timeline' },

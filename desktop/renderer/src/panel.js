@@ -221,7 +221,15 @@ function pushTool(list, it) {
         last.status = stt === 'running' ? 'running' : (last.status === 'failed' || stt === 'failed') ? 'failed' : 'done';
         return;
     }
-    const kind = it.name === 'Task' ? 'parallel' : /^(Bash|PowerShell|Shell)$/.test(it.name) ? 'command' : 'agent';
+    const kind = it.name === 'Task'
+        ? 'parallel'
+        : it.name === 'AgentTeam'
+            ? 'team'
+            : it.name === 'RalphCheck'
+                ? 'ralph'
+                : /^(Bash|PowerShell|Shell)$/.test(it.name)
+                    ? 'command'
+                    : 'agent';
     const nm = toolName(it.name);
     const atype = it.name === 'Task' ? String(it.input?.subagent_type || 'explore') : undefined;
     const ai = atype ? agentInfo(atype) : null;

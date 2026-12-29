@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.40.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.41.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.41.0**　实现 **多智能体花名册模型/力度自动分层**（`Task(team_task_id)` 自动继承队员 `fast`/`inherit` 模型层级与思考力度，将 DeepSeek Pro 主控 + Flash 并行分层落到真实运行时）、**DAG 同波次并发文件写冲突检测**、`AgentTeam` 工具全量动作对齐（`add_member` / `retry_task` / `delete_task` / `export_report` / `target_files`）、**Harness 微内核全生命周期钩子 + DeepSeek 缓存断层预警器**、**Ralph 结构化进展/死路自动提取**，以及工作台弹窗退回意见、花名册一键切换模型/力度、本地 `.md`/`.jsonl` 下载与实时流程图 `team`/`ralph` 节点渲染。
 
 **v2.40.0**　实现 **`Task(team_task_id)` × `AgentTeam` DAG 原生全自动耦合**（派发子代理时自动 CAS 原子认领、自动注入上游已完成前置产出与未读邮箱、完成后自动流转 `completed`/`review` 并回报新解锁的下游波次任务，失败自动标记并向队长发送阻塞告警），新增 **DAG 节点点击联动定位**、**任务一键重试/删除**、**自定义队员动态扩容**、**一键导出团队协作战报 (.md)**、**流程图 `team`/`ralph` 节点图标**与**输入框 `+` 菜单一键直达**。
 

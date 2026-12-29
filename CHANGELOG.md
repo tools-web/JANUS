@@ -1,5 +1,24 @@
 # 版本说明
 
+## 2.41.0 · 2026-12-29 · 花名册自动分层（Pro + Flash）· 同波次写冲突护栏 · Harness 全周期钩子与工作台精修
+
+把多智能体团队的模型分层调度、并发写安全、DeepSeek Harness 插件微内核与 Ralph 交接提取全部打通到生产可用状态：
+
+- **花名册自动分层调度（DeepSeek Pro 主控 + Flash 并行）**（`src/runtime.js`、`src/agent.js`）：
+  - `makeSubagent` 修复并增强 `req.model: 'fast'` / `'inherit'` 语义解析与 `req.effort` 覆盖（完整保留本机单槽模型不跨槽护栏）；
+  - 通过 `Task(team_task_id)` 派发子代理时，自动按共享任务板与花名册继承目标队员的 `agentType`、`model` 层级（如 `builder-a` / `tester` 自动走 DeepSeek Flash 快模型分层，`architect` / `reviewer` 保留主旗舰模型）与 `effort` 思考力度，并将 `teamTaskId` / `memberId` / `memberTier` 写入事件轨迹。
+- **DAG 同波次并发文件写冲突检测 & `AgentTeam` 工具全量对齐**（`src/agent-team.js`、`src/tools/agent-team.js`）：
+  - 任务节点新增 `files`（`target_files`）声明字段；`computeDagWaves()` 自动检测同一并行波次内尚未完成任务的目标文件重叠（`fileConflicts`），在任务板提示词、工具返回值与桌面 DAG 拓扑栏中即时预警，避免并发队员改写同一文件；
+  - `AgentTeam` 工具补齐 `add_member`、`retry_task`、`delete_task`、`export_report` 与 `target_files`，与桌面工作台能力 100% 对齐。
+- **Harness 微内核全生命周期钩子 · DeepSeek 缓存断层预警器 · Ralph 结构化交接提取**（`src/deepseek-harness.js`、`src/agent.js`、`src/workflow.js`）：
+  - `HarnessPluginKernel` 正式在主循环中贯通 `beforeRequest` / `afterResponse` / `beforeTool` / `afterTool` / `onEvent` 五大生命周期钩子，新增内置可逆插件 **`deepseek-cache-guard`（DeepSeek 缓存断层预警器）**，热缓存（≥50%）单轮骤降 ≥30% 时自动落盘 `cache.drop` 预警事件；
+  - 新增 `parseRalphHandoverFields()`，在 `Agent.pursueRalph()` 与工作流 `ralph` 步骤中自动抽取助手回复里的「已确认进展」与「失败路径」写入下轮交接简报，不再丢失关键排障经验。
+- **工作台交互精修、Bug 修复与实时活动流程图升级**（`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/team-workbench-modal.js`、`team-workbench.css`、`panel.js`）：
+  - 修复 `v2.40.0` 复核态看板卡片误重复显示「导出战报」按钮的问题；点击「退回」改为弹出 `promptDialog` 录入真实返工意见并注入下次派发上下文；
+  - 花名册队员卡支持 1-click 实时切换 `fast`（快模型分层）↔ `inherit`（旗舰主模型）与思考力度（新增 `team.updateMember` IPC）；看板任务卡展示目标文件、交付物与复核意见芯片；顶栏与轨迹页新增一键本地下载 `.md` / `.jsonl` 文件；
+  - 右侧实时活动流程图（`panel.js:pushTool`）将 `AgentTeam` 与 `RalphCheck` 映射为 `team` / `ralph` 专属节点图标。
+- **测试**：新增 `test/janus-2410.test.mjs`，端到端验证花名册自动分层调度、同波次文件写冲突检测、工具全量动作对齐、Harness 五大钩子与缓存断层预警、Ralph 结构化交接提取及工作台修复与 IPC/FlowView 接线。
+
 ## 2.40.0 · 2026-12-29 · `Task(team_task_id)` DAG 原生全自动耦合 · 交互式波次定位 · 动态扩容与协作战报导出
 
 打通子代理派发与多智能体共享任务板之间的最后一公里，实现零摩擦 DAG 波次自动推进与完整团队运维体验：

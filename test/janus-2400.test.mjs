@@ -117,7 +117,7 @@ test('2.40.0 AgentTeam supports addMember, retryTask, deleteTask cleanup & expor
 
 test('2.40.0 FlowView, Composer quick menu, Team Workbench & IPC channels are wired cleanly', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '2.40.0');
+    assert.match(pkg.version, /^2\.(?:40|4[1-9]|[5-9]\d)\.\d+$/);
     assert.deepEqual(FLOW_KIND.team, ['layers', '多智能体团队']);
     assert.deepEqual(FLOW_KIND.ralph, ['refresh', 'Ralph 迭代']);
 

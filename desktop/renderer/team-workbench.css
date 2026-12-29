@@ -131,6 +131,21 @@
 .tw-badge.warn { border-color: rgba(245, 158, 11, 0.38); background: rgba(245, 158, 11, 0.12); color: #fbbf24; }
 .tw-badge.err { border-color: rgba(239, 68, 68, 0.38); background: rgba(239, 68, 68, 0.12); color: #f87171; }
 .tw-badge.purple { border-color: rgba(168, 85, 247, 0.38); background: rgba(168, 85, 247, 0.12); color: #c084fc; }
+.tw-chip-btn { cursor: pointer; transition: filter 120ms ease, transform 100ms ease; }
+.tw-chip-btn:hover { filter: brightness(1.14); transform: translateY(-1px); }
+.tw-conflict-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+}
+:root:not([data-dark="1"]) .tw-conflict-bar { color: #b45309; }
 
 :root:not([data-dark="1"]) .tw-badge.ok { color: #15803d; }
 :root:not([data-dark="1"]) .tw-badge.info { color: #1d4ed8; }

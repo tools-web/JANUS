@@ -16,7 +16,7 @@ import { foldShellOutput } from './output-fold.js';
 import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
 import { PromptCacheTracker } from './prompt-cache-guard.js';
 import { DeadEndBuffer } from './dead-end-memory.js';
-import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphVerdict } from './deepseek-harness.js';
+import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
 import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder, traceFromMessages } from './trace.js';
@@ -1830,7 +1830,8 @@ export class Agent {
                         break;
                 }
             }
-            const verdict = parseRalphVerdict(lastText);
+            const handover = parseRalphHandoverFields(lastText);
+            const verdict = handover.verdict;
             let passed = false;
             let checkOutput = '';
 
@@ -1870,12 +1871,15 @@ export class Agent {
             }
 
             const files = [...(this.turnChanges?.keys?.() ?? [])].slice(0, 20);
+            const extractedDeadEnd = !passed
+                ? (handover.deadEnd || `第 ${(r.round || 0) + 1} 轮未通过${r.checkCommand ? ` (${r.checkCommand})` : ''}`)
+                : '';
             const adv = this.team.advanceRalph({
                 summary: lastText.slice(0, 480) || `第 ${(r.round || 0) + 1} 轮完成`,
                 passed,
                 checkOutput,
-                deadEnd: !passed ? `第 ${(r.round || 0) + 1} 轮未通过${r.checkCommand ? ` (${r.checkCommand})` : ''}` : '',
-                progress: passed ? '确定性验收通过' : '',
+                deadEnd: extractedDeadEnd,
+                progress: handover.progress || (passed ? '确定性验收通过' : ''),
                 files,
             });
             if (adv.ralph.status === 'converged') {
@@ -2402,6 +2406,12 @@ export class Agent {
                     isLocal: onLocalNow,
                     ttlMs: cacheTtl,
                 });
+                void this.root.harnessKernel?.runHook('beforeRequest', {
+                    model: this.provider.r?.model || '',
+                    actor: this.roleLabel || 'captain',
+                    messageCount: this.messages.length,
+                    toolCount: sentTools.length,
+                }).catch(() => { });
                 res = await this.raceWithAbort(this.provider.call({ system: this.system + suffix, systemBase: this.system, systemSuffix: suffix, cacheKey: this.cacheKey, ...(cacheTtl !== undefined ? { cacheTtl } : {}), messages: this.messages, tools: sentTools, knownTools: this.knownDeferredTools(sentTools), signal, effort: this.effort, serviceTier: this.serviceTier, showThinking: this.showThinking, noServerTools: Boolean(this.o.phasePolicy) || !this.web }, {
                     onText: d => { if (d) outputStarted = true; this.ui.text(d); },
                     onThinking: d => { if (d) outputStarted = true; this.ui.thinking(d); },
@@ -3179,6 +3189,11 @@ export class Agent {
             started = true;
             base.toolStart(tool.name, label, call);
             t0 = Date.now();
+            void this.root.harnessKernel?.runHook('beforeTool', {
+                toolName: tool.name,
+                actor: this.roleLabel || 'captain',
+                label: String(label || '').slice(0, 120),
+            }).catch(() => { });
             const ctx = {
                 cwd: this.cwd,
                 mode: this.mode,
@@ -3466,6 +3481,12 @@ export class Agent {
             }
             const elapsedMs = Date.now() - t0;
             audit(out.isError ? 'error' : 'allow', 'none', label, elapsedMs);
+            void this.root.harnessKernel?.runHook('afterTool', {
+                toolName: tool.name,
+                actor: this.roleLabel || 'captain',
+                isError: Boolean(out.isError),
+                ms: elapsedMs,
+            }).catch(() => { });
             this.recordHarnessEvent({
                 type: 'tool.end',
                 actor: this.roleLabel || 'captain',
@@ -4228,7 +4249,18 @@ export class Agent {
             throw new Error(`Sub-agent ${prev.id} is still running in the background. Wait for its notification instead of resuming it.`);
         if (signal?.aborted)
             throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-        let type = prev?.type ?? (req.agentType || recovered?.type || undefined);
+        const teamTaskId = typeof req.teamTaskId === 'string' && req.teamTaskId.trim() ? req.teamTaskId.trim() : '';
+        let boundTeamTask = null;
+        let boundTeamMember = null;
+        if (teamTaskId && this.root.team) {
+            boundTeamTask = this.root.team.getTask(teamTaskId);
+            if (!boundTeamTask)
+                throw new Error(`AgentTeam 共享任务板上找不到任务 "${teamTaskId}"`);
+            boundTeamMember = this.root.team.state.members.find(m =>
+                m.id === boundTeamTask.role || m.name === boundTeamTask.role || (boundTeamTask.agentType && m.agentType === boundTeamTask.agentType)
+            ) || null;
+        }
+        let type = prev?.type ?? (req.agentType || boundTeamTask?.agentType || boundTeamMember?.agentType || recovered?.type || undefined);
         // 2.6.60：CTF 题型自动识别与专家角色纠偏（按标题显式类别 + 本地附件魔数/源码特征修正误派，如 Crypto 误派取证员、Pwn 误派杂项手）
         let correctedFrom = '';
         let correctedReason = '';
@@ -4280,12 +4312,16 @@ export class Agent {
         };
         const subSink = this._createSubEventSink(entry);
         let sub;
+        const teamTierModel = !req.model && boundTeamMember?.model && boundTeamMember.model !== 'inherit'
+            ? boundTeamMember.model
+            : undefined;
         const subReqMeta = {
             description: req.description,
             agentType: type,
             parentId: call.id,
             onSubEvent: subSink.handle,
-            ...(req.model ? { model: req.model } : {}),
+            ...(req.model ? { model: req.model } : teamTierModel ? { model: teamTierModel } : {}),
+            ...(boundTeamMember?.effort ? { effort: boundTeamMember.effort } : {}),
             ...(req.raceGroup ? { raceGroup: req.raceGroup } : {}),
         };
         try {
@@ -4334,13 +4370,12 @@ export class Agent {
         const basePrompt = recovered
             ? `[Recovered context from earlier sub-agent ${recovered.id} (its full message array was evicted from active RAM, so its preserved summary and findings are provided below):\n${recovered.summary}\n]\n\nContinue from these findings:\n${req.prompt}`
             : req.prompt;
-        const teamTaskId = typeof req.teamTaskId === 'string' && req.teamTaskId.trim() ? req.teamTaskId.trim() : '';
         let teamAssignmentBlock = '';
         if (teamTaskId && this.root.team) {
             const existingTask = this.root.team.getTask(teamTaskId);
             if (!existingTask)
                 throw new Error(`AgentTeam 共享任务板上找不到任务 "${teamTaskId}"`);
-            const claimant = existingTask.role || type || id;
+            const claimant = boundTeamMember?.id || existingTask.role || type || id;
             if (existingTask.status === 'pending') {
                 this.root.team.claimTask(teamTaskId, claimant, existingTask.version);
             }
@@ -4365,10 +4400,18 @@ export class Agent {
         const effectivePrompt = (teamAssignmentBlock ? `${teamAssignmentBlock}\n\n` : '') + (forkBlock ? `${forkBlock}\n\n` : '') + handoff + (triageNote ? `${basePrompt}\n\n${triageNote}` : basePrompt) + teamBoardBlock + refineAppendix;
         this.recordHarnessEvent({
             type: req.forkContext === true ? 'subagent.fork' : 'subagent.spawn',
-            actor: type || 'agent',
+            actor: boundTeamMember?.id || type || 'agent',
             status: 'ok',
-            summary: `${req.forkContext === true ? '[fork_context] ' : ''}${type || 'agent'}: ${String(req.description || '').slice(0, 120)}`,
-            data: { agentId: id, agentType: type || 'agent', forkContext: Boolean(req.forkContext), background: Boolean(req.background), model: sub.provider?.r?.model || '' },
+            summary: `${req.forkContext === true ? '[fork_context] ' : ''}${teamTaskId ? `[${teamTaskId}] ` : ''}${type || 'agent'}: ${String(req.description || '').slice(0, 120)}`,
+            data: {
+                agentId: id,
+                agentType: type || 'agent',
+                forkContext: Boolean(req.forkContext),
+                background: Boolean(req.background),
+                model: sub.provider?.r?.model || '',
+                ...(teamTaskId ? { teamTaskId } : {}),
+                ...(boundTeamMember?.id ? { memberId: boundTeamMember.id, memberTier: boundTeamMember.model, memberEffort: boundTeamMember.effort } : {}),
+            },
         });
         sub.messages.push({ role: 'user', content: [{ type: 'text', text: effectivePrompt }] });
         const background = Boolean(req.background) && this.allowBackground;

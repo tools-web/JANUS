@@ -23,7 +23,7 @@ import { ENGINEERING_WORKFLOWS, SENTINEL_DELIVERY_WORKFLOWS } from './workflow-p
 import { assertWorkflowPreflightForRun, workflowInputValue } from './workflow-preflight.js';
 import { openWorkLink, pauseWorkLink, finishWorkLink, resolveWorkLinkRef, resumeWorkLink } from './sentinel-worklink.js';
 import { securityScopeGuard } from './work-modes.js';
-import { advanceRalphState, buildRalphRoundPrompt, createRalphState, parseRalphVerdict } from './deepseek-harness.js';
+import { advanceRalphState, buildRalphRoundPrompt, createRalphState, parseRalphHandoverFields } from './deepseek-harness.js';
 import { checkpointPlan, workflowDefinition } from '../desktop/renderer/src/workflow-target.js';
 import { destinationResolver, workflowEdges } from '../desktop/renderer/src/workflow-graph.js';
 // ───────────────────────── 模板变量 ─────────────────────────
@@ -720,7 +720,8 @@ export async function runWorkflow(run, d) {
                     keep(i, r.text);
                     let passed = false;
                     let checkOutput = '';
-                    const verdict = parseRalphVerdict(r.text ?? '');
+                    const handover = parseRalphHandoverFields(r.text ?? '');
+                    const verdict = handover.verdict;
                     if (checkCmd && typeof d.run === 'function') {
                         const scopeBlock = workflowCommandScopeBlock(checkCmd, commandScope(d, run));
                         if (scopeBlock) {
@@ -743,7 +744,8 @@ export async function runWorkflow(run, d) {
                         summary: r.text ?? '',
                         passed,
                         checkOutput,
-                        deadEnd: !passed ? `第 ${round} 轮未通过${checkCmd ? ` (${checkCmd})` : ''}` : '',
+                        deadEnd: !passed ? (handover.deadEnd || `第 ${round} 轮未通过${checkCmd ? ` (${checkCmd})` : ''}`) : '',
+                        progress: handover.progress || (passed ? '验收通过' : ''),
                     });
                     d.update(run);
                     if (ralph.status === 'converged') {

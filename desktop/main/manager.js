@@ -2569,6 +2569,14 @@ export class Manager {
         this.emitState(l);
         return l.agent.team.snapshot();
     }
+    async updateTeamMember(id, memberId, patch = {}) {
+        const l = await this.ensure(id);
+        const updated = l.agent.team.setMemberStatus(memberId, patch);
+        if (!updated)
+            throw new Error(`找不到队员 "${memberId}"`);
+        this.emitState(l);
+        return l.agent.team.snapshot();
+    }
     async exportTeamReport(id) {
         const l = await this.ensure(id);
         return {

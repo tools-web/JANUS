@@ -2275,7 +2275,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.40.0（2026-12-29）'),
+        ...section('本版更新 · 2.41.0（2026-12-29）'),
+        group(
+            row('多智能体花名册自动分层（DeepSeek Pro + Flash）与写冲突护栏', '通过 Task(team_task_id) 派发队员时自动继承花名册设定的模型层级（fast 自动映射快模型分层、inherit 继承主模型）与思考力度；任务节点支持声明目标改动文件，DAG 波次引擎自动识别同波次并发写冲突并在看板与提示词中发出预警。'),
+            row('Harness 全生命周期钩子 · 缓存断层预警器 · Ralph 结构化交接提取', '可逆插件微内核（HarnessPluginKernel）全面接通 beforeRequest / afterResponse / beforeTool / afterTool / onEvent 五大钩子，内置「DeepSeek 缓存断层预警器」实时监测热缓存单轮骤降 ≥30%；Ralph 闭环与工作流自动解析结构化「已确认进展」与「失败路径」。'),
+            row('AgentTeam 工具全量对齐与工作台体验精修', 'AgentTeam 工具补齐 add_member / retry_task / delete_task / export_report / target_files；工作台修复复核卡片重复导出按钮，退回返工支持弹窗填写具体修改意见，花名册支持一键切换快/旗舰模型与思考力度，支持一键下载 .md 战报与 .jsonl 轨迹，右侧实时流程图点亮 team/ralph 专属图标。'),
+        ),
+        ...section('2.40.0（2026-12-29）'),
         group(
             row('Task(team_task_id) × AgentTeam DAG 原生全自动耦合', '派发子代理传入 team_task_id 即自动完成 CAS 原子认领、上游已完成前置产出与未读邮箱注入；结束后自动回写 completed/review 并回告新解锁的下游 READY 波次，失败自动向队长发 blocker 告警。'),
             row('团队运维与交互全面打磨', 'DAG 波次节点支持点击高亮定位看板任务卡；新增失败任务一键重试、删除节点自动清悬空依赖、运行中动态新增自定义队员与一键导出 Markdown 团队协作战报；补齐流程图 team/ralph 节点渲染与输入框 + 菜单直达入口。'),

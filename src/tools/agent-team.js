@@ -10,13 +10,16 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
 - Actions:
   - create_team: Bootstrap a team from a preset (${PRESET_LIST}) or custom members, with a shared goal and optional initial DAG tasks array.
   - status: Inspect roster, DAG task board (with READY flags and CAS version numbers), and unread mailbox messages.
-  - add_task: Add a task node with optional blocked_by dependencies (cycle-checked).
+  - add_task / update_task: Add or update a task node with optional blocked_by dependencies (cycle-checked) and target_files (parallel write-conflict checked).
+  - retry_task / delete_task: Reset a failed/blocked task back to pending (bumping CAS version) or remove an obsolete node while cleaning downstream blocked_by refs.
+  - add_member: Dynamically recruit a specialist teammate into the active roster with a chosen agent_type, model tier ("fast" | "inherit" | model ID), and effort.
   - claim_task: Atomically claim a READY task with owner + expected_version (CAS optimistic lock).
   - submit_review: Move an in_progress task into review and notify the reviewer via mailbox.
   - complete_task: Mark a task completed and automatically report newly unblocked downstream tasks.
   - reject_task: Return a review task to pending with revision notes sent to the original owner.
   - fail_task: Record a blocker/failure and escalate to captain via mailbox.
   - send_message / read_mailbox: Point-to-point or broadcast ("all") teammate messaging (info | handoff | review_request | blocker | finding).
+  - export_report: Generate a structured Markdown collaboration report (roster, DAG deliverables, mailbox, Ralph history).
   - ralph_init / ralph_advance: Start or advance a Ralph persistent iterative convergence loop (fresh context + structured handover + deterministic check command).
   - dissolve_team: Close the active team once all deliverables are verified.
 - Teammates spawned via Task share this exact team board and mailbox so they can claim ready tasks, hand off findings, and request cross-reviews autonomously.`,
@@ -25,7 +28,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
             properties: {
                 action: {
                     type: 'string',
-                    enum: ['create_team', 'status', 'add_task', 'update_task', 'claim_task', 'submit_review', 'complete_task', 'reject_task', 'fail_task', 'send_message', 'read_mailbox', 'ralph_init', 'ralph_advance', 'dissolve_team'],
+                    enum: ['create_team', 'status', 'add_member', 'add_task', 'update_task', 'retry_task', 'delete_task', 'claim_task', 'submit_review', 'complete_task', 'reject_task', 'fail_task', 'send_message', 'read_mailbox', 'export_report', 'ralph_init', 'ralph_advance', 'dissolve_team'],
                     description: 'Team coordination action to execute',
                 },
                 preset: { type: 'string', enum: TEAM_PRESETS.map(p => p.id), description: 'Team preset topology for create_team' },
@@ -58,6 +61,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                             role: { type: 'string' },
                             agent_type: { type: 'string' },
                             blocked_by: { type: 'array', items: { type: 'string' } },
+                            target_files: { type: 'array', items: { type: 'string' } },
                             priority: { type: 'string', enum: ['high', 'normal', 'low'] },
                         },
                         required: ['title'],
@@ -69,6 +73,11 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                 role: { type: 'string', description: 'Target teammate role ID (e.g. architect, builder-a, reviewer)' },
                 agent_type: { type: 'string', description: 'Sub-agent type (plan, worker, explore, tester, reviewer, verifier, recon, solver, forensics, ir)' },
                 blocked_by: { type: 'array', items: { type: 'string' }, description: 'Prerequisite task IDs that must complete before this task becomes READY' },
+                target_files: { type: 'array', items: { type: 'string' }, description: 'Target file paths this task will edit (used to detect parallel write conflicts within the same DAG wave)' },
+                member_id: { type: 'string', description: 'Optional teammate ID for add_member' },
+                member_name: { type: 'string', description: 'Teammate display name for add_member' },
+                model: { type: 'string', description: 'Teammate model tier ("fast" | "inherit" | explicit model ID) for add_member' },
+                effort: { type: 'string', enum: ['off', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning effort level for add_member' },
                 priority: { type: 'string', enum: ['high', 'normal', 'low'] },
                 owner: { type: 'string', description: 'Claimant member ID or sub-agent role' },
                 expected_version: { type: 'integer', description: 'Expected CAS version number for atomic claim_task / update_task' },
@@ -97,7 +106,11 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
         label: i => {
             const act = String(i.action || 'status');
             if (act === 'create_team') return `组建团队 · ${i.name || i.preset || 'fullstack-dev'}`;
+            if (act === 'add_member') return `新增队员 · ${i.member_name || i.name || i.member_id || ''}`;
             if (act === 'add_task') return `新增任务 · ${String(i.title || '').slice(0, 48)}`;
+            if (act === 'retry_task') return `重置重试 · ${i.task_id || ''}`;
+            if (act === 'delete_task') return `删除节点 · ${i.task_id || ''}`;
+            if (act === 'export_report') return '导出团队协作战报';
             if (act === 'claim_task') return `认领 ${i.task_id || ''}${i.owner ? ` (${i.owner})` : ''}`;
             if (act === 'submit_review') return `提交复核 · ${i.task_id || ''}`;
             if (act === 'complete_task') return `完成 ${i.task_id || ''}`;
@@ -126,6 +139,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                             role: t.role,
                             agentType: t.agent_type || t.agentType,
                             blockedBy: t.blocked_by || t.blockedBy,
+                            files: t.target_files || t.files,
                             priority: t.priority,
                         }))
                         : [];
@@ -151,6 +165,20 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                         display: snap.active ? `${snap.stats.completed}/${snap.stats.total} 完成 · ${snap.stats.ready} 就绪` : '未组建团队',
                     };
                 }
+                case 'add_member': {
+                    const m = team.addMember({
+                        id: input.member_id,
+                        name: input.member_name || input.name,
+                        role: input.role || input.description || '专职协作队员',
+                        agentType: input.agent_type || 'worker',
+                        model: input.model || 'fast',
+                        effort: input.effort || 'medium',
+                    });
+                    return {
+                        content: `Added teammate "${m.name}" (id=${m.id}, agentType=${m.agentType}, model=${m.model}, effort=${m.effort}) to team roster.`,
+                        display: `已新增队员 ${m.name}`,
+                    };
+                }
                 case 'add_task': {
                     const task = team.addTask({
                         id: input.task_id,
@@ -159,12 +187,17 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                         role: input.role,
                         agentType: input.agent_type,
                         blockedBy: input.blocked_by,
+                        files: input.target_files,
                         priority: input.priority,
                     });
                     const ready = team.isTaskReady(task);
+                    const conflicts = (team.computeDagWaves().fileConflicts || []).filter(c => c.taskIds.includes(task.id));
+                    const conflictNote = conflicts.length
+                        ? `\n[Parallel File Conflict Warning] ${conflicts.map(c => `Wave ${c.wave + 1} file "${c.file}" overlaps across ${c.taskIds.join(', ')} — consider adding blocked_by to serialize edits.`).join(' ')}`
+                        : '';
                     return {
-                        content: `Added task [${task.id} v${task.version}] "${task.title}" (role=${task.role}/${task.agentType}, ready=${ready}${task.blockedBy.length ? `, blockedBy=${task.blockedBy.join(',')}` : ''}).`,
-                        display: `已添加 ${task.id}${ready ? ' · 就绪' : ' · 待依赖'}`,
+                        content: `Added task [${task.id} v${task.version}] "${task.title}" (role=${task.role}/${task.agentType}, ready=${ready}${task.blockedBy.length ? `, blockedBy=${task.blockedBy.join(',')}` : ''}${task.files?.length ? `, targetFiles=${task.files.join(',')}` : ''}).${conflictNote}`,
+                        display: `已添加 ${task.id}${ready ? ' · 就绪' : ' · 待依赖'}${conflicts.length ? ' · ⚠写冲突' : ''}`,
                     };
                 }
                 case 'update_task': {
@@ -174,11 +207,33 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                         role: input.role,
                         agentType: input.agent_type,
                         blockedBy: input.blocked_by,
+                        ...(input.target_files !== undefined ? { files: input.target_files } : {}),
                         priority: input.priority,
                     }, { expectedVersion: input.expected_version });
                     return {
                         content: `Updated task [${task.id} v${task.version}] "${task.title}" (status=${task.status}).`,
                         display: `已更新 ${task.id} (v${task.version})`,
+                    };
+                }
+                case 'retry_task': {
+                    const task = team.retryTask(input.task_id, { reason: input.reason || input.summary || '' });
+                    return {
+                        content: `Reset task [${task.id} v${task.version}] "${task.title}" to pending (ready=${team.isTaskReady(task)}).`,
+                        display: `已重置 ${task.id} 为待就绪`,
+                    };
+                }
+                case 'delete_task': {
+                    const removed = team.deleteTask(input.task_id);
+                    return {
+                        content: `Deleted task [${removed.id}] "${removed.title}" and cleaned any dangling downstream blocked_by references.`,
+                        display: `已删除节点 ${removed.id}`,
+                    };
+                }
+                case 'export_report': {
+                    const md = team.exportReportMarkdown();
+                    return {
+                        content: md,
+                        display: '已生成团队战报',
                     };
                 }
                 case 'claim_task': {

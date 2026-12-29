@@ -26,6 +26,26 @@ function clip(s, max = 300) {
     return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
+function normalizeTargetFiles(files) {
+    if (!Array.isArray(files))
+        return [];
+    const seen = new Set();
+    const out = [];
+    for (const raw of files) {
+        const clean = String(raw ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+        if (!clean)
+            continue;
+        const key = clean.toLowerCase();
+        if (seen.has(key))
+            continue;
+        seen.add(key);
+        out.push(clean.slice(0, 180));
+        if (out.length >= 20)
+            break;
+    }
+    return out;
+}
+
 function atomicWriteJson(filePath, obj) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
@@ -254,16 +274,38 @@ export class AgentTeam {
         const m = this.state.members.find(x => x.id === memberId || x.name === memberId);
         if (!m)
             return null;
+        let metaChanged = false;
         if (patch.status)
             m.status = String(patch.status);
         if (patch.currentTaskId !== undefined)
             m.currentTaskId = patch.currentTaskId;
-        if (patch.model)
-            m.model = String(patch.model);
+        if (patch.model && String(patch.model).trim()) {
+            m.model = String(patch.model).trim();
+            metaChanged = true;
+        }
+        if (patch.effort && /^(?:off|low|medium|high|xhigh|max)$/.test(String(patch.effort).trim())) {
+            m.effort = String(patch.effort).trim();
+            metaChanged = true;
+        }
+        if (patch.role && String(patch.role).trim()) {
+            m.role = clip(patch.role, 120);
+            metaChanged = true;
+        }
+        if (patch.agentType && String(patch.agentType).trim()) {
+            m.agentType = String(patch.agentType).trim();
+            metaChanged = true;
+        }
         if (Number.isFinite(patch.completedCount))
             m.completedCount = patch.completedCount;
         m.lastActiveAt = Date.now();
         this._save();
+        if (metaChanged) {
+            this._emit('team.member.updated', `更新队员 ${m.name} (${m.id})：模型=${m.model} · 力度=${m.effort}`, {
+                memberId: m.id,
+                model: m.model,
+                effort: m.effort,
+            });
+        }
         return m;
     }
 
@@ -329,7 +371,7 @@ export class AgentTeam {
         return false;
     }
 
-    addTask({ id, title, description = '', role = '', agentType = '', blockedBy = [], priority = 'normal' } = {}) {
+    addTask({ id, title, description = '', role = '', agentType = '', blockedBy = [], priority = 'normal', files = [], targetFiles } = {}) {
         const cleanTitle = String(title ?? '').trim();
         if (!cleanTitle)
             throw new Error('任务标题（title）不能为空');
@@ -353,6 +395,7 @@ export class AgentTeam {
             priority: PRIORITY_RANK[priority] != null ? priority : 'normal',
             status: 'pending',
             blockedBy: deps,
+            files: normalizeTargetFiles(Array.isArray(targetFiles) ? targetFiles : files),
             owner: null,
             version: 1,
             resultSummary: '',
@@ -370,6 +413,7 @@ export class AgentTeam {
             taskId: task.id,
             role: task.role,
             blockedBy: deps,
+            ...(task.files.length ? { files: task.files } : {}),
         });
         return task;
     }
@@ -426,6 +470,8 @@ export class AgentTeam {
             task.agentType = String(patch.agentType).trim();
         if (patch.priority !== undefined && PRIORITY_RANK[patch.priority] != null)
             task.priority = patch.priority;
+        if (patch.files !== undefined || patch.targetFiles !== undefined)
+            task.files = normalizeTargetFiles(patch.targetFiles ?? patch.files);
         if (patch.status !== undefined && VALID_STATUSES.has(patch.status))
             task.status = patch.status;
         task.version += 1;
@@ -682,6 +728,8 @@ export class AgentTeam {
         ];
         if (task.description)
             lines.push(`Requirements: ${task.description}`);
+        if (task.files?.length)
+            lines.push(`Assigned Target Files (own exclusively; avoid editing files outside scope without coordinating): ${task.files.join(', ')}`);
         if (task.reviewNote)
             lines.push(`Previous Review Feedback (MUST address): ${task.reviewNote}`);
         if (task.blockedBy?.length) {
@@ -888,10 +936,31 @@ export class AgentTeam {
         const remaining = tasks.filter(t => !placed.has(t.id)).map(t => t.id);
         if (remaining.length)
             waves.push({ wave: waves.length, taskIds: remaining });
+        // 2.41.0：检测同一并行波次内尚未完成的任务是否声明了重叠目标文件（并发写冲突预警）
+        const fileConflicts = [];
+        for (const w of waves) {
+            const fileMap = new Map();
+            for (const tid of w.taskIds) {
+                const t = byId.get(tid);
+                if (!t || t.status === 'completed' || !t.files?.length)
+                    continue;
+                for (const fp of t.files) {
+                    const key = fp.toLowerCase();
+                    if (!fileMap.has(key))
+                        fileMap.set(key, { file: fp, taskIds: [] });
+                    fileMap.get(key).taskIds.push(tid);
+                }
+            }
+            for (const entry of fileMap.values()) {
+                if (entry.taskIds.length > 1)
+                    fileConflicts.push({ wave: w.wave, file: entry.file, taskIds: entry.taskIds });
+            }
+        }
         return {
             waves,
             edges,
             criticalPathDepth: waves.length,
+            fileConflicts,
         };
     }
 
@@ -946,7 +1015,13 @@ export class AgentTeam {
                 const tag = t.ready ? 'READY' : t.status.toUpperCase();
                 const deps = t.blockedBy.length ? ` deps=[${t.blockedBy.join(',')}]` : '';
                 const own = t.owner ? ` owner=${t.owner}` : '';
-                lines.push(`- [${t.id} v${t.version}] (${tag}, role=${t.role}/${t.agentType}${own}${deps}) ${t.title}${t.resultSummary ? ` — ${clip(t.resultSummary, 100)}` : ''}`);
+                const fls = t.files?.length ? ` files=[${t.files.slice(0, 4).join(',')}]` : '';
+                lines.push(`- [${t.id} v${t.version}] (${tag}, role=${t.role}/${t.agentType}${own}${deps}${fls}) ${t.title}${t.resultSummary ? ` — ${clip(t.resultSummary, 100)}` : ''}`);
+            }
+            if (snap.dag?.fileConflicts?.length) {
+                lines.push('', '### ⚠ 同波次文件写冲突预警（请勿并发修改同一文件，建议加 blockedBy 串行化）');
+                for (const c of snap.dag.fileConflicts.slice(0, 6))
+                    lines.push(`- Wave ${c.wave + 1}: \`${c.file}\` 被 ${c.taskIds.join(' / ')} 同时声明`);
             }
         }
         const unread = this.readMailbox(memberId, { unreadOnly: true, limit: 8 });

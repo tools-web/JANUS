@@ -464,6 +464,36 @@ export function createDefaultHarnessKernel({ trajectory } = {}) {
             },
         },
     });
+    let prevHitPct = null;
+    kernel.register({
+        id: 'deepseek-cache-guard',
+        name: 'DeepSeek 缓存断层预警器',
+        description: '监控每轮响应的前缀缓存命中率，热缓存（≥50%）单轮骤降 ≥30% 时自动记录断层预警事件',
+        version: '1.0.0',
+        hooks: {
+            afterResponse: (ctx) => {
+                if (!ctx?.usage)
+                    return ctx;
+                const inp = Math.max(0, Number(ctx.usage.input || 0));
+                const cr = Math.max(0, Number(ctx.usage.cacheRead || 0));
+                const sum = inp + cr;
+                if (sum <= 0)
+                    return ctx;
+                const pct = Math.round((cr / sum) * 100);
+                if (prevHitPct != null && prevHitPct >= 50 && pct <= prevHitPct - 30 && trajectory) {
+                    trajectory.append({
+                        type: 'cache.drop',
+                        actor: 'deepseek-cache-guard',
+                        status: 'warn',
+                        summary: `前缀缓存命中骤降：${prevHitPct}% → ${pct}%（降幅 ${prevHitPct - pct}%，请检查是否切换模型或改动工具集）`,
+                        data: { prevHitPct, hitPct: pct, dropPct: prevHitPct - pct, model: ctx.model || '' },
+                    });
+                }
+                prevHitPct = pct;
+                return ctx;
+            },
+        },
+    });
     return kernel;
 }
 
@@ -548,6 +578,25 @@ export function parseRalphVerdict(text) {
     if (m)
         return m[1].toUpperCase();
     return null;
+}
+
+/** 2.41.0：从助手结构化交接段落提取「已确认进展 / 失败路径 / 下一轮突破口 / RALPH_VERDICT」 */
+export function parseRalphHandoverFields(text) {
+    const s = String(text ?? '');
+    const verdict = parseRalphVerdict(s);
+    const pick = (re) => {
+        const m = s.match(re);
+        if (!m)
+            return '';
+        const val = String(m[1] ?? '').replace(/^\s*[-*•]\s*/, '').replace(/\s+/g, ' ').trim();
+        if (!val || /^(?:无|暂无|none|n\/a|没有|-|—)$/i.test(val))
+            return '';
+        return clip(val, 200);
+    };
+    const progress = pick(/(?:^|\n)\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:已确认进展|Confirmed\s+Progress)(?:\*{1,2})?\s*[:：]\s*([^\n]+)/i);
+    const deadEnd = pick(/(?:^|\n)\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:失败路径(?:（如有）|\(如有\))?|已排除(?:方案|路径)|Dead\s*Ends?|Failed\s+Approach)(?:\*{1,2})?\s*[:：]\s*([^\n]+)/i);
+    const nextFocus = pick(/(?:^|\n)\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:下一轮(?:唯一优先)?突破口|下一步|Next\s+Focus)(?:\*{1,2})?\s*[:：]\s*([^\n]+)/i);
+    return { verdict, progress, deadEnd, nextFocus };
 }
 
 export function advanceRalphState(state, { summary = '', passed = false, checkOutput = '', deadEnd = '', progress = '', files = [] } = {}) {

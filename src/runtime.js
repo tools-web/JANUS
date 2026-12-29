@@ -869,9 +869,14 @@ export async function createRuntime(o) {
             // 「本地模式下的子 Agent」选了本机时也一样，内容不出本机）；其他 = 智能体自己指定的模型名
             // 内部实现说明
             // 主模型在本机（含 Basalt / Strata / Ollama 等单槽引擎）时严格忽略 req.model，且竞速不切往本机单槽服务以免冲刷 KV 缓存。
-            const reqModel = typeof req.model === 'string' && req.model.trim() && !isLocalRuntime(agent.provider.r)
+            const rawReqModel = typeof req.model === 'string' && req.model.trim() && !isLocalRuntime(agent.provider.r)
                 ? req.model.trim()
                 : undefined;
+            const reqModel = rawReqModel === 'inherit'
+                ? undefined
+                : rawReqModel === 'fast'
+                    ? fastModelSpec(cfg, agent.provider.r)
+                    : rawReqModel;
             const want = reqModel || (!def.model || def.model === 'inherit' ? undefined : def.model === 'fast' ? fastModelSpec(cfg, agent.provider.r) : def.model);
             let provider = agent.provider;
             if (want) {
@@ -951,6 +956,8 @@ export async function createRuntime(o) {
         evictSummary: () => cfg.evictSummary,
                 systemSuffix: r => guideFor(r, 'sub'),
             });
+            if (typeof req.effort === 'string' && EFFORT_LEVELS.includes(req.effort))
+                sub.effort = req.effort;
             if (local && agent.sentinelActive() && subToolList.some(t => isSentinelTool(t.name))) {
                 try {
                     const scopeVal = (typeof o.securityScope === 'function' ? o.securityScope() : o.securityScope) ?? '';

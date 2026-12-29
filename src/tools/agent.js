@@ -98,7 +98,7 @@ export function makeTaskTool(agents, defaultAgent = 'explore') {
             const r = await ctx.runSubagent({
                 prompt: String(input.prompt ?? ''),
                 description: String(input.description ?? 'task'),
-                agentType: input.resume ? undefined : String(input.subagent_type || defaultAgent),
+                agentType: input.resume ? undefined : (input.subagent_type ? String(input.subagent_type) : (teamTaskId ? undefined : defaultAgent)),
                 background: input.run_in_background === true,
                 forkContext: input.fork_context === true,
                 interactiveRefine: input.interactive_refine === true,
