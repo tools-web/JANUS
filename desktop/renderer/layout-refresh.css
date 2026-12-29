@@ -1172,8 +1172,7 @@ body.resizing-v { user-select: none; cursor: row-resize; }
 [data-wmode="chat"] .wf-auto-hint .wf-ah-ic { color: #38bdf8; }
 [data-dark="0"][data-wmode="chat"] .wf-auto-hint .wf-ah-ic { color: #0284c7; }
 
-/* 内部实现说明 */
-/* 更清晰的工作台页头、设置页与自动化分栏密度，严控 min-width:0 与 0 水平溢出 */
+/* ---------- 19. 全链哨兵 v2.3.7 工作台层次与前端布局精修 ---------- */
 .page-view {
   min-width: 0;
   max-width: 1440px;

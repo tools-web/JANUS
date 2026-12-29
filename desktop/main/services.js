@@ -782,8 +782,7 @@ Return ONLY a JSON object: {"name": "kebab-case-english-id", "label": "short Chi
     };
 }
 /** AI 优化流程（0.26）：把运行记录当执行反馈改进流程（同时优化步骤结构和提示词），
- * 内部实现说明
- * 内部实现说明
+ *  遵循结构化 Agent 工作流模式，结果先过静态检查，不合格则反馈模型重写一次。 */
 export async function optimizeWorkflow(wf, runs, agents) {
     const system = `You improve workflows for solo, a coding agent. A workflow is a graph of steps run in one conversation (later steps see earlier results).
 Step kinds:

@@ -1803,8 +1803,8 @@ function renderTop(v) {
         stepsPill.setAttribute('aria-label', progress.hint);
     }
     // 联网
-    syncTeamAndCachePills(v);
     syncSubagentsPill(v);
+    syncTeamAndCachePills(v);
     syncWsOpenSplit(st.cwd, Boolean(st.remote), true);
     topDock.hidden = false;
     shareBtn.hidden = false;
@@ -2707,7 +2707,7 @@ function editQueued(v, i) {
     renderDock(v);
     composer.setText(q.text, q.atts ?? []);
 }
-/** 内部实现说明 */
+/** 输入框为空时按 ↑ 键取回最后一条排队消息编辑 */
 function editLastQueued() {
     const v = currentView();
     if (v && flushing.has(v.sid)) return null;

@@ -106,7 +106,7 @@ export function deepseekGuide(role = 'main') {
 - 所有工具参数保持严格合法 JSON；汇报只给已验证的结论、文件路径与命令证据。`;
     return `
 
-# DeepSeek Harness 执行与多智能体团队协作守则
+# DeepSeek 执行与工作流优化守则（DeepSeek Harness · 多智能体团队）
 - 思考收敛后立刻行动：需要查文件、跑命令或启动工作流时直接在当前轮发起 \`tool_calls\`，绝不以“接下来我将…”结束回复。
 - 前缀缓存稳定优先：保持对话前缀与工具定义稳定以最大化 DeepSeek Prefix Cache 命中率（命中缓存可节省 90%+ 输入成本）。
 - 高并发与模型分层提速（在线模式无并发限制）：

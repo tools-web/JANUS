@@ -454,7 +454,7 @@ export function flagStatuses(flags, notes) {
 /** flag 溯源（0.19）：每个 flag 最早在对话里哪种位置出现过。
  * 关键是 inResult —— 有没有在某个工具“结果”里真的出现过（即真从目标 / 命令里跑出来的）。
  * 只在用户的话里、或模型自己写进命令参数里出现、却从没在任何结果里出现过的 flag，
- * 内部实现说明
+ * 很可能是抄题面或推断所得，并非工具实证结果。 */
 export function flagProvenance(messages, flags) {
     const out = new Map();
     for (const f of flags)
