@@ -1416,6 +1416,8 @@ function renderHome() {
                 getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
             tools: showToolSetup,
             appearance: anchor => openStudioAppearance(anchor),
+            team: () => openTeamWorkbench('board'),
+            trajectory: () => openTeamWorkbench('trajectory'),
             challenge: () => openChallengeHub(challengeHubHooks),
             search: openSearch,
             workflows: () => go('workflows', isChat ? 'chat' : wdom === 'auto' ? 'work' : wdom),

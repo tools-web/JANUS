@@ -47,6 +47,8 @@ export function analyzeSessionTrajectory({
     toolScheduler = null,
     outputFold = null,
     flow = null,
+    reflexion = null,
+    toolSurface = null,
     now = Date.now(),
 } = {}) {
     const allMessages = [...(Array.isArray(archived) ? archived : []), ...(Array.isArray(messages) ? messages : [])];
@@ -285,6 +287,22 @@ export function analyzeSessionTrajectory({
             }
         }
     }
+    if (toolSurface && typeof toolSurface === 'object' && toolSurface.status === 'overloaded') {
+        prescriptions.push({
+            level: 'medium',
+            code: 'TOOL_OVERLOAD_RISK',
+            title: `工具定义过载（共 ${toolSurface.totalTools} 项，约占上下文 ${toolSurface.schemaPct}%，其中 ${toolSurface.unusedMcpCount} 项 MCP 未使用）`,
+            action: '按 F8 打开运行方案暂停当前用不到的 MCP 服务器，可显著降低每轮输入 Token 消耗并提升首轮工具命中率。',
+        });
+    }
+    if (reflexion && typeof reflexion === 'object' && (reflexion.rollbackAdvisories || 0) > 0) {
+        prescriptions.push({
+            level: 'high',
+            code: 'REFLEXION_ROLLBACK_ADVISED',
+            title: `已触发 ${reflexion.rollbackAdvisories} 次检查点回滚建议（连续验证失败）`,
+            action: '避免在多文件改动上继续叠加猜测补丁；建议点击上一轮用户消息的「回滚」回到最近绿灯检查点后重新切入。',
+        });
+    }
     if (!prescriptions.length) {
         prescriptions.push({
             level: 'ok',
@@ -319,6 +337,8 @@ export function analyzeSessionTrajectory({
         },
         efficiency,
         ...(flow ? { flow } : {}),
+        ...(reflexion ? { reflexion } : {}),
+        ...(toolSurface ? { toolSurface } : {}),
         tools: {
             totalCalls: toolCallsTotal,
             totalErrors: toolErrorsTotal,

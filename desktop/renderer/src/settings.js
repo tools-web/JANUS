@@ -2320,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.51.0（2026-12-30）'),
+        ...section('本版更新 · 2.52.0（2026-12-30）'),
+        group(
+            row('Reflexion 自我反思、检查点回滚顾问与程序化经验蒸馏', '新增 src/reflexion-engine.js 接入 Agent 运行时与上下文压缩：连续工具失败或验收未过时自动生成零缓存击穿的尾部 <reflexion-critique> 根因反思块；多文件改动后连续 2 次验证失败自动触发 [Rollback Advisory] 引导回滚至最近绿灯检查点；修复转绿后自动蒸馏可复用程序化经验（<procedural-lessons>）跨压缩防回退。'),
+            row('动态语义工具路由与工具面过载诊断（ToolIntentRouter）', '新增 src/tool-router.js 对内置与 MCP 工具按 7 大能力域做意图相关性路由排序与 Schema Token 占比体检，并接入 trajectory-doctor（TOOL_OVERLOAD_RISK）提示关闭闲置 MCP 降低输入膨胀。'),
+            row('Studio UI v4 旗舰指挥台重构与旧版 !important 彻底接管', '首屏重构为 Agentic Command Center：新增实时状态遥测副标题条（一键直达多智能体团队 Alt+T / 轨迹体检 Alt+J）与 4 格语义着色 Bento 任务快启矩阵；彻底接管旧版 CSS 中覆盖新建按钮、Work/Chat 切换、审批卡与菜单的 !important 规则，升级 AI 回复 ◆ JANUS 身份徽标、悬浮磨砂操作胶囊与右侧工作台质感。'),
+        ),
+        ...section('2.51.0（2026-12-30）'),
         group(
             row('显式 Agent 6 阶段执行状态机与跨窗口交接蓝图（AgentFlowMachine）', '新增 src/execution-flow.js 并全链路接入 Agent 运行时、上下文压缩与轨迹诊断：将隐式工具循环升级为显式确定性状态机（intake → explore → plan → execute → verify ⇄ recovery → complete），内置连续 6 次改代码未跑检（VERIFY_DEBT）与连续 14 次纯只读探索未推进（EXPLORE_STALL）背压护栏、多文件独立复核标记，并在压缩时自动生成结构化 <execution-flow> 跨窗口交接蓝图。'),
             row('桌面实时 5 阶段执行流水线（FlowStepper）', '新增 desktop/renderer/src/flow-stepper.js 挂载于对话输入坞上方：实时点亮「探索 → 规划 → 实施 → 验收 → 完成」五段状态节点、验收门禁状态胶囊（待验收 / 已验通过 / 验收未过）、改动文件数与背压提醒，点击直达轨迹与诊断面板（Alt+J）。'),

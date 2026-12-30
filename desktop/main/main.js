@@ -96,7 +96,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.51.0';
+const VERSION = '2.52.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -2210,6 +2210,8 @@ async function start() {
                 const foldRpt = typeof a.foldReport === 'function' ? a.foldReport() : null;
                 const schedRpt = typeof a.schedulerReport === 'function' ? a.schedulerReport() : null;
                 const flowRpt = typeof a.flowReport === 'function' ? a.flowReport() : null;
+                const reflexRpt = typeof a.reflexionReport === 'function' ? a.reflexionReport() : null;
+                const toolSurfRpt = typeof a.toolSurfaceReport === 'function' ? a.toolSurfaceReport() : null;
                 const teamSnap = a.team?.active ? a.team.snapshot() : null;
                 return {
                     ...analyzeSessionTrajectory({
@@ -2224,6 +2226,8 @@ async function start() {
                         toolScheduler: schedRpt,
                         outputFold: foldRpt,
                         flow: flowRpt,
+                        reflexion: reflexRpt,
+                        toolSurface: toolSurfRpt,
                     }),
                     cacheDiagnostics: typeof a.cacheReport === 'function' ? a.cacheReport() : null,
                     deadEnds: typeof a.deadEndReport === 'function' ? a.deadEndReport() : null,
@@ -2231,6 +2235,8 @@ async function start() {
                     outputFold: foldRpt,
                     toolScheduler: schedRpt,
                     flow: flowRpt,
+                    reflexion: reflexRpt,
+                    toolSurface: toolSurfRpt,
                 };
             }
             const disk = loadSession(targetId);

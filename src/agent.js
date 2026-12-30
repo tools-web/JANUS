@@ -18,6 +18,8 @@ import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
 import { PromptCacheTracker } from './prompt-cache-guard.js';
 import { DeadEndBuffer } from './dead-end-memory.js';
 import { AgentFlowMachine } from './execution-flow.js';
+import { ReflexionEngine } from './reflexion-engine.js';
+import { analyzeToolSurface } from './tool-router.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
@@ -547,6 +549,8 @@ export class Agent {
         this.schedulerStats = new ToolSchedulerStats();
         // 2.51.0：显式 Agent 6 阶段执行状态机与背压护栏 / 跨窗口交接蓝图
         this.flow = new AgentFlowMachine();
+        // 2.52.0：Reflexion 自我反思、检查点回滚顾问与程序化经验蒸馏引擎
+        this.reflexion = new ReflexionEngine();
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
         // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
@@ -2376,6 +2380,24 @@ export class Agent {
     flowReport() {
         return this.flow.snapshot();
     }
+    reflexionReport() {
+        return this.reflexion.summary();
+    }
+    toolSurfaceReport() {
+        const used = new Set();
+        for (const m of this.messages ?? []) {
+            if (m?.role !== 'assistant' || !Array.isArray(m.content))
+                continue;
+            for (const b of m.content) {
+                if (b?.type === 'tool_use' && b.name)
+                    used.add(b.name);
+            }
+        }
+        return analyzeToolSurface(this.tools, {
+            contextWindow: this.provider?.r?.contextWindow || 128_000,
+            usedTools: used,
+        });
+    }
     async runMicrocompact({ force = false, idleExpired = false } = {}) {
         const items = clearCandidates(this.messages, this.profile.keep);
         if (!items.length) {
@@ -3427,9 +3449,12 @@ export class Agent {
             // 内部实现说明
             let injected = [];
             let ctfTraps = [];
-            const rawToolText = !out.isError
-                ? (typeof out.content === 'string' ? out.content : Array.isArray(out.content) ? out.content.filter(b => b.type === 'text').map(b => b.text).join('\n') : '')
-                : '';
+            const fullToolText = typeof out.content === 'string'
+                ? out.content
+                : Array.isArray(out.content)
+                    ? out.content.filter(b => b?.type === 'text').map(b => b.text).join('\n')
+                    : '';
+            const rawToolText = !out.isError ? fullToolText : '';
             if (!out.isError && (externalSource(tool.name, input) || SENTINEL_UNTRUSTED_TOOLS.has(tool.name))) {
                 injected = detectInjection(rawToolText);
                 if (injected.length) {
@@ -3451,17 +3476,20 @@ export class Agent {
             if (this._raceGroup && this.parent && !out.isError && !out.pending && rawToolText && tool.name !== 'TodoWrite' && tool.name !== 'Skill') {
                 this.root.raceCoordinator.checkText(this._raceGroup, this.subId, rawToolText, { formats: this.root.o.flagFormats?.() });
             }
-            // 2.11.0 / 2.50.0 / 2.51.0：跨微压缩死路经验去重 + 显式 Agent 执行状态机跃迁与背压护栏（零前缀缓存击穿）
+            // 2.11.0 / 2.50.0 / 2.51.0 / 2.52.0：死路去重 + 执行状态机跃迁背压 + Reflexion 自我反思与程序化经验蒸馏（零前缀缓存击穿）
             let deadEndHint = '';
             let flowNudge = '';
+            let reflexionCritique = '';
             if (!out.pending && !signal.aborted && !this.o.phasePolicy) {
+                const mutatedFile = input?.file_path ?? input?.path ?? '';
                 if (!out.isError && (tool.name === 'Edit' || tool.name === 'Write')) {
-                    this.root.deadEnds.noteCodeMutation(input?.file_path ?? input?.path ?? '');
+                    this.root.deadEnds.noteCodeMutation(mutatedFile);
+                    this.reflexion.noteFileModified(mutatedFile);
                 }
                 const de = this.root.deadEnds.observe({
                     toolName: tool.name,
                     input,
-                    text: rawToolText,
+                    text: fullToolText,
                     isError: Boolean(out.isError),
                     topic: this.challengeTopic || '',
                 });
@@ -3475,6 +3503,23 @@ export class Agent {
                     domain: activeDomFlow,
                 });
                 flowNudge = fl.nudge;
+                const isVerifyStep = fl.kind === 'verify' || fl.kind === 'shell_verify' || fl.kind === 'subagent_verify';
+                const rx = this.reflexion.observe({
+                    toolName: tool.name,
+                    input,
+                    text: fullToolText,
+                    isError: Boolean(out.isError),
+                    isVerify: isVerifyStep,
+                    checkpointCount: this.checkpoints?.length ?? 0,
+                });
+                if (isVerifyStep && !out.isError) {
+                    const lastCp = this.checkpoints?.at?.(-1);
+                    this.reflexion.noteSafeCheckpoint({
+                        checkpointId: lastCp?.id || '',
+                        turn: this.flow.turnIndex,
+                    });
+                }
+                reflexionCritique = rx.critique;
             }
             // 后台子 agent：界面上这一步保持“运行中”，完成时再更新
             if (!out.pending) {
@@ -3540,6 +3585,8 @@ export class Agent {
                     content = content ? `${content}\n${deadEndHint}` : deadEndHint;
                 if (flowNudge)
                     content = content ? `${content}\n${flowNudge}` : flowNudge;
+                if (reflexionCritique)
+                    content = content ? `${content}\n${reflexionCritique}` : reflexionCritique;
                 if (!content)
                     content = '(empty)';
             }
@@ -5896,8 +5943,9 @@ export class Agent {
             ? this.team.snapshot()
             : undefined;
         const flowHandoff = this.flow?.buildShiftHandoffText?.() || '';
+        const proceduralLessons = this.reflexion?.formatProceduralLessonsBlock?.() || '';
         this.messages = carryInferredDomain(this.messages, [
-            { role: 'user', kind: 'summary', ts: Date.now(), meta: { compact: meta, summary }, content: [{ type: 'text', text: summaryMessageText({ summary, ...meta, notesView: fullNotes, traceView: fullTrace, teamDigest, flowHandoff, governance, epistemicAudit, todos, recentKept: tail.length > 0 }) }] },
+            { role: 'user', kind: 'summary', ts: Date.now(), meta: { compact: meta, summary }, content: [{ type: 'text', text: summaryMessageText({ summary, ...meta, notesView: fullNotes, traceView: fullTrace, teamDigest, flowHandoff, proceduralLessons, governance, epistemicAudit, todos, recentKept: tail.length > 0 }) }] },
             ...tail,
         ]);
         // 保留下来的轮次仍然可以撤销 / 回滚；更早的轮次只能回看

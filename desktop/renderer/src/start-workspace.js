@@ -70,6 +70,29 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     }
     setMcpPaused(mcpPaused, mcpExcluded);
     const expand = action('expand', '显示或收起下方列表', toggleOverview);
+    const missions = h('section', { class: 'start-missions', 'aria-label': '快速启动任务' },
+        ...(cards || []).slice(0, 4).map(card => {
+            const tone = card.tone || (chat ? 'chat' : domain?.id || 'coding');
+            return h('button', {
+                type: 'button',
+                class: `start-mission tone-${tone}`,
+                'data-tone': tone,
+                title: [card.label, card.sub].filter(Boolean).join(' · '),
+                onclick: () => hooks.start(card),
+            },
+                h('span', { class: 'sm-top' },
+                    h('span', { class: 'sm-ic' }, icon(card.icon || 'flow')),
+                    h('span', { class: 'sm-go' }, icon(card.prompt ? 'plus' : 'right'))),
+                h('b', { class: 'sm-title' }, card.label),
+                h('small', { class: 'sm-sub' }, card.sub || ''));
+        }));
+    const heroSub = h('div', { class: 'start-hero-sub' },
+        h('span', { class: 'start-hero-copy' },
+            h('span', { class: 'sh-live-dot', 'aria-hidden': 'true' }),
+            h('span', null, chat ? '轻量专注对话 · 写作、研读与效率工作台' : (domain?.subtitle || '显式执行状态机 · Reflexion 反思回滚 · 多智能体并行协作'))),
+        h('div', { class: 'start-hero-links' },
+            !chat && hooks.team && action('hero-chip', '多智能体协作团队工作台（Alt+T）', () => hooks.team(), icon('layers'), h('span', null, '多智能体团队'), h('kbd', null, 'Alt T')),
+            hooks.trajectory && action('hero-chip', '执行轨迹、缓存与工具体检（Alt+J）', () => hooks.trajectory(), icon('pulse'), h('span', null, '轨迹体检'), h('kbd', null, 'Alt J'))));
     const overview = h('div', { class: 'start-overview', id: 'start-overview' },
         h('section', { class: 'start-group', 'aria-label': '最近会话' },
             h('div', { class: 'start-group-head' }, h('h2', null, '最近会话'), filters.el),
@@ -82,6 +105,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
         h('div', { class: 'start-inner' },
             h('header', { class: 'start-head' },
                 h('h1', null, logo(), greeting() + (user ? '，' + user : '')), active),
+            heroSub,
             h('section', { class: 'start-compose', 'aria-label': '新会话' },
                 h('div', { class: 'start-context' }, project, domains, guard),
                 editor,
@@ -92,7 +116,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
                     hooks.appearance && action('action', 'Studio 外观工作室（Alt+P）：实时切换材质、强调色、排版与密度', e => hooks.appearance(e.currentTarget), icon('palette'), '外观风格', h('kbd', null, 'Alt P')),
                     !chat && domain.id === 'security' && action('action', '打开赛题中心', hooks.challenge, icon('target'), '赛题中心'),
                     expand)),
-            recovery, overview));
+            recovery, missions, overview));
 
     function toggleOverview() {
         compact = !compact;
@@ -101,6 +125,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     }
     function syncOverview() {
         overview.hidden = compact;
+        missions.hidden = compact || !cards?.length;
         expand.setAttribute('aria-expanded', String(!compact));
         const label = compact ? '展开列表' : '收起列表';
         expand.title = label;

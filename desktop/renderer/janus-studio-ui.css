@@ -1,10 +1,8 @@
 /* ============================================================================
-   JANUS v2.51.0 · Studio UI v3 旗舰级全界面视觉重塑与 Agent 实时执行流水线设计系统
-   - 四套表面材质：studio（深空曜石旗舰默认）/ aurora（极光深空玻璃）/ obsidian（极简纯黑）/ paper（温润书房）
-   - 六套 WCAG 校验强调色：deepseek（极光蓝）/ cyan（青岚青）/ green（翡翠绿）/ indigo（星辰靛）/ amber（琥珀金）/ rose（珊瑚绯）
-   - 两套对话排布：cards（卡片层次·默认）/ editorial（杂志极简）
-   - 两套信息密度：comfortable（舒展·默认）/ compact（高密专业）
-   - 旗舰首屏舞台、实时 5 阶段执行流水线、磨砂时间线步骤卡、语义工具色标、IDE 级代码与 Diff 质感
+   JANUS v2.52.0 · Studio UI v4 旗舰级 Agentic 指挥台与全界面精工设计系统
+   - 首屏 Agentic Command Center：能力遥测条 + 4 格语义快速启动任务矩阵 + Bento 磨砂双卡
+   - 彻底接管旧版扁平化 !important 规则：渐变新建 CTA、磨砂审批卡、浮层菜单、Work/Chat 切换胶囊
+   - 对话流 AI 身份徽标、悬浮磨砂消息操作条、实时 5 阶段执行流水线、语义工具色标与工作台精修
    ============================================================================ */
 
 /* ---------- 1. 四套表面材质令牌（studio / aurora / obsidian / paper） ---------- */
@@ -483,6 +481,168 @@
 .start-workspace .start-state.waiting { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 32%, transparent); }
 .start-workspace .start-state.failed { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 32%, transparent); }
 
+/* 2.52.0 首屏指挥台副标题遥测条 + 4 格语义 Bento 任务快启卡 */
+.start-hero-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: -10px 0 18px;
+}
+.start-hero-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+.sh-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.20), 0 0 8px rgba(34, 197, 94, 0.55);
+  flex: none;
+}
+.start-hero-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.start-workspace .start-hero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--ink-2);
+  font-size: 11.8px;
+  font-weight: 560;
+  cursor: pointer;
+  box-shadow: var(--studio-card-edge);
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 120ms ease, box-shadow 140ms ease;
+}
+.start-workspace .start-hero-chip .i { width: 13px; height: 13px; color: var(--accent-ink); }
+.start-workspace .start-hero-chip kbd {
+  font: 10.5px/15px var(--font);
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--muted);
+}
+.start-workspace .start-hero-chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--line-strong));
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+  color: var(--ink);
+  box-shadow: var(--studio-elev);
+  transform: translateY(-1px);
+}
+.start-missions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+.start-missions[hidden] { display: none; }
+.start-mission {
+  --sm-tint: var(--accent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 13px 13px 12px;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(150px 80px at 14% 0%, color-mix(in srgb, var(--sm-tint) 16%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--raised) 82%, transparent), color-mix(in srgb, var(--surface) 92%, transparent));
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--studio-elev);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform 150ms cubic-bezier(.22, 1, .36, 1), border-color 150ms ease, box-shadow 160ms ease, background 150ms ease;
+}
+.start-mission.tone-coding { --sm-tint: #6366f1; }
+.start-mission.tone-security { --sm-tint: #f43f5e; }
+.start-mission.tone-forensics { --sm-tint: #06b6d4; }
+.start-mission.tone-ir { --sm-tint: #f59e0b; }
+.start-mission.tone-chat { --sm-tint: #10b981; }
+.start-mission:hover {
+  transform: translateY(-2.5px);
+  border-color: color-mix(in srgb, var(--sm-tint) 54%, var(--line-strong));
+  box-shadow: var(--studio-elev-hover), 0 0 0 1px color-mix(in srgb, var(--sm-tint) 24%, transparent);
+}
+.start-mission:active { transform: translateY(-0.5px) scale(0.99); }
+.sm-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.sm-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--sm-tint) 16%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--sm-tint) 34%, transparent);
+  color: var(--sm-tint);
+  box-shadow: var(--studio-card-edge);
+}
+.sm-ic .i { width: 15px; height: 15px; }
+.sm-go {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: 0.45;
+  transition: opacity 140ms ease, transform 140ms ease, background 140ms ease, color 140ms ease;
+}
+.sm-go .i { width: 13px; height: 13px; }
+.start-mission:hover .sm-go {
+  opacity: 1;
+  color: var(--sm-tint);
+  background: color-mix(in srgb, var(--sm-tint) 14%, transparent);
+  transform: translateX(2px);
+}
+.sm-title {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.sm-sub {
+  font-size: 11.4px;
+  color: var(--muted);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@container start (max-width: 720px) {
+  .start-missions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container start (max-width: 420px) {
+  .start-missions { grid-template-columns: minmax(0, 1fr); }
+  .start-hero-sub { margin-top: -6px; }
+}
+
 /* ---------- 5. 悬浮磨砂输入坞、顶缘柔光渐隐、实时 5 阶段流水线与精工按钮 ---------- */
 .dock {
   position: relative;
@@ -508,7 +668,8 @@
   transition: border-color 170ms ease, box-shadow 200ms ease, background 170ms ease;
 }
 .composer.compose-frame:focus-within,
-.dock .composer.compose-frame:focus-within {
+.dock .composer.compose-frame:focus-within,
+:root[data-dark="0"] .dock .composer.compose-frame:focus-within {
   border-color: color-mix(in srgb, var(--accent) 70%, var(--line-strong)) !important;
   box-shadow: var(--studio-elev-hover), 0 0 0 3.5px color-mix(in srgb, var(--accent) 18%, transparent) !important;
 }
@@ -719,22 +880,39 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 5px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-/* ---------- 6. 侧栏与顶栏：清晰分层、渐变新建 CTA 与精致胶囊 ---------- */
+/* ---------- 6. 侧栏与顶栏：接管旧版 !important，清晰分层、渐变新建 CTA 与精致胶囊 ---------- */
 .sidebar {
   border-right: 1px solid var(--line);
 }
+.sidebar .ws-mode-seg {
+  padding: 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--sunken) 85%, transparent);
+  border: 1px solid var(--line-soft);
+}
+.sidebar .ws-mode-btn.on {
+  background: color-mix(in srgb, var(--accent) 15%, var(--raised)) !important;
+  color: var(--accent-ink) !important;
+  box-shadow: var(--studio-elev) !important;
+  border-radius: 7px;
+}
 .sidebar .nav-new {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 16%, var(--surface)), color-mix(in srgb, var(--accent) 9%, var(--surface)));
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
-  border-radius: 10px;
-  box-shadow: var(--studio-card-edge);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, var(--surface)), color-mix(in srgb, var(--accent) 10%, var(--surface))) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--line)) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--studio-elev) !important;
   transition: border-color 140ms ease, background 140ms ease, transform 120ms ease, box-shadow 140ms ease;
 }
 .sidebar .nav-new:hover {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 24%, var(--surface)), color-mix(in srgb, var(--accent) 14%, var(--surface)));
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
-  box-shadow: var(--studio-elev);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 28%, var(--surface)), color-mix(in srgb, var(--accent) 16%, var(--surface))) !important;
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line)) !important;
+  box-shadow: var(--studio-elev-hover) !important;
   transform: translateY(-0.5px);
+}
+.sc-send-btn:not(:disabled) {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 84%, #fff), var(--accent)) !important;
+  color: var(--on-accent) !important;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 38%, transparent) !important;
 }
 .sidebar .side-filters {
   padding: 2px;
@@ -802,12 +980,61 @@
   box-shadow: var(--studio-card-edge);
 }
 
-/* ---------- 7. 对话流、执行时间线步骤卡、语义工具色标、IDE 级代码与 Diff ---------- */
+/* ---------- 7. 对话流、AI 身份徽标、悬浮操作胶囊、执行时间线卡片、语义色标与 Diff ---------- */
 .msg.user .bubble {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, var(--bubble)), color-mix(in srgb, var(--accent) 5%, var(--bubble)));
-  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
-  border-radius: 16px 16px 5px 16px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--bubble)), color-mix(in srgb, var(--accent) 5%, var(--bubble)));
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  border-radius: 17px 17px 5px 17px;
   box-shadow: var(--studio-elev);
+}
+.msg.ai {
+  position: relative;
+  padding-top: 2px;
+}
+.msg.ai::before {
+  content: '◆ JANUS';
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.2px;
+  font-weight: 680;
+  letter-spacing: 0.09em;
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line-soft));
+  box-shadow: var(--studio-card-edge);
+}
+:root[data-chat-style="editorial"] .msg.ai::before {
+  display: none;
+}
+.msg > .msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  border: 1px solid var(--line);
+  box-shadow: var(--studio-card-edge);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.step-div .step-line {
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  box-shadow: var(--studio-card-edge);
+  padding: 5px 10px;
+}
+.step-div .step-line .n {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 620;
 }
 .md h2 {
   padding-bottom: 5px;
@@ -1037,19 +1264,20 @@
   max-width: 100%;
 }
 
-/* 审批卡、计划卡、改动摘要卡 */
+/* 审批卡、计划卡、改动摘要卡（显式接管旧版 !important 扁平样式） */
 .ask {
-  border-radius: 15px;
-  background: var(--glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: var(--studio-elev-hover), var(--studio-card-edge);
+  border-radius: 16px !important;
+  background: var(--glass) !important;
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid var(--line-strong) !important;
+  box-shadow: var(--studio-elev-hover), var(--studio-card-edge) !important;
 }
 .ask.perm {
-  border-left: 3.5px solid var(--amber);
+  border-left: 3.5px solid var(--amber) !important;
 }
 .ask:not(.perm) {
-  border-left: 3.5px solid var(--accent);
+  border-left: 3.5px solid var(--accent) !important;
 }
 .card {
   border-radius: 12px;
@@ -1495,8 +1723,12 @@
 }
 .dialog,
 .settings {
-  border-radius: 15px !important;
-  box-shadow: 0 26px 68px rgba(0, 0, 0, 0.48), var(--studio-card-edge) !important;
+  border-radius: 16px !important;
+  background: var(--glass) !important;
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid var(--line-strong) !important;
+  box-shadow: 0 26px 68px rgba(0, 0, 0, 0.50), var(--studio-card-edge) !important;
 }
 .settings nav .ni.on {
   background: color-mix(in srgb, var(--accent) 13%, var(--surface));
@@ -1518,10 +1750,36 @@
   box-shadow: var(--studio-elev);
 }
 .menu {
-  border-radius: 12px !important;
-  backdrop-filter: blur(16px) saturate(135%);
-  -webkit-backdrop-filter: blur(16px) saturate(135%);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.40), var(--studio-card-edge) !important;
+  border-radius: 13px !important;
+  background: var(--glass) !important;
+  border: 1px solid var(--line-strong) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.44), var(--studio-card-edge) !important;
+}
+.panel {
+  border-left: 1px solid var(--line);
+}
+.panel-head {
+  background: color-mix(in srgb, var(--side) 84%, transparent);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border-bottom: 1px solid var(--line);
+}
+.panel .ptabs {
+  padding: 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--sunken) 80%, transparent);
+  border: 1px solid var(--line-soft);
+}
+.panel .ptab {
+  border-radius: 7px;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.panel .ptab.on {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--studio-elev);
 }
 .wf-card,
 .bd-row {
@@ -1620,6 +1878,8 @@
     animation: none !important;
   }
   .start-workspace .start-row:hover,
+  .start-workspace .start-mission:hover,
+  .start-workspace .start-hero-chip:hover,
   .start-workspace .start-activity:hover,
   .start-workspace .start-action:hover,
   .tw-preset-card:hover,

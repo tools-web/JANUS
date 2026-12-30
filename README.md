@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.51.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.52.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.52.0**　**Reflexion 反思回滚引擎 · 动态语义工具路由 · Studio UI v4 旗舰指挥台重构**：新增 **`ReflexionEngine`（`src/reflexion-engine.js`）双环自我反思与检查点回滚顾问**（连续失败/验收未过零缓存击穿生成 `<reflexion-critique>` 根因反思块、多文件连败触发 `[Rollback Advisory]`、修复转绿自动蒸馏 `<procedural-lessons>` 跨压缩防回退）；新增 **`ToolIntentRouter`（`src/tool-router.js`）动态语义工具路由与工具面过载诊断**（检测 MCP/Schema Token 占比过载并直连 `trajectory-doctor`）；同步推出 **Studio UI v4 旗舰指挥台**——首屏新增能力遥测条与 4 格语义着色 Bento 快启任务矩阵，彻底接管旧版 `!important` 扁平化样式，为 AI 回复、悬浮操作胶囊、审批卡与右侧工作台注入完整玻璃层次质感。
 
 **v2.51.0**　**显式 Agent 执行状态机 · 跨窗口交接蓝图 · Studio UI v3 旗舰视觉重塑与实时 5 阶段流水线**：新增 **`AgentFlowMachine`（`src/execution-flow.js`）显式 6 阶段确定性执行状态机**（`intake → explore → plan → execute → verify ⇄ recovery → complete`），内置 `VERIFY_DEBT`（连续 6 次改代码未跑检）与 `EXPLORE_STALL`（连续 14 步纯只读未推进）零缓存击穿背压护栏、多文件独立复核标记与跨压缩 `<execution-flow>` 交接蓝图，并直连 `trajectory-doctor`；同步推出 **Studio UI v3 旗舰重塑**与 **实时 5 阶段执行流水线（`FlowStepper`）**，将对话步骤升级为带 6 类语义色标的磨砂时间线卡片、IDE 级连字代码块、3px 语义边栏 Diff 卡、首屏金属渐变舞台与悬浮输入坞呼吸运行光晕。
 

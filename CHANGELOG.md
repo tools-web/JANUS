@@ -1,5 +1,21 @@
 # 版本说明
 
+## 2.52.0 · 2026-12-30 · Reflexion 反思回滚引擎 · 动态语义工具路由 · Studio UI v4 旗舰指挥台重构
+
+融合最新 Agentic 工程架构范式（双环 Reflexion 反思、检查点回滚恢复、程序化经验蒸馏与动态语义工具路由），并对首屏与对话界面完成 **Studio UI v4 旗舰指挥台**重构：
+
+- **Reflexion 自我反思、检查点回滚顾问与程序化经验蒸馏**（`src/reflexion-engine.js`、`src/agent.js`、`src/context.js`）：
+  - `classifyFailurePattern()` 对报错栈做毫秒级 9 类根因归类（`syntax_error` / `type_error` / `missing_module` / `assertion_failure` / `edit_mismatch` / `permission_denied` / `timeout_oom` / `network_error` / `command_not_found`）；
+  - `ReflexionEngine` 在连续失败 ≥2 次或验收未过时于工具结果尾部输出结构化 `<reflexion-critique>`（零前缀缓存击穿）；改动 ≥2 个文件后若连续 2 次验证失败自动发出 `[Rollback Advisory]` 指向最近安全绿灯检查点；修复转绿后自动蒸馏可复用程序化经验并通过 `<procedural-lessons>` 跨压缩持久化防回退。
+- **动态语义工具路由与工具面过载诊断**（`src/tool-router.js`、`src/trajectory-doctor.js`、`desktop/main/main.js`）：
+  - `routeToolsForIntent()` 按 7 大能力分组与意图关键词对全部内置/MCP 工具做确定性相关性排序（始终保底核心读写与终端工具）；
+  - `analyzeToolSurface()` 精确估算工具定义 Schema Token 占比与闲置 MCP 数量并接入 `trajectory-doctor`（`TOOL_OVERLOAD_RISK` 处方与 `harness.trajectory` 遥测）。
+- **Studio UI v4 旗舰指挥台重构与旧版样式 `!important` 彻底接管**（`desktop/renderer/src/start-workspace.js`、`desktop/renderer/src/main.js`、`desktop/renderer/janus-studio-ui.css`）：
+  - 首屏升级为 **Agentic Command Center**：新增实时引擎状态副标题条（含一键直达「多智能体团队 Alt+T」与「轨迹体检 Alt+J」胶囊）以及 4 格语义着色 Bento 快启任务矩阵（按编程/攻防/取证/应急/对话动态着色）；
+  - 彻底覆盖旧版 `zcode-design.css` 扁平化 `!important` 规则（侧栏渐变「新建会话」CTA、Work/Chat 分段高亮、磨砂审批卡、浮层菜单/弹窗与子 Agent 发送按钮）；
+  - 为对话 AI 回复新增精致 `◆ JANUS` 身份徽标与悬浮磨砂消息操作胶囊条，同步统一右侧工作台标签与面板质感。
+- **测试**：新增 `test/janus-2520.test.mjs`，端到端验证 `ReflexionEngine` 根因反思/回滚建议/程序化经验蒸馏与跨压缩保留、`ToolIntentRouter` 意图路由与 `TOOL_OVERLOAD_RISK` 诊断、以及 Studio UI v4 指挥台组件与样式接管。
+
 ## 2.51.0 · 2026-12-30 · 显式 Agent 执行状态机 · 跨窗口交接蓝图 · Studio UI v3 旗舰视觉重塑与实时 5 阶段流水线
 
 吸收现代长程 Agent 工程化最佳实践，将底层执行流升级为显式状态机，并针对桌面工作台整体质感完成 **Studio UI v3** 深度重塑：
