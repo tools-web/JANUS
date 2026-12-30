@@ -1363,6 +1363,7 @@ export class Manager {
             cacheSavings: a.lastCacheSavings ?? (isDeepSeekProfile(a.provider.r) && (a.usage.input || a.usage.cacheRead)
                 ? { ...estimateDeepSeekCacheSavings(a.usage, a.provider.r.model), model: a.provider.r.model, isDeepSeek: true }
                 : undefined),
+            flowState: typeof a.flowReport === 'function' ? a.flowReport() : undefined,
             competition: l.competition ? campaignSummary(l.competition) : undefined,
             flags: displayFlags,
             resultTopics: knownResultTopics(l.competition,displayFlags,l.notes),

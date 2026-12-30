@@ -17,6 +17,7 @@ import { DEFAULT_READ_CONCURRENCY, ToolSchedulerStats, buildDedupedToolResult, p
 import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
 import { PromptCacheTracker } from './prompt-cache-guard.js';
 import { DeadEndBuffer } from './dead-end-memory.js';
+import { AgentFlowMachine } from './execution-flow.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
@@ -544,6 +545,8 @@ export class Agent {
         this.foldStats = { calls: 0, savedChars: 0 };
         // 2.47.0：工具并行调度与同批次幂等只读去重遥测（零 LLM 消耗）
         this.schedulerStats = new ToolSchedulerStats();
+        // 2.51.0：显式 Agent 6 阶段执行状态机与背压护栏 / 跨窗口交接蓝图
+        this.flow = new AgentFlowMachine();
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
         // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
@@ -1412,6 +1415,7 @@ export class Agent {
         this.stopHookRuns = 0;
         this.steerQueue = [];
         this.loopGuard.reset();
+        this.flow.beginTurn();
         this.turnStartedAt = ts;
         this.sentinelCloseNudged = false;
         this.sentinelSupervisor?.resetTurn();
@@ -1901,6 +1905,7 @@ export class Agent {
             }
             // 进入下一轮前重置单轮保护计数，并对过长旧结果做零成本微压缩，保持新一轮上下文清爽
             this.loopGuard.reset();
+        this.flow.beginTurn();
             this.turnTools = this.turnExplore = 0;
             this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
             this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
@@ -1983,6 +1988,7 @@ export class Agent {
             });
             // 进入下一波次前重置单轮保护计数，保持长程多波次不误触单轮限制
             this.loopGuard.reset();
+        this.flow.beginTurn();
             this.turnTools = this.turnExplore = 0;
             this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
             this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
@@ -2063,6 +2069,7 @@ export class Agent {
             this.onGoalChange?.();
             // 新一轮目标续做重置单轮保护计数，避免长程数十轮做题把单轮重试/重复调用配额耗尽而中断
             this.loopGuard.reset();
+        this.flow.beginTurn();
             this.turnTools = this.turnExplore = 0;
             this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
             this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
@@ -2365,6 +2372,9 @@ export class Agent {
     }
     schedulerReport() {
         return this.root.schedulerStats.summary();
+    }
+    flowReport() {
+        return this.flow.snapshot();
     }
     async runMicrocompact({ force = false, idleExpired = false } = {}) {
         const items = clearCandidates(this.messages, this.profile.keep);
@@ -2876,6 +2886,7 @@ export class Agent {
                 }
                 if (await this.stopHook(signal))
                     continue;
+                this.flow.markComplete();
                 return 'done';
             }
             // 同一个调用反复出现：先提醒换思路，还在重复就不再执行、停下这一轮
@@ -3440,8 +3451,9 @@ export class Agent {
             if (this._raceGroup && this.parent && !out.isError && !out.pending && rawToolText && tool.name !== 'TodoWrite' && tool.name !== 'Skill') {
                 this.root.raceCoordinator.checkText(this._raceGroup, this.subId, rawToolText, { formats: this.root.o.flagFormats?.() });
             }
-            // 2.11.0 / 2.50.0：跨微压缩/跨压缩死路经验去重（带 HTTP 方法与鉴权存在标签，仅重复失败 >=2 次时向尾部 tool_result 追加 1 行提醒，零前缀缓存击穿；代码成功修改后自动解冻本地构建/测试死路）
+            // 2.11.0 / 2.50.0 / 2.51.0：跨微压缩死路经验去重 + 显式 Agent 执行状态机跃迁与背压护栏（零前缀缓存击穿）
             let deadEndHint = '';
+            let flowNudge = '';
             if (!out.pending && !signal.aborted && !this.o.phasePolicy) {
                 if (!out.isError && (tool.name === 'Edit' || tool.name === 'Write')) {
                     this.root.deadEnds.noteCodeMutation(input?.file_path ?? input?.path ?? '');
@@ -3454,6 +3466,15 @@ export class Agent {
                     topic: this.challengeTopic || '',
                 });
                 deadEndHint = de.repeatHint;
+                const activeWmodeFlow = this.root.o.workspaceMode?.() ?? 'work';
+                const activeDomFlow = activeWmodeFlow === 'chat' ? 'auto' : normalizeWorkDomain(this.root.o.workDomain?.() ?? 'auto');
+                const fl = this.flow.observeTool({
+                    toolName: tool.name,
+                    input,
+                    isError: Boolean(out.isError),
+                    domain: activeDomFlow,
+                });
+                flowNudge = fl.nudge;
             }
             // 后台子 agent：界面上这一步保持“运行中”，完成时再更新
             if (!out.pending) {
@@ -3517,6 +3538,8 @@ export class Agent {
                     content = truncateMiddle(content, resultCap);
                 if (deadEndHint)
                     content = content ? `${content}\n${deadEndHint}` : deadEndHint;
+                if (flowNudge)
+                    content = content ? `${content}\n${flowNudge}` : flowNudge;
                 if (!content)
                     content = '(empty)';
             }
@@ -5872,8 +5895,9 @@ export class Agent {
         const teamDigest = (this.team && (this.team.active || this.team.state?.ralph?.status === 'active'))
             ? this.team.snapshot()
             : undefined;
+        const flowHandoff = this.flow?.buildShiftHandoffText?.() || '';
         this.messages = carryInferredDomain(this.messages, [
-            { role: 'user', kind: 'summary', ts: Date.now(), meta: { compact: meta, summary }, content: [{ type: 'text', text: summaryMessageText({ summary, ...meta, notesView: fullNotes, traceView: fullTrace, teamDigest, governance, epistemicAudit, todos, recentKept: tail.length > 0 }) }] },
+            { role: 'user', kind: 'summary', ts: Date.now(), meta: { compact: meta, summary }, content: [{ type: 'text', text: summaryMessageText({ summary, ...meta, notesView: fullNotes, traceView: fullTrace, teamDigest, flowHandoff, governance, epistemicAudit, todos, recentKept: tail.length > 0 }) }] },
             ...tail,
         ]);
         // 保留下来的轮次仍然可以撤销 / 回滚；更早的轮次只能回看

@@ -860,6 +860,8 @@ export function summaryMessageText(o) {
     const teamBlock = formatTeamCompactionBlock(o.teamDigest);
     if (teamBlock)
         parts.push(teamBlock);
+    if (typeof o.flowHandoff === 'string' && o.flowHandoff.trim())
+        parts.push(o.flowHandoff.trim());
     if (o.flags?.length)
         parts.push(`Flag-like strings that appeared earlier (collected automatically, verbatim; not necessarily correct flags):\n${o.flags.map(f => `- ${f}`).join('\n')}`);
     if (o.deadEnds?.length) {

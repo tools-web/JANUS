@@ -17,6 +17,7 @@ import { Terminal } from './terminal.js';
 import { closeSettings, openSettings, settingsOpen, setArchiveActions, setDraftExportPreparation } from './settings-gateway.js';
 import { applyAppearance } from './appearance.js';
 import { openStudioThemePopover } from './studio-theme-popover.js';
+import { createFlowStepper } from './flow-stepper.js';
 import { editInstructions, renderProjects, renderTasks } from './pages.js';
 import { loadAgents, renderWorkflows, runDialog } from './workflows.js';
 import { workspaceMenu } from './remote.js';
@@ -308,6 +309,7 @@ const goalEl = h('div', { class: 'goal-bar', hidden: true });
 const offlineEl = h('div', { class: 'offline-bar', hidden: true });
 const toBottomBtn = h('button', { type: 'button', class: 'to-bottom no-drag', title: '回到最新消息', tabIndex: -1 },
     icon('arrow-down'), h('span', { class: 'latest-label' }, '回到最新'), h('span', { class: 'fresh-label' }, '有新消息'));
+const flowStepper = createFlowStepper({ onInspect: () => openTeamWorkbench('trajectory') });
 const dockInner = h('div', { class: 'dock-inner' }, toBottomBtn);
 const dock = h('div', { class: 'dock' }, dockInner);
 const turnMarks = createTurnMarks({
@@ -1105,6 +1107,8 @@ function syncTeamAndCachePills(v) {
     else {
         cachePill.hidden = true;
     }
+    flowStepper.update(v?.state?.flowState, { running: Boolean(v && busy(v)) });
+    dock.classList.toggle('is-agent-running', Boolean(v && busy(v)));
 }
 function syncSubagentsPill(v) {
     const sum = v?.state?.subagentsSummary;
@@ -1917,8 +1921,11 @@ function permPreview(p) {
     return h('div', { class: 'ask-diff' }, renderDiff({ path: String(inp.file_path ?? ''), added, removed: lines.length - added, lines, truncated }, { head: false }));
 }
 function renderDock(v) {
-    if (v && v === currentView())
+    if (v && v === currentView()) {
         paintRun(v);
+        flowStepper.update(v.state?.flowState, { running: busy(v) });
+        dock.classList.toggle('is-agent-running', Boolean(busy(v)));
+    }
     // 待确认的权限、模型的提问（同一张卡片原地保留：后台子 Agent 刷新状态时，你打到一半的字和焦点不会被冲掉）
     syncAsks(v);
     // 内部实现说明
@@ -2317,7 +2324,7 @@ function renderSession(v) {
     // Leave a mounted editor in the document while the live snapshot catches
     // up with the preview. Detaching it can interrupt selection and composition.
     if (composer.el.parentNode !== dockInner)
-        dockInner.replaceChildren(toBottomBtn, asksEl, queueEl, heldEl, goalEl, offlineEl, runObservationEl, composer.el, hintEl);
+        dockInner.replaceChildren(toBottomBtn, asksEl, queueEl, heldEl, goalEl, offlineEl, runObservationEl, flowStepper.el, composer.el, hintEl);
     if (!focusMode && S.prefs.panelOpen && !panel.isOpen && !panel.userClosed?.has(v.sid) && window.innerWidth >= 1024) {
         panel.show();
         layout.classList.add('panel-open');

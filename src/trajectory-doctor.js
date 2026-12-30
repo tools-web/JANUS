@@ -46,6 +46,7 @@ export function analyzeSessionTrajectory({
     team = null,
     toolScheduler = null,
     outputFold = null,
+    flow = null,
     now = Date.now(),
 } = {}) {
     const allMessages = [...(Array.isArray(archived) ? archived : []), ...(Array.isArray(messages) ? messages : [])];
@@ -256,6 +257,34 @@ export function analyzeSessionTrajectory({
             action: '耗时较长的构建/扫描命令建议使用 run_in_background 后台执行或缩小扫描目录范围。',
         });
     }
+    if (flow && typeof flow === 'object') {
+        for (const al of flow.alerts || []) {
+            if (al.code === 'VERIFY_DEBT') {
+                prescriptions.push({
+                    level: 'medium',
+                    code: 'FLOW_VERIFY_DEBT',
+                    title: al.message,
+                    action: '建议立即运行一次项目测试/构建门禁（或开启 Ralph 验收循环），避免改动累积导致排障范围扩散。',
+                });
+            }
+            else if (al.code === 'EXPLORE_STALL') {
+                prescriptions.push({
+                    level: 'low',
+                    code: 'FLOW_EXPLORE_STALL',
+                    title: al.message,
+                    action: '建议收敛探索范围，先用 TodoWrite 落盘明确计划后再转入实施。',
+                });
+            }
+            else if (al.code === 'INDEPENDENT_REVIEW_NEEDED') {
+                prescriptions.push({
+                    level: 'low',
+                    code: 'FLOW_INDEPENDENT_REVIEW',
+                    title: al.message,
+                    action: '多文件修改完成后派发只读 reviewer / verifier 子 Agent 在独立上下文交叉复核，消除自我审查盲区。',
+                });
+            }
+        }
+    }
     if (!prescriptions.length) {
         prescriptions.push({
             level: 'ok',
@@ -289,6 +318,7 @@ export function analyzeSessionTrajectory({
             hitRatePct: cacheHitRatePct,
         },
         efficiency,
+        ...(flow ? { flow } : {}),
         tools: {
             totalCalls: toolCallsTotal,
             totalErrors: toolErrorsTotal,

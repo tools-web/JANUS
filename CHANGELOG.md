@@ -1,5 +1,21 @@
 # 版本说明
 
+## 2.51.0 · 2026-12-30 · 显式 Agent 执行状态机 · 跨窗口交接蓝图 · Studio UI v3 旗舰视觉重塑与实时 5 阶段流水线
+
+吸收现代长程 Agent 工程化最佳实践，将底层执行流升级为显式状态机，并针对桌面工作台整体质感完成 **Studio UI v3** 深度重塑：
+
+- **显式 Agent 6 阶段执行状态机与背压护栏**（`src/execution-flow.js`、`src/agent.js`、`src/context.js`、`src/trajectory-doctor.js`）：
+  - 新增纯零依赖确定性状态机 `AgentFlowMachine`，实时追踪 `intake → explore → plan → execute → verify ⇄ recovery → complete` 跃迁与每阶段统计；
+  - 内置零前缀缓存击穿的尾部背压护栏：连续 6 次代码编辑未运行验证时发出 `VERIFY_DEBT` 提醒，连续 14 步纯只读探索未推进时发出 `EXPLORE_STALL` 提醒，改动 ≥3 个代码文件且未经独立只读子 Agent 复核时标记 `INDEPENDENT_REVIEW_NEEDED`；
+  - 上下文压缩时自动注入结构化 `<execution-flow>` 跨窗口交接蓝图（当前阶段、已改文件、验收门禁与建议下一步），并接入 `trajectory-doctor` 与 `harness.trajectory` 诊断面板。
+- **桌面实时 5 阶段执行流水线（`FlowStepper`）**（`desktop/renderer/src/flow-stepper.js`、`desktop/main/manager.js`、`desktop/renderer/src/main.js`）：
+  - 在对话输入坞上方挂载磨砂透明 5 阶段流水线胶囊（`探索 → 规划 → 实施 → 验收 → 完成`），实时呈现当前活跃脉冲节点、已完成翡翠连线、验收门禁徽章（待验收 / 已验通过 / 验收未过）、改动文件数与背压提示，点击直开轨迹诊断（`Alt+J`）；空会话自动隐藏保持界面纯粹。
+- **Studio UI v3 旗舰级全界面视觉重塑**（`desktop/renderer/janus-studio-ui.css`）：
+  - 深化默认 `studio` 深空曜石与浅色冷瓷配色层次，首屏升级金属渐变标题、发光品牌徽章、点阵星云背景与磨砂 Bento 双卡；
+  - 将对话流中的 `.activity` 工具执行组重塑为带垂直时间线轨道的磨砂步骤卡片，按工具家族赋予 6 大语义微色标（读取/搜索天蓝、编辑/写入翡翠、命令琥珀、团队/子 Agent 紫罗兰、联网/浏览器青岚、异常珊瑚红，深浅双色均做 WCAG 对比度校准），并增加参数生成流式扫光动效；
+  - 全面精修 IDE 级连字代码块、3px 语义边栏 Diff 卡、紫罗兰思考链卡、侧栏渐变「新建会话」主按钮、悬浮输入坞顶缘柔光渐隐与运行中呼吸光晕，完整兼容减弱动效与系统高对比度模式。
+- **测试**：新增 `test/janus-2510.test.mjs`，端到端验证 `AgentFlowMachine` 状态跃迁、`VERIFY_DEBT`/`EXPLORE_STALL` 背压护栏、`<execution-flow>` 跨压缩交接蓝图、`trajectory-doctor` 流程处方、`FlowStepper` 渲染与 Studio UI v3 关键视觉样式接入。
+
 ## 2.50.0 · 2026-12-30 · 锚点编辑漂移自愈 · DeepSeek DSML/协议容错 · 死路账本代码变更感知 · 缓存断层精细归因与约束钉扎 v2
 
 面向连续代码编辑稳定性、DeepSeek/多网关文本工具调用兼容性、长程调试去重准确性与上下文治理保真度，对底层 Agent 架构完成 4 项精细化升级：
