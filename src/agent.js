@@ -21,7 +21,7 @@ import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, 
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
 import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder, traceFromMessages } from './trace.js';
-import { validateInput, invalidInputMessage, recordToolError, toolRules } from './validate.js';
+import { coerceInputToSchema, validateInput, invalidInputMessage, recordToolError, toolRules } from './validate.js';
 import { REDACT_NOTE, redactSecrets } from './redact.js';
 import { isLocalRuntime, isLoopbackURL, isManagedLocalIntegration, lmStudioModelInfo, localGateState, localProviderEndpoints } from './local-provider.js';
 import { contextWindowStatus, refreshContextWindow, learnRuntimeLimit } from './context-window-status.js';
@@ -3097,10 +3097,13 @@ export class Agent {
             }
         }
         const tool = this.findTool(u.name);
-        if (tool && !tool.name.startsWith('mcp__') && u.input && typeof u.input === 'object' && !('__invalid_json' in u.input))
+        if (tool && !tool.name.startsWith('mcp__') && u.input && typeof u.input === 'object' && !('__invalid_json' in u.input)) {
             for (const [a, b] of renameArgSynonyms(tool.schema, u.input))
                 notes.push(`argument \`${a}\` was read as \`${b}\``);
-        return notes.length ? `[solo: ${notes.join('; ')}. Use the exact names next time.]` : '';
+            for (const fix of coerceInputToSchema(tool.schema, u.input))
+                notes.push(`coerced ${fix}`);
+        }
+        return notes.length ? `[solo: ${notes.join('; ')}. Use the exact names/types next time.]` : '';
     }
     async runTools(uses, signal) {
         if (this.root.o.ensureSentinelTools && !this.tools.some(t => isSentinelTool(t.name)) && uses.some(u => isSentinelTool(u?.name) || Boolean(canonicalToolName(u?.name, [...SENTINEL_TOOL_NAMES])))) {
@@ -5863,8 +5866,11 @@ export class Agent {
         evictOldToolImages(head, 0);
         slimArchivedToolResults(head);
         this.archived.push(...head);
+        const teamDigest = (this.team && (this.team.active || this.team.state?.ralph?.status === 'active'))
+            ? this.team.snapshot()
+            : undefined;
         this.messages = carryInferredDomain(this.messages, [
-            { role: 'user', kind: 'summary', ts: Date.now(), meta: { compact: meta, summary }, content: [{ type: 'text', text: summaryMessageText({ summary, ...meta, notesView: fullNotes, traceView: fullTrace, governance, epistemicAudit, todos, recentKept: tail.length > 0 }) }] },
+            { role: 'user', kind: 'summary', ts: Date.now(), meta: { compact: meta, summary }, content: [{ type: 'text', text: summaryMessageText({ summary, ...meta, notesView: fullNotes, traceView: fullTrace, teamDigest, governance, epistemicAudit, todos, recentKept: tail.length > 0 }) }] },
             ...tail,
         ]);
         // 保留下来的轮次仍然可以撤销 / 回滚；更早的轮次只能回看

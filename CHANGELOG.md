@@ -1,5 +1,19 @@
 # 版本说明
 
+## 2.49.0 · 2026-12-30 · 工具参数零重试自愈 · 压缩保留团队/Ralph 账本 · 跨环境栈帧定位与代码地图升级
+
+进一步打磨 Agent 首轮工具命中率、长程压缩状态连续性与多语言故障定位效率：
+
+- **工具参数 Schema 确定性零重试自愈**（`src/validate.js`、`src/agent.js`）：
+  - 新增纯函数 `coerceInputToSchema(schema, input)` 并接入 `Agent.fixToolCall()`：对内置工具调用中大模型常见的无歧义序列化偏差自动就地无损纠偏——数字字符串（`"50"` → `50`）、布尔字符串（`"true"` → `true`）、JSON 字符串化数组/对象（`'["T1","T2"]'` → `["T1","T2"]`）、数组元素标量纠偏及字符串枚举大小写唯一匹配规范化，大幅减少因参数类型小错白耗整轮重试。
+- **上下文压缩跨轮无损保留活跃 `AgentTeam` DAG 与 `Ralph` 收敛账本**（`src/context.js`、`src/agent.js`）：
+  - 新增 `formatTeamCompactionBlock()` 并接入 `summaryMessageText()` 与 `Agent.compact()`：当长程多智能体协作团队或 Ralph 持久化纠错循环触发自动/手动上下文压缩时，自动将团队花名册、DAG 任务节点/CAS 版本号/依赖/目标文件/产出摘要及活跃 Ralph 轮次/验收命令/已排除死路写入结构化 `<team-ledger>`，杜绝压缩后失忆或重复建团。
+- **分层故障定位引擎 v2：ANSI 剥离 · Java/Kotlin 栈帧 · WSL⇄Windows 路径互通**（`src/fault-localize.js`）：
+  - 解析报错栈前自动清洗 ANSI 终端颜色转义码；新增 Java / Kotlin / Scala / Groovy 无列号栈帧（`at com.app.Svc.run(Svc.java:142)`）解析并自动过滤 JDK / Spring / Hibernate 等框架噪声帧；新增 `normalizeWslFramePath()` 在 Windows 宿主机将 WSL `/mnt/<drive>/...` 路径自动转为 `<DRIVE>:\...` 精准打开源码窗口。
+- **AST 代码地图（`RepoMap`）精度升级**（`src/tools/repomap.js`）：
+  - 新增 `.vue` / `.svelte` 单文件组件 `<script>` 块符号大纲提取（自动保留真实文件行号偏移）；JS/TS 补齐顶层非导出箭头函数提取；Python 大纲自动携带紧邻函数/类的装饰器前缀（如 `@app.route(...)` / `@router.get(...)`），一眼定位所有路由与入口。
+- **测试**：新增 `test/janus-2490.test.mjs`，端到端验证 `coerceInputToSchema` 全类纠偏与 `Agent.runTools()` 零重试执行、`formatTeamCompactionBlock` & `summaryMessageText` 团队/Ralph 跨压缩保真、`parseStackFrames` ANSI/Java/WSL 路径解析及 `extractOutline` Vue/JS/Python 装饰器提取。
+
 ## 2.48.0 · 2026-12-30 · 并发多 Key 池防误伤与指数退避 · 零失忆证据保留掩码 · 子 Agent 结构视野与轨迹诊断 v2
 
 围绕高并发多子 Agent 场景下的请求可靠性、长程上下文保真度与全局性能诊断，对底层架构做出 4 项精细化升级：

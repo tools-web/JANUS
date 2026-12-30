@@ -38,6 +38,17 @@ export function extractOutline(text, ext, { maxSymbols = 80 } = {}) {
         out.push({ line, kind, signature: clean, indent });
     };
 
+    if (e === '.vue' || e === '.svelte') {
+        const scriptRe = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi;
+        for (const m of String(text || '').matchAll(scriptRe)) {
+            const prefixLines = String(text || '').slice(0, m.index).split(/\r?\n/).length - 1;
+            const inner = extractOutline(m[1], '.ts', { maxSymbols: maxSymbols - out.length });
+            for (const sym of inner)
+                push(prefixLines + sym.line, sym.kind, sym.signature, sym.indent);
+        }
+        return out;
+    }
+
     if (['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts'].includes(e)) {
         let inBlockComment = false;
         for (let i = 0; i < lines.length && out.length < maxSymbols; i++) {
@@ -71,7 +82,7 @@ export function extractOutline(text, ext, { maxSymbols = 80 } = {}) {
                 push(i + 1, 'function', trimmed, indent > 0 ? 1 : 0);
                 continue;
             }
-            if (/^export\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(trimmed)) {
+            if (/^(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(trimmed) && indent === 0) {
                 push(i + 1, 'function', trimmed.split('=>')[0] + '=> …', 0);
                 continue;
             }
@@ -90,15 +101,26 @@ export function extractOutline(text, ext, { maxSymbols = 80 } = {}) {
     }
 
     if (e === '.py' || e === '.pyi') {
+        let pendingDec = '';
         for (let i = 0; i < lines.length && out.length < maxSymbols; i++) {
             const raw = lines[i];
-            const m = raw.match(/^([ \t]*)(class|async\s+def|def)\s+([A-Za-z_]\w*[^\r\n:]*)/);
-            if (!m)
+            const trimmed = raw.trim();
+            if (trimmed.startsWith('@')) {
+                pendingDec = trimmed.slice(0, 64);
                 continue;
+            }
+            const m = raw.match(/^([ \t]*)(class|async\s+def|def)\s+([A-Za-z_]\w*[^\r\n:]*)/);
+            if (!m) {
+                if (trimmed && !trimmed.startsWith('#'))
+                    pendingDec = '';
+                continue;
+            }
             const ind = m[1].replace(/\t/g, '    ').length;
+            const decPrefix = pendingDec ? `${pendingDec} ` : '';
+            pendingDec = '';
             if (ind > 8)
                 continue;
-            push(i + 1, m[2] === 'class' ? 'class' : ind > 0 ? 'method' : 'function', `${m[2]} ${m[3]}`, ind > 0 ? 1 : 0);
+            push(i + 1, m[2] === 'class' ? 'class' : ind > 0 ? 'method' : 'function', `${decPrefix}${m[2]} ${m[3]}`, ind > 0 ? 1 : 0);
         }
         return out;
     }

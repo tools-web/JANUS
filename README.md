@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.48.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.49.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.49.0**　**工具参数零重试自愈 · 压缩保留团队/Ralph 账本 · 跨环境栈帧定位与代码地图升级**：新增 **`coerceInputToSchema()` 参数 Schema 确定性自愈**（自动无损纠偏字符串化数字/布尔/JSON 数组对象与枚举大小写，消除大模型序列化小错引发的无效重跑）；升级 **上下文压缩 `<team-ledger>` 无损状态保留**（长程多智能体团队 DAG 与 Ralph 收敛进度跨压缩零失忆）；升级 **`fault-localize` 跨环境栈追踪定位 v2**（剥离 ANSI 彩色码、原生解析 Java/Kotlin 栈帧并过滤 JDK/Spring 噪声、自动打通 WSL `/mnt/<drive>/...` ⇄ Windows 路径）与 **`RepoMap` 代码地图精度**（支持 `.vue`/`.svelte` 脚本块、顶层箭头函数与 Python 路由装饰器透出）。
 
 **v2.48.0**　**并发高可靠运行时与零失忆上下文架构升级**：修复多子 Agent 共享 **多 API Key 池（`KeyPool`）并发轮换竞态**（仅冷却实际失败的 `failedKey` 绝不误伤兄弟子 Agent 切出的健康 Key），新增 `Retry-After` 尊重与连续失败有界指数退避；升级 **Tier-1 观测掩码（`maskObservations`）中间段高价值证据自动摘录**（折叠超长历史日志前零 LLM 成本保留报错/断言/Traceback/Flag 关键行防上下文失忆）；为 **`explore`/`plan`/`reviewer`/`tester` 内置子 Agent 补齐 `RepoMap` AST 结构地图视野**（保持只读并行免确认）；升级 **`trajectory-doctor` 轨迹诊断 v2**（直诊协作团队写冲突、失败阻塞、孤儿锁与慢工具瓶颈）。
 

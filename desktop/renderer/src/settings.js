@@ -2320,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.48.0（2026-12-30）'),
+        ...section('本版更新 · 2.49.0（2026-12-30）'),
+        group(
+            row('工具参数 Schema 零重试确定性自愈', 'validate.js 新增 coerceInputToSchema() 并接入 Agent.fixToolCall()：自动无损纠偏数字字符串（"50"→50）、布尔字符串（"true"→true）、JSON 字符串化数组/对象（\'["T1"]\'→["T1"]）及枚举大小写微差，消除大模型序列化小错导致的无效往返重试。'),
+            row('上下文压缩跨轮无损保留活跃 AgentTeam 与 Ralph 闭环账本', 'context.js 新增 formatTeamCompactionBlock() 并集成至 Agent.compact()：长程多智能体协作或 Ralph 纠错触发自动压缩时，以结构化 <team-ledger> 无损携带花名册、DAG 节点/版本号/依赖与 Ralph 进度和死路，杜绝压缩后失忆重建团队。'),
+            row('跨环境栈追踪故障定位 v2 与代码地图（RepoMap）精度升级', 'fault-localize.js 新增剥离 ANSI 彩色码、识别 Java/Kotlin 无列号栈帧（过滤 JDK/Spring 框架噪声）及 WSL /mnt/c/... → Windows 路径自动互通；RepoMap 新增 .vue/.svelte SFC 脚本解析、JS/TS 顶层箭头函数与 Python 路由装饰器透出。'),
+        ),
+        ...section('2.48.0（2026-12-30）'),
         group(
             row('多 API Key 池并发防误伤修复 · Retry-After 尊重与指数退避', '修复多子 Agent 并发共享 KeyPool 触发 429 时的轮换竞态（仅冷却实际报错的 failedKey，绝不误伤兄弟子 Agent 刚切出的健康 Key）；新增 Retry-After 响应头尊重、连续失败有界指数退避（上限 30m）与 successes 成功计数。'),
             row('Tier-1 观测掩码中间段高价值证据自动摘录保留', 'maskObservations() 在折叠超长早期工具输出中间段前，自动扫描提取报错、断言失败、Traceback、退出码与 Flag 线索嵌入占位摘要（零 LLM 消耗），防止长程压缩后上下文失忆。'),

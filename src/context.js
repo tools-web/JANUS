@@ -806,6 +806,43 @@ export function summaryOf(m) {
     const close = t.lastIndexOf('</summary>');
     return open >= 0 && close > open ? t.slice(open + '<summary>'.length, close).replace(/^\n/, '').replace(/\n$/, '') : t;
 }
+/** 2.49.0：将活跃 AgentTeam DAG 与 Ralph 收敛状态浓缩为跨压缩持久化账本（零信息丢失） */
+export function formatTeamCompactionBlock(teamSnap) {
+    if (!teamSnap || (!teamSnap.active && teamSnap.ralph?.status !== 'active'))
+        return '';
+    const lines = [];
+    if (teamSnap.active) {
+        const st = teamSnap.stats || {};
+        lines.push(`Team: ${teamSnap.name || '协作团队'} (preset=${teamSnap.preset || 'custom'}, autoAdvance=${teamSnap.autoAdvance ? 'on' : 'off'}, done=${st.completed || 0}/${st.total || 0}, ready=${st.ready || 0}, inProgress=${st.inProgress || 0}, review=${st.review || 0}, failed=${st.failed || 0})`);
+        if (teamSnap.goal)
+            lines.push(`Goal: ${String(teamSnap.goal).slice(0, 200)}`);
+        if (Array.isArray(teamSnap.members) && teamSnap.members.length) {
+            lines.push(`Roster: ${teamSnap.members.slice(0, 12).map(m => `${m.id}(${m.agentType}/${m.model})`).join(', ')}`);
+        }
+        if (Array.isArray(teamSnap.tasks) && teamSnap.tasks.length) {
+            lines.push('Tasks:');
+            for (const t of teamSnap.tasks.slice(0, 24)) {
+                const deps = t.blockedBy?.length ? ` blockedBy=[${t.blockedBy.join(',')}]` : '';
+                const fls = t.files?.length ? ` files=[${t.files.slice(0, 4).join(',')}]` : '';
+                const tag = t.ready ? 'READY' : t.status;
+                const sum = t.resultSummary ? ` — ${String(t.resultSummary).replace(/\s+/g, ' ').slice(0, 100)}` : '';
+                lines.push(`  - [${t.id} v${t.version ?? 1} ${tag}] (${t.role || t.agentType || 'worker'}) ${String(t.title || '').slice(0, 80)}${deps}${fls}${sum}`);
+            }
+        }
+    }
+    if (teamSnap.ralph && teamSnap.ralph.status === 'active') {
+        const r = teamSnap.ralph;
+        lines.push(`Active Ralph Loop: round ${r.round || 0}/${r.maxRounds || 5} · goal="${String(r.goal || '').slice(0, 160)}"${r.checkCommand ? ` · check=\`${r.checkCommand}\`` : ''}`);
+        if (r.deadEnds?.length)
+            lines.push(`Ralph Ruled-Out Dead Ends: ${r.deadEnds.slice(-6).join(' | ')}`);
+        if (r.confirmedProgress?.length)
+            lines.push(`Ralph Confirmed Progress: ${r.confirmedProgress.slice(-6).join(' | ')}`);
+    }
+    return lines.length
+        ? `Active Multi-Agent Team / Ralph convergence state (kept across compaction; continue using AgentTeam / Task without re-creating the team):\n<team-ledger>\n${lines.join('\n')}\n</team-ledger>`
+        : '';
+}
+
 export function summaryMessageText(o) {
     const parts = [
         'This session continues from an earlier conversation that was compacted to save context. Summary of the earlier conversation:',
@@ -820,6 +857,9 @@ export function summaryMessageText(o) {
     const pinnedGov = formatPinnedGovernanceBlock({ pinnedConstraints: o.pinnedConstraints, governance: o.governance });
     if (pinnedGov)
         parts.push(pinnedGov);
+    const teamBlock = formatTeamCompactionBlock(o.teamDigest);
+    if (teamBlock)
+        parts.push(teamBlock);
     if (o.flags?.length)
         parts.push(`Flag-like strings that appeared earlier (collected automatically, verbatim; not necessarily correct flags):\n${o.flags.map(f => `- ${f}`).join('\n')}`);
     if (o.deadEnds?.length) {
@@ -846,13 +886,13 @@ export function summaryMessageText(o) {
         parts.push(`The active case, read from disk (it is the reliable record of this investigation — continue from its single next step; never retry an approach it lists as failed; re-check dynamic values such as container ids, IPs, ports and mount points; use the Case tool's status / next_show / evidence_list / question_list for details instead of re-reading files):\n${o.case.status}`);
     if (o.records?.length)
         parts.push(`The full record of the compacted conversation (every tool call and its output) is saved in ${o.records.length > 1 ? 'these files, oldest first' : 'this file'}:\n${o.records.map(f => `- ${f}`).join('\n')}\nThe summary leaves out details. When you need an exact value, command or output from earlier, Grep these files instead of guessing or redoing the work.`);
-    if (o.userMessages.length) {
+    if (o.userMessages?.length) {
         parts.push(`The user's own messages from that part of the conversation (verbatim, oldest first):\n<user-messages>\n${o.userMessages.map(t => `- ${t.replace(/\n/g, '\n  ')}`).join('\n')}\n</user-messages>`);
     }
     const files = [];
-    if (o.files.modified.length)
+    if (o.files?.modified?.length)
         files.push(`Files you modified: ${o.files.modified.join(', ')}`);
-    if (o.files.read.length)
+    if (o.files?.read?.length)
         files.push(`Files you read: ${o.files.read.join(', ')}`);
     if (files.length)
         parts.push(`${files.join('\n')}\nTheir contents are no longer in context: Read a file again before editing it or relying on its details.`);

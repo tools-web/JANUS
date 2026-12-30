@@ -19,6 +19,105 @@ function matches(type, v) {
     }
 }
 /**
+ * 2.49.0：对大模型常见的无歧义序列化小错做就地无损纠偏（零静默丢数据，省去一整轮无效报错重试）：
+ * - integer/number 字段收到纯数字字符串（"50" → 50）
+ * - boolean 字段收到 "true"/"false" 字符串（"true" → true）
+ * - array/object 字段收到 JSON 字符串（'["T1"]' → ["T1"]）
+ * - string enum 字段仅大小写不同且唯一匹配时规范为准确枚举值
+ */
+export function coerceInputToSchema(schema, input) {
+    const fixes = [];
+    if (!schema || schema.type !== 'object' || typeof schema.properties !== 'object')
+        return fixes;
+    if (!input || typeof input !== 'object' || Array.isArray(input) || '__invalid_json' in input)
+        return fixes;
+
+    const coerceScalar = (type, v) => {
+        if (typeof v !== 'string')
+            return { ok: false, val: v };
+        const s = v.trim();
+        if (!s)
+            return { ok: false, val: v };
+        if (type === 'integer' && /^-?\d+$/.test(s)) {
+            const n = Number(s);
+            if (Number.isSafeInteger(n))
+                return { ok: true, val: n };
+        }
+        else if (type === 'number' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(s)) {
+            const n = Number(s);
+            if (Number.isFinite(n))
+                return { ok: true, val: n };
+        }
+        else if (type === 'boolean') {
+            if (/^true$/i.test(s))
+                return { ok: true, val: true };
+            if (/^false$/i.test(s))
+                return { ok: true, val: false };
+        }
+        return { ok: false, val: v };
+    };
+
+    for (const [name, spec] of Object.entries(schema.properties)) {
+        const v = input[name];
+        if (v === undefined || v === null || !spec || typeof spec !== 'object')
+            continue;
+        if (spec.type && !matches(spec.type, v)) {
+            if (spec.type === 'integer' || spec.type === 'number' || spec.type === 'boolean') {
+                const c = coerceScalar(spec.type, v);
+                if (c.ok) {
+                    input[name] = c.val;
+                    fixes.push(`${name}: ${typeof v} → ${spec.type}`);
+                }
+            }
+            else if ((spec.type === 'array' || spec.type === 'object') && typeof v === 'string') {
+                const trimmed = v.trim();
+                if ((spec.type === 'array' && trimmed.startsWith('[')) || (spec.type === 'object' && trimmed.startsWith('{'))) {
+                    try {
+                        const parsed = JSON.parse(trimmed);
+                        if (matches(spec.type, parsed)) {
+                            input[name] = parsed;
+                            fixes.push(`${name}: JSON string → ${spec.type}`);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+        // 数组元素标量纠偏（如 ["1", "2"] → [1, 2]）
+        if (spec.type === 'array' && spec.items?.type && Array.isArray(input[name])) {
+            const itType = spec.items.type;
+            if (itType === 'integer' || itType === 'number' || itType === 'boolean') {
+                let itemCoerced = false;
+                const nextArr = input[name].map(item => {
+                    if (matches(itType, item))
+                        return item;
+                    const c = coerceScalar(itType, item);
+                    if (c.ok) {
+                        itemCoerced = true;
+                        return c.val;
+                    }
+                    return item;
+                });
+                if (itemCoerced) {
+                    input[name] = nextArr;
+                    fixes.push(`${name}[]: coerced items to ${itType}`);
+                }
+            }
+        }
+        // 字符串枚举大小写唯一匹配规范化
+        if (Array.isArray(spec.enum) && typeof input[name] === 'string' && !spec.enum.includes(input[name])) {
+            const low = input[name].trim().toLowerCase();
+            const hits = spec.enum.filter(x => typeof x === 'string' && x.toLowerCase() === low);
+            if (hits.length === 1) {
+                fixes.push(`${name}: ${JSON.stringify(input[name])} → ${JSON.stringify(hits[0])}`);
+                input[name] = hits[0];
+            }
+        }
+    }
+    return fixes;
+}
+
+/**
  * 按 schema 校验输入，返回 [{ key, message }]（没问题就空数组）。只认明确的错：必填缺失、类型不符、枚举不符。
  * key 是稳定的错误标识（用来按模型计数）。
  */

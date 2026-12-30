@@ -11,6 +11,19 @@ import { fileURLToPath } from 'node:url';
 import { extractOutline } from './tools/repomap.js';
 
 const NOISE_PATH_RE = /(?:^|[\\/])(?:node_modules|\.git|dist|build|vendor|site-packages|dist-packages|Cargo[\\/]registry|rustlib[\\/]src)(?:[\\/]|$)|^node:|^internal[\\/]|^<anonymous>$/i;
+const JAVA_NOISE_SYMBOL_RE = /^(?:java\.|javax\.|jakarta\.|sun\.|jdk\.|kotlin\.|scala\.|org\.(?:springframework|apache|junit|mockito|hibernate)\.|com\.sun\.)/;
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
+/** 将 WSL `/mnt/<drive>/...` 路径在 Windows 上互转为 `<DRIVE>:\...` 以打通跨环境栈帧定位 */
+export function normalizeWslFramePath(rawFile, isWin = process.platform === 'win32') {
+    const s = String(rawFile ?? '').trim();
+    if (!isWin)
+        return s;
+    const m = s.match(/^\/mnt\/([a-zA-Z])\/(.+)$/);
+    if (!m)
+        return s;
+    return `${m[1].toUpperCase()}:\\${m[2].replace(/\//g, '\\')}`;
+}
 
 function stripFileUrl(raw) {
     const s = String(raw ?? '').trim();
@@ -24,7 +37,7 @@ function stripFileUrl(raw) {
  * 从多语言异常栈或编译报错文本中提取结构化源码帧（按栈顶/最内层报错优先排序并去重）
  */
 export function parseStackFrames(rawText) {
-    const text = String(rawText ?? '');
+    const text = String(rawText ?? '').replace(ANSI_ESCAPE_RE, '');
     if (!text.trim()) return [];
     const frames = [];
     const seen = new Set();
@@ -61,6 +74,14 @@ export function parseStackFrames(rawText) {
         m = line.match(/\bat\s+([^\s(]+)\s+\(((?:file:\/\/\/?|[A-Za-z]:[\\/]|[^():\s]+)[^{}()]*?):(\d+):(\d+)\)/);
         if (m) {
             pushFrame(m[2], m[3], m[4], m[1]);
+            continue;
+        }
+
+        // 2b. Java / Kotlin stack frame: at com.pkg.Cls.method(Cls.java:142) or (Main.kt:28)
+        m = line.match(/\bat\s+([A-Za-z0-9_$.<>]+)\(([A-Za-z0-9_$.-]+\.(?:java|kt|scala|groovy)):(\d+)\)/);
+        if (m) {
+            if (!JAVA_NOISE_SYMBOL_RE.test(m[1]))
+                pushFrame(m[2], m[3], null, m[1]);
             continue;
         }
 
@@ -152,7 +173,8 @@ export async function localizeFaultInRepo({ host, cwd, stacktrace, contextRadius
     for (const frame of frames) {
         if (localized.length >= maxFrames) break;
         let resolvedAbs = '';
-        const cand = host.resolve(cwd, frame.rawFile);
+        const winAdjusted = normalizeWslFramePath(frame.rawFile, host.kind === 'local' && process.platform === 'win32');
+        const cand = host.resolve(cwd, winAdjusted);
         const st = await host.stat(cand).catch(() => null);
         if (st && !st.isDir) {
             resolvedAbs = cand;
