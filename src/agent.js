@@ -13,6 +13,7 @@ import { truncateMiddle } from './tools/fsutil.js';
 import { longRunningKind } from './tools/bash.js';
 import { saveText, spillOutput } from './spill.js';
 import { foldShellOutput } from './output-fold.js';
+import { DEFAULT_READ_CONCURRENCY, ToolSchedulerStats, buildDedupedToolResult, planReadBatch, runWithConcurrency } from './tool-scheduler.js';
 import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
 import { PromptCacheTracker } from './prompt-cache-guard.js';
 import { DeadEndBuffer } from './dead-end-memory.js';
@@ -541,6 +542,8 @@ export class Agent {
         this.raceCoordinator = new RaceCoordinator();
         // 2.12.0：终端输出确定性去噪折叠统计（仅作用于发给模型的 shell tool_result，不影响界面原始输出）
         this.foldStats = { calls: 0, savedChars: 0 };
+        // 2.47.0：工具并行调度与同批次幂等只读去重遥测（零 LLM 消耗）
+        this.schedulerStats = new ToolSchedulerStats();
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
         // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
@@ -1926,6 +1929,12 @@ export class Agent {
             if (canAutoWake && (this.hasTaskNotes || this.hasPendingBackgroundWork()))
                 return;
 
+            // 2.47.0：若本会话已无运行中的子 Agent，自动回收超 20 分钟无心跳的孤儿 in_progress 任务防止 DAG 死锁
+            if (!this.backgroundAgents.length && typeof tm.reapStaleInProgress === 'function') {
+                const reaped = tm.reapStaleInProgress();
+                if (reaped.length)
+                    this.ui.warn(`自动回收 ${reaped.length} 项超时无响应的孤儿任务（${reaped.map(r => r.taskId).join(', ')}）回 pending，继续推进 DAG…`);
+            }
             const snap = tm.snapshot();
             if (snap.stats.inProgress > 0)
                 return;
@@ -2353,6 +2362,9 @@ export class Agent {
     }
     foldReport() {
         return { ...this.root.foldStats, savedTokensEst: Math.round((this.root.foldStats.savedChars || 0) / 3) };
+    }
+    schedulerReport() {
+        return this.root.schedulerStats.summary();
     }
     async runMicrocompact({ force = false, idleExpired = false } = {}) {
         const items = clearCandidates(this.messages, this.profile.keep);
@@ -3118,11 +3130,43 @@ export class Agent {
             }
             const group = uses.slice(i, j);
             const parallel = group.length > 1;
-            await Promise.all(group.map(async (u, k) => {
-                const r = withNote(u, await this.runOne(u, find(u.name), signal, parallel, batch));
-                results[i + k] = r;
+            const sched = this.root.schedulerStats;
+            sched.recordBatch(group.length);
+            if (parallel) {
+                const { leaders, followers } = planReadBatch(group);
+                const groupResults = new Array(group.length);
+                await runWithConcurrency(leaders, DEFAULT_READ_CONCURRENCY, async ({ idx, item: u }) => {
+                    const tStart = Date.now();
+                    const r = withNote(u, await this.runOne(u, find(u.name), signal, true, batch));
+                    sched.recordExecution(u.name, { durationMs: Date.now() - tStart, isError: Boolean(r?.is_error) });
+                    groupResults[idx] = r;
+                    results[i + idx] = r;
+                    tallyStep(this.stepTally ??= newStepTally(), u.name, r, signal.aborted);
+                }, signal);
+                for (const [idx, leaderIdx] of followers) {
+                    const u = group[idx];
+                    const call = { id: u.id, input: u.input ?? {}, parallel: true };
+                    const deduped = buildDedupedToolResult(u, groupResults[leaderIdx], leaderIdx + 1);
+                    const finalRes = withNote(u, { type: 'tool_result', tool_use_id: u.id, content: deduped.content, is_error: deduped.is_error });
+                    this.ui.toolStart(u.name, '', call);
+                    this.ui.toolEnd(u.name, {
+                        content: typeof finalRes.content === 'string' ? finalRes.content : '批次内去重复用',
+                        isError: Boolean(finalRes.is_error),
+                        display: finalRes.is_error ? '批次内复现错误' : '批次内去重复用',
+                    }, 0, call);
+                    sched.recordDedupe(u.name, deduped.savedChars || 0);
+                    results[i + idx] = finalRes;
+                    tallyStep(this.stepTally ??= newStepTally(), u.name, finalRes, signal.aborted);
+                }
+            }
+            else {
+                const u = group[0];
+                const tStart = Date.now();
+                const r = withNote(u, await this.runOne(u, find(u.name), signal, false, batch));
+                sched.recordExecution(u.name, { durationMs: Date.now() - tStart, isError: Boolean(r?.is_error) });
+                results[i] = r;
                 tallyStep(this.stepTally ??= newStepTally(), u.name, r, signal.aborted);
-            }));
+            }
             i = j;
         }
         return results;

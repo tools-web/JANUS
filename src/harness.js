@@ -186,6 +186,33 @@ const HINTS = [
         re: /\bSQLITE_BUSY\b|database is locked/i,
         hint: () => 'The SQLite database is locked by another process. For read-only inspection/forensics, open a copied snapshot or use SQLite URI mode (`file:<path>?mode=ro&immutable=1`) instead of retrying on the live locked DB.',
     },
+    {
+        re: /index\.lock['":]?\s*:?\s*File exists|Unable to create ['"][^'"]*\.git\/index\.lock/i,
+        hint: () => 'A `.git/index.lock` lockfile blocked Git. First verify no active `git` process is running; only if stale, remove `.git/index.lock` and retry the command cleanly (never run `git reset --hard`).',
+    },
+    {
+        re: /fatal:\s*not a git repository/i,
+        shell: true,
+        hint: () => 'The current working directory is not inside a Git repository. Check `cwd` or pass `git -C <repo-root> ...` instead of retrying in the wrong folder.',
+    },
+    {
+        re: /\bERR_REQUIRE_ESM\b|Cannot use import statement outside a module/i,
+        hint: () => 'ESM/CJS module format mismatch in Node.js. Check `"type": "module"` in `package.json`, use `.mjs`/`.cjs` extension explicitly, or switch to dynamic `await import(...)`.',
+    },
+    {
+        re: /externally-managed-environment|PEP\s*668/i,
+        shell: true,
+        hint: () => 'System Python enforces PEP 668 (`externally-managed-environment`). Do not break system site-packages: use `uv run --with <pkg> python ...`, a project `.venv`, or `pipx` instead.',
+    },
+    {
+        re: /Cannot connect to the Docker daemon|dockerDesktopLinuxEngine|error during connect:.*docker/i,
+        shell: true,
+        hint: () => 'Docker daemon is not running or unreachable on this host. Do not retry the same `docker` command in a loop — check service status or run the task natively / via WSL.',
+    },
+    {
+        re: /CAS\s*(?:版本冲突|认领冲突)|CAS_CONFLICT/i,
+        hint: () => 'AgentTeam CAS version conflict: another agent or wave already updated this task. Call `AgentTeam(action="status")` to read the latest `version` and pick an unclaimed READY task instead of retrying with a stale version.',
+    },
 ];
 export function errorHint(toolName, text, p = {}) {
     if (!text)

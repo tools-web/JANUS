@@ -2320,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.46.0（2026-12-30）'),
+        ...section('本版更新 · 2.47.0（2026-12-30）'),
+        group(
+            row('工具并行调度器：同批次只读去重合并与有界并发池', '新增 tool-scheduler.js 接入 Agent.runTools()：同一并行只读批次内重复参数调用（Read/Glob/Grep/RepoMap/LS）自动合并复用首条结果，零重复 I/O 与上下文膨胀；并行度受 8 路信号量保护不打爆句柄，并在 /context HUD 实时展示加速与节省 Token 遥测。'),
+            row('AgentTeam 关键路径优先 DAG 调度 · 冲突自动分片与孤儿自愈', 'computeDagWaves() 反向计算每个任务到终点的最长剩余链深度与关键路径节点；getReadyTasks() 同优先级下优先派发关键路径任务缩短总完工时间，存在写冲突时自动列出无冲突可执行子集；pursueTeam() 与 reap_stale 支持自动回收超时无响应的孤儿 in_progress 任务防止 DAG 死锁。'),
+            row('智能终端输出折叠 v2 与 Agent 自诊断恢复引擎升级', 'output-fold.js 新增安全栈帧折叠（连续 ≥4 行 node:internal / node_modules / site-packages / java.base 依赖栈帧自动压实，100% 保留用户源码帧与报错行）并覆盖 pytest / go test / vitest / pnpm / uv / vite / Docker BuildKit 刷屏；harness.js 新增 .git/index.lock、ERR_REQUIRE_ESM、PEP 668、Docker Daemon 与 AgentTeam CAS 冲突精准排障引导。'),
+        ),
+        ...section('2.46.0（2026-12-30）'),
         group(
             row('浮层式「Studio 外观工作室」（Alt+P）', '全新打造免进设置的悬浮磨砂外观调色盘：在首页「外观风格」、最左栏主题图标右键、个人菜单、命令面板（Ctrl+K）或任意界面按 Alt+P 即可呼出，所见即所得实时切换明暗模式、4 套材质、6 套强调色、对话排版、信息密度与字号，支持一键恢复默认。'),
             row('新增「极光深空 Aurora」材质 · 「青岚青」强调色 · 「杂志极简」排版', '表面材质扩展至 4 套（Studio 曜石层感 / 极光深空 Aurora / 极简纯黑 Obsidian / 温润书房 Paper），强调色扩展至 6 套 WCAG 校验色板；新增对话排版模式切换（卡片层次 / 杂志极简）。'),

@@ -1,5 +1,24 @@
 # 版本说明
 
+## 2.47.0 · 2026-12-30 · Agent 核心引擎与运行时架构深度优化：只读批次去重调度 · 关键路径 DAG · 智能栈帧折叠 v2 与自诊断升级
+
+聚焦 Agent 运行时吞吐、上下文信噪比、多智能体长程可靠性与工程排障精准度，对核心执行引擎做系统性底层优化：
+
+- **工具并行调度器：同批次幂等只读去重合并 + 有界并发池 + 耗时遥测**（新增 `src/tool-scheduler.js`，接入 `src/agent.js`、`desktop/main/main.js`、`desktop/renderer/src/context-hud-modal.js`）：
+  - 新增 `canonicalReadDedupeKey()`、`planReadBatch()`、`runWithConcurrency()` 与 `ToolSchedulerStats`：在 `Agent.runTools()` 并行只读批次中，对参数规范化一致的重复 `Read`/`Glob`/`Grep`/`RepoMap`/`LS` 仅执行首条并由后续项零 I/O 复用结果，大幅压缩模型突发重复读取带来的上下文 Token 膨胀；
+  - 对并行只读批次施加默认 8 路有界并发信号量（实时响应 `AbortSignal`），避免单轮 20+ 并发调用打爆句柄或触发限流；`/context` 体检面板新增「并行调度与去重加速」遥测卡片。
+- **AgentTeam 关键路径优先 DAG 调度 · 冲突安全子集与孤儿锁自愈**（`src/agent-team.js`、`src/tools/agent-team.js`、`src/agent.js`）：
+  - `computeDagWaves()` 新增反向动态规划计算节点剩余链深度并输出全局 `criticalPathIds`；`getReadyTasks()` 在同优先级下自动优先排程关键路径任务缩短总完工时间（Makespan）；
+  - `buildWaveDispatchPrompt()` 为关键路径任务标注 `★关键路径`，并在同波次存在 `target_files` 写冲突时自动算出最大无冲突可执行子集 `safeBatchIds` 与顺延列表 `deferredIds`；
+  - 新增 `reapStaleInProgress()` 与 `AgentTeam(action="reap_stale")`：`Agent.pursueTeam()` 在无活跃后台子 Agent 时自动回收超 20 分钟无心跳的孤儿 `in_progress` 锁回 `pending` 并向队长告警，防止异常断联永久锁死下游 DAG。
+- **智能终端输出折叠器 v2：安全依赖栈帧压缩与现代工具链去噪**（`src/output-fold.js`）：
+  - 新增安全栈帧折叠通道：自动折叠连续 ≥4 行 `node:internal/`、`node_modules/`、`site-packages/`、`java.base/`、`jdk.internal.` 等三方/内部栈帧，**100% 保留全部用户源码栈帧、报错首行、断言 Diff 与受保护行**；
+  - 扩展 `pytest`、`go test`（`--- PASS:`/`=== RUN`）、`vitest`/`jest`、`dotnet test`、`pnpm`/`uv`/`bun`、`vite`/`esbuild` 产物清单与 Docker BuildKit `CACHED`/`DONE` 层刷屏折叠。
+- **Agent 自诊断错误恢复引擎 v2 与上下文预算审计对齐**（`src/harness.js`、`src/context-budget.js`）：
+  - `errorHint()` 新增 6 类高频工程排障引导：`.git/index.lock` 锁文件、`not a git repository`、`ERR_REQUIRE_ESM` 模块冲突、Python PEP 668 `externally-managed-environment`、Docker Daemon 不可达与 `AgentTeam` CAS 版本冲突；
+  - `analyzeContextBudget()` 新增 `foldSavedTokens` / `dedupeSavedTokens` 字段透传并统一为原生 JANUS 工程标准标识。
+- **测试**：新增 `test/janus-2470.test.mjs`，端到端验证只读去重合并、8 路并发池限流、`Agent.runTools()` 真实批次去重与遥测、AgentTeam 关键路径排程/冲突分片/孤儿回收、`foldShellOutput` 内部栈帧折叠与 `errorHint` 6 类新增诊断。
+
 ## 2.46.0 · 2026-12-30 · Studio UI v2：浮层外观工作室（`Alt+P`）· 极光深空材质 · 杂志极简排版与全界面精细化重塑
 
 在 v2.45.0 视觉系统基础上进一步扩展交互式实时换肤体验，并将磨砂层次与精细微交互全面铺开至首屏、对话流、审批卡、命令中心、终端与工作台：

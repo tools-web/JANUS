@@ -366,27 +366,43 @@ export class AgentTeam {
         return this.snapshot();
     }
 
-    /** 2.42.0：生成单波次就绪任务派发提示词（桌面端、CLI 与 Agent.pursueTeam 共用单一真源） */
+    /** 2.42.0 + 2.47.0：生成单波次就绪任务派发提示词（关键路径优先 + 自动列出无写冲突可执行子集） */
     buildWaveDispatchPrompt({ isLocal = false, waveNumber = 0 } = {}) {
         const ready = this.getReadyTasks();
         if (!ready.length)
             return null;
         const readyIds = new Set(ready.map(t => t.id));
         const dag = this.computeDagWaves();
+        const cpSet = new Set(dag.criticalPathIds || []);
         const conflicts = (dag.fileConflicts || []).filter(c => c.taskIds.some(tid => readyIds.has(tid)));
+        // 计算无写冲突的最大优先可执行子集（按优先级与关键路径顺序贪心保留，避免并发改同一文件）
+        const claimedFiles = new Set();
+        const safeBatchIds = [];
+        const deferredIds = [];
+        for (const t of ready) {
+            const files = (t.files || []).map(f => f.toLowerCase());
+            if (files.length && files.some(f => claimedFiles.has(f))) {
+                deferredIds.push(t.id);
+                continue;
+            }
+            for (const f of files)
+                claimedFiles.add(f);
+            safeBatchIds.push(t.id);
+        }
         const taskLines = ready.map(t => {
             const fls = t.files?.length ? ` · files=${t.files.join(',')}` : '';
-            return `- [${t.id} v${t.version}] (${t.role}/${t.agentType}, priority=${t.priority}${fls}) ${t.title}${t.description ? `：${t.description}` : ''}`;
+            const cpTag = cpSet.has(t.id) && (dag.criticalPathDepth || 0) > 1 ? ' ★关键路径' : '';
+            return `- [${t.id} v${t.version}] (${t.role}/${t.agentType}, priority=${t.priority}${fls}${cpTag}) ${t.title}${t.description ? `：${t.description}` : ''}`;
         }).join('\n');
         const conflictWarn = conflicts.length
-            ? `\n\n⚠ **同波次文件写冲突提醒**：${conflicts.map(c => `\`${c.file}\` 被 ${c.taskIds.join(' / ')} 同时声明`).join('；')}。请勿并发改写同一文件——先为冲突任务补充 \`blocked_by\` 串行化，或先只派发其中一个任务。`
+            ? `\n\n⚠ **同波次文件写冲突提醒**：${conflicts.map(c => `\`${c.file}\` 被 ${c.taskIds.join(' / ')} 同时声明`).join('；')}。请勿并发改写同一文件——建议本轮先安全并行派发 \`${safeBatchIds.join(', ')}\`${deferredIds.length ? `，将 \`${deferredIds.join(', ')}\` 顺延至下一波或补充 \`blocked_by\` 串行化` : ''}。`
             : '';
         const waveTag = waveNumber > 0 ? ` · 第 ${waveNumber} 波自动推进` : '';
         const prompt = isLocal
-            ? `【多智能体团队任务板推进（本机单槽顺序执行${waveTag}）】\n当前就绪任务：\n${taskLines}${conflictWarn}\n\n请按优先级逐项使用 \`AgentTeam(action="claim_task")\` 认领并亲自完成（本地单槽引擎不并发派发子 Agent），每项完成后调用 \`AgentTeam(action="complete_task")\` 解锁下游依赖。`
-            : `【多智能体协作团队 · 并行派发全部就绪任务${waveTag}】\n当前共享任务板「${this.state.name || '协作团队'}」有 ${ready.length} 项就绪（READY）任务：\n${taskLines}${conflictWarn}\n\n请作为队长（Captain）：\n1. 在**同一轮回复**中并发调用 \`Task\` 并为每个无写冲突的就绪任务直接传入 \`team_task_id\`（例如 \`team_task_id: "${ready[0].id}"\`），系统将自动按花名册分层（Pro/Flash）完成 CAS 原子认领、注入上游依赖产出与未读邮箱、并在完成后自动标记完成并汇报新解锁的下游任务；\n2. 严禁让并行队员同时编辑同一个文件；需要复用父会话分析时设置 \`fork_context: true\`；\n3. 本波次完成后如解锁新波次 READY 任务，继续推进直至全部 DAG 任务完成验收。`;
+            ? `【多智能体团队任务板推进（本机单槽顺序执行${waveTag}）】\n当前就绪任务（已按优先级与关键路径排序）：\n${taskLines}${conflictWarn}\n\n请按顺序逐项使用 \`AgentTeam(action="claim_task")\` 认领并亲自完成（本地单槽引擎不并发派发子 Agent），每项完成后调用 \`AgentTeam(action="complete_task")\` 解锁下游依赖。`
+            : `【多智能体协作团队 · 并行派发全部就绪任务${waveTag}】\n当前共享任务板「${this.state.name || '协作团队'}」有 ${ready.length} 项就绪（READY）任务（已按优先级与关键路径排序）：\n${taskLines}${conflictWarn}\n\n请作为队长（Captain）：\n1. 在**同一轮回复**中并发调用 \`Task\` 并为每个无写冲突的就绪任务直接传入 \`team_task_id\`（例如 \`team_task_id: "${safeBatchIds[0] || ready[0].id}"\`），系统将自动按花名册分层（Pro/Flash）完成 CAS 原子认领、注入上游依赖产出与未读邮箱、并在完成后自动标记完成并汇报新解锁的下游任务；\n2. 严禁让并行队员同时编辑同一个文件；需要复用父会话分析时设置 \`fork_context: true\`；\n3. 本波次完成后如解锁新波次 READY 任务，继续推进直至全部 DAG 任务完成验收。`;
         const signature = ready.map(t => `${t.id}:v${t.version}`).join(',');
-        return { prompt, ready, conflicts, signature };
+        return { prompt, ready, conflicts, safeBatchIds, deferredIds, signature };
     }
 
     /** 2.44.0：为刚组建或空任务板的团队生成「自动拆解 DAG 并立即启动 Wave 1」队长指令 */
@@ -598,10 +614,90 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         return task.blockedBy.every(depId => byId.get(depId)?.status === 'completed');
     }
 
+    /** 2.47.0：计算每个任务向下游展开的最长剩余依赖链深度（关键路径优先排序依据） */
+    _downstreamDepths() {
+        const tasks = this.state.tasks || [];
+        const byId = new Map(tasks.map(t => [t.id, t]));
+        const children = new Map(tasks.map(t => [t.id, []]));
+        for (const t of tasks) {
+            for (const dep of t.blockedBy || []) {
+                if (byId.has(dep))
+                    children.get(dep).push(t.id);
+            }
+        }
+        const memo = new Map();
+        const visiting = new Set();
+        const depthOf = (id) => {
+            if (memo.has(id))
+                return memo.get(id);
+            if (visiting.has(id))
+                return 0;
+            visiting.add(id);
+            let best = 0;
+            for (const cid of children.get(id) || []) {
+                const ct = byId.get(cid);
+                if (!ct || ct.status === 'completed')
+                    continue;
+                best = Math.max(best, 1 + depthOf(cid));
+            }
+            visiting.delete(id);
+            memo.set(id, best);
+            return best;
+        };
+        for (const t of tasks)
+            depthOf(t.id);
+        return memo;
+    }
+
     getReadyTasks() {
-        return this.state.tasks
-            .filter(t => this.isTaskReady(t))
-            .sort((a, b) => (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1) || a.createdAt - b.createdAt);
+        const ready = this.state.tasks.filter(t => this.isTaskReady(t));
+        if (ready.length <= 1)
+            return ready;
+        const depths = this._downstreamDepths();
+        return ready.sort((a, b) =>
+            (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1)
+            || (depths.get(b.id) || 0) - (depths.get(a.id) || 0)
+            || a.createdAt - b.createdAt);
+    }
+
+    /** 2.47.0：自动回收长时间无心跳的孤儿 in_progress 任务，防止子 Agent 崩溃后永久锁死下游 DAG */
+    reapStaleInProgress(staleMs = 20 * 60_000, now = Date.now()) {
+        const cutoff = Math.max(1_000, Number(staleMs) || 20 * 60_000);
+        const reaped = [];
+        for (const t of this.state.tasks || []) {
+            if (t.status !== 'in_progress')
+                continue;
+            const lastBeat = t.updatedAt || t.startedAt || 0;
+            if (!lastBeat || now - lastBeat < cutoff)
+                continue;
+            const prevOwner = t.owner || 'unknown';
+            t.status = 'pending';
+            t.owner = null;
+            t.version += 1;
+            t.updatedAt = now;
+            const m = this.state.members.find(x => x.currentTaskId === t.id);
+            if (m) {
+                m.status = 'idle';
+                m.currentTaskId = null;
+                m.lastActiveAt = now;
+            }
+            reaped.push({ taskId: t.id, title: t.title, prevOwner, idleMs: now - lastBeat });
+            this.sendMessage({
+                from: 'system',
+                to: 'captain',
+                kind: 'blocker',
+                taskId: t.id,
+                content: `任务 [${t.id}] ${t.title} 原归属 ${prevOwner} 已超 ${Math.round((now - lastBeat) / 60000)} 分钟无响应，已自动释放回 pending 等待重新派发。`,
+            });
+            this._emit('team.task.reaped', `回收超时卡死任务 [${t.id}]（原归属 ${prevOwner}）→ pending`, {
+                taskId: t.id,
+                prevOwner,
+                idleMs: now - lastBeat,
+            }, 'system', 'warn');
+        }
+        if (reaped.length)
+            this._save();
+        return reaped;
     }
 
     getBlockedReasons(task) {
@@ -1136,6 +1232,24 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         const remaining = tasks.filter(t => !placed.has(t.id)).map(t => t.id);
         if (remaining.length)
             waves.push({ wave: waves.length, taskIds: remaining });
+        // 2.47.0：计算每个节点所处最长链深度并标出全局关键路径节点集合
+        const waveOf = new Map();
+        for (const w of waves) {
+            for (const tid of w.taskIds)
+                waveOf.set(tid, w.wave);
+        }
+        const tailDepth = new Map();
+        for (let wi = waves.length - 1; wi >= 0; wi--) {
+            for (const tid of waves[wi].taskIds) {
+                let best = 0;
+                for (const cid of children.get(tid) || [])
+                    best = Math.max(best, 1 + (tailDepth.get(cid) || 0));
+                tailDepth.set(tid, best);
+            }
+        }
+        const criticalPathIds = waves.length > 0
+            ? tasks.filter(t => (waveOf.get(t.id) || 0) + (tailDepth.get(t.id) || 0) + 1 === waves.length).map(t => t.id)
+            : [];
         // 2.41.0：检测同一并行波次内尚未完成的任务是否声明了重叠目标文件（并发写冲突预警）
         const fileConflicts = [];
         for (const w of waves) {
@@ -1160,6 +1274,7 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
             waves,
             edges,
             criticalPathDepth: waves.length,
+            criticalPathIds,
             fileConflicts,
         };
     }

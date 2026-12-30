@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.46.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.47.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.47.0**　**Agent 核心引擎与运行时架构深度优化**：新增 **工具并行调度器（`src/tool-scheduler.js`）**，对同批次重复幂等只读调用（`Read`/`Glob`/`Grep`/`RepoMap`/`LS`）自动去重合并并施加有界并发池（8 路），消除重复 I/O 与上下文膨胀并在 `/context` HUD 实时遥测；升级 **AgentTeam 关键路径优先 DAG 调度**（反向 DP 关键路径排序、同波次写冲突自动计算安全并行子集、超时孤儿 `in_progress` 自动回收防死锁）；升级 **终端输出折叠器 v2**（安全折叠 `node:internal`/`node_modules`/`site-packages`/`java.base` 冗长依赖栈帧并覆盖 `pytest`/`go test`/`vitest`/`pnpm`/`uv`/`vite`/Docker BuildKit 刷屏）与 **Agent 自诊断恢复提示 v2**（`.git/index.lock`、`ERR_REQUIRE_ESM`、PEP 668、Docker Daemon、CAS 冲突）。
 
 **v2.46.0**　**Studio UI v2 架构级全界面升级与浮层「Studio 外观工作室」（`Alt+P`）**：新增悬浮磨砂实时调色盘（首页「外观风格」、最左栏主题图标右键、个人菜单、`Ctrl+K` 或任意界面 `Alt+P` 秒开），所见即所得切换 **4 套表面材质**（新增 **极光深空 Aurora** 霓虹玻璃材质）× **6 套 WCAG 强调色**（新增 **青岚青 Cyan**）× **2 套对话排版**（`卡片层次` / `杂志极简`）× **2 套信息密度**与字号；同步重塑首屏点阵星云画布与胶囊动作条、流式遥测胶囊、审批卡、计划/改动卡、回到底部浮钮、轮次导航提示、命令中心（`Ctrl+K`）、内嵌终端、Toast 通知与团队工作台质感。
 

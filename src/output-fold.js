@@ -11,8 +11,10 @@ import { extraFlagRegexes } from './context.js';
 const BYPASS_CMD_RE = /^\s*(?:(?:sudo|env(?:\s+[A-Za-z_]\w*=\S+)*)\s+)*(?:cat|type|Get-Content|gc|more|less|head|tail|sed|awk|xxd|hexdump|hd|od|base64|base32|strings|floss|objdump|readelf|nm|gdb|r2|rizin|hexyl|fq|jq|yq|diff|git\s+(?:diff|show|format-patch|cat-file)|fc|comp|sha256sum|md5sum|sha1sum|certutil\s+-hashfile)(?:\.exe)?(?:\s|$)/i;
 const DEFAULT_FLAG_RE = /\b(?:flag|ctf|dasctf|buuctf|nssctf|xctf|htb|picoctf|0xgame|uctf|actf|qwb)\{[^{}\r\n]{2,160}\}/i;
 const PROTECTED_LINE_RE = /(?:^|\s)(?:FAIL(?:ED)?\b|✖|✗|ERROR\b|Error:|TypeError:|ReferenceError:|SyntaxError:|AssertionError|Traceback \(most recent call last\)|panic:|fatal:|error\[E\d+\]:|warning(?:\[[^\]]+\])?:|SEGFAULT|Segmentation fault|\[\+\]|\[!\]|VULNERABLE\b|is vulnerable|identified the following injection|Status:\s*(?:200|201|204|301|302|307|401|403)\b|\d+\/(?:tcp|udp)\s+open\b|Exit code:\s*[1-9])/i;
-const PASS_TEST_LINE_RE = /^\s*(?:[✔✓]\s+|PASS(?:\s|$)|ok\s+\S+|\S+\s+\.\.\.\s+ok\s*$|test\s+\S+\s+\.\.\.\s+ok\s*$|PASSED\s+|(?:\S+::\S+\s+PASSED))(?:\s|$|.*)/;
-const PKG_BOILERPLATE_RE = /^\s*(?:Downloading\s|Using cached\s|Collecting\s|Installing collected\s|Requirement already satisfied:|Looking in indexes:|Building wheel for\s|Created wheel for\s|Stored in directory:|http fetch (?:GET|POST)\s+\d+|Get:\d+\s+https?:|Hit:\d+\s+https?:|Ign:\d+\s+https?:|Reading (?:package lists|state information)|Preparing to unpack\s|Unpacking\s+\S+|Setting up\s+\S+|Compiling\s+\S+\s+v\d|Checking\s+\S+\s+v\d|Fresh\s+\S+\s+v\d|Downloaded\s+\S+\s+v\d|Fetching\s|Resolving deltas:|Receiving objects:|Compressing objects:|Counting objects:|remote:\s+(?:Counting|Compressing)\s+objects:|#\d+\s+\d+\.\d+\s+(?:Get:|Hit:|Unpacking|Preparing|Selecting|Setting up|Downloading|Reading)|(?:[━─█▓▒░=#>-]{8,}\s*\d{1,3}%))/i;
+const PASS_TEST_LINE_RE = /^\s*(?:[✔✓]\s+|PASS(?:\s|$)|---\s*PASS:\s+|===\s*RUN\s+|ok\s+\S+|\S+\s+\.\.\.\s+ok\s*$|test\s+\S+\s+\.\.\.\s+ok\s*$|PASSED\s+|Passed\s+\S+|(?:\S+::\S+\s+PASSED))(?:\s|$|.*)/;
+const PKG_BOILERPLATE_RE = /^\s*(?:Downloading\s|Using cached\s|Collecting\s|Installing collected\s|Requirement already satisfied:|Looking in indexes:|Building wheel for\s|Created wheel for\s|Stored in directory:|http fetch (?:GET|POST)\s+\d+|Get:\d+\s+https?:|Hit:\d+\s+https?:|Ign:\d+\s+https?:|Reading (?:package lists|state information)|Preparing to unpack\s|Unpacking\s+\S+|Setting up\s+\S+|Compiling\s+\S+\s+v\d|Checking\s+\S+\s+v\d|Fresh\s+\S+\s+v\d|Downloaded\s+\S+\s+v\d|Fetching\s|Resolving deltas:|Receiving objects:|Compressing objects:|Counting objects:|remote:\s+(?:Counting|Compressing)\s+objects:|#\d+\s+(?:CACHED|DONE\b|\d+\.\d+\s+(?:Get:|Hit:|Unpacking|Preparing|Selecting|Setting up|Downloading|Reading))|(?:Resolved|Prepared|Installed|Audited|Uninstalled)\s+\d+\s+packages?\b|added\s+\d+\s+packages?\b|dist\/\S+\s+[\d.]+\s*[kMG]?B\s*[│|]\s*gzip:|(?:[━─█▓▒░=#>-]{8,}\s*\d{1,3}%))/i;
+/** 2.47.0：内部/三方依赖栈帧（连续 ≥4 行时折叠，绝不碰用户源码栈帧与报错首行） */
+const INTERNAL_STACK_FRAME_RE = /^\s*(?:at\s+[^\r\n]*(?:node:internal\/|internal\/modules\/|node_modules[\\/]|site-packages[\\/]|dist-packages[\\/]|java\.base\/|jdk\.internal\.|sun\.reflect\.)|File\s+"[^"]*(?:site-packages|dist-packages|\/usr\/lib\/python)[\\/][^"]+",\s+line\s+\d+)/;
 
 /** 判断该 Shell 命令是否属于精确文本/二进制/Diff 查看命令（须原样保留，不得折叠） */
 export function shouldBypassOutputFold(command = '') {
@@ -99,14 +101,19 @@ export function foldShellOutput(rawText, { command = '', flagFormats = '', minCh
         }
     }
 
-    // Pass 2：折叠长段连续「测试通过行」与「包管理器下载/编译套话」
+    // Pass 2：折叠长段连续「测试通过行」「包管理器/构建器套话」与「内部/依赖栈帧」
     const collapsed = [];
     const flushRun = (run, kind) => {
-        if (run.length < minRunCollapse) {
+        const minLen = kind === 'stack' ? Math.min(4, minRunCollapse) : minRunCollapse;
+        if (run.length < minLen) {
             collapsed.push(...run);
             return;
         }
-        const label = kind === 'pass' ? 'passing test lines folded' : 'install/build progress lines folded';
+        const label = kind === 'pass'
+            ? 'passing test lines folded'
+            : kind === 'stack'
+                ? 'internal/vendor stack frames folded'
+                : 'install/build progress lines folded';
         collapsed.push(run[0]);
         collapsed.push(`  … [${run.length - 2} ${label}] …`);
         collapsed.push(run[run.length - 1]);
@@ -116,7 +123,9 @@ export function foldShellOutput(rawText, { command = '', flagFormats = '', minCh
     for (const line of deduped) {
         let kind = '';
         if (line.trim() && !isProtected(line)) {
-            if (PASS_TEST_LINE_RE.test(line))
+            if (INTERNAL_STACK_FRAME_RE.test(line))
+                kind = 'stack';
+            else if (PASS_TEST_LINE_RE.test(line))
                 kind = 'pass';
             else if (PKG_BOILERPLATE_RE.test(line))
                 kind = 'pkg';

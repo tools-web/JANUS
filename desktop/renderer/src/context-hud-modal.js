@@ -183,13 +183,18 @@ export function openContextHudModal(sid, hooks = {}) {
         const de = audit?.deadEnds;
         const rc = audit?.races;
         const fo = audit?.outputFold;
-        if (cd || de?.count || rc?.completedWins || fo?.calls) {
+        const ts = audit?.toolScheduler;
+        if (cd || de?.count || rc?.completedWins || fo?.calls || ts?.parallelBatches || ts?.dedupedCalls) {
             const stateLabel = cd?.state === 'warm' ? '已预热命中' : cd?.state === 'stale' ? 'TTL 已过期（下轮将免费瘦身）' : '冷启动';
             const rows = [];
             if (cd) {
                 rows.push(h('div', { class: `chud-rx ${cd.breakCount > 0 ? 'warn' : 'ok'}` },
                     h('b', null, `Prompt Cache 状态：${stateLabel}（TTL ${Math.round((cd.ttlSec || 300) / 60)}m · 断层 ${cd.breakCount || 0} 次 · 空闲免费瘦身 ${cd.idleMicrocompacts || 0} 次${cd.idleSavedTokens ? ` / 省 ~${fmtTokens(cd.idleSavedTokens)}` : ''}）`),
                     cd.lastBreak ? h('p', null, `最近一次断层（第 ${cd.lastBreak.turn} 轮，约损失 ${fmtTokens(cd.lastBreak.lostTokens || 0)} cached tokens）：${cd.lastBreak.diagnosis}`) : null));
+            }
+            if (ts && (ts.parallelBatches > 0 || ts.dedupedCalls > 0)) {
+                rows.push(h('div', { class: 'chud-rx ok' },
+                    h('b', null, `并行调度与去重加速：${ts.parallelBatches || 0} 批并行只读（峰值宽 ${ts.maxBatchSize || 1}）${ts.dedupedCalls ? ` · 同批次去重 ${ts.dedupedCalls} 次（省 ~${fmtTokens(ts.savedTokensEst || 0)} tokens）` : ''}`)));
             }
             if (fo?.calls > 0) {
                 rows.push(h('div', { class: 'chud-rx ok' },

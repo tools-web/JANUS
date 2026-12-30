@@ -29,6 +29,8 @@ export function analyzeContextBudget({
     builtinMcpEnabledCount = 0,
     disabledSkillsCount = 0,
     totalSkillsCount = 0,
+    foldSavedTokens = 0,
+    dedupeSavedTokens = 0,
 } = {}) {
     const win = Math.max(8_192, Number(contextWindow) || 128_000);
     const systemTokens = typeof systemPrompt === 'number' ? systemPrompt : estimateTokens(systemPrompt);
@@ -139,6 +141,8 @@ export function analyzeContextBudget({
         enabledSkills,
         mcpOverheadList,
         recommendations,
-        standard: 'Anthropic Effective Context Engineering & 2026 Harness Best Practices',
+        foldSavedTokens: Math.max(0, Number(foldSavedTokens) || 0),
+        dedupeSavedTokens: Math.max(0, Number(dedupeSavedTokens) || 0),
+        standard: 'JANUS Context Budget & Harness Engineering Standard',
     };
 }

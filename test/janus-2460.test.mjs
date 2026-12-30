@@ -172,7 +172,7 @@ test('v2.46.0 Studio UI v2 CSS tokens, Aurora material, Editorial layout & Alt+P
     const shortcuts = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/shortcuts-modal.js'), 'utf8');
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
-    assert.equal(pkg.version, '2.46.0');
+    assert.match(pkg.version, /^2\.(?:4[6-9]|[5-9]\d)\./);
     for (const token of [
         '[data-surface-style="aurora"]',
         '[data-accent="cyan"]',
@@ -198,6 +198,6 @@ test('v2.46.0 Studio UI v2 CSS tokens, Aurora material, Editorial layout & Alt+P
     assert.ok(sidebar.includes('Studio 外观工作室'));
     assert.ok(settings.includes('STUDIO_SURFACES'));
     assert.ok(settings.includes('STUDIO_CHAT_STYLES'));
-    assert.ok(settings.includes('本版更新 · 2.46.0'));
+    assert.ok(settings.includes('2.46.0（2026-12-30）'));
     assert.ok(shortcuts.includes("action: 'appearanceStudio'"));
 });

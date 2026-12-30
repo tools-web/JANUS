@@ -11,7 +11,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
   - create_team: Bootstrap a team from a preset (${PRESET_LIST}) or custom members, with a shared goal and optional initial DAG tasks array.
   - status: Inspect roster, DAG task board (with READY flags and CAS version numbers), and unread mailbox messages.
   - add_task / update_task: Add or update a task node with optional blocked_by dependencies (cycle-checked) and target_files (parallel write-conflict checked).
-  - retry_task / delete_task: Reset a failed/blocked task back to pending (bumping CAS version) or remove an obsolete node while cleaning downstream blocked_by refs.
+  - retry_task / delete_task / reap_stale: Reset a failed/blocked task back to pending (bumping CAS version), remove an obsolete node while cleaning downstream blocked_by refs, or reap stale orphaned in_progress locks.
   - add_member: Dynamically recruit a specialist teammate into the active roster with a chosen agent_type, model tier ("fast" | "inherit" | model ID), and effort.
   - claim_task: Atomically claim a READY task with owner + expected_version (CAS optimistic lock).
   - submit_review: Move an in_progress task into review and notify the reviewer via mailbox.
@@ -29,7 +29,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
             properties: {
                 action: {
                     type: 'string',
-                    enum: ['create_team', 'status', 'add_member', 'add_task', 'update_task', 'retry_task', 'delete_task', 'claim_task', 'submit_review', 'complete_task', 'reject_task', 'fail_task', 'send_message', 'read_mailbox', 'export_report', 'set_auto_advance', 'ralph_init', 'ralph_advance', 'dissolve_team'],
+                    enum: ['create_team', 'status', 'add_member', 'add_task', 'update_task', 'retry_task', 'delete_task', 'reap_stale', 'claim_task', 'submit_review', 'complete_task', 'reject_task', 'fail_task', 'send_message', 'read_mailbox', 'export_report', 'set_auto_advance', 'ralph_init', 'ralph_advance', 'dissolve_team'],
                     description: 'Team coordination action to execute',
                 },
                 preset: { type: 'string', enum: TEAM_PRESETS.map(p => p.id), description: 'Team preset topology for create_team' },
@@ -95,6 +95,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                 check_command: { type: 'string', description: 'Deterministic verification command for ralph_init' },
                 auto_advance: { type: 'boolean', description: 'Enable autonomous multi-wave DAG progression in create_team / set_auto_advance' },
                 max_waves: { type: 'integer', description: 'Maximum autonomous waves (1..30, default 10) for set_auto_advance / create_team' },
+                stale_minutes: { type: 'number', description: 'Staleness threshold in minutes for reap_stale (default 20)' },
                 max_rounds: { type: 'integer', description: 'Maximum Ralph convergence rounds (1..15, default 5)' },
                 criteria: { type: 'string', description: 'Acceptance criteria for ralph_init' },
                 passed: { type: 'boolean', description: 'Whether the deterministic check passed in ralph_advance' },
@@ -113,6 +114,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
             if (act === 'add_task') return `新增任务 · ${String(i.title || '').slice(0, 48)}`;
             if (act === 'retry_task') return `重置重试 · ${i.task_id || ''}`;
             if (act === 'delete_task') return `删除节点 · ${i.task_id || ''}`;
+            if (act === 'reap_stale') return '回收超时孤儿任务';
             if (act === 'export_report') return '导出团队协作战报';
             if (act === 'set_auto_advance') return `${i.auto_advance !== false ? '开启' : '关闭'}全自动波次推进`;
             if (act === 'claim_task') return `认领 ${i.task_id || ''}${i.owner ? ` (${i.owner})` : ''}`;
@@ -360,6 +362,16 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     return {
                         content: `Team "${snap.name}" dissolved (${snap.stats.completed}/${snap.stats.total} tasks completed).`,
                         display: '团队已解散',
+                    };
+                }
+                case 'reap_stale': {
+                    const mins = Number(input.stale_minutes) > 0 ? Number(input.stale_minutes) : 20;
+                    const reaped = team.reapStaleInProgress(mins * 60_000);
+                    return {
+                        content: reaped.length
+                            ? `Reaped ${reaped.length} stale in_progress task(s) back to pending: ${reaped.map(r => `${r.taskId} (${r.prevOwner})`).join(', ')}.`
+                            : `No stale in_progress tasks older than ${mins} minute(s).`,
+                        display: reaped.length ? `已回收 ${reaped.length} 项孤儿任务` : '无超时任务',
                     };
                 }
                 default:
