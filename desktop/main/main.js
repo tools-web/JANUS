@@ -96,7 +96,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.47.0';
+const VERSION = '2.48.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -2207,6 +2207,9 @@ async function start() {
             const live = manager.live.get(targetId);
             if (live?.agent) {
                 const a = live.agent;
+                const foldRpt = typeof a.foldReport === 'function' ? a.foldReport() : null;
+                const schedRpt = typeof a.schedulerReport === 'function' ? a.schedulerReport() : null;
+                const teamSnap = a.team?.active ? a.team.snapshot() : null;
                 return {
                     ...analyzeSessionTrajectory({
                         id: live.id,
@@ -2216,12 +2219,15 @@ async function start() {
                         archived: a.archived || [],
                         usage: a.usage || {},
                         contextWindow: a.provider?.r?.contextWindow || defaultWin,
+                        team: teamSnap,
+                        toolScheduler: schedRpt,
+                        outputFold: foldRpt,
                     }),
                     cacheDiagnostics: typeof a.cacheReport === 'function' ? a.cacheReport() : null,
                     deadEnds: typeof a.deadEndReport === 'function' ? a.deadEndReport() : null,
                     races: typeof a.raceReport === 'function' ? a.raceReport() : null,
-                    outputFold: typeof a.foldReport === 'function' ? a.foldReport() : null,
-                    toolScheduler: typeof a.schedulerReport === 'function' ? a.schedulerReport() : null,
+                    outputFold: foldRpt,
+                    toolScheduler: schedRpt,
                 };
             }
             const disk = loadSession(targetId);

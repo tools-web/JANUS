@@ -8,15 +8,23 @@ export const DEFAULT_COOLDOWN_MS = 60_000;
 const KNOWN_PREFIX_RE = /^(sk-ant-|sk-or-|sk-proj-|sk-svcacct-|sk-|gsk_|xai-|hf_|AIza|ghp_|gho_)/;
 const ROTATABLE_ERR_RE = /\b(401|402|403|429|502|503|529)\b|rate[_ -]?limit|too many requests|insufficient[_ -]?(quota|balance|credit)|quota[_ -]?exceeded|billing|overloaded|capacity/i;
 
-function defaultCooldownFor(statusOrCode, fallbackMs) {
-    const code = Number(statusOrCode);
-    if (code === 402 || /insufficient[_ -]?(quota|balance|credit)|billing/i.test(String(statusOrCode ?? '')))
-        return Math.max(fallbackMs, 10 * 60_000);
-    if (code === 401 || code === 403)
-        return Math.max(fallbackMs, 5 * 60_000);
-    if (code === 502 || code === 503 || code === 529)
-        return Math.min(fallbackMs, 20_000);
-    return fallbackMs;
+const MAX_EXPONENTIAL_COOLDOWN_MS = 30 * 60_000;
+
+function defaultCooldownFor(statusOrCode, fallbackMs, prevFailures = 0) {
+    const retryAfter = statusOrCode && typeof statusOrCode === 'object' ? Number(statusOrCode.retryAfterMs) : NaN;
+    if (Number.isFinite(retryAfter) && retryAfter > 0)
+        return Math.max(1_000, Math.min(MAX_EXPONENTIAL_COOLDOWN_MS, Math.round(retryAfter)));
+    const code = Number(statusOrCode && typeof statusOrCode === 'object' ? (statusOrCode.status ?? statusOrCode.statusCode) : statusOrCode);
+    const sig = String(statusOrCode && typeof statusOrCode === 'object' ? (statusOrCode.message ?? statusOrCode.code ?? '') : (statusOrCode ?? ''));
+    let base = fallbackMs;
+    if (code === 402 || /insufficient[_ -]?(quota|balance|credit)|billing/i.test(sig))
+        base = Math.max(fallbackMs, 10 * 60_000);
+    else if (code === 401 || code === 403)
+        base = Math.max(fallbackMs, 5 * 60_000);
+    else if (code === 502 || code === 503 || code === 529)
+        base = Math.min(fallbackMs, 20_000);
+    const mult = prevFailures > 0 ? Math.pow(2, Math.min(prevFailures, 4)) : 1;
+    return Math.min(MAX_EXPONENTIAL_COOLDOWN_MS, Math.round(base * mult));
 }
 
 /** 将 API Key 脱敏为指纹（如 `sk-***1234`），确保任何日志/状态接口都不返回明文。 */
@@ -87,6 +95,7 @@ export class KeyPool {
             label: maskApiKey(key),
             cooldownUntil: 0,
             failures: 0,
+            successes: 0,
             lastReason: '',
         }));
     }
@@ -145,14 +154,17 @@ export class KeyPool {
             return;
         entry.cooldownUntil = 0;
         entry.failures = 0;
+        entry.successes += 1;
         entry.lastReason = '';
     }
 
     /**
-     * 当当前 Key 遇到限流/额度/鉴权/过载错误时将其置入冷却并尝试切换到下一个可用 Key。
+     * 当指定 Key（默认当前 Key）遇到限流/额度/鉴权/过载错误时将其置入冷却并尝试切换到下一个可用 Key。
+     * 2.48.0：支持传入 failedKey，防止多子 Agent 共享池并发轮换时误冷却兄弟子 Agent 刚切出的健康 Key；
+     *         同时尊重 Retry-After 并对同一 Key 的连续失败应用有界指数退避（上限 30m）。
      * 返回信息仅包含脱敏 label（以及供内部请求使用的 next key）。
      */
-    rotateOnError(statusOrCode, cooldownMs) {
+    rotateOnError(statusOrCode, cooldownMs, failedKey) {
         const n = this.#entries.length;
         if (!n) {
             return {
@@ -166,22 +178,37 @@ export class KeyPool {
             };
         }
         const ts = this.#now();
-        const prevIdx = this.#index;
-        const cur = this.#entries[prevIdx];
+        const failedIdx = failedKey ? this.#entries.findIndex(e => e.key === failedKey) : -1;
+        const targetIdx = failedIdx >= 0 ? failedIdx : this.#index;
+        const target = this.#entries[targetIdx];
         const waitMs = Number.isFinite(cooldownMs) && cooldownMs >= 0
             ? cooldownMs
-            : defaultCooldownFor(statusOrCode, this.#defaultCooldownMs);
-        cur.cooldownUntil = ts + waitMs;
-        cur.failures += 1;
-        cur.lastReason = String(
+            : defaultCooldownFor(statusOrCode, this.#defaultCooldownMs, target.failures);
+        target.cooldownUntil = Math.max(target.cooldownUntil, ts + waitMs);
+        target.failures += 1;
+        target.lastReason = String(
             (statusOrCode && typeof statusOrCode === 'object')
                 ? (statusOrCode.status ?? statusOrCode.code ?? statusOrCode.message ?? 'error')
                 : (statusOrCode ?? 'error')
         ).slice(0, 64);
 
+        // 若并发兄弟请求已把池指针切到别的可用 Key，则无需再次移动指针，直接复用当前健康 Key
+        if (failedIdx >= 0 && this.#index !== failedIdx && this.#entries[this.#index].cooldownUntil <= ts) {
+            const active = this.#entries[this.#index];
+            return {
+                rotated: true,
+                fromLabel: target.label,
+                toLabel: active.label,
+                key: active.key,
+                cooldownMs: waitMs,
+                allCooling: false,
+                availableCount: this.availableCount(ts),
+            };
+        }
+
         let nextIdx = -1;
         for (let step = 1; step < n; step++) {
-            const idx = (prevIdx + step) % n;
+            const idx = (targetIdx + step) % n;
             if (this.#entries[idx].cooldownUntil <= ts) {
                 nextIdx = idx;
                 break;
@@ -189,7 +216,7 @@ export class KeyPool {
         }
         const allCooling = nextIdx === -1;
         if (allCooling && n > 1) {
-            nextIdx = (prevIdx + 1) % n;
+            nextIdx = (targetIdx + 1) % n;
             for (let i = 0; i < n; i++) {
                 if (this.#entries[i].cooldownUntil < this.#entries[nextIdx].cooldownUntil)
                     nextIdx = i;
@@ -199,8 +226,8 @@ export class KeyPool {
             this.#index = nextIdx;
         const active = this.#entries[this.#index];
         return {
-            rotated: this.#index !== prevIdx,
-            fromLabel: cur.label,
+            rotated: this.#index !== targetIdx,
+            fromLabel: target.label,
             toLabel: active.label,
             key: active.key,
             cooldownMs: waitMs,
@@ -230,6 +257,7 @@ export class KeyPool {
                 cooling: remainingMs > 0,
                 remainingMs,
                 failures: e.failures,
+                successes: e.successes,
                 lastReason: e.lastReason,
             };
         });

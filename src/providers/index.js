@@ -68,7 +68,7 @@ export function wrapProviderWithKeyPool(provider, pool, { maxRotations = 4 } = {
                 if (req?.signal?.aborted || streamed || attempt >= limit || !isRotatableError(err)) {
                     throw err;
                 }
-                const rot = pool.rotateOnError(err);
+                const rot = pool.rotateOnError(err, undefined, activeKey);
                 if (!rot.rotated) throw err;
                 const statusTag = Number.isFinite(Number(err?.status ?? err?.statusCode))
                     ? `HTTP ${err.status ?? err.statusCode}`

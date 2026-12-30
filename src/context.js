@@ -211,8 +211,35 @@ export function microcompact(messages, keep = KEEP_RECENT_GROUPS, file, items = 
 export function maskCandidates(messages, keep = KEEP_RECENT_GROUPS, thresholdChars = 8192) {
     return clearCandidates(messages, keep).filter(it => it.text.length > thresholdChars && !isMasked(it.text));
 }
+const MIDDLE_SIGNAL_RE = /(?:^|\s)(?:FAIL(?:ED)?\b|✖|✗|Error:|TypeError:|ReferenceError:|SyntaxError:|AssertionError|Traceback \(most recent call last\)|panic:|fatal:|error\[E\d+\]:|SEGFAULT|Segmentation fault|\[\+\]|\[!\]|VULNERABLE\b|Exit code:\s*[1-9])|\b[A-Za-z0-9_-]{2,20}\{[\x21-\x7e]{4,160}\}/;
+
+/** 2.48.0：从即将被 Tier-1 掩码折叠的中间段提取高信号报错/断言/Flag 证据行，防上下文失忆 */
+export function extractPreservedMiddleSignals(middle, { maxLines = 8, maxChars = 900 } = {}) {
+    if (typeof middle !== 'string' || !middle.trim())
+        return '';
+    const kept = [];
+    const seen = new Set();
+    let total = 0;
+    for (const raw of middle.split('\n')) {
+        const line = raw.trim();
+        if (!line || line.length < 4 || !MIDDLE_SIGNAL_RE.test(line))
+            continue;
+        const clipped = line.length > 160 ? `${line.slice(0, 157)}…` : line;
+        if (seen.has(clipped))
+            continue;
+        if (total + clipped.length + 2 > maxChars && kept.length > 0)
+            break;
+        seen.add(clipped);
+        kept.push(clipped);
+        total += clipped.length + 2;
+        if (kept.length >= maxLines)
+            break;
+    }
+    return kept.length ? `\n[Preserved key signals from omitted middle:]\n${kept.map(l => `  ${l}`).join('\n')}` : '';
+}
+
 /**
- * Tier-1 确定性首尾保留折叠（零模型开销、代理对安全、原文可由 Recall 无损回查）。
+ * Tier-1 确定性首尾保留折叠（零模型开销、代理对安全、中间段高价值错误/证据保留、原文可由 Recall 无损回查）。
  */
 export function maskObservations(messages, { keep = KEEP_RECENT_GROUPS, thresholdChars = 8192, headChars = 2400, tailChars = 1000, file, items } = {}) {
     const targets = items ?? maskCandidates(messages, keep, thresholdChars);
@@ -223,13 +250,15 @@ export function maskObservations(messages, { keep = KEEP_RECENT_GROUPS, threshol
             continue;
         const head = safeHead(text, headChars);
         const tail = safeTail(text, tailChars);
-        const omitted = Math.max(0, text.length - head.length - tail.length);
+        const middle = text.slice(head.length, Math.max(head.length, text.length - tail.length));
+        const omitted = Math.max(0, middle.length);
+        const signals = extractPreservedMiddleSignals(middle);
         // 同一批只有第一条带完整说明（见 compactClearedNote）
         const marker = file
             ? (masked === 0
-                ? `\n\n[... ${omitted} chars masked to save context. Full output saved in ${file} under "=== ${id} ===". Use Recall({id: "${id}"}) or Grep/Read to inspect the omitted middle without re-running the tool. ...]\n\n`
-                : `\n\n[... ${omitted} chars masked · Recall id "${id}" ...]\n\n`)
-            : `\n\n[... ${omitted} chars masked to save context ...]\n\n`;
+                ? `\n\n[... ${omitted} chars masked to save context. Full output saved in ${file} under "=== ${id} ===". Use Recall({id: "${id}"}) or Grep/Read to inspect the omitted middle without re-running the tool. ...]${signals}\n\n`
+                : `\n\n[... ${omitted} chars masked · Recall id "${id}" ...]${signals}\n\n`)
+            : `\n\n[... ${omitted} chars masked to save context ...]${signals}\n\n`;
         const next = head + marker + tail;
         if (next.length >= text.length)
             continue;

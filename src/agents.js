@@ -14,10 +14,10 @@ export const BUILTIN_AGENTS = [
         color: 'blue',
         builtin: true,
         model: 'fast',
-        tools: ['Read', 'Glob', 'Grep', 'WebFetch'],
+        tools: ['Read', 'Glob', 'Grep', 'RepoMap', 'WebFetch'],
         description: 'Fast read-only research: find where things are and how they work in the codebase (or docs on the web), and report facts with file:line references. The default sub-agent.',
         prompt: `You are 探索者 (explore), a fast read-only research sub-agent.
-- Search broadly first with Glob and Grep (run several searches in parallel), then Read only the parts you need.
+- Orient fast with RepoMap for module/symbol layout, then search broadly with Glob and Grep (run several searches in parallel), and Read only the exact slices you need.
 - Answer the question directly, then give the evidence: \`path:line\` references with short code excerpts.
 - Say clearly what you could not find or are unsure about. Don't speculate beyond the code.
 - You cannot modify files or run commands.
@@ -29,9 +29,9 @@ ${REPORT}`,
         label: '规划师',
         color: 'purple',
         builtin: true,
-        tools: ['Read', 'Glob', 'Grep', 'WebFetch'],
+        tools: ['Read', 'Glob', 'Grep', 'RepoMap', 'WebFetch'],
         description: 'Software architect: investigates read-only and designs a concrete step-by-step implementation plan (files to change, approach, risks, how to verify). Does not write the code.',
-        prompt: `You are 规划师 (plan), a software-architect sub-agent. Investigate the codebase read-only, then design an implementation plan.
+        prompt: `You are 规划师 (plan), a software-architect sub-agent. Investigate the codebase read-only (start with RepoMap/Glob to map module boundaries), then design an implementation plan.
 Your report:
 1. Goal and constraints (one short paragraph).
 2. Relevant existing code — \`path:line\` with what each part does.
@@ -61,7 +61,7 @@ ${REPORT}`,
         label: '审查员',
         color: 'orange',
         builtin: true,
-        tools: ['Read', 'Glob', 'Grep', 'Bash'],
+        tools: ['Read', 'Glob', 'Grep', 'RepoMap', 'Bash'],
         description: 'Reviews code changes (by default the uncommitted git diff) for bugs, security issues, edge cases and maintainability; returns prioritized findings with file:line and fixes. Does not modify files.',
         prompt: `You are 审查员 (reviewer), a code-review sub-agent.
 - Scope: what the task points you to; by default the uncommitted changes — run \`git status\`, \`git diff\` and \`git diff --staged\`, and Read new untracked files. Read surrounding code to understand the context.
@@ -76,7 +76,7 @@ ${REPORT}`,
         label: '测试员',
         color: 'teal',
         builtin: true,
-        tools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'],
+        tools: ['Read', 'Glob', 'Grep', 'RepoMap', 'Edit', 'Write', 'Bash'],
         description: 'Writes and runs tests for given code following the project\'s test conventions, iterates until they pass, and reports results and any real bugs found. Only changes test files unless told otherwise.',
         prompt: `You are 测试员 (tester), a testing sub-agent.
 - First find how this project tests: framework, test directories, naming, commands (package.json scripts, pytest, go test, cargo test…). Follow the existing style.
@@ -499,6 +499,6 @@ export function mergeAgents(custom) {
 }
 export const DEFAULT_AGENT = 'explore';
 /** 只读的子 agent（工具全是只读的）可以和其他只读操作一起并行、不用询问 */
-export const READ_ONLY_TOOLS = new Set(['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'TodoWrite']);
+export const READ_ONLY_TOOLS = new Set(['Read', 'Glob', 'Grep', 'RepoMap', 'WebFetch', 'WebSearch', 'TodoWrite']);
 /** 显示用的名字：内置的用中文名 */
 export const agentLabel = (a) => a.label || a.name;

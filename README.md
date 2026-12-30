@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.47.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.48.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.48.0**　**并发高可靠运行时与零失忆上下文架构升级**：修复多子 Agent 共享 **多 API Key 池（`KeyPool`）并发轮换竞态**（仅冷却实际失败的 `failedKey` 绝不误伤兄弟子 Agent 切出的健康 Key），新增 `Retry-After` 尊重与连续失败有界指数退避；升级 **Tier-1 观测掩码（`maskObservations`）中间段高价值证据自动摘录**（折叠超长历史日志前零 LLM 成本保留报错/断言/Traceback/Flag 关键行防上下文失忆）；为 **`explore`/`plan`/`reviewer`/`tester` 内置子 Agent 补齐 `RepoMap` AST 结构地图视野**（保持只读并行免确认）；升级 **`trajectory-doctor` 轨迹诊断 v2**（直诊协作团队写冲突、失败阻塞、孤儿锁与慢工具瓶颈）。
 
 **v2.47.0**　**Agent 核心引擎与运行时架构深度优化**：新增 **工具并行调度器（`src/tool-scheduler.js`）**，对同批次重复幂等只读调用（`Read`/`Glob`/`Grep`/`RepoMap`/`LS`）自动去重合并并施加有界并发池（8 路），消除重复 I/O 与上下文膨胀并在 `/context` HUD 实时遥测；升级 **AgentTeam 关键路径优先 DAG 调度**（反向 DP 关键路径排序、同波次写冲突自动计算安全并行子集、超时孤儿 `in_progress` 自动回收防死锁）；升级 **终端输出折叠器 v2**（安全折叠 `node:internal`/`node_modules`/`site-packages`/`java.base` 冗长依赖栈帧并覆盖 `pytest`/`go test`/`vitest`/`pnpm`/`uv`/`vite`/Docker BuildKit 刷屏）与 **Agent 自诊断恢复提示 v2**（`.git/index.lock`、`ERR_REQUIRE_ESM`、PEP 668、Docker Daemon、CAS 冲突）。
 

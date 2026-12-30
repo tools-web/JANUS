@@ -43,6 +43,10 @@ export function analyzeSessionTrajectory({
     archived = [],
     usage = {},
     contextWindow = 128_000,
+    team = null,
+    toolScheduler = null,
+    outputFold = null,
+    now = Date.now(),
 } = {}) {
     const allMessages = [...(Array.isArray(archived) ? archived : []), ...(Array.isArray(messages) ? messages : [])];
     const activeMessages = Array.isArray(messages) ? messages : [];
@@ -214,6 +218,44 @@ export function analyzeSessionTrajectory({
             action: `涉及 ${unverifiedEdits.slice(0, 3).map(f => f.split(/[\\/]/).pop()).join('、')}，收尾前建议运行单测或静态检查验证闭环。`,
         });
     }
+    // 2.48.0：活跃协作团队写冲突 / 失败阻塞 / 孤儿锁诊断与慢工具瓶颈剖析
+    if (team?.active) {
+        const conflicts = team.dag?.fileConflicts || [];
+        if (conflicts.length > 0) {
+            prescriptions.push({
+                level: 'high',
+                code: 'TEAM_WRITE_CONFLICT',
+                title: `协作团队存在 ${conflicts.length} 处同波次文件写冲突`,
+                action: `冲突文件：${conflicts.slice(0, 3).map(c => `${c.file}（${c.taskIds.join('/')}）`).join('、')}；请为冲突任务补充 blocked_by 串行化或按安全子集分批派发。`,
+            });
+        }
+        if ((team.stats?.failed || 0) > 0) {
+            prescriptions.push({
+                level: 'medium',
+                code: 'TEAM_FAILED_TASKS',
+                title: `协作团队有 ${team.stats.failed} 项失败/阻塞任务待处理`,
+                action: '可在协作团队工作台（Alt+T）一键重试，或点击「🔁 转入 Ralph 纠错」自动收敛修复。',
+            });
+        }
+        const staleLocks = (team.tasks || []).filter(t => t.status === 'in_progress' && (t.updatedAt || t.startedAt) && (now - (t.updatedAt || t.startedAt)) >= 20 * 60_000);
+        if (staleLocks.length > 0) {
+            prescriptions.push({
+                level: 'medium',
+                code: 'TEAM_STALE_LOCK',
+                title: `检测到 ${staleLocks.length} 项超 20 分钟无心跳的孤儿进行中任务`,
+                action: `任务 ${staleLocks.map(t => t.id).join('、')} 可能因异常中断未释放，可调用 AgentTeam(action="reap_stale") 自动回收。`,
+            });
+        }
+    }
+    const slowHit = (toolScheduler?.slowTools || []).find(t => (t.avgMs || 0) >= 15_000 && (t.calls || 0) >= 1);
+    if (slowHit) {
+        prescriptions.push({
+            level: 'low',
+            code: 'SLOW_TOOL_BOTTLENECK',
+            title: `工具 ${slowHit.name} 平均耗时偏高（${(slowHit.avgMs / 1000).toFixed(1)}s × ${slowHit.calls} 次）`,
+            action: '耗时较长的构建/扫描命令建议使用 run_in_background 后台执行或缩小扫描目录范围。',
+        });
+    }
     if (!prescriptions.length) {
         prescriptions.push({
             level: 'ok',
@@ -222,6 +264,12 @@ export function analyzeSessionTrajectory({
             action: '未发现冗余通读、未裁剪超大输出或死循环重试，上下文信噪比优良。',
         });
     }
+
+    const efficiency = {
+        dedupedCalls: Number(toolScheduler?.dedupedCalls || 0),
+        dedupeSavedTokensEst: Number(toolScheduler?.savedTokensEst || 0),
+        foldSavedTokensEst: Number(outputFold?.savedTokensEst || Math.round((outputFold?.savedChars || 0) / 3)),
+    };
 
     return {
         id,
@@ -240,6 +288,7 @@ export function analyzeSessionTrajectory({
             outputTokens: outTokens,
             hitRatePct: cacheHitRatePct,
         },
+        efficiency,
         tools: {
             totalCalls: toolCallsTotal,
             totalErrors: toolErrorsTotal,

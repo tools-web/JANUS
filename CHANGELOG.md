@@ -1,5 +1,20 @@
 # 版本说明
 
+## 2.48.0 · 2026-12-30 · 并发多 Key 池防误伤与指数退避 · 零失忆证据保留掩码 · 子 Agent 结构视野与轨迹诊断 v2
+
+围绕高并发多子 Agent 场景下的请求可靠性、长程上下文保真度与全局性能诊断，对底层架构做出 4 项精细化升级：
+
+- **多 API Key 池并发竞态修复 + `Retry-After` 尊重 + 指数退避**（`src/key-pool.js`、`src/providers/index.js`）：
+  - `KeyPool.rotateOnError(statusOrCode, cooldownMs, failedKey)` 精准冷却实际报错的 `failedKey`；当并发子 Agent A/B 共享同一 `KeyPool` 且 B 已将池指针切到新健康 Key 时，A 迟到的 429 回调不再误冷却健康 Key 引发雪崩，并直接复用当前健康 Key 重试；
+  - 优先尊重服务端 `Retry-After` 响应头（`retryAfterMs`，上限 30m），同一 Key 连续失败按 `min(30m, base × 2^min(failures, 4))` 指数退避；`status()` 新增 `successes` 成功计数（严格零明文泄露）。
+- **Tier-1 观测掩码高价值中间段证据自动摘录**（`src/context.js`）：
+  - 新增 `extractPreservedMiddleSignals()` 并集成进 `maskObservations()`：在折叠超长早期工具输出中间段前，毫秒级扫描提取其中的 `FAIL` / `AssertionError` / `Traceback` / `Error:` / `Exit code: [1-9]` / `[+]` / `VULNERABLE` / `flag{...}` 等高信号行（最多 8 行 / 900 字符）嵌入掩码块，零 LLM 消耗杜绝长日志掩码后的上下文失忆，同时保持二次掩码严格幂等。
+- **内置子 Agent 结构视野补齐**（`src/agents.js`）：
+  - 将纯只读的 `RepoMap` 加入 `READ_ONLY_TOOLS` 并发只读白名单，并为 `explore`、`plan`、`reviewer`、`tester` 补齐 `RepoMap` AST 结构地图能力与提示词指引（在保持 `explore`/`plan` 严格只读并发免确认的前提下显著减少盲目探索轮次）。
+- **会话轨迹诊断引擎 v2**（`src/trajectory-doctor.js`、`desktop/main/main.js`）：
+  - `analyzeSessionTrajectory()` 接入活跃 `AgentTeam` 快照、`toolScheduler` 与 `outputFold` 遥测，新增识别同波次写冲突（`TEAM_WRITE_CONFLICT`）、失败阻塞任务（`TEAM_FAILED_TASKS`）、超 20 分钟孤儿进行中锁（`TEAM_STALE_LOCK`）与慢工具瓶颈（`SLOW_TOOL_BOTTLENECK`，均耗 ≥15s），并汇总输出 `efficiency` 省 Token 统计。
+- **测试**：新增 `test/janus-2480.test.mjs`，端到端验证 `KeyPool` 并发兄弟子 Agent 防误伤、`Retry-After` 与指数退避、`maskObservations` 中间段证据保留与幂等性、`BUILTIN_AGENTS` 只读 `RepoMap` 升级及 `trajectory-doctor` 团队/慢工具诊断。
+
 ## 2.47.0 · 2026-12-30 · Agent 核心引擎与运行时架构深度优化：只读批次去重调度 · 关键路径 DAG · 智能栈帧折叠 v2 与自诊断升级
 
 聚焦 Agent 运行时吞吐、上下文信噪比、多智能体长程可靠性与工程排障精准度，对核心执行引擎做系统性底层优化：

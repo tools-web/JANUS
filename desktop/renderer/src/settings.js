@@ -2320,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.47.0（2026-12-30）'),
+        ...section('本版更新 · 2.48.0（2026-12-30）'),
+        group(
+            row('多 API Key 池并发防误伤修复 · Retry-After 尊重与指数退避', '修复多子 Agent 并发共享 KeyPool 触发 429 时的轮换竞态（仅冷却实际报错的 failedKey，绝不误伤兄弟子 Agent 刚切出的健康 Key）；新增 Retry-After 响应头尊重、连续失败有界指数退避（上限 30m）与 successes 成功计数。'),
+            row('Tier-1 观测掩码中间段高价值证据自动摘录保留', 'maskObservations() 在折叠超长早期工具输出中间段前，自动扫描提取报错、断言失败、Traceback、退出码与 Flag 线索嵌入占位摘要（零 LLM 消耗），防止长程压缩后上下文失忆。'),
+            row('内置子 Agent 结构视野补齐与会话轨迹诊断 v2', 'explore / plan / reviewer / tester 补齐 RepoMap 一步获取 AST 代码地图（保持探索/规划严格只读并行）；trajectory-doctor 升级接入活跃团队写冲突、失败阻塞、超 20 分钟孤儿锁与慢工具瓶颈剖析。'),
+        ),
+        ...section('2.47.0（2026-12-30）'),
         group(
             row('工具并行调度器：同批次只读去重合并与有界并发池', '新增 tool-scheduler.js 接入 Agent.runTools()：同一并行只读批次内重复参数调用（Read/Glob/Grep/RepoMap/LS）自动合并复用首条结果，零重复 I/O 与上下文膨胀；并行度受 8 路信号量保护不打爆句柄，并在 /context HUD 实时展示加速与节省 Token 遥测。'),
             row('AgentTeam 关键路径优先 DAG 调度 · 冲突自动分片与孤儿自愈', 'computeDagWaves() 反向计算每个任务到终点的最长剩余链深度与关键路径节点；getReadyTasks() 同优先级下优先派发关键路径任务缩短总完工时间，存在写冲突时自动列出无冲突可执行子集；pursueTeam() 与 reap_stale 支持自动回收超时无响应的孤儿 in_progress 任务防止 DAG 死锁。'),

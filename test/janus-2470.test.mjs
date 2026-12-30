@@ -198,6 +198,6 @@ test('v2.47.0 errorHint covers 6 new engineering & multi-agent diagnostics + con
 
     const mainMain = fs.readFileSync(path.join(ROOT, 'desktop/main/main.js'), 'utf8');
     const hud = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/context-hud-modal.js'), 'utf8');
-    assert.ok(mainMain.includes('toolScheduler: typeof a.schedulerReport'));
+    assert.ok(mainMain.includes('a.schedulerReport') && mainMain.includes('toolScheduler:'));
     assert.ok(hud.includes('audit?.toolScheduler'));
 });
