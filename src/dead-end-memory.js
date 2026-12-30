@@ -4,34 +4,49 @@
 //   - 严格区分 HTTP 鉴权上下文标签（[auth] vs [no-auth]），避免把无凭证 401/403 误判为带凭证死路；
 //   - 再次撞上同一死路（attempts >= 2）时仅在尾部 tool_result 附加 1 行提示，零前缀缓存击穿；
 //   - 压缩上下文时输出 compact <dead-end-ledger>，并在派生同主题子 Agent 时透传最近死路简报，防止失忆重复试错。
+import crypto from 'node:crypto';
 import { isBenignShellProbeExit1 } from './harness.js';
 
 const SKIP_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'Notes', 'Recall', 'ToolSearch', 'AskUserQuestion', 'Task', 'Skill']);
-const AUTH_HINT_RE = /(?:-H\s+['"]?(?:authorization|cookie|x-api-key|x-auth-token|x-access-token)\s*:|-u\s+\S+|--user\s+\S+|-b\s+\S+|--cookie\b|[?&](?:token|key|api_key|auth|session)=)/i;
-const METHOD_RE = /(?:-X|--request)\s+([A-Z]{3,10})\b/;
+const AUTH_HINT_RE = /(?:-H\s+['"]?(?:authorization|cookie|x-api-key|x-auth-token|x-access-token)\s*:|-u\s+\S+|--user\s+\S+|-b\s+\S+|--cookie\b|[?&](?:token|key|api_key|auth|session)=|-Headers\s+@\{[^}]*(?:authorization|cookie|x-api-key|x-auth-token))/i;
+const METHOD_RE = /(?:-X|--request|-Method)\s+['"]?([A-Za-z]{3,10})\b/i;
 const HTTP_FAIL_RE = /(?:HTTP\/[\d.]+\s+(401|403|404|405|429|500|502|503)\b|status[=: ]+(401|403|404|405|429|500|502|503)\b|\b(?:Access Denied|Forbidden|Not Found|Too Many Requests|Method Not Allowed|WAF|blocked by|cloudflare)\b)/i;
-const NET_OR_CODE_FAIL_RE = /\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|Connection refused|timed out|ModuleNotFoundError|ImportError|SyntaxError|NameError|PermissionError|Permission denied|No such file or directory|command not found|not recognized as an internal or external command|Segmentation fault|old_string not found|modified since read|0 matches)\b/i;
+const NET_OR_CODE_FAIL_RE = /\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EACCES|ENOENT|EADDRINUSE|Connection refused|timed out|ModuleNotFoundError|ImportError|SyntaxError|NameError|TypeError|ReferenceError|AssertionError|FileNotFoundError|Cannot find module|PermissionError|Permission denied|No such file or directory|command not found|not recognized as an internal or external command|Segmentation fault|old_string not found|Hashline mismatch|modified since read|0 matches)\b/i;
 
 function normalizeCommand(cmd) {
     return String(cmd ?? '')
         .trim()
         .replace(/\s+/g, ' ')
-        // 归一易变时间戳与临时后缀，避免仅换了随机 tmp 名就漏掉重复死路
+        // 归一易变时间戳、UUID 与 Linux/Windows 临时路径，避免仅换了随机 tmp 名就漏掉重复死路
+        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>')
         .replace(/\b1[6-9]\d{8,11}\b/g, '<ts>')
         .replace(/\/tmp\/[a-zA-Z0-9._-]{6,}/g, '/tmp/<tmp>')
+        .replace(/[A-Za-z]:\\(?:Users\\[^\\\s"'`]+\\AppData\\Local\\Temp|Temp)\\[^\s"'`]+/gi, '<win-tmp>')
         .slice(0, 260);
 }
 
-/** 提取稳定的工具失败签名（保留 HTTP 方法与鉴权存在标记，避免跨身份误合并） */
+function shortEditSig(input = {}) {
+    const raw = input?.start_anchor
+        ? `anchor:${String(input.start_anchor).trim()}:${String(input.end_anchor ?? '').trim()}`
+        : typeof input?.old_string === 'string' && input.old_string
+            ? `old:${input.old_string.slice(0, 120)}`
+            : '';
+    if (!raw)
+        return '';
+    return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 8);
+}
+
+/** 提取稳定的工具失败签名（保留 HTTP 方法与鉴权存在标记，避免跨身份或同文件不同 Edit 位置误合并） */
 export function buildDeadEndKey(toolName, input = {}) {
     const name = String(toolName ?? '').trim();
     if (!name || SKIP_TOOLS.has(name))
         return null;
     if (typeof input?.command === 'string' && input.command.trim()) {
         const raw = input.command.trim();
-        const isHttp = /\b(?:curl|wget|httpx|ffuf|sqlmap|nuclei|python3?)\b.*https?:\/\//i.test(raw);
+        const isHttp = /\b(?:curl|wget|httpx|ffuf|sqlmap|nuclei|python3?|node|invoke-webrequest|invoke-restmethod|iwr|irm)\b.*https?:\/\//i.test(raw);
         const authTag = isHttp ? (AUTH_HINT_RE.test(raw) ? 'auth' : 'no-auth') : '';
-        const method = isHttp ? (METHOD_RE.exec(raw)?.[1] || (/\s(?:-d|--data(?:-raw|-urlencode|-binary)?|-F|--form)\b/.test(raw) ? 'POST' : 'GET')) : '';
+        const methodMatch = METHOD_RE.exec(raw)?.[1]?.toUpperCase();
+        const method = isHttp ? (methodMatch || (/\s(?:-d|--data(?:-raw|-urlencode|-binary)?|-F|--form|-Body)\b/i.test(raw) ? 'POST' : 'GET')) : '';
         const scope = authTag ? `${method}:${authTag}` : '';
         const norm = normalizeCommand(raw);
         return {
@@ -55,9 +70,10 @@ export function buildDeadEndKey(toolName, input = {}) {
         const fp = String(input?.file_path ?? input?.path ?? '').trim();
         if (!fp)
             return null;
+        const sig = name === 'Edit' ? shortEditSig(input) : '';
         return {
-            key: `${name}||${fp}`,
-            label: `${name} ${fp.slice(-80)}`,
+            key: `${name}|${sig}|${fp}`,
+            label: `${name} ${fp.slice(-80)}${sig ? ` #${sig}` : ''}`,
             scope: '',
         };
     }
@@ -83,7 +99,7 @@ export function classifyDeadEndReason(toolName, input, rawText, isError) {
     }
     // 即使 curl -s 未设 -f（退出码 0），明确返回 HTTP 401/403/404/405/429/5xx 或 WAF 拦截也记为该条件下的死路
     const isHttpProbe = toolName === 'WebFetch'
-        || (typeof input?.command === 'string' && /^\s*(?:curl|wget)\b/i.test(input.command));
+        || (typeof input?.command === 'string' && /^\s*(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm)\b/i.test(input.command));
     if (isHttpProbe && httpErr && !/HTTP\/[\d.]+\s+200\b/i.test(text.slice(0, 400))) {
         return `HTTP ${httpErr[1] || httpErr[2] || httpErr[0]}`.slice(0, 60);
     }
@@ -140,6 +156,27 @@ export class DeadEndBuffer {
             repeatHint = `[Dead-End ×${entry.attempts}${scopePart}] Already failed earlier (${entry.reason}). Change approach, auth context, or payload instead of repeating verbatim.`;
         }
         return { recorded: true, entry, repeatHint };
+    }
+
+    /**
+     * 2.50.0：工作区代码成功修改（Edit/Write）后自动解冻本地构建/单测/脚本类死路及该文件的旧 Edit 死路，
+     * 避免改完代码复测 `npm test` 时被误报 `[Dead-End ×2]`；外部 HTTP/网络/鉴权类死路（带 scope）严格保留不清除。
+     */
+    noteCodeMutation(changedPath = '') {
+        const normTarget = String(changedPath ?? '').trim().replace(/\\/g, '/').toLowerCase();
+        let cleared = 0;
+        for (const [k, entry] of [...this.entries.entries()]) {
+            if (entry.scope)
+                continue;
+            const isLocalShell = k.startsWith('shell||');
+            const isSameFileEdit = normTarget && (k.startsWith('Edit|') || k.startsWith('Write|'))
+                && k.replace(/\\/g, '/').toLowerCase().endsWith(`|${normTarget}`);
+            if (isLocalShell || isSameFileEdit) {
+                this.entries.delete(k);
+                cleared++;
+            }
+        }
+        return cleared;
     }
 
     /** 导出可持久化进 compact meta 的精简数组 */

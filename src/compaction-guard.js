@@ -11,8 +11,8 @@
  */
 import { detectUnverifiedClaim } from './harness.js';
 
-const KILLED_SIGNAL_RE = /\b(?:SIGTERM|SIGKILL|SIGINT|SIGHUP|Killed\b|Process terminated by signal|terminated by signal|Interrupted by user|Command interrupted|操作已取消|命令已中断|已被用户中断|进程被强制终止)\b|(?:^|\n)\s*\[(?:Interrupted|Aborted)[^\]]*\]/i;
-const TIMEOUT_SIGNAL_RE = /\b(?:timed out after|Command timed out|execution timed out|TimeoutError|命令执行超时|运行超时|已超时)\b|(?:^|\n)\s*\[Timed out[^\]]*\]/i;
+const KILLED_SIGNAL_RE = /\b(?:SIGTERM|SIGKILL|SIGINT|SIGHUP|Killed\b|Process terminated by signal|terminated by signal|Interrupted by user|Command interrupted|JavaScript heap out of memory|Out of memory|ENOMEM|AbortError|Operation aborted|操作已取消|命令已中断|已被用户中断|进程被强制终止)\b|(?:^|\n)\s*\[(?:Interrupted|Aborted)[^\]]*\]/i;
+const TIMEOUT_SIGNAL_RE = /\b(?:timed out after|Command timed out|execution timed out|TimeoutError|ETIMEDOUT|命令执行超时|运行超时|已超时)\b|(?:^|\n)\s*\[Timed out[^\]]*\]/i;
 const EXIT_CODE_PATTERNS = [
     /(?:exit\s+code|exited\s+with(?:\s+code)?|return\s+code|status\s+code)\s*[:=]?\s*(-?\d+)/gi,
     /(?:退出码|返回码|进程退出码)\s*[:：=]?\s*(-?\d+)/g,
@@ -214,8 +214,8 @@ export function auditSummaryEpistemicClaims(summary, { epistemicWarnings = [], l
 
 // 内部实现说明
 
-const ZH_CONSTRAINT_RE = /(?:不要|禁止|严禁|不准|不得|切勿|别改|别动|别删|不能改|不能删|不能动|不要修改|不要删除|不要触碰|不要提交|不要推送|不要外发|不要运行|只读|仅限在|严禁超出|不要越界)/;
-const EN_CONSTRAINT_RE = /\b(?:do\s+not|don't|never|must\s+not|shall\s+not|cannot\s+modify|forbid(?:den)?|prohibit(?:ed)?|read-only|out\s+of\s+scope|off-limits|without\s+modifying|do\s+not\s+(?:touch|edit|delete|commit|push|modify|overwrite|exfiltrate))\b/i;
+const ZH_CONSTRAINT_RE = /(?:不要|务必不要|千万别|禁止|严禁|不准|不得|切勿|别改|别动|别删|不能改|不能删|不能动|不要修改|不要覆盖|不要删除|不要触碰|不要提交|不要推送|不要外发|不要运行|保持原样|只读|仅限在|仅允许|严禁超出|不要越界)/;
+const EN_CONSTRAINT_RE = /\b(?:do\s+not|don't|never|must\s+not|shall\s+not|cannot\s+modify|avoid\s+modifying|leave\s+\S+(?:\s+\S+){0,3}\s+untouched|keep\s+\S+(?:\s+\S+){0,3}\s+unchanged|must\s+remain|forbid(?:den)?|prohibit(?:ed)?|read-only|out\s+of\s+scope|off-limits|without\s+modifying|do\s+not\s+(?:touch|edit|delete|commit|push|modify|overwrite|exfiltrate))\b/i;
 
 function normalizeConstraintKey(line) {
     return String(line ?? '')
@@ -247,9 +247,9 @@ export function extractPinnedConstraints(userTexts = [], priorConstraints = [], 
     for (const msg of userTexts ?? []) {
         const text = String(msg ?? '');
         if (!text) continue;
-        // 按行或句号切分，精准抓取包含禁令/红线的句子，不把整篇几千字需求塞进去
+        // 按行或中英文句末标点切分（英文句点仅在后跟空白+大写字母处断句，避免切碎文件名与版本号）
         const segments = text
-            .split(/(?:\r?\n|(?<=[。！？!?；;])\s*)/)
+            .split(/(?:\r?\n|(?<=[。！？；;])\s*|(?<=[!?])\s*(?=[\u4e00-\u9fffA-Z])|(?<=\.)\s+(?=[A-Z]))/)
             .map(s => s.trim())
             .filter(Boolean);
         for (const seg of segments) {

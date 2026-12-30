@@ -2320,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.49.0（2026-12-30）'),
+        ...section('本版更新 · 2.50.0（2026-12-30）'),
+        group(
+            row('Hashline 锚点行漂移零重试自愈与 Read 前缀组合容错', 'editmatch.js 新增有界行漂移确定性重定位（多行 ±25 行首尾双哈希唯一校验、单行 ±12 行非平凡行唯一校验），前序编辑增删行后后续锚点自动精准落位零重试；同时支持 Read 行号前缀 + 缩进/行尾空白偏差组合恢复，不唯一时仍严格拒绝绝不静默写歪。'),
+            row('DeepSeek V3.1/V3.2 DSML 与 ASCII 网关工具调用协议全栈容错', 'toolparse.js 原生支持 DeepSeek DSML 全角/ASCII 标签（含 string="true" 保留），修复 <|tool_call_begin|> 网关使用 <|tool_sep|> 而非 Kimi 参数标记时工具调用被静默吞掉的缺陷，并让括号配平器识别 Python 字典单引号内的花括号。'),
+            row('死路记忆代码变更自动解冻 · Prompt Cache 精细归因与约束钉扎 v2', 'DeadEndBuffer 新增 noteCodeMutation() 接入 Agent.runTool()（改完代码后自动解冻本地构建/测试死路、保留外部 HTTP 鉴权死路）并按编辑位置哈希防同文件 Edit 误碰；PromptCacheTracker 新增工具同集合重排检测（tool_order_changed）与最早变动消息索引定位（firstDivergedIndex）；compaction-guard 升级英文句界精准提取与 OOM/Abort 认知防幻觉识别。'),
+        ),
+        ...section('2.49.0（2026-12-30）'),
         group(
             row('工具参数 Schema 零重试确定性自愈', 'validate.js 新增 coerceInputToSchema() 并接入 Agent.fixToolCall()：自动无损纠偏数字字符串（"50"→50）、布尔字符串（"true"→true）、JSON 字符串化数组/对象（\'["T1"]\'→["T1"]）及枚举大小写微差，消除大模型序列化小错导致的无效往返重试。'),
             row('上下文压缩跨轮无损保留活跃 AgentTeam 与 Ralph 闭环账本', 'context.js 新增 formatTeamCompactionBlock() 并集成至 Agent.compact()：长程多智能体协作或 Ralph 纠错触发自动压缩时，以结构化 <team-ledger> 无损携带花名册、DAG 节点/版本号/依赖与 Ralph 进度和死路，杜绝压缩后失忆重建团队。'),

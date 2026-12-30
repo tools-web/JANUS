@@ -1,5 +1,23 @@
 # 版本说明
 
+## 2.50.0 · 2026-12-30 · 锚点编辑漂移自愈 · DeepSeek DSML/协议容错 · 死路账本代码变更感知 · 缓存断层精细归因与约束钉扎 v2
+
+面向连续代码编辑稳定性、DeepSeek/多网关文本工具调用兼容性、长程调试去重准确性与上下文治理保真度，对底层 Agent 架构完成 4 项精细化升级：
+
+- **Hashline 锚点行漂移确定性自愈 + `Read` 前缀组合容错**（`src/tools/editmatch.js`、`src/tools/files.js`）：
+  - `applyAnchorEdit()` 新增 `relocateAnchorSpan()`：当前序编辑导致后续锚点行号轻微漂移时，在安全边界内做严格唯一哈希重定位（多行范围 ±25 行首尾双哈希校验、单行锚点 ±12 行且限定非平凡代码行 ≥12 字符），零重试完成精准编辑并在回执中显式标注偏移量；一旦无匹配或存在 ≥2 处歧义仍立刻拒绝并返回最新锚点，绝不静默写歪；
+  - `applyEdit()` 增强 `stripReadPrefix` 兜底链：剥离误复制的 `Read` 行号/Hashline 前缀后自动衔接行尾空白与缩进重排匹配，一步化解双重偏差。
+- **DeepSeek V3.1/V3.2 DSML 与 ASCII 网关工具调用协议全栈容错**（`src/providers/toolparse.js`）：
+  - `MARKERS` 与 `extractTextToolCalls()` 原生识别 DeepSeek 全角/ASCII DSML 标签（`<｜DSML｜function_calls>` / `<｜DSML｜invoke>` / `<|DSML|invoke>`），严格遵循参数 `string="true"` 语义避免数字字符串被误转；
+  - 修复部分网关/推理引擎使用 ASCII `<|tool_call_begin|>...<|tool_sep|>...<|tool_call_end|>` 时误落入 Kimi K2 分支并返回空数组的缺陷；升级 `balanced()` 支持追踪单引号 Python 字典字面量，避免值内包含 `}` / `]` 时提前截断。
+- **死路记忆（`DeadEndBuffer`）代码变更自动解冻 · Edit 位置精准区分与 Windows/PowerShell 补齐**（`src/dead-end-memory.js`、`src/agent.js`）：
+  - `buildDeadEndKey()` 为 `Edit` 加入 `start_anchor` / `old_string` 短哈希签名，消除同一文件不同位置编辑失败时的误碰撞；补齐 Windows Temp 路径、UUID 归一化与 PowerShell `Invoke-WebRequest` / `Invoke-RestMethod` / `iwr` / `irm` HTTP 作用域识别；
+  - 新增 `DeadEndBuffer.noteCodeMutation()` 并接入 `Agent.runTool()`：工作区 `Edit`/`Write` 成功落盘后自动清除陈旧本地测试/构建命令及该文件的旧 `Edit` 死路（避免改完代码复测 `npm test` 被误报 `[Dead-End ×2]`），同时严格保留外部 HTTP/网络/鉴权死路。
+- **Prompt Cache 断层精细归因与压缩治理约束钉扎 v2**（`src/prompt-cache-guard.js`、`src/compaction-guard.js`）：
+  - `PromptCacheTracker` 新增检测工具定义同集合重排（`tool_order_changed`）与零原文逐消息哈希比对定位最早分歧索引（`firstDivergedIndex`），并在 `summary()` 新增 `totalLostTokens`、`topCause` 与 `health` 健康度分级；
+  - `compaction-guard.js` 升级 `extractPinnedConstraints()` 支持英文句界精准切分（不切碎文件路径/版本号）与更丰富中英文禁令表达，并在 `classifyToolResultEpistemic()` 新增 OOM（`JavaScript heap out of memory` / `ENOMEM`）、`AbortError` 与 `ETIMEDOUT` 认知确定性拦截。
+- **测试**：新增 `test/janus-2500.test.mjs`，端到端验证 Hashline 多/单行漂移自愈与歧义拒绝、`Edit` 前缀+缩进组合容错、DeepSeek DSML & ASCII `<|tool_call_begin|>` & Python 字典嵌套花括号解析、`DeadEndBuffer` 代码修改解冻与 `Edit` 位置防碰撞、`PromptCacheTracker` 重排/首分歧消息诊断及 `compaction-guard` 英文句界约束提取与 OOM 拦截。
+
 ## 2.49.0 · 2026-12-30 · 工具参数零重试自愈 · 压缩保留团队/Ralph 账本 · 跨环境栈帧定位与代码地图升级
 
 进一步打磨 Agent 首轮工具命中率、长程压缩状态连续性与多语言故障定位效率：

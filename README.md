@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.49.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.50.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.50.0**　**锚点编辑漂移自愈 · DeepSeek DSML/协议容错 · 死路账本代码变更感知 · 缓存断层精细归因与约束钉扎 v2**：升级 **Hashline 锚点编辑有界行漂移确定性自愈**（多行 ±25 行双哈希 / 单行 ±12 行非平凡行严格唯一重定位，连续多次编辑零重试，并打通 `Read` 前缀 + 缩进组合容错）；升级 **`toolparse` DeepSeek DSML（全角/ASCII）与 `<|tool_call_begin|>` ASCII 网关回退解析**，同时修复 Python 字典单引号内花括号截断；升级 **`DeadEndBuffer` 代码变更自动解冻**（`Edit`/`Write` 成功后自动清空陈旧本地测试/构建死路，精准保留外部 HTTP/鉴权死路，并按位置哈希消除同文件 Edit 误碰撞）；升级 **`PromptCacheTracker` 重排检测（`tool_order_changed`）与最早分歧消息索引定位（`firstDivergedIndex`）** 及 **`compaction-guard` 英文句界约束提取与 OOM/Abort 认知防护**。
 
 **v2.49.0**　**工具参数零重试自愈 · 压缩保留团队/Ralph 账本 · 跨环境栈帧定位与代码地图升级**：新增 **`coerceInputToSchema()` 参数 Schema 确定性自愈**（自动无损纠偏字符串化数字/布尔/JSON 数组对象与枚举大小写，消除大模型序列化小错引发的无效重跑）；升级 **上下文压缩 `<team-ledger>` 无损状态保留**（长程多智能体团队 DAG 与 Ralph 收敛进度跨压缩零失忆）；升级 **`fault-localize` 跨环境栈追踪定位 v2**（剥离 ANSI 彩色码、原生解析 Java/Kotlin 栈帧并过滤 JDK/Spring 噪声、自动打通 WSL `/mnt/<drive>/...` ⇄ Windows 路径）与 **`RepoMap` 代码地图精度**（支持 `.vue`/`.svelte` 脚本块、顶层箭头函数与 Python 路由装饰器透出）。
 

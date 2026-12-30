@@ -603,8 +603,11 @@ export function makeFileTools(host, localRoots = []) {
             const problem = await syntaxProblem(host, abs, result, text);
             const count = done.reduce((n, r) => n + r.count, 0);
             const fuzzy = done.filter(r => r.how);
+            const targetWord = multi
+                ? `${fuzzy.length} of the edits`
+                : (fuzzy[0]?.anchor ? 'Hashline anchor' : 'old_string');
             const note = fuzzy.length
-                ? ` ${multi ? `${fuzzy.length} of the edits` : 'old_string'} did not match exactly; matched ${fuzzy.map(r => r.how).join(' / ')}${fuzzy.some(r => r.replacement !== r.newS) ? ', with new_string adjusted to the file\'s indentation' : ''}. Check the result.`
+                ? ` ${targetWord} did not match exactly; matched ${fuzzy.map(r => r.how).join(' / ')}${fuzzy.some(r => !r.anchor && r.replacement !== r.newS) ? ', with new_string adjusted to the file\'s indentation' : ''}. Check the result.`
                 : '';
             return {
                 // 内部实现说明

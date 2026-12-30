@@ -209,20 +209,20 @@ function firstObject(s) {
     const start = s.indexOf('{');
     return start < 0 ? null : balanced(s, start);
 }
-/** 从 s[start]（'{' 或 '['）起，找出括号配平的那一段（跳过字符串里的括号）；没配平返回 null */
+/** 从 s[start]（'{' 或 '['）起，找出括号配平的那一段（跳过双引号与 Python 字典单引号字符串里的括号）；没配平返回 null */
 function balanced(s, start) {
     let depth = 0;
-    let inStr = false;
+    let quote = '';
     for (let i = start; i < s.length; i++) {
         const ch = s[i];
-        if (inStr) {
+        if (quote) {
             if (ch === '\\')
                 i++;
-            else if (ch === '"')
-                inStr = false;
+            else if (ch === quote)
+                quote = '';
         }
-        else if (ch === '"')
-            inStr = true;
+        else if (ch === '"' || ch === "'")
+            quote = ch;
         else if (ch === '{' || ch === '[')
             depth++;
         else if ((ch === '}' || ch === ']') && --depth === 0)
@@ -290,6 +290,12 @@ const DS_CALLS_BEGIN = '<｜tool▁calls▁begin｜>';
 const DS_CALL_BEGIN = '<｜tool▁call▁begin｜>';
 const DS_SEP = '<｜tool▁sep｜>';
 const DS_CALL_END = '<｜tool▁call▁end｜>';
+// DeepSeek V3.1/V3.2 DSML（全角 ｜ 与 ASCII | 两种网关形态）与 ASCII tool_sep 变体
+const DSML_FC_FW = '<｜DSML｜function_calls>';
+const DSML_INVOKE_FW = '<｜DSML｜invoke ';
+const DSML_FC_ASCII = '<|DSML|function_calls>';
+const DSML_INVOKE_ASCII = '<|DSML|invoke ';
+const DS_SEP_ASCII = '<|tool_sep|>';
 // Kimi K2：<|tool_calls_section_begin|><|tool_call_begin|>functions.名字:0<|tool_call_argument_begin|>{…}<|tool_call_end|>
 const KIMI_SECTION = '<|tool_calls_section_begin|>';
 const KIMI_BEGIN = '<|tool_call_begin|>';
@@ -307,7 +313,7 @@ const XML_ANTML_INVOKE_OPEN = '<antml:invoke ';
 const MINIMAX_TC_OPEN = '<minimax:tool_call>';
 const LFM_TC_OPEN = '<|tool_call_start|>';
 const FENCED_TC_OPEN = '```tool_call';
-const MARKERS = [DS_CALLS_BEGIN, DS_CALL_BEGIN, '<tool_call>', '<tool_calls>', MINIMAX_TC_OPEN, LFM_TC_OPEN, FENCED_TC_OPEN, '<function=', XML_FC_OPEN, XML_ANTML_FC_OPEN, XML_INVOKE_OPEN, XML_ANTML_INVOKE_OPEN, KIMI_SECTION, KIMI_BEGIN, MISTRAL, LLAMA];
+const MARKERS = [DS_CALLS_BEGIN, DS_CALL_BEGIN, DSML_FC_FW, DSML_INVOKE_FW, DSML_FC_ASCII, DSML_INVOKE_ASCII, '<tool_call>', '<tool_calls>', MINIMAX_TC_OPEN, LFM_TC_OPEN, FENCED_TC_OPEN, '<function=', XML_FC_OPEN, XML_ANTML_FC_OPEN, XML_INVOKE_OPEN, XML_ANTML_INVOKE_OPEN, KIMI_SECTION, KIMI_BEGIN, MISTRAL, LLAMA];
 /** 正文里第一个工具调用标记的位置；没有返回 -1 */
 export function toolMarkerIndex(text) {
     let best = -1;
@@ -374,17 +380,78 @@ export function extractTextToolCalls(text, tools) {
             input[p[1]] = coerce(name, p[1], p[2].replace(/^\r?\n/, '').replace(/\r?\n$/, ''));
         return input;
     };
-    // Kimi K2
+    // Kimi K2 与 ASCII DeepSeek 网关变体共用 <|tool_call_begin|>：先按 Kimi K2 解析，未命中时无缝回落到 DeepSeek ASCII tool_sep / JSON 形态
     if (text.includes(KIMI_BEGIN)) {
         for (const part of text.split(KIMI_BEGIN).slice(1)) {
             const body = part.split(KIMI_END)[0];
             const at = body.indexOf(KIMI_ARGS);
-            if (at < 0)
+            if (at >= 0) {
+                const name = body.slice(0, at).trim().replace(/:\d+$/, '');
+                push(name, parseToolArgs(body.slice(at + KIMI_ARGS.length).trim()));
                 continue;
-            const name = body.slice(0, at).trim().replace(/:\d+$/, '');
-            push(name, parseToolArgs(body.slice(at + KIMI_ARGS.length).trim()));
+            }
+            if (body.includes(DS_SEP_ASCII)) {
+                const segs = body.split(DS_SEP_ASCII);
+                let name = '';
+                let args = '';
+                if (segs.length >= 3) {
+                    name = segs[1];
+                    args = segs.slice(2).join(DS_SEP_ASCII);
+                }
+                else if (segs.length === 2) {
+                    if (/^\s*function\s*$/.test(segs[0])) {
+                        const fm = segs[1].match(/^([^\n`]+)\n?([\s\S]*)$/);
+                        name = fm?.[1] ?? '';
+                        args = fm?.[2] ?? '';
+                    }
+                    else {
+                        name = segs[0];
+                        args = segs[1];
+                    }
+                }
+                if (name)
+                    push(name, parseToolArgs(args.trim()));
+                continue;
+            }
+            const trimmed = body.trim();
+            if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+                for (const v of jsonValues(trimmed)) {
+                    for (const c of Array.isArray(v) ? v : [v]) {
+                        const shape = callShape(c);
+                        if (shape)
+                            push(shape[0], shape[1]);
+                    }
+                }
+            }
         }
-        return out;
+        if (out.length)
+            return out;
+    }
+    // DeepSeek V3.1/V3.2 DSML（<｜DSML｜invoke name="..."> / <|DSML|invoke name="...">）
+    if (text.includes(DSML_INVOKE_FW) || text.includes(DSML_INVOKE_ASCII)) {
+        const dsmlInvokeRe = /<[｜|]DSML[｜|]invoke\s+[^>]*?name=["']([\w.-]+)["'][^>]*>([\s\S]*?)(?:<\/[｜|]DSML[｜|]invoke>|$)/g;
+        let dm;
+        while ((dm = dsmlInvokeRe.exec(text))) {
+            const name = dm[1];
+            const body = dm[2];
+            const paramRe = /<[｜|]DSML[｜|]parameter\s+([^>]*?)>([\s\S]*?)(?:<\/[｜|]DSML[｜|]parameter>|(?=<[｜|]DSML[｜|]parameter\s)|$)/g;
+            let pm;
+            let hasParam = false;
+            const input = {};
+            while ((pm = paramRe.exec(body))) {
+                const attrs = pm[1];
+                const nm = /name=["']([^"']+)["']/.exec(attrs);
+                if (!nm)
+                    continue;
+                hasParam = true;
+                const valRaw = pm[2].replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+                const explicitStr = /\bstring=["']true["']/i.test(attrs);
+                input[nm[1]] = explicitStr ? valRaw : coerce(name, nm[1], valRaw);
+            }
+            push(name, hasParam ? input : (body.trim() ? parseToolArgs(body.trim()) : {}));
+        }
+        if (out.length)
+            return out;
     }
     // Mistral
     if (text.includes(MISTRAL)) {

@@ -3440,9 +3440,12 @@ export class Agent {
             if (this._raceGroup && this.parent && !out.isError && !out.pending && rawToolText && tool.name !== 'TodoWrite' && tool.name !== 'Skill') {
                 this.root.raceCoordinator.checkText(this._raceGroup, this.subId, rawToolText, { formats: this.root.o.flagFormats?.() });
             }
-            // 2.11.0：跨微压缩/跨压缩死路经验去重（带 HTTP 方法与鉴权存在标签，仅重复失败 >=2 次时向尾部 tool_result 追加 1 行提醒，零前缀缓存击穿）
+            // 2.11.0 / 2.50.0：跨微压缩/跨压缩死路经验去重（带 HTTP 方法与鉴权存在标签，仅重复失败 >=2 次时向尾部 tool_result 追加 1 行提醒，零前缀缓存击穿；代码成功修改后自动解冻本地构建/测试死路）
             let deadEndHint = '';
             if (!out.pending && !signal.aborted && !this.o.phasePolicy) {
+                if (!out.isError && (tool.name === 'Edit' || tool.name === 'Write')) {
+                    this.root.deadEnds.noteCodeMutation(input?.file_path ?? input?.path ?? '');
+                }
                 const de = this.root.deadEnds.observe({
                     toolName: tool.name,
                     input,

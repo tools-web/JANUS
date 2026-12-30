@@ -59,6 +59,12 @@ function diffToolMaps(prevMap, nextMap) {
         if (!nextMap.has(k))
             removed.push(k);
     }
+    let reordered = false;
+    if (!added.length && !removed.length && !changed.length && prevMap.size === nextMap.size) {
+        const prevKeys = [...prevMap.keys()];
+        const nextKeys = [...nextMap.keys()];
+        reordered = prevKeys.some((k, idx) => k !== nextKeys[idx]);
+    }
     const parts = [];
     if (added.length)
         parts.push(`+${added.slice(0, 4).join(',')}${added.length > 4 ? `…(${added.length})` : ''}`);
@@ -66,7 +72,35 @@ function diffToolMaps(prevMap, nextMap) {
         parts.push(`-${removed.slice(0, 4).join(',')}${removed.length > 4 ? `…(${removed.length})` : ''}`);
     if (changed.length)
         parts.push(`~${changed.slice(0, 4).join(',')}${changed.length > 4 ? `…(${changed.length})` : ''}`);
-    return { added, removed, changed, text: parts.join(' ') };
+    if (reordered)
+        parts.push('reordered');
+    return { added, removed, changed, reordered, text: parts.join(' ') };
+}
+
+function fingerprintMessageItem(m) {
+    const h = crypto.createHash('sha256');
+    h.update(`${m?.role ?? ''}:${m?.kind ?? ''}:`);
+    const c = m?.content;
+    if (typeof c === 'string') {
+        h.update(`s:${c.length}:${c.slice(0, 128)}:${c.slice(-64)}\n`);
+    }
+    else if (Array.isArray(c)) {
+        h.update(`a:${c.length}:`);
+        for (const b of c) {
+            const body = typeof b?.text === 'string'
+                ? `${b.text.length}:${b.text.slice(0, 96)}:${b.text.slice(-48)}`
+                : typeof b?.content === 'string'
+                    ? `${b.content.length}:${b.content.slice(0, 96)}:${b.content.slice(-48)}`
+                    : Array.isArray(b?.content)
+                        ? `arr:${b.content.length}`
+                        : b?.input !== undefined
+                            ? `${b.name ?? ''}:${JSON.stringify(b.input).length}`
+                            : '';
+            h.update(`${b?.type ?? ''}[${b?.id ?? b?.tool_use_id ?? ''}:${body}];`);
+        }
+        h.update('\n');
+    }
+    return h.digest('hex').slice(0, 12);
 }
 
 function fingerprintMessagesPrefix(messages, count) {
@@ -74,28 +108,7 @@ function fingerprintMessagesPrefix(messages, count) {
     const h = crypto.createHash('sha256');
     h.update(`n=${n}\n`);
     for (let i = 0; i < n; i++) {
-        const m = messages[i];
-        h.update(`${m?.role ?? ''}:${m?.kind ?? ''}:`);
-        const c = m?.content;
-        if (typeof c === 'string') {
-            h.update(`s:${c.length}:${c.slice(0, 128)}:${c.slice(-64)}\n`);
-        }
-        else if (Array.isArray(c)) {
-            h.update(`a:${c.length}:`);
-            for (const b of c) {
-                const body = typeof b?.text === 'string'
-                    ? `${b.text.length}:${b.text.slice(0, 96)}:${b.text.slice(-48)}`
-                    : typeof b?.content === 'string'
-                        ? `${b.content.length}:${b.content.slice(0, 96)}:${b.content.slice(-48)}`
-                        : Array.isArray(b?.content)
-                            ? `arr:${b.content.length}`
-                            : b?.input !== undefined
-                                ? `${b.name ?? ''}:${JSON.stringify(b.input).length}`
-                                : '';
-                h.update(`${b?.type ?? ''}[${b?.id ?? b?.tool_use_id ?? ''}:${body}];`);
-            }
-            h.update('\n');
-        }
+        h.update(`${fingerprintMessageItem(messages[i])}\n`);
     }
     return h.digest('hex').slice(0, 12);
 }
@@ -105,6 +118,7 @@ const CAUSE_LABELS = {
     effort_changed: '思考力度（effort）变更',
     system_prefix_changed: '静态系统提示词前缀变更',
     tool_schema_changed: '工具定义 / MCP 列表变更',
+    tool_order_changed: '工具定义顺序变动（内容未变但破坏前缀缓存）',
     dynamic_suffix_changed: '领域动态后缀变更',
     history_rewritten: '前置消息历史改写或压缩',
     ttl_expired: '闲置超过缓存 TTL 已自然过期',
@@ -152,6 +166,7 @@ export class PromptCacheTracker {
         const ttl = ttlMs !== undefined ? parseCacheTtlMs(ttlMs) : this.ttlMs;
         this.ttlMs = ttl;
         const msgArr = Array.isArray(messages) ? messages : [];
+        const msgHashes = msgArr.map(fingerprintMessageItem);
         const tf = fingerprintTools(tools);
         const snap = {
             model: String(model || ''),
@@ -161,6 +176,7 @@ export class PromptCacheTracker {
             toolsHash: tf.hash,
             toolMap: tf.map,
             msgCount: msgArr.length,
+            msgHashes,
             fullHeadHash: fingerprintMessagesPrefix(msgArr, msgArr.length),
             isLocal: Boolean(isLocal),
             at: now,
@@ -169,6 +185,7 @@ export class PromptCacheTracker {
         const details = [];
         let idleMs = 0;
         let ttlExpired = false;
+        let firstDivergedIndex = -1;
         if (this.prev) {
             if (this.lastResponseAt) {
                 idleMs = Math.max(0, now - this.lastResponseAt);
@@ -189,25 +206,55 @@ export class PromptCacheTracker {
             if (snap.systemHash !== this.prev.systemHash)
                 changed.push('system_prefix_changed');
             if (snap.toolsHash !== this.prev.toolsHash) {
-                changed.push('tool_schema_changed');
                 const diff = diffToolMaps(this.prev.toolMap, snap.toolMap);
-                if (diff.text)
-                    details.push(`工具变更 ${diff.text}`);
+                if (diff.reordered) {
+                    changed.push('tool_order_changed');
+                    details.push('工具顺序变动（同集合重排）');
+                }
+                else {
+                    changed.push('tool_schema_changed');
+                    if (diff.text)
+                        details.push(`工具变更 ${diff.text}`);
+                }
             }
             if (snap.suffixHash !== this.prev.suffixHash)
                 changed.push('dynamic_suffix_changed');
             if (snap.msgCount < this.prev.msgCount) {
                 changed.push('history_rewritten');
                 details.push(`消息数 ${this.prev.msgCount} → ${snap.msgCount}`);
+                firstDivergedIndex = 0;
+                const prevHashes = this.prev.msgHashes ?? [];
+                for (let i = 0; i < snap.msgCount; i++) {
+                    if (msgHashes[i] !== prevHashes[i]) {
+                        firstDivergedIndex = i;
+                        break;
+                    }
+                    firstDivergedIndex = snap.msgCount;
+                }
             }
             else if (this.prev.msgCount > 0) {
-                const overlapHash = fingerprintMessagesPrefix(msgArr, this.prev.msgCount);
-                if (overlapHash !== this.prev.fullHeadHash)
+                const prevHashes = this.prev.msgHashes ?? [];
+                let diffIdx = -1;
+                for (let i = 0; i < this.prev.msgCount; i++) {
+                    if (msgHashes[i] !== prevHashes[i]) {
+                        diffIdx = i;
+                        break;
+                    }
+                }
+                if (diffIdx >= 0) {
                     changed.push('history_rewritten');
+                    firstDivergedIndex = diffIdx;
+                    details.push(`最早变动消息 #${diffIdx}/${this.prev.msgCount}`);
+                }
+                else {
+                    const overlapHash = fingerprintMessagesPrefix(msgArr, this.prev.msgCount);
+                    if (overlapHash !== this.prev.fullHeadHash)
+                        changed.push('history_rewritten');
+                }
             }
         }
         const shouldIdleMicrocompact = Boolean(!isLocal && ttlExpired && clearableCount > 0);
-        return { snap, changed, details, idleMs, ttlExpired, shouldIdleMicrocompact };
+        return { snap, changed, details, idleMs, ttlExpired, shouldIdleMicrocompact, firstDivergedIndex };
     }
 
     /** 收到模型响应后更新命中统计，并在缓存命中率显著塌陷时记录断层诊断事件 */
@@ -238,6 +285,7 @@ export class PromptCacheTracker {
                     lostTokens: Math.max(0, this.lastCacheRead - cacheRead),
                     causes,
                     details,
+                    ...(Number.isInteger(pending.firstDivergedIndex) && pending.firstDivergedIndex >= 0 ? { firstDivergedIndex: pending.firstDivergedIndex } : {}),
                     diagnosis: describeCacheCauses(causes, details),
                 };
                 this.breaks.push(breakEvent);
@@ -263,13 +311,39 @@ export class PromptCacheTracker {
             : (!this.prev?.isLocal && idleMs > this.ttlMs)
                 ? 'stale'
                 : (this.lastCacheRead > 0 ? 'warm' : 'cold');
+        const totalLostTokens = this.breaks.reduce((sum, b) => sum + Math.max(0, Number(b?.lostTokens) || 0), 0);
+        const causeCounts = new Map();
+        for (const b of this.breaks) {
+            for (const c of b?.causes ?? [])
+                causeCounts.set(c, (causeCounts.get(c) ?? 0) + 1);
+        }
+        let topCause = null;
+        let topCount = 0;
+        for (const [c, n] of causeCounts) {
+            if (n > topCount) {
+                topCause = c;
+                topCount = n;
+            }
+        }
+        const health = !this.lastResponseAt
+            ? 'cold'
+            : state === 'stale'
+                ? 'stale'
+                : (this.breaks.length >= 3 || (this.breaks.length >= 1 && hitRatePct !== null && hitRatePct < 25))
+                    ? 'broken'
+                    : (this.breaks.length >= 1 || (hitRatePct !== null && hitRatePct < 60 && this.turns >= 2))
+                        ? 'degraded'
+                        : (this.lastCacheRead > 0 ? 'healthy' : 'cold');
         return {
             state,
+            health,
             turns: this.turns,
             hits: this.hits,
             breakCount: this.breaks.length,
             hitRatePct,
             savedReadTokens: this.totalCacheRead,
+            totalLostTokens,
+            topCause,
             ttlSec: Math.round(this.ttlMs / 1000),
             idleSec: Math.round(idleMs / 1000),
             idleMicrocompacts: this.idleMicrocompacts,
