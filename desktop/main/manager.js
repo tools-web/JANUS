@@ -2621,6 +2621,48 @@ export class Manager {
         this.emitState(l);
         return snap;
     }
+    /** 2.44.0：一键组建团队（如尚未组建）并让队长自动拆解 DAG 依赖且立即启动 Wave 1 */
+    async planAndRunTeam(id, opts = {}) {
+        const l = await this.ensure(id);
+        const team = l.agent.team;
+        const onLocal = isLocalRuntime(l.agent.provider.r);
+        const autoAdvance = opts.autoAdvance !== false;
+        const cleanGoal = String(opts.goal || '').trim();
+        if (!team.active || opts.forceCreate === true) {
+            team.createTeam({
+                preset: opts.preset || 'fullstack-dev',
+                name: opts.name,
+                goal: cleanGoal,
+                members: opts.members,
+                autoAdvance,
+                maxAutoWaves: opts.maxWaves || 10,
+                captainModel: l.agent.provider.r.model,
+            });
+        }
+        else {
+            if (cleanGoal) {
+                team.state.goal = cleanGoal;
+                team._save();
+            }
+            if (autoAdvance)
+                team.setAutoAdvance(true, { resetCount: true, ...(opts.maxWaves ? { maxWaves: opts.maxWaves } : {}) });
+        }
+        const prompt = team.buildPlanPrompt({
+            goal: cleanGoal || team.state.goal,
+            isLocal: onLocal,
+            autoAdvance: Boolean(team.state.autoAdvance),
+        });
+        this.emitState(l);
+        const displayGoal = (cleanGoal || team.state.goal || team.state.name || '多智能体协作').slice(0, 72);
+        if (this.isBusy(l)) {
+            const steered = await this.steer(id, prompt, []);
+            if (!steered)
+                l.agent.pendingNotes.push(prompt);
+            return { ok: true, team: team.snapshot(), steered: Boolean(steered) };
+        }
+        await this.send(id, prompt, [], { display: `组建团队并自动拆解启动 DAG：${displayGoal}` });
+        return { ok: true, team: team.snapshot(), steered: false };
+    }
     async dispatchReadyTeamTasks(id, opts = {}) {
         const l = await this.ensure(id);
         const team = l.agent.team;

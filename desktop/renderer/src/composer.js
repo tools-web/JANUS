@@ -872,8 +872,8 @@ export class Composer {
         const ticket = this.commandRequest = {};
         const current = () => ticket === this.commandRequest && cwd === this.hk.cwd();
         const extra = [
-            { name: 'team', description: '多智能体协作团队工作台（共享任务 DAG · CAS 原子认领 · 队员邮箱 · Alt+T）' },
-            { name: 'ralph', description: '启动 Ralph 持久化迭代纠错循环（固定目标 + 每轮全新上下文 + 验收命令 · /ralph <目标>）' },
+            { name: 'team', description: '多智能体协作团队（无参打开工作台 Alt+T；/team <目标> 直接建团自动拆解 DAG 并全自动跑完）' },
+            { name: 'ralph', description: 'Ralph 全自主多轮纠错（/ralph <目标> [--check "npm test"] [--rounds 5] 直接开跑；/ralph stop 停止）' },
             { name: 'trajectory', description: '打开 DeepSeek Harness 执行轨迹时间线、KV 缓存统计、轮次分叉与插件内核（Alt+J）' },
             { name: 'fork-agent', description: '上下文继承式派生子代理（subagent_fork · /fork-agent <任务描述>）' },
             { name: 'agents', description: '打开子 Agent 直接对话抽屉（实时插话与需求细化 · Alt+A）' },

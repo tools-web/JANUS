@@ -389,6 +389,28 @@ export class AgentTeam {
         return { prompt, ready, conflicts, signature };
     }
 
+    /** 2.44.0：为刚组建或空任务板的团队生成「自动拆解 DAG 并立即启动 Wave 1」队长指令 */
+    buildPlanPrompt({ goal = '', isLocal = false, autoAdvance = true } = {}) {
+        const finalGoal = String(goal || this.state.goal || '').trim() || '结合当前工作区推进核心开发、验证与复核闭环';
+        const rosterLines = (this.state.members || []).map(m =>
+            `- \`${m.id}\`（${m.name} · agentType=\`${m.agentType}\` · 模型层级=\`${m.model}\` · 力度=\`${m.effort}\`）：${m.role}`
+        ).join('\n');
+        const execNote = isLocal
+            ? '当前为本机单槽引擎：拆解完 DAG 后，按拓扑顺序**逐项**认领并亲自完成（严禁并行调用多个 Task）。'
+            : `拆解完 DAG 后**不要停下来等确认**：立即在同一轮回复中并发调用 \`Task\` 并传入 \`team_task_id\` 启动全部 Wave 1 就绪任务（系统将自动按花名册分层 Pro/Flash 认领与回报下游解锁${autoAdvance ? '，并已开启全自动多波次推进' : ''}）。`;
+        return `【多智能体协作团队 · 自动拆解 DAG 并立即启动】
+团队名称：${this.state.name || '多智能体协作团队'}（预设：${this.state.preset || 'custom'}）
+总目标：${finalGoal}
+
+可用队员花名册（已建团就绪，无需重复调用 create_team）：
+${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
+
+请作为队长（Captain）按以下 3 步流畅执行：
+1. 先用只读工具（RepoMap / Glob / Grep / Read）快速摸清当前工作区结构与相关文件（避免盲猜路径）；
+2. 连续调用 \`AgentTeam(action="add_task", ...)\` 将总目标拆分为 3–6 个职责清晰、粒度适中的任务节点（写明 \`role\`、\`agent_type\`、\`blocked_by\` 依赖与 \`target_files\` 改动文件列表——**同一并行波次内严禁重叠 \`target_files\`**，并把测试/交叉审查作为最后波次）；
+3. ${execNote}`;
+    }
+
     /** 2.42.0：生成文本版 DAG 波次拓扑图（用于 CLI /team waves 与纯文本汇报） */
     renderWaveTopologyText() {
         const snap = this.snapshot();

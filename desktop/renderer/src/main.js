@@ -58,6 +58,7 @@ import { openShortcutsModal } from './shortcuts-modal.js';
 import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
 import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
 import { notifyTeamWorkbenchEvent, openTeamWorkbenchModal } from './team-workbench-modal.js';
+import { parseSlashRalphCommand, parseSlashTeamCommand } from './slash-team-parse.js';
 import { openDefenseLabModal } from './defense-lab-modal.js';
 import { openJavaAuditModal } from './java-audit-modal.js';
 import { openEnvCockpitModal } from './env-cockpit-modal.js';
@@ -1059,12 +1060,12 @@ function syncTeamAndCachePills(v) {
         const working = (ts.inProgress || 0) > 0 || ts.ralph?.status === 'active';
         teamPill.classList.toggle('is-running', working);
         const lbl = ts.active
-            ? `团队 ${ts.completed || 0}/${ts.total || 0}`
+            ? `团队 ${ts.completed || 0}/${ts.total || 0}${ts.autoAdvance ? ' ⚡' : ''}${ts.fileConflicts ? ' ⚠' : ''}`
             : ts.ralph
                 ? `Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}`
                 : `团队 ${ts.completed || 0}/${ts.total || 0}`;
         teamPill.replaceChildren(icon('layers'), h('span', null, lbl));
-        teamPill.title = `${ts.name || '多智能体团队'} · 完成 ${ts.completed || 0}/${ts.total || 0}${ts.ready ? ` · ${ts.ready} 就绪` : ''}${ts.ralph ? ` · Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}` : ''}（Alt+T）`;
+        teamPill.title = `${ts.name || '多智能体团队'} · 完成 ${ts.completed || 0}/${ts.total || 0}${ts.ready ? ` · ${ts.ready} 就绪` : ''}${ts.autoAdvance ? ' · 全自动波次' : ''}${ts.fileConflicts ? ` · ⚠ ${ts.fileConflicts} 处写冲突` : ''}${ts.ralph ? ` · Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}` : ''}（Alt+T）`;
     }
     else {
         teamPill.hidden = true;
@@ -2865,14 +2866,58 @@ async function send(text, atts) {
             return void openSapperModal('kb', arg.trim());
         }
         if (cmd[1] === 'team' || cmd[1] === 'teams' || cmd[1] === 'dag') {
-            return void openTeamWorkbench('board');
+            const v = currentView();
+            const parsed = parseSlashTeamCommand(arg, v?.state?.workDomain || S.workDomain || '');
+            if (parsed.action === 'open' || !v?.sid)
+                return void openTeamWorkbench(parsed.tab || 'board');
+            if (parsed.action === 'dispatch') {
+                return void call('team.dispatchReady', v.sid, { autoAdvance: parsed.autoAdvance })
+                    .then(r => toast(`已派发 ${r.count} 项就绪任务${r.autoAdvance ? '（全自动多波次）' : ''}`, 'ok', 2200))
+                    .catch(errorToast);
+            }
+            if (parsed.action === 'auto') {
+                const cur = Boolean(v.state?.teamSummary?.autoAdvance);
+                const next = parsed.enabled === null ? !cur : parsed.enabled;
+                return void call('team.setAutoAdvance', v.sid, next, { resetCount: next })
+                    .then(() => toast(next ? '已开启全自动多波次推进' : '已关闭全自动多波次推进', 'info', 1800))
+                    .catch(errorToast);
+            }
+            if (parsed.action === 'report') {
+                return void call('team.exportReport', v.sid)
+                    .then(async exp => { await copyText(exp.content); toast('已复制多智能体团队战报（Markdown）', 'ok', 2000); })
+                    .catch(errorToast);
+            }
+            if (parsed.action === 'dissolve') {
+                return void call('team.dissolve', v.sid, '通过 /team dissolve 手动解散')
+                    .then(() => toast('协作团队已解散', 'info', 1800))
+                    .catch(errorToast);
+            }
+            // /team <目标> 或 /team <preset> <目标>：零弹窗直接建团并启动 AI 自动拆解 DAG
+            return void call('team.planAndRun', v.sid, { preset: parsed.preset, goal: parsed.goal, autoAdvance: true })
+                .then(() => toast(`已按「${parsed.preset}」组建团队并启动 AI 自动拆解 DAG`, 'ok', 2400))
+                .catch(errorToast);
         }
         if (cmd[1] === 'trajectory' || cmd[1] === 'trace-view' || cmd[1] === 'timeline') {
             return void openTeamWorkbench('trajectory');
         }
         if (cmd[1] === 'ralph') {
-            const goalArg = arg.trim();
-            return void openTeamWorkbench('trajectory', { ralphGoal: goalArg });
+            const v = currentView();
+            const parsed = parseSlashRalphCommand(arg);
+            if (parsed.action === 'open' || !v?.sid)
+                return void openTeamWorkbench('trajectory', { ralphGoal: arg.trim() });
+            if (parsed.action === 'stop') {
+                return void call('ralph.stop', v.sid, '通过 /ralph stop 手动停止')
+                    .then(() => toast('已停止 Ralph 迭代纠错循环', 'info', 1800))
+                    .catch(errorToast);
+            }
+            return void call('ralph.start', v.sid, {
+                goal: parsed.goal,
+                checkCommand: parsed.checkCommand,
+                maxRounds: parsed.maxRounds,
+                autoRun: true,
+            })
+                .then(() => toast(`已启动 Ralph 全自主纠错（上限 ${parsed.maxRounds} 轮${parsed.checkCommand ? ` · 验收 ${parsed.checkCommand}` : ''}）`, 'ok', 2400))
+                .catch(errorToast);
         }
         if (cmd[1] === 'fork-agent') {
             const taskArg = arg.trim();

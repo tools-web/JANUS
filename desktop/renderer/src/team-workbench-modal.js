@@ -60,7 +60,7 @@ export function notifyTeamWorkbenchEvent(sid, kind) {
 
 export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     const sid = opts.sid || '';
-    const prefillRalphGoal = String(opts.ralphGoal || '').trim();
+    let ralphGoalDraft = String(opts.ralphGoal || '').trim();
     const onOpenSession = typeof opts.onOpenSession === 'function' ? opts.onOpenSession : null;
     let activeTab = ['board', 'roster', 'trajectory'].includes(initialTab) ? initialTab : 'board';
     let loadSeq = 0;
@@ -181,10 +181,11 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                         h('div', { class: 'tw-preset-roles' }, ...p.members.map(m =>
                             h('span', { class: 'tw-badge' }, `${m.name} (${m.agentType})`),
                         )),
-                        h('div', { style: 'margin-top:4px;display:flex;justify-content:flex-end' },
+                        h('div', { style: 'margin-top:4px;display:flex;justify-content:flex-end;gap:6px' },
                             h('button', {
                                 type: 'button',
-                                class: 'btn sm primary',
+                                class: 'btn sm ghost',
+                                title: '仅创建空团队花名册，后续手动编排 DAG 任务',
                                 onclick: async () => {
                                     try {
                                         await call('team.create', sid, {
@@ -197,7 +198,26 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                                     }
                                     catch (e) { errorToast(e); }
                                 },
-                            }, icon('play'), '立即组建'),
+                            }, '仅建空团'),
+                            h('button', {
+                                type: 'button',
+                                class: 'btn sm primary',
+                                title: '一键组建团队、开启全自动多波次，并让队长立即自动拆解 DAG 与启动 Wave 1',
+                                onclick: async () => {
+                                    try {
+                                        await call('team.planAndRun', sid, {
+                                            preset: p.id,
+                                            name: p.name,
+                                            goal: goalInput.value.trim(),
+                                            autoAdvance: true,
+                                            forceCreate: true,
+                                        });
+                                        toast(`已组建「${p.name}」并启动 AI 自动拆解 DAG`, 'ok', 2400);
+                                        closeDlg?.();
+                                    }
+                                    catch (e) { errorToast(e); }
+                                },
+                            }, icon('play'), '⚡ 组建并自动拆解启动'),
                         ),
                     ),
                 )),
@@ -435,6 +455,36 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         }
 
         const tasks = Array.isArray(team.tasks) ? team.tasks : [];
+        if (!tasks.length && !showAddTask) {
+            const quickGoalIn = h('input', {
+                class: 'input',
+                value: team.goal || '',
+                placeholder: '输入团队总目标，让队长自动摸清项目、拆解无冲突 DAG 并直接启动 Wave 1…',
+            });
+            nodes.push(
+                h('div', { class: 'tw-form', style: 'border-color:rgba(59,130,246,0.35)' },
+                    h('div', { style: 'font-size:12px;font-weight:600;color:var(--ink)' }, '⚡ 任务板尚未拆解 · 一键让队长自动拆解 DAG 并启动'),
+                    h('div', { class: 'tw-form-row' },
+                        quickGoalIn,
+                        h('button', {
+                            type: 'button',
+                            class: 'btn sm primary',
+                            onclick: async () => {
+                                try {
+                                    await call('team.planAndRun', sid, {
+                                        goal: quickGoalIn.value.trim() || team.goal || '',
+                                        autoAdvance: true,
+                                    });
+                                    toast('已通知队长自动拆解 DAG 并启动 Wave 1', 'ok', 2200);
+                                    closeDlg?.();
+                                }
+                                catch (e) { errorToast(e); }
+                            },
+                        }, icon('play'), '自动拆解并启动'),
+                    ),
+                ),
+            );
+        }
         const dag = team.dag;
         if (dag?.waves?.length && tasks.length) {
             const byId = new Map(tasks.map(t => [t.id, t]));
@@ -578,6 +628,15 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                             catch (e) { errorToast(e); }
                         },
                     }, icon('refresh'), '重试'),
+                    h('button', {
+                        type: 'button',
+                        class: 'btn sm',
+                        title: '携带当前任务的报错原因一键转入 Ralph 持久化迭代纠错',
+                        onclick: () => {
+                            ralphGoalDraft = `修复团队任务 [${t.id}] ${t.title}${t.resultSummary ? `（失败原因：${t.resultSummary.slice(0, 120)}）` : ''}`;
+                            switchTab('trajectory');
+                        },
+                    }, '🔁 转入 Ralph 纠错'),
                 );
             }
             if (t.status === 'pending' || t.status === 'failed' || t.status === 'blocked') {
@@ -886,7 +945,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         );
 
         // Ralph 迭代纠错控制区
-        const rGoalIn = h('input', { class: 'input', value: prefillRalphGoal, placeholder: '固定总目标（例：修复所有失败单测直至 npm test 退出码为 0）' });
+        const rGoalIn = h('input', { class: 'input', value: ralphGoalDraft, placeholder: '固定总目标（例：修复所有失败单测直至 npm test 退出码为 0）' });
         const rCmdIn = h('input', { class: 'input mono', placeholder: '确定性验收命令（可选，如 npm test）', style: 'max-width:210px' });
         const rMaxIn = h('input', { class: 'input mono', type: 'number', value: '5', min: '1', max: '15', style: 'max-width:74px', title: '最大迭代轮次' });
         const ralphCard = ralph && ralph.status === 'active'

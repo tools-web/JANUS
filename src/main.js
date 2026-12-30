@@ -23,7 +23,7 @@ import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
 import { diagnoseDeepSeekCache } from './deepseek-harness.js';
 import { isLocalRuntime } from './local-provider.js';
-const VERSION = '2.43.0';
+const VERSION = '2.44.0';
 /** /tries：让主 agent 并行试 N 条路再核验结果。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：
@@ -779,6 +779,16 @@ async function main() {
                     const snap = agent.team.createTeam({ preset, goal: goalText, captainModel: agent.provider.r.model });
                     say(c.green(`✓ 已组建团队「${snap.name}」（${snap.members.length} 名队员，预设 ${snap.preset}）`));
                     return;
+                }
+                if (sub === 'plan') {
+                    const goalText = parts.slice(1).join(' ').trim();
+                    if (!agent.team.active)
+                        agent.team.createTeam({ preset: 'fullstack-dev', goal: goalText, autoAdvance: true, captainModel: agent.provider.r.model });
+                    else
+                        agent.team.setAutoAdvance(true, { resetCount: true });
+                    const prompt = agent.team.buildPlanPrompt({ goal: goalText || agent.team.state.goal, isLocal: isLocalRuntime(agent.provider.r), autoAdvance: true });
+                    say(c.green(`✓ 已进入自动 DAG 拆解与多波次启动模式（团队「${agent.team.state.name}」）`));
+                    return prompt;
                 }
                 if (sub === 'waves' || sub === 'dag') {
                     say(agent.team.renderWaveTopologyText());

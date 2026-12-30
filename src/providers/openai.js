@@ -215,10 +215,12 @@ export function requestExtras(r, req) {
     if (r.family === 'deepseek') {
         if (r.thinking === false || req.effort === 'off')
             out.thinking = { type: 'disabled' };
-        else if (r.thinking === true && /deepseek-chat|deepseek-v3/.test(m))
-            out.thinking = { type: 'enabled' };
-        else if (req.effort && !/^deepseek-(?:chat|reasoner)$/.test(m))
-            out.reasoning_effort = mapEffort('deepseek', req.effort);
+        else {
+            if (r.thinking === true && /deepseek-(?:chat|v3|v4|flash)/.test(m))
+                out.thinking = { type: 'enabled' };
+            if (req.effort && !/^deepseek-(?:chat|reasoner)$/.test(m))
+                out.reasoning_effort = mapEffort('deepseek', req.effort);
+        }
     }
     else if (r.family === 'glm') {
         const forced = /glm-(?:5[.-][3-9]|[6-9])/.test(m); // GLM-5.3 / GLM-5.4 起思考不能关
@@ -667,19 +669,25 @@ export class OpenAIProvider {
             }
             if (this.r.maxTokens)
                 body.max_tokens = this.maxTokensCap ? Math.min(this.r.maxTokens, this.maxTokensCap) : this.r.maxTokens;
-            // 0.18.0 采样档：OpenAI o 系/gpt-5 及 DeepSeek 推理模型不接受自定义温度，跳过以兼容官方与中转
+            // 0.18.0 + 2.44.0 采样档：OpenAI o 系/gpt-5 及 DeepSeek 推理/思考模式不接受自定义温度与 top_p，跳过以避免 400 无效重试
+            const extras = requestExtras(this.r, req);
             const samp = this.r.sampling;
-            const oaiReasoner = this.r.family === 'openai' && /^(o[1-9]|gpt-5)/.test(this.r.model.toLowerCase());
-            const dsReasoner = this.r.family === 'deepseek' && /deepseek-reasoner|deepseek-r1/.test(this.r.model.toLowerCase());
+            const mLow = this.r.model.toLowerCase();
+            const oaiReasoner = this.r.family === 'openai' && /^(o[1-9]|gpt-5)/.test(mLow);
+            const dsThinkingActive = this.r.family === 'deepseek' && (
+                /deepseek-reasoner|deepseek-r1/.test(mLow)
+                || extras.thinking?.type === 'enabled'
+                || (extras.thinking?.type !== 'disabled' && /deepseek-v4/.test(mLow) && this.r.thinking !== false)
+            );
             // 0.99.14 + 2.9.0：Strata / Basalt 没单独设采样就不发，让服务按模型卡 / config.json 采样
             const serverSampling = isManagedLocalIntegration(this.r) && !samp?.explicit;
-            if (samp && !serverSampling && this.r.capabilities?.sampling !== false && ((!oaiReasoner && !dsReasoner) || this.r.capabilities?.sampling === true)) {
+            if (samp && !serverSampling && this.r.capabilities?.sampling !== false && ((!oaiReasoner && !dsThinkingActive) || this.r.capabilities?.sampling === true)) {
                 if (samp.temperature != null)
                     body.temperature = samp.temperature;
                 if (samp.topP != null)
                     body.top_p = samp.topP;
             }
-            Object.assign(body, requestExtras(this.r, req), this.r.extraBody);
+            Object.assign(body, extras, this.r.extraBody);
             if (this.r.family === 'openai' && req.cacheKey && !isLocalRuntime(this.r) && body.prompt_cache_key === undefined)
                 body.prompt_cache_key = req.cacheKey;
             // 2.6.70：本机 llama.cpp / LM Studio / Strata OpenAI 兼容服务启用 KV 前缀缓存复用（大幅降低多轮首字延迟；若严格服务端拒收则由 DROPPABLE 自动摘除重试）

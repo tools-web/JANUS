@@ -2275,7 +2275,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.43.0（2026-12-29）'),
+        ...section('本版更新 · 2.44.0（2026-12-30）'),
+        group(
+            row('零摩擦「一键组建 + AI 自动拆解 DAG 并启动」与失败转 Ralph', '团队预设页与空任务板新增「⚡ 组建并自动拆解启动」，输入一句话目标即可一键建团、让队长自动拆解无写冲突 DAG 并立即跑起 Wave 1→N；看板失败/阻塞任务新增「🔁 转入 Ralph 纠错」，携带报错一键转交 Ralph 收敛修复。'),
+            row('桌面端 /team 与 /ralph 智能直跑体验', '在输入框直接输入 /team <目标> 自动按当前工作域匹配预设并立即拆解启动（同时支持 /team dispatch --auto、/team auto on|off、/team report、/team dissolve）；/ralph <目标> --check "npm test" --rounds 6 直接开跑全自主多轮纠错，顶栏团队胶囊实时显示 ⚡ 全自动与 ⚠ 写冲突状态。'),
+            row('输入框 0ms 智能即诊 v3 与 DeepSeek OpenAI 思考采样防冲突', '粘贴报错堆栈/单测失败即 0ms 浮现「定位根因并最小修复」与「⚡ 填入 /ralph 自动修到全绿」芯片，粘贴 Git Diff 即出独立审查/补单测芯片，粘贴 JSON 即出结构解读/格式化复制；DeepSeek OpenAI 协议思考模式下自动跳过 temperature/top_p 避免 400 无效重试。'),
+        ),
+        ...section('2.43.0（2026-12-29）'),
         group(
             row('工作流 team 步骤 0ms 确定性预初始化与全自动波次直跑', '运行含 team 步骤的工作流（含内置 deepseek-agent-team）时，引擎在发给模型前即 0ms 确定性建立共享任务板、DAG 依赖与全自动波次开关，省去首轮建团开销，队长直接并行派发 Wave 1 并自动推进后续波次。'),
             row('可跨会话复用的自定义团队模板库', '支持将调优好的团队花名册（含 Pro/Flash 模型分层与思考力度）连同 DAG 蓝图一键「存为模板」（持久化至 ~/.solo/teams/_templates.json），新会话一键「从模板组建」或随时管理删除。'),

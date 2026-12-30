@@ -96,7 +96,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.43.0';
+const VERSION = '2.44.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -1556,6 +1556,7 @@ async function start() {
         'team.exportReport': id => manager.exportTeamReport(id),
         'team.sendMessage': (id, msg) => manager.sendTeamMessage(id, msg),
         'team.setAutoAdvance': (id, enabled, opts) => manager.setTeamAutoAdvance(id, enabled, opts),
+        'team.planAndRun': (id, opts) => manager.planAndRunTeam(id, opts),
         'team.dispatchReady': (id, opts) => manager.dispatchReadyTeamTasks(id, opts),
         'team.dissolve': (id, reason) => manager.dissolveTeam(id, reason),
         'trajectory.query': (id, filter) => manager.queryTrajectory(id, filter),

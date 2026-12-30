@@ -241,6 +241,62 @@ export function detectInputArtifact(rawText) {
         }
     }
 
+    // 11. 2.44.0：Git Diff / Unified Patch 变更片段（0ms 独立代码审查与测试补齐入口）
+    if (/^diff --git\s+a\/.+?\s+b\//m.test(raw) || (/^---\s+a\/.+/m.test(raw) && /^\+\+\+\s+b\/.+/m.test(raw) && /^@@\s+-\d+/m.test(raw))) {
+        const files = [...raw.matchAll(/^diff --git\s+a\/(\S+)\s+b\/(\S+)/gm)].map(m => m[2]).slice(0, 3);
+        const preview = files.length ? files.join(', ') : 'Unified Patch';
+        return {
+            kind: 'git-diff',
+            badge: `Git Diff 变更${files.length ? ` (${files.length}+ 文件)` : ''}`,
+            preview: preview.slice(0, 68),
+            actions: [
+                { id: 'diff-review', label: '独立代码与安全审查', mode: 'append', value: '请派独立 reviewer 子 Agent 审查上面这段 Git Diff 的逻辑边界、并发/回归风险与安全隐患，按严重程度列出问题与具体修改建议。' },
+                { id: 'diff-test', label: '补齐回归测试', mode: 'append', value: '请针对上面这段 Git Diff 的改动路径与边界条件编写高信号单元测试，并运行测试确认全绿。' },
+            ],
+        };
+    }
+
+    // 12. 2.44.0：报错堆栈 / 单测失败 / 编译报错（0ms 一键定位修复或转入 /ralph 自动修到全绿）
+    const isStackOrTestErr = /Traceback \(most recent call last\):/i.test(raw)
+        || (/(?:TypeError|ReferenceError|SyntaxError|RangeError|AssertionError|ERR_ASSERTION|Error):/i.test(raw) && /^\s+at\s+\S+/m.test(raw))
+        || /(?:✖\s*failing tests:|npm ERR!|error\[E\d{4}\]:|error TS\d{4}:|panic:\s+\S+|Exception in thread "|Caused by:\s+[A-Za-z0-9_.]+Exception)/i.test(raw);
+    if (isStackOrTestErr) {
+        const errLine = raw.split(/\r?\n/).map(l => l.trim()).find(l => /(?:Error|Exception|panic:|error\[E|error TS|failing tests:|FAIL\b)/i.test(l)) || raw.split(/\r?\n/, 1)[0];
+        const shortSummary = errLine.slice(0, 90);
+        return {
+            kind: 'stack-trace',
+            badge: '检测到报错 / 失败栈',
+            preview: shortSummary.slice(0, 68),
+            actions: [
+                { id: 'fix-root', label: '定位根因并最小修复', mode: 'append', value: '请根据上面的报错堆栈精准定位根本原因，做最小精准修复并运行对应测试验证彻底通过。' },
+                { id: 'to-ralph', label: '⚡ 填入 /ralph 自动修到全绿', mode: 'replace', value: `/ralph 修复报错并确保相关测试全部通过：${shortSummary}` },
+            ],
+        };
+    }
+
+    // 13. 2.44.0：结构化 JSON 片段（≥2 个键或元素）
+    if (((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) && raw.length >= 16) {
+        try {
+            const parsed = JSON.parse(raw);
+            const isArr = Array.isArray(parsed);
+            const keys = parsed && typeof parsed === 'object' ? (isArr ? parsed : Object.keys(parsed)) : null;
+            if (keys && keys.length >= 2) {
+                const preview = isArr ? `Array(${keys.length})` : `{ ${keys.slice(0, 4).join(', ')}${keys.length > 4 ? ', …' : ''} }`;
+                const pretty = JSON.stringify(parsed, null, 2);
+                return {
+                    kind: 'json-snippet',
+                    badge: `JSON ${isArr ? '数组' : '对象'}（${keys.length} 项）`,
+                    preview: preview.slice(0, 68),
+                    actions: [
+                        { id: 'json-explain', label: '结构解读与字段排查', mode: 'append', value: '请解析上面的 JSON 数据结构、关键字段含义与潜在异常/缺失项。' },
+                        { id: 'json-copy', label: '复制格式化 JSON', mode: 'copy', value: pretty },
+                    ],
+                };
+            }
+        }
+        catch { }
+    }
+
     return null;
 }
 

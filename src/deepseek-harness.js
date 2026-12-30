@@ -865,3 +865,6 @@ export function analyzeTrajectory(events = []) {
         totalToolMs,
     };
 }
+
+// ───────────────────────── 6. 2.44.0：Desktop/CLI 共用斜杠命令智能解析 ─────────────────────────
+export { inferTeamPresetForDomain, parseSlashRalphCommand, parseSlashTeamCommand } from '../desktop/renderer/src/slash-team-parse.js';

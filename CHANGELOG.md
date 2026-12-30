@@ -1,5 +1,22 @@
 # 版本说明
 
+## 2.44.0 · 2026-12-30 · 一键自动拆解启动 DAG · `/team`·`/ralph` 零弹窗直跑 · 输入框即诊 v3 与 DeepSeek OpenAI 思考采样适配
+
+围绕日常使用丝滑度与全开发/排障/攻防场景深度适配，补齐从一句话意图到多智能体自动落地之间的体验断层：
+
+- **零摩擦「一键组建 + AI 自动拆解 DAG 并启动」& 失败任务转 Ralph**（`src/agent-team.js`、`desktop/main/manager.js`、`desktop/main/main.js`、`desktop/renderer/src/team-workbench-modal.js`）：
+  - 新增 `AgentTeam.buildPlanPrompt()`、`manager.planAndRunTeam()` 与 `team.planAndRun` IPC：在工作台建团页点击「⚡ 组建并自动拆解启动」或在空任务板输入目标点击启动，队长即刻摸清工作区、调用 `add_task` 生成无同波次写冲突的 DAG，并直接并发跑起 Wave 1→N（告别手动建空团后再逐个手填 T1/T2 的繁琐）；
+  - 看板中所有 `failed` / `blocked` 任务卡片新增「🔁 转入 Ralph 纠错」按钮，一键携带任务目标与失败原因切入 Ralph 持久化迭代收敛闭环。
+- **桌面端 `/team` & `/ralph` 零弹窗智能直跑 + 顶栏状态增强**（新增共享纯函数 `desktop/renderer/src/slash-team-parse.js`，接入 `src/deepseek-harness.js`、`desktop/renderer/src/main.js`、`composer.js`、`src/main.js`）：
+  - 输入 `/team <目标>` 自动按当前工作域智能匹配团队预设（攻防→`security-raid`、取证→`dfir-squad`、研报→`deep-research`、编程→`fullstack-dev`）并零弹窗直跑 `team.planAndRun`；同步支持 `/team dispatch --auto`、`/team auto [on|off]`、`/team report`、`/team dissolve` 与 CLI `/team plan <目标>`；
+  - 输入 `/ralph <目标> [--check "npm test"] [--rounds 6]` 直接在桌面端开跑全自主多轮收敛，`/ralph stop` 一键叫停；顶栏团队胶囊实时展示 `⚡`（全自动波次）与 `⚠`（写冲突预警）。
+- **输入框 0ms 本地智能即诊 v3：开发排障与审查全场景覆盖**（`desktop/renderer/src/input-triage.js`）：
+  - 粘贴 Python Traceback / Node 堆栈 / `AssertionError` / `npm ERR!` / Rust·Go·TS·Java 报错时，0ms 弹出「定位根因并最小修复」与「⚡ 填入 `/ralph` 自动修到全绿」芯片；
+  - 粘贴 Git Diff / Unified Patch 时，0ms 弹出「独立代码与安全审查」与「补齐回归测试」芯片；粘贴结构化 JSON 片段时，0ms 弹出「结构解读与字段排查」与「复制格式化 JSON」芯片。
+- **DeepSeek OpenAI 兼容协议思考模式防冲突适配**（`src/providers/openai.js`）：
+  - 在 `OpenAIProvider` 构造请求体时先计算 `requestExtras`，当 DeepSeek 启用 `thinking: enabled` 或运行 `deepseek-v4*` / `deepseek-reasoner` / `deepseek-r1` 思考模式时自动跳过 `temperature` / `top_p`，并在 `deepseek-v4*` / `deepseek-flash` 下同步透传 `thinking` 与 `reasoning_effort`，消除多余 400 重试延迟。
+- **测试**：新增 `test/janus-2440.test.mjs`，端到端验证 `buildPlanPrompt`、共享斜杠命令解析器、输入框即诊 v3（报错栈 / Git Diff / JSON）、DeepSeek OpenAI 思考采样跳过逻辑与桌面端/CLI 全接线。
+
 ## 2.43.0 · 2026-12-29 · 工作流 `team` 0ms 预建图 · 自定义团队模板库与 Harness 轨迹性能剖析
 
 进一步消除多智能体工作流首轮建团延迟，沉淀可复用团队配置并提供可视化性能与缓存剖析：
