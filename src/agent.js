@@ -20,6 +20,7 @@ import { DeadEndBuffer } from './dead-end-memory.js';
 import { AgentFlowMachine } from './execution-flow.js';
 import { ReflexionEngine } from './reflexion-engine.js';
 import { analyzeToolSurface } from './tool-router.js';
+import { ExecutionSpanTree, createStandardMiddlewarePipeline } from './middleware-pipeline.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
@@ -551,6 +552,9 @@ export class Agent {
         this.flow = new AgentFlowMachine();
         // 2.52.0：Reflexion 自我反思、检查点回滚顾问与程序化经验蒸馏引擎
         this.reflexion = new ReflexionEngine();
+        // 2.53.0：可组合 Agent 中间件管道与结构化嵌套 Span 追踪器
+        this.middleware = createStandardMiddlewarePipeline();
+        this.spanTree = new ExecutionSpanTree();
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
         // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
@@ -1420,6 +1424,7 @@ export class Agent {
         this.steerQueue = [];
         this.loopGuard.reset();
         this.flow.beginTurn();
+        this.middleware.beginTurn();
         this.turnStartedAt = ts;
         this.sentinelCloseNudged = false;
         this.sentinelSupervisor?.resetTurn();
@@ -1910,6 +1915,7 @@ export class Agent {
             // 进入下一轮前重置单轮保护计数，并对过长旧结果做零成本微压缩，保持新一轮上下文清爽
             this.loopGuard.reset();
         this.flow.beginTurn();
+        this.middleware.beginTurn();
             this.turnTools = this.turnExplore = 0;
             this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
             this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
@@ -1993,6 +1999,7 @@ export class Agent {
             // 进入下一波次前重置单轮保护计数，保持长程多波次不误触单轮限制
             this.loopGuard.reset();
         this.flow.beginTurn();
+        this.middleware.beginTurn();
             this.turnTools = this.turnExplore = 0;
             this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
             this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
@@ -2074,6 +2081,7 @@ export class Agent {
             // 新一轮目标续做重置单轮保护计数，避免长程数十轮做题把单轮重试/重复调用配额耗尽而中断
             this.loopGuard.reset();
         this.flow.beginTurn();
+        this.middleware.beginTurn();
             this.turnTools = this.turnExplore = 0;
             this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
             this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
@@ -2382,6 +2390,12 @@ export class Agent {
     }
     reflexionReport() {
         return this.reflexion.summary();
+    }
+    spanReport() {
+        return {
+            ...this.spanTree.summary(),
+            middleware: this.middleware.summary(),
+        };
     }
     toolSurfaceReport() {
         const used = new Set();
@@ -3421,6 +3435,15 @@ export class Agent {
                 },
             };
             let out;
+            const spanTarget = typeof input?.command === 'string'
+                ? input.command.trim().replace(/\s+/g, ' ').slice(0, 80)
+                : String(input?.file_path ?? input?.path ?? input?.url ?? '').trim().slice(-80);
+            const activeSpan = !this.o.phasePolicy
+                ? this.spanTree.startSpan({ name: tool.name, kind: tool.shell ? 'shell' : 'tool', parentId: this.parent ? this.subId : '', phase: this.flow.phase, turn: this.flow.turnIndex, target: spanTarget })
+                : null;
+            const preAdvisories = !this.o.phasePolicy
+                ? this.middleware.runBefore({ toolName: tool.name, input })
+                : [];
             try {
                 out = await this.raceWithAbort(
                     Promise.resolve().then(() => tool.run(input, ctx)),
@@ -3521,6 +3544,16 @@ export class Agent {
                 }
                 reflexionCritique = rx.critique;
             }
+            const postAdvisories = (!out.pending && !signal.aborted && !this.o.phasePolicy)
+                ? this.middleware.runAfter({ toolName: tool.name, input, isError: Boolean(out.isError), durationMs: Date.now() - t0 })
+                : [];
+            const mwAdvisories = [...preAdvisories, ...postAdvisories];
+            if (activeSpan && !out.pending) {
+                this.spanTree.finishSpan(activeSpan.id, {
+                    status: signal.aborted ? 'aborted' : out.isError ? 'error' : 'ok',
+                    advisories: mwAdvisories,
+                });
+            }
             // 后台子 agent：界面上这一步保持“运行中”，完成时再更新
             if (!out.pending) {
                 ended = true;
@@ -3587,6 +3620,8 @@ export class Agent {
                     content = content ? `${content}\n${flowNudge}` : flowNudge;
                 if (reflexionCritique)
                     content = content ? `${content}\n${reflexionCritique}` : reflexionCritique;
+                if (mwAdvisories.length)
+                    content = content ? `${content}\n${mwAdvisories.join('\n')}` : mwAdvisories.join('\n');
                 if (!content)
                     content = '(empty)';
             }

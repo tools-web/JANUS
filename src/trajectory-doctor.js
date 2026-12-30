@@ -49,6 +49,7 @@ export function analyzeSessionTrajectory({
     flow = null,
     reflexion = null,
     toolSurface = null,
+    spans = null,
     now = Date.now(),
 } = {}) {
     const allMessages = [...(Array.isArray(archived) ? archived : []), ...(Array.isArray(messages) ? messages : [])];
@@ -303,6 +304,17 @@ export function analyzeSessionTrajectory({
             action: '避免在多文件改动上继续叠加猜测补丁；建议点击上一轮用户消息的「回滚」回到最近绿灯检查点后重新切入。',
         });
     }
+    if (spans?.middleware?.recentAlerts?.length) {
+        const lastAlert = spans.middleware.recentAlerts[spans.middleware.recentAlerts.length - 1];
+        prescriptions.push({
+            level: lastAlert.level || 'medium',
+            code: `MIDDLEWARE_${lastAlert.code || 'ALERT'}`,
+            title: `中间件护栏触发：${lastAlert.message || lastAlert.code}`,
+            action: lastAlert.code === 'EGRESS_SECRET_RISK'
+                ? '请核查外发请求参数中是否误带明文密钥或 Token，改用环境变量或先做脱敏处理。'
+                : '对同一文件反复零散修改会拉高失败率与上下文膨胀，建议先整体 Read 后使用单次多处 Edit(edits=[...]) 合并改动。',
+        });
+    }
     if (!prescriptions.length) {
         prescriptions.push({
             level: 'ok',
@@ -339,6 +351,7 @@ export function analyzeSessionTrajectory({
         ...(flow ? { flow } : {}),
         ...(reflexion ? { reflexion } : {}),
         ...(toolSurface ? { toolSurface } : {}),
+        ...(spans ? { spans } : {}),
         tools: {
             totalCalls: toolCallsTotal,
             totalErrors: toolErrorsTotal,

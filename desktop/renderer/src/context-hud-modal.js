@@ -215,6 +215,45 @@ export function openContextHudModal(sid, hooks = {}) {
                     h('div', { class: 'chud-rx-list' }, ...rows)));
             }
         }
+        // 2.53.0：显式执行状态机 / Reflexion 自我反思 / 工具面健康度 / 中间件与嵌套 Span 遥测控制室
+        const fl = audit?.flow;
+        const rxm = audit?.reflexion;
+        const tsf = audit?.toolSurface;
+        const sp = audit?.spans;
+        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans) {
+            const archRows = [];
+            if (fl?.totalSteps) {
+                const gateTxt = fl.verificationGate === 'passed' ? '已验通过' : fl.verificationGate === 'failed' ? '验收未过' : fl.verificationGate === 'unverified' ? '待验收' : '无代码改动';
+                const flTone = fl.verificationGate === 'failed' ? 'bad' : fl.verificationGate === 'unverified' ? 'warn' : 'ok';
+                archRows.push(h('div', { class: `chud-rx ${flTone}` },
+                    h('b', null, `执行状态机：当前 ${fl.phase} · 共 ${fl.totalSteps} 步 · 改动 ${fl.modifiedFileCount || 0} 文件 · 门禁「${gateTxt}」`),
+                    fl.nextAction ? h('p', null, `建议下一步：${fl.nextAction}`) : null));
+            }
+            if (rxm && (rxm.critiquesIssued > 0 || rxm.lessonCount > 0 || rxm.rollbackAdvisories > 0)) {
+                const rxTone = rxm.rollbackAdvisories > 0 ? 'bad' : rxm.lessonCount > 0 ? 'ok' : 'info';
+                archRows.push(h('div', { class: `chud-rx ${rxTone}` },
+                    h('b', null, `Reflexion 反思引擎：反思 ${rxm.critiquesIssued || 0} 次 · 回滚建议 ${rxm.rollbackAdvisories || 0} 次 · 已蒸馏程序化经验 ${rxm.lessonCount || 0} 条`),
+                    rxm.recentLessons?.length ? h('p', null, `最近经验：${rxm.recentLessons.slice(-2).map(l => `[${l.category}] ${l.resolvedBy}`).join('；')}`) : null));
+            }
+            if (tsf?.totalTools) {
+                const tsTone = tsf.status === 'overloaded' ? 'bad' : tsf.status === 'elevated' ? 'warn' : 'ok';
+                archRows.push(h('div', { class: `chud-rx ${tsTone}` },
+                    h('b', null, `工具面健康度（${tsf.status}）：挂载 ${tsf.totalTools} 项工具（含 MCP ${tsf.mcpCount || 0} 项 / 未使用 ${tsf.unusedMcpCount || 0} 项）· 约占上下文 ${tsf.schemaPct || 0}%`)));
+            }
+            if (sp?.totalSpans) {
+                const mwAlerts = sp.middleware?.alertCount || 0;
+                const spTone = mwAlerts > 0 ? 'warn' : sp.errorSpans > 0 ? 'info' : 'ok';
+                const slowTop = sp.slowest?.[0];
+                archRows.push(h('div', { class: `chud-rx ${spTone}` },
+                    h('b', null, `Span 追踪与中间件：${sp.totalSpans} 条调用 Span · P50 ${sp.p50Ms || 0}ms / P95 ${sp.p95Ms || 0}ms · 护栏告警 ${mwAlerts} 次`),
+                    slowTop ? h('p', null, `最慢调用：${slowTop.name}${slowTop.target ? ` (${slowTop.target})` : ''} · ${slowTop.durationMs}ms`) : null));
+            }
+            if (archRows.length) {
+                sections.push(h('div', { class: 'chud-sec' },
+                    h('h4', null, 'Agent 架构控制室（状态机 · Reflexion · 工具面 · Span 追踪）'),
+                    h('div', { class: 'chud-rx-list' }, ...archRows)));
+            }
+        }
         const rx = Array.isArray(audit?.prescriptions) ? audit.prescriptions : [];
         if (rx.length) {
             sections.push(h('div', { class: 'chud-sec' },

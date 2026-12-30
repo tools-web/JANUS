@@ -1,5 +1,19 @@
 # 版本说明
 
+## 2.53.0 · 2026-12-30 · 可组合 Agent 中间件管道 · 嵌套 Span 追踪器 · Studio UI v5 全站液态玻璃 Bento 控制室
+
+进一步将 Agent 运行时治理与可观测性模块化，并将液态玻璃 Bento 设计系统覆盖至全站所有二级工作面：
+
+- **可组合 Agent 中间件管道与结构化嵌套 Span 追踪器**（`src/middleware-pipeline.js`、`src/agent.js`、`src/trajectory-doctor.js`、`desktop/main/main.js`）：
+  - 新增 `AgentMiddlewarePipeline`，支持按优先级注册/移除确定性 `beforeTool` / `afterTool` 钩子并做安全异常隔离；
+  - 内置两层零开销生产护栏：`write_storm_guard` 检测单轮对同一文件 ≥8 次高频连续覆写并发出 `[Middleware · WRITE_STORM]` 批处理建议；`egress_dlp_guard` 在外发 `WebFetch`/`WebSearch`/`Browser`/HTTP 命令参数中发现明文私钥或 API Token 时发出 `[Middleware · EGRESS_SECRET_RISK]` 脱敏警告；
+  - 新增 `ExecutionSpanTree` 结构化嵌套 Span 环（上限 120 条，零敏感原文留存），实时计算 P50 / P95 耗时、最慢调用 Top-3 与失败因果链，接入 `agent.spanReport()` 与 `trajectory-doctor` 处方。
+- **`/context` Agent 架构控制室遥测升级**（`desktop/renderer/src/context-hud-modal.js`）：
+  - 新增「Agent 架构控制室」板块，直观汇聚展示执行状态机阶段与门禁、Reflexion 反思与已蒸馏程序化经验、工具面 Schema 占比健康度以及嵌套 Span P50/P95 与中间件告警。
+- **Studio UI v5 全站液态玻璃 Bento 质感统一**（`desktop/renderer/janus-studio-ui.css`）：
+  - 将项目页（`.pcard2`）、定时任务页（`.trow`）、`/context` 控制室（`.chud-tile` / `.chud-rx` / `.chud-tbar`）与运行时洞察弹窗（`.ri-tabs` / `.ri-shield-hero` / `.ri-row`）全面升级为带 1px 顶部高光棱线、角落微光晕与平滑微浮反馈的液态玻璃 Bento 卡片体系。
+- **测试**：新增 `test/janus-2530.test.mjs`，端到端验证 `AgentMiddlewarePipeline` 优先级与 `WRITE_STORM`/`EGRESS_SECRET_RISK` 护栏、`ExecutionSpanTree` P50/P95 与失败因果链、`Agent.runTools()` 集成、`trajectory-doctor` 中间件处方及 `/context` 控制室与 Studio UI v5 样式接入。
+
 ## 2.52.0 · 2026-12-30 · Reflexion 反思回滚引擎 · 动态语义工具路由 · Studio UI v4 旗舰指挥台重构
 
 融合最新 Agentic 工程架构范式（双环 Reflexion 反思、检查点回滚恢复、程序化经验蒸馏与动态语义工具路由），并对首屏与对话界面完成 **Studio UI v4 旗舰指挥台**重构：

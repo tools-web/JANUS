@@ -2320,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.52.0（2026-12-30）'),
+        ...section('本版更新 · 2.53.0（2026-12-30）'),
+        group(
+            row('可组合 Agent 中间件管道与嵌套 Span 追踪引擎', '新增 src/middleware-pipeline.js 并接入 Agent.runTool()：支持洋葱模型按优先级注册 beforeTool/afterTool 确定性护栏中间件（内置单轮同文件 >=8 次高频覆写风暴 WRITE_STORM 拦截与外发请求明文私钥/Token EGRESS_SECRET_RISK 预警），同步通过 ExecutionSpanTree 自动记录全链路调用 Span、P50/P95 延迟与失败因果链。'),
+            row('/context Agent 架构控制室遥测升级', '在 /context HUD 弹窗中新增「Agent 架构控制室」板块，实时透出执行状态机阶段与门禁、Reflexion 反思与已蒸馏程序化经验、工具面 Schema 占比健康度以及嵌套 Span P50/P95 延迟与中间件告警。'),
+            row('Studio UI v5 全站液态玻璃 Bento 质感统一', '将项目页（.pcard2）、定时任务页（.trow）、/context 控制室仪表盘（.chud-tile/.chud-rx）与运行时洞察弹窗（.ri-tabs/.ri-shield-hero）全面升级为带 1px 顶部高光棱线、角落柔光渐晕与平滑微浮反馈的液态玻璃 Bento 卡片体系。'),
+        ),
+        ...section('2.52.0（2026-12-30）'),
         group(
             row('Reflexion 自我反思、检查点回滚顾问与程序化经验蒸馏', '新增 src/reflexion-engine.js 接入 Agent 运行时与上下文压缩：连续工具失败或验收未过时自动生成零缓存击穿的尾部 <reflexion-critique> 根因反思块；多文件改动后连续 2 次验证失败自动触发 [Rollback Advisory] 引导回滚至最近绿灯检查点；修复转绿后自动蒸馏可复用程序化经验（<procedural-lessons>）跨压缩防回退。'),
             row('动态语义工具路由与工具面过载诊断（ToolIntentRouter）', '新增 src/tool-router.js 对内置与 MCP 工具按 7 大能力域做意图相关性路由排序与 Schema Token 占比体检，并接入 trajectory-doctor（TOOL_OVERLOAD_RISK）提示关闭闲置 MCP 降低输入膨胀。'),

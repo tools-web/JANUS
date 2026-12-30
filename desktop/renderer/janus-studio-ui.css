@@ -1,8 +1,9 @@
 /* ============================================================================
-   JANUS v2.52.0 · Studio UI v4 旗舰级 Agentic 指挥台与全界面精工设计系统
+   JANUS v2.53.0 · Studio UI v5 全站液态玻璃 Bento 控制室设计系统
    - 首屏 Agentic Command Center：能力遥测条 + 4 格语义快速启动任务矩阵 + Bento 磨砂双卡
    - 彻底接管旧版扁平化 !important 规则：渐变新建 CTA、磨砂审批卡、浮层菜单、Work/Chat 切换胶囊
-   - 对话流 AI 身份徽标、悬浮磨砂消息操作条、实时 5 阶段执行流水线、语义工具色标与工作台精修
+   - 对话流 AI 身份徽标、悬浮磨砂操作胶囊、实时 5 阶段执行流水线、语义工具色标、IDE 级代码与 Diff
+   - 全站二级界面统一液态玻璃 Bento 质感：项目页、定时任务页、/context 控制室 HUD、运行时洞察与工作流库
    ============================================================================ */
 
 /* ---------- 1. 四套表面材质令牌（studio / aurora / obsidian / paper） ---------- */
@@ -1826,6 +1827,119 @@
   border-color: var(--line-strong);
 }
 
+/* ---------- 10b. Studio UI v5 全站液态玻璃 Bento 二级界面（项目页 · 定时任务 · /context 控制室 · 运行时洞察） ---------- */
+.page-view {
+  background-image: var(--studio-chat-glow, none);
+  background-repeat: no-repeat;
+  background-size: 100% 260px;
+}
+.page-head-title h1 {
+  letter-spacing: -0.03em;
+  font-weight: 660;
+}
+.page-search-box {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--studio-card-edge);
+  transition: border-color 140ms ease, box-shadow 150ms ease;
+}
+.page-search-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.pcard2 {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  border-top: 1px solid color-mix(in srgb, #fff 14%, var(--line-strong));
+  background:
+    radial-gradient(220px 90px at 14% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--raised) 80%, transparent), color-mix(in srgb, var(--surface) 92%, transparent));
+  box-shadow: var(--studio-elev);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform 160ms cubic-bezier(.22, 1, .36, 1), border-color 150ms ease, box-shadow 160ms ease;
+}
+.pcard2:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  box-shadow: var(--studio-elev-hover);
+}
+.pcard2 .pcard-ic {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: var(--studio-card-edge);
+}
+.trow {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  box-shadow: var(--studio-elev);
+  transition: border-color 140ms ease, transform 130ms ease, box-shadow 150ms ease;
+}
+.trow:hover {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line-strong));
+  box-shadow: var(--studio-elev-hover);
+  transform: translateY(-1px);
+}
+/* /context HUD 控制室液态玻璃仪表盘 */
+.chud-grade {
+  border-radius: 12px;
+  box-shadow: var(--studio-elev);
+  font-variant-numeric: tabular-nums;
+}
+.chud-tile {
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  border-top: 1px solid color-mix(in srgb, #fff 12%, var(--line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--raised) 82%, transparent), color-mix(in srgb, var(--surface) 92%, transparent));
+  box-shadow: var(--studio-elev);
+  font-variant-numeric: tabular-nums;
+}
+.chud-rx {
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  box-shadow: var(--studio-card-edge);
+}
+.chud-tbar > i {
+  background: linear-gradient(90deg, var(--accent), #22d3ee);
+  border-radius: 999px;
+}
+/* 运行时洞察弹窗（交付物 / AgentShield / 本能记忆） */
+.ri-tabs {
+  padding: 3px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--sunken) 85%, transparent);
+  border: 1px solid var(--line);
+}
+.ri-tab {
+  border-radius: 8px;
+  transition: background 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+.ri-tab.on {
+  background: var(--raised);
+  box-shadow: var(--studio-elev);
+}
+.ri-shield-hero {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(240px 100px at 12% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 72%),
+    color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow: var(--studio-elev);
+}
+.ri-row {
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.ri-row:hover {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
 /* ---------- 11. 高密专业模式（data-density="compact"） ---------- */
 :root[data-density="compact"] .srow { height: 26px; }
 :root[data-density="compact"] .nav-item { height: 27px; font-size: 12.5px; }
@@ -1881,6 +1995,8 @@
   .start-workspace .start-mission:hover,
   .start-workspace .start-hero-chip:hover,
   .start-workspace .start-activity:hover,
+  .pcard2:hover,
+  .trow:hover,
   .start-workspace .start-action:hover,
   .tw-preset-card:hover,
   .wf-card:hover,
