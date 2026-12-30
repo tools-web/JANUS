@@ -220,7 +220,8 @@ export function openContextHudModal(sid, hooks = {}) {
         const rxm = audit?.reflexion;
         const tsf = audit?.toolSurface;
         const sp = audit?.spans;
-        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans) {
+        const bg = audit?.budget;
+        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans || bg?.usedTokens) {
             const archRows = [];
             if (fl?.totalSteps) {
                 const gateTxt = fl.verificationGate === 'passed' ? '已验通过' : fl.verificationGate === 'failed' ? '验收未过' : fl.verificationGate === 'unverified' ? '待验收' : '无代码改动';
@@ -228,6 +229,11 @@ export function openContextHudModal(sid, hooks = {}) {
                 archRows.push(h('div', { class: `chud-rx ${flTone}` },
                     h('b', null, `执行状态机：当前 ${fl.phase} · 共 ${fl.totalSteps} 步 · 改动 ${fl.modifiedFileCount || 0} 文件 · 门禁「${gateTxt}」`),
                     fl.nextAction ? h('p', null, `建议下一步：${fl.nextAction}`) : null));
+            }
+            if (bg && (bg.usedTokens > 0 || bg.avgBurnPerTurn > 0)) {
+                const bgTone = bg.reserveStatus === 'reserve_low' ? 'bad' : bg.reserveStatus === 'caution' ? 'warn' : 'ok';
+                archRows.push(h('div', { class: `chud-rx ${bgTone}` },
+                    h('b', null, `PEVR 预算守卫：剩余 ${bg.remainingPct ?? 100}%（${fmtTokens(bg.remainingTokens || 0)}）· 均耗 ~${fmtTokens(bg.avgBurnPerTurn || 0)}/轮${bg.estimatedTurnsRemaining != null ? ` · 预估可续航 ${bg.estimatedTurnsRemaining} 轮` : ''}${bg.burnSpikes ? ` · 峰值 ${bg.burnSpikes} 次` : ''}`)));
             }
             if (rxm && (rxm.critiquesIssued > 0 || rxm.lessonCount > 0 || rxm.rollbackAdvisories > 0)) {
                 const rxTone = rxm.rollbackAdvisories > 0 ? 'bad' : rxm.lessonCount > 0 ? 'ok' : 'info';

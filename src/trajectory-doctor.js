@@ -50,6 +50,7 @@ export function analyzeSessionTrajectory({
     reflexion = null,
     toolSurface = null,
     spans = null,
+    budget = null,
     now = Date.now(),
 } = {}) {
     const allMessages = [...(Array.isArray(archived) ? archived : []), ...(Array.isArray(messages) ? messages : [])];
@@ -315,6 +316,24 @@ export function analyzeSessionTrajectory({
                 : '对同一文件反复零散修改会拉高失败率与上下文膨胀，建议先整体 Read 后使用单次多处 Edit(edits=[...]) 合并改动。',
         });
     }
+    if (budget && typeof budget === 'object') {
+        if (budget.reserveStatus === 'reserve_low') {
+            prescriptions.push({
+                level: 'high',
+                code: 'BUDGET_VERIFY_RESERVE_LOW',
+                title: `剩余上下文预算紧张（仅剩 ${budget.remainingPct}%，预估还可跑 ${budget.estimatedTurnsRemaining ?? 0} 轮）`,
+                action: '建议冻结新功能改动，立即运行验收测试并执行 /compact 生成结构化交接蓝图。',
+            });
+        }
+        else if ((budget.burnSpikes || 0) > 0) {
+            prescriptions.push({
+                level: 'low',
+                code: 'BUDGET_BURN_SPIKE',
+                title: `检测到 ${budget.burnSpikes} 次单轮高 Token 燃烧峰值（均耗 ~${budget.avgBurnPerTurn || 0} tokens/轮）`,
+                action: '避免全量 Read 超大文件或输出未过滤日志；优先使用 RepoMap / Grep / offset+limit 分段读取。',
+            });
+        }
+    }
     if (!prescriptions.length) {
         prescriptions.push({
             level: 'ok',
@@ -352,6 +371,7 @@ export function analyzeSessionTrajectory({
         ...(reflexion ? { reflexion } : {}),
         ...(toolSurface ? { toolSurface } : {}),
         ...(spans ? { spans } : {}),
+        ...(budget ? { budget } : {}),
         tools: {
             totalCalls: toolCallsTotal,
             totalErrors: toolErrorsTotal,

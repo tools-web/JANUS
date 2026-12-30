@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.53.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.54.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.54.0**　**PEVR 预算感知合约调度器 · FinOps 燃速守卫 · Studio UI v6 全站液态玻璃精修**：新增 **`AgentBudgetGovernor`（`src/plan-contract.js`）**实时追踪单轮 Token 燃烧速率与预估剩余续航轮次，默认预留 18% 验收预算池（触发 `VERIFY_RESERVE_LOW` / `BURN_SPIKE` 诊断并直连 `/context` 控制室与 `trajectory-doctor`）且支持显式执行合约门禁；同步推出 **Studio UI v6**，完成多智能体团队工作台（`Alt+T`）、命令中心（`Ctrl+K`）与全站表单控件的液态玻璃高光棱线精修。
 
 **v2.53.0**　**可组合 Agent 中间件管道 · 嵌套 Span 追踪器 · Studio UI v5 全站液态玻璃 Bento 控制室**：新增 **`AgentMiddlewarePipeline` 与 `ExecutionSpanTree`（`src/middleware-pipeline.js`）**，提供洋葱模型按优先级注册的确定性中间件护栏（内置单轮高频覆写风暴 `WRITE_STORM` 检测与外发参数凭据 `EGRESS_SECRET_RISK` 预警）及结构化嵌套 Span 延迟/P50·P95/失败因果链追踪；升级 **`/context` HUD 架构控制室**直观呈现状态机、Reflexion 经验、工具面健康度与 Span 延迟，并将 **Studio UI v5 液态玻璃 Bento 体系**覆盖至项目页、定时任务页、体检控制室与运行时洞察全站界面。
 

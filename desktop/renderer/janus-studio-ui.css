@@ -1,9 +1,7 @@
 /* ============================================================================
-   JANUS v2.53.0 · Studio UI v5 全站液态玻璃 Bento 控制室设计系统
-   - 首屏 Agentic Command Center：能力遥测条 + 4 格语义快速启动任务矩阵 + Bento 磨砂双卡
-   - 彻底接管旧版扁平化 !important 规则：渐变新建 CTA、磨砂审批卡、浮层菜单、Work/Chat 切换胶囊
-   - 对话流 AI 身份徽标、悬浮磨砂操作胶囊、实时 5 阶段执行流水线、语义工具色标、IDE 级代码与 Diff
-   - 全站二级界面统一液态玻璃 Bento 质感：项目页、定时任务页、/context 控制室 HUD、运行时洞察与工作流库
+   JANUS v2.54.0 · Studio UI v6 全站液态玻璃 Bento 旗舰设计系统
+   - 首屏 Agentic Command Center、实时 5 阶段流水线、语义时间线步骤卡、AI 身份徽标与悬浮操作胶囊
+   - 彻底接管旧版扁平化 !important 规则，全站统一液态玻璃 Bento（项目页/定时任务/控制室/团队/命令中心/工作流库）
    ============================================================================ */
 
 /* ---------- 1. 四套表面材质令牌（studio / aurora / obsidian / paper） ---------- */
@@ -1714,13 +1712,30 @@
 }
 .cc-window {
   background: var(--glass) !important;
-  backdrop-filter: blur(24px) saturate(145%);
-  -webkit-backdrop-filter: blur(24px) saturate(145%);
-  border-radius: 16px !important;
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.52), var(--studio-card-edge) !important;
+  backdrop-filter: blur(26px) saturate(155%);
+  -webkit-backdrop-filter: blur(26px) saturate(155%);
+  border: 1px solid var(--line-strong) !important;
+  border-top: 1px solid color-mix(in srgb, #fff 18%, var(--line-strong)) !important;
+  border-radius: 17px !important;
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.56), var(--studio-card-edge) !important;
+}
+.cc-field {
+  border-bottom: 1px solid var(--line-soft);
+}
+.cc-tabs {
+  padding-top: 8px;
+}
+.cc-result {
+  border: 1px solid transparent;
+  transition: background 120ms ease, border-color 120ms ease;
 }
 .cc-result[aria-selected=true] {
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
   box-shadow: inset 3px 0 0 var(--accent), var(--studio-card-edge);
+}
+.cc-result[aria-selected=true] .cc-symbol {
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  box-shadow: 0 0 12px -2px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .dialog,
 .settings {
@@ -1797,13 +1812,34 @@
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
 }
+.tw-tabs {
+  padding: 3px;
+  border-bottom: none;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--sunken) 84%, transparent);
+  border: 1px solid var(--line);
+}
+.tw-tab {
+  border-radius: 8px;
+}
+.tw-tab.on {
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line-strong));
+  box-shadow: var(--studio-elev);
+}
 .tw-banner {
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--accent) 6%, var(--raised));
-  box-shadow: var(--studio-card-edge);
+  border-radius: 14px;
+  border-top: 1px solid color-mix(in srgb, #fff 14%, var(--line-strong));
+  background:
+    radial-gradient(280px 100px at 12% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 72%),
+    color-mix(in srgb, var(--raised) 86%, transparent);
+  box-shadow: var(--studio-elev);
 }
 .tw-progress-fill {
   background: linear-gradient(90deg, var(--accent), #22c55e);
+}
+.tw-spark-bar {
+  border-radius: 3px 3px 1px 1px;
 }
 .tw-preset-card,
 .tw-col,
@@ -1811,20 +1847,37 @@
 .tw-analytics,
 .tw-member,
 .panel-team-dock {
-  border-radius: 12px;
-  box-shadow: var(--studio-card-edge);
-}
-.tw-preset-card:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  border-radius: 13px;
+  border-top: 1px solid color-mix(in srgb, #fff 10%, var(--line));
   box-shadow: var(--studio-elev);
 }
+.tw-preset-card:hover {
+  transform: translateY(-1.5px);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line-strong));
+  box-shadow: var(--studio-elev-hover);
+}
 .tw-task {
-  border-radius: 10px;
+  border-radius: 11px;
+  box-shadow: var(--studio-card-edge);
   transition: border-color 130ms ease, box-shadow 140ms ease, transform 120ms ease;
 }
 .tw-task:hover {
-  border-color: var(--line-strong);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line-strong));
+  transform: translateY(-0.5px);
+}
+/* 表单控件统一精工边框与焦点光环 */
+.input,
+.select,
+.textarea {
+  border-radius: 9px;
+  transition: border-color 140ms ease, box-shadow 150ms ease, background 140ms ease;
+}
+.input:focus,
+.select:focus,
+.textarea:focus {
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: none;
 }
 
 /* ---------- 10b. Studio UI v5 全站液态玻璃 Bento 二级界面（项目页 · 定时任务 · /context 控制室 · 运行时洞察） ---------- */

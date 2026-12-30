@@ -2320,7 +2320,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.53.0（2026-12-30）'),
+        ...section('本版更新 · 2.54.0（2026-12-30）'),
+        group(
+            row('PEVR 预算感知合约调度器与 FinOps 燃速守卫（AgentBudgetGovernor）', '新增 src/plan-contract.js 并接入 Agent 运行时、trajectory-doctor 与 /context 控制室：实时追踪每轮 Token 燃速与预估续航轮次，预留 18% 验收预算池（不足且有未验收改动时触发 VERIFY_RESERVE_LOW 提醒），检测单轮高燃烧峰值（BURN_SPIKE），并支持结构化任务执行合约门禁评估。'),
+            row('Studio UI v6：多智能体团队工作台、命令中心与全站表单液态玻璃精修', '全面升级 Alt+T 团队工作台（分段玻璃标签栏、顶部微光横幅、悬浮任务卡）、Ctrl+K 命令中心（磨砂晶体弹窗、发光高亮图标）以及全站输入框/下拉控件的精致焦点光环与 1px 高光棱线。'),
+        ),
+        ...section('2.53.0（2026-12-30）'),
         group(
             row('可组合 Agent 中间件管道与嵌套 Span 追踪引擎', '新增 src/middleware-pipeline.js 并接入 Agent.runTool()：支持洋葱模型按优先级注册 beforeTool/afterTool 确定性护栏中间件（内置单轮同文件 >=8 次高频覆写风暴 WRITE_STORM 拦截与外发请求明文私钥/Token EGRESS_SECRET_RISK 预警），同步通过 ExecutionSpanTree 自动记录全链路调用 Span、P50/P95 延迟与失败因果链。'),
             row('/context Agent 架构控制室遥测升级', '在 /context HUD 弹窗中新增「Agent 架构控制室」板块，实时透出执行状态机阶段与门禁、Reflexion 反思与已蒸馏程序化经验、工具面 Schema 占比健康度以及嵌套 Span P50/P95 延迟与中间件告警。'),

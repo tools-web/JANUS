@@ -1,5 +1,16 @@
 # 版本说明
 
+## 2.54.0 · 2026-12-30 · PEVR 预算感知合约调度器 · FinOps 燃速守卫 · Studio UI v6 全站液态玻璃精修
+
+引入 Plan-Execute-Verify-Replan 预算治理层并完成团队工作台、命令中心与全站控件的最终视觉闭环：
+
+- **PEVR 预算感知合约调度器与 FinOps 燃速守卫**（`src/plan-contract.js`、`src/agent.js`、`src/trajectory-doctor.js`、`desktop/main/main.js`、`desktop/renderer/src/context-hud-modal.js`）：
+  - 新增 `AgentBudgetGovernor` 实时统计每轮 Token 燃速（`avgBurnPerTurn`）、预估剩余续航轮次（`estimatedTurnsRemaining`）与 18% 验收预留池状态（`reserveStatus`）；
+  - 当剩余上下文低于 18% 且存在未验收代码改动时生成 `[Budget Governor · VERIFY_RESERVE_LOW]` 提前收口提醒；单轮消耗突增 ≥24k 且超剩余 35% 时记为 `BURN_SPIKE`；支持显式 `AgentContract`（`goal` / `maxSteps` / `maxTokens` / `requireVerified`）确定性状态判定，并完整接入 `trajectory-doctor` 与 `/context` 架构控制室。
+- **Studio UI v6：多智能体团队工作台、命令中心与全站表单液态玻璃精修**（`desktop/renderer/janus-studio-ui.css`）：
+  - 升级 `Alt+T` 多智能体工作台（分段磨砂标签栏、顶部微光横幅、悬浮卡片棱线）、`Ctrl+K` 命令中心（高透晶体浮窗、发光选中图标）以及全站 `.input`/`.select`/`.textarea` 焦点光环与 1px 顶部高光棱线。
+- **测试**：新增 `test/janus-2540.test.mjs`，端到端验证 `AgentBudgetGovernor` 燃速/预留池/燃烧峰值/合约评估、`Agent.budgetReport()`、`trajectory-doctor` 预算处方及 `/context` 预算控制室与 Studio UI v6 样式接入。
+
 ## 2.53.0 · 2026-12-30 · 可组合 Agent 中间件管道 · 嵌套 Span 追踪器 · Studio UI v5 全站液态玻璃 Bento 控制室
 
 进一步将 Agent 运行时治理与可观测性模块化，并将液态玻璃 Bento 设计系统覆盖至全站所有二级工作面：

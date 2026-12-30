@@ -21,6 +21,7 @@ import { AgentFlowMachine } from './execution-flow.js';
 import { ReflexionEngine } from './reflexion-engine.js';
 import { analyzeToolSurface } from './tool-router.js';
 import { ExecutionSpanTree, createStandardMiddlewarePipeline } from './middleware-pipeline.js';
+import { AgentBudgetGovernor } from './plan-contract.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
@@ -555,6 +556,8 @@ export class Agent {
         // 2.53.0：可组合 Agent 中间件管道与结构化嵌套 Span 追踪器
         this.middleware = createStandardMiddlewarePipeline();
         this.spanTree = new ExecutionSpanTree();
+        // 2.54.0：PEVR 预算感知合约调度器与 FinOps 燃速守卫
+        this.budgetGovernor = new AgentBudgetGovernor({ contextWindow: o.provider?.r?.contextWindow || 128_000 });
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
         // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
@@ -2397,6 +2400,10 @@ export class Agent {
             middleware: this.middleware.summary(),
         };
     }
+    budgetReport() {
+        this.budgetGovernor.setContextWindow(this.provider?.r?.contextWindow || 128_000);
+        return this.budgetGovernor.summary();
+    }
     toolSurfaceReport() {
         const used = new Set();
         for (const m of this.messages ?? []) {
@@ -2705,6 +2712,16 @@ export class Agent {
                 this.lastSpeed = { ...res.timings, at: Date.now() };
             this.lastReplyAt = Date.now();
             this.cacheTracker.afterResponse(res.usage, pendingCacheCheck, this.lastReplyAt);
+            this.budgetGovernor.setContextWindow(this.provider?.r?.contextWindow || 128_000);
+            this.budgetGovernor.observeUsage({
+                activeContextTokens: this.lastContext || estimateTokens(this.messages),
+                turnInput: res.usage?.input || 0,
+                turnOutput: res.usage?.output || 0,
+                turnCacheRead: res.usage?.cacheRead || 0,
+                verificationGate: this.flow?.verificationGate || 'none',
+                modifiedFileCount: this.flow?.modifiedFiles?.size || 0,
+                totalSteps: this.flow?.totalSteps || 0,
+            });
             const dsSavings = estimateDeepSeekCacheSavings(res.usage, this.provider.r?.model);
             this.root.lastCacheSavings = {
                 ...dsSavings,
