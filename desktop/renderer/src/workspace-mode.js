@@ -23,6 +23,7 @@ export const WORK_DOMAIN_MODES = [
         subtitle: '按意图自动切换编程工程、攻防安全与电子取证工作流',
         placeholder: '描述你想完成的任务，或输入 / 调用工作流、@ 引用文件…',
         cards: [
+            { id: 'agent-team-auto', icon: 'layers', tone: 'coding', label: '多智能体协作团队', sub: '一句话自动拆解 DAG · Pro+Flash 分层并发执行', workflowId: 'deepseek-agent-team', domain: 'code' },
             { id: 'code', icon: 'code', tone: 'coding', label: '编程开发', sub: '架构测绘、代码改造与确定性测试验收', workflowId: 'software-change', domain: 'code' },
             { id: 'ctf', icon: 'target', tone: 'security', label: '极速夺旗 / CTF', sub: '1 步直攻目标，免验证免探活，极速拿 Flag', workflowId: 'flag-rush', domain: 'ctf' },
             { id: 'awdp', icon: 'shield-check', tone: 'security', label: 'AWD / AWDP', sub: '原件基线巡检、安全补丁加固与回滚演练', workflowId: 'awdp-defense', domain: 'awdp' },

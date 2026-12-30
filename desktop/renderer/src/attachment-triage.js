@@ -47,6 +47,43 @@ const TRIAGE_RULES = [
             { label: '多层编码 / 密码分析', prompt: '请检查附加文件是否存在多层编码、密码学参数或弱口令保护，使用内置 CyberDecode / 脚本快速还原明文。' },
         ],
     },
+    {
+        id: 'source-code',
+        badge: '源码文件',
+        re: /\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|c|cc|cpp|h|hpp|cs|php|rb|sh|ps1|sql|vue|svelte)$/i,
+        chips: [
+            { label: '逻辑解读与 Bug 排查', prompt: '请通读附加源码的核心逻辑、边界条件与潜在并发/空值/异常处理隐患，给出精炼的改进建议。' },
+            { label: '编写回归单元测试', prompt: '请针对附加源码的关键分支与边界用例编写可直接运行的单元测试，并运行测试确认全绿。' },
+            { label: '安全审计', prompt: '请审计附加源码的注入、越权、路径遍历、命令执行与密钥泄露等安全风险，并给出最小修复补丁。' },
+        ],
+    },
+    {
+        id: 'log-crash',
+        badge: '运行日志 / 报错输出',
+        re: /\.(?:log|err|trace|crash)$/i,
+        chips: [
+            { label: '提取报错根因与时间线', prompt: '请分析附加日志中的异常错误、首次故障点与关键时间线，定位根因并给出最小修复步骤。' },
+            { label: '⚡ 转 /ralph 定位修复', prompt: '/ralph 根据附加日志定位根本原因并修复对应代码，直至相关测试全部通过' },
+        ],
+    },
+    {
+        id: 'data-table',
+        badge: '数据表 / 数据库',
+        re: /\.(?:csv|tsv|xlsx|xls|parquet|db|sqlite|sqlite3)$/i,
+        chips: [
+            { label: '数据结构与异常值分析', prompt: '请检视附加数据文件/数据库的字段结构、记录规模、空值与异常分布，输出核心统计摘要。' },
+            { label: '写 Python/SQL 清洗统计脚本', prompt: '请编写可直接运行的 Python 或 SQL 脚本对附加数据进行清洗、聚合统计与关键指标导出。' },
+        ],
+    },
+    {
+        id: 'config-infra',
+        badge: '配置 / 容器编排',
+        re: /^(?:Dockerfile|docker-compose[^/\\]*\.ya?ml|Makefile|Cargo\.toml|package\.json|pyproject\.toml)$|\.(?:ya?ml|toml|ini|conf|cfg|json|xml)$/i,
+        chips: [
+            { label: '配置健检与安全加固', prompt: '请检查附加配置文件的语法正确性、环境变量/端口/权限暴露风险与性能参数，给出可直接应用的优化建议。' },
+            { label: '排查环境与依赖冲突', prompt: '请对比附加配置与当前工作区环境，排查版本兼容、路径映射与启动失败隐患。' },
+        ],
+    },
 ];
 
 function nameOf(att) {

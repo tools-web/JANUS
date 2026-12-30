@@ -7,9 +7,10 @@ import { addChildToIndex, indexChildrenByParent } from './task-index.js';
 import { attachmentLabel } from './attachment-display.js';
 import { appendRoutineNotice, replaceNoticeNode, routineNotice } from './notice-bundle.js';
 import { computerAction, computerStep, computerStepDetail } from './computer-status.js';
+import { classifyErrorRecoveryActions } from './error-recovery.js';
 const NAMES = {
     Read: '读取', Edit: '编辑', Write: '写入', Bash: '命令', PowerShell: '命令', Grep: '搜索', Glob: '查找文件', RepoMap: '代码地图',
-    WebFetch: '抓取网页', WebSearch: '联网搜索', Task: '子 Agent', TodoWrite: '任务清单', AskUserQuestion: '提问', Browser: '浏览器', Skill: 'Skill',
+    WebFetch: '抓取网页', WebSearch: '联网搜索', Task: '子 Agent', AgentTeam: '协作团队', RalphCheck: 'Ralph 验收', TodoWrite: '任务清单', AskUserQuestion: '提问', Browser: '浏览器', Skill: 'Skill',
     GoalCheck: '目标检查', ToolSearch: '加载工具', WaitBackground: '等待后台命令', Computer: '电脑', ForensicsIndex: '检材检索', MobileForensics: '手机取证',
 };
 /** 内置 MCP 的中文名 */
@@ -19,7 +20,7 @@ export const toolName = (n) => NAMES[n] ?? n.replace(/^mcp__([^_]+)__/, (_, s) =
 const VERBS = {
     Read: ['正在读取', '已读取'], Edit: ['正在编辑', '已编辑'], Write: ['正在写入', '已写入'], Bash: ['正在运行', '已运行'], PowerShell: ['正在运行', '已运行'],
     Grep: ['正在搜索', '已搜索'], Glob: ['正在查找', '已查找'], RepoMap: ['正在绘制代码地图', '已绘制代码地图'], WebFetch: ['正在抓取', '已抓取'], WebSearch: ['正在联网搜索', '已联网搜索'],
-    Task: ['子 Agent 正在处理', '子 Agent 完成'], TodoWrite: ['更新任务清单', '已更新任务清单'], AskUserQuestion: ['正在提问', '已提问'],
+    Task: ['子 Agent 正在处理', '子 Agent 完成'], AgentTeam: ['正在编排协作团队', '更新了协作团队'], RalphCheck: ['正在运行 Ralph 验收', '完成了 Ralph 验收'], TodoWrite: ['更新任务清单', '已更新任务清单'], AskUserQuestion: ['正在提问', '已提问'],
     Browser: ['正在使用浏览器', '已使用浏览器'], Skill: ['正在加载 Skill', '已加载 Skill'],
     GoalCheck: ['正在检查目标', '检查了目标'], ToolSearch: ['正在加载工具', '已加载工具'], WaitBackground: ['正在等待后台命令', '等待了后台命令'], Computer: ['正在操作电脑', '操作了电脑'],
     ForensicsIndex: ['正在检索检材库', '已检索检材库'], MobileForensics: ['正在分析手机检材', '已分析手机检材'],
@@ -49,7 +50,7 @@ const BROWSER_VERBS = {
 /** 每类操作的图标 */
 const ICONS = {
     Read: 'file', Edit: 'file-edit', Write: 'file-plus', Bash: 'terminal', PowerShell: 'terminal', Grep: 'search', Glob: 'folder2', RepoMap: 'map',
-    WebFetch: 'globe', WebSearch: 'globe', Task: 'bot', TodoWrite: 'list', AskUserQuestion: 'info', Browser: 'monitor', Skill: 'book',
+    WebFetch: 'globe', WebSearch: 'globe', Task: 'bot', AgentTeam: 'layers', RalphCheck: 'target', TodoWrite: 'list', AskUserQuestion: 'info', Browser: 'monitor', Skill: 'book',
     GoalCheck: 'target', ToolSearch: 'plug', WaitBackground: 'clock', Computer: 'monitor', ForensicsIndex: 'search', MobileForensics: 'shield',
 };
 /** 目标检查没通过：是正常的结果（接着做），不按“失败”显示 */
@@ -106,7 +107,7 @@ const firstLine = (text) => {
 /** 卡片标题里的统计：动作 + 量词 */
 const COUNT = {
     Read: ['读取了', '个文件'], Edit: ['编辑了', '处'], Write: ['写入了', '个文件'], Bash: ['运行了', '条命令'], PowerShell: ['运行了', '条命令'],
-    Grep: ['搜索了', '次'], Glob: ['查找了', '次'], RepoMap: ['映射了', '次代码结构'], WebFetch: ['抓取了', '个网页'], Task: ['派出了', '个子 Agent'], Browser: ['操作浏览器', '次'],
+    Grep: ['搜索了', '次'], Glob: ['查找了', '次'], RepoMap: ['映射了', '次代码结构'], WebFetch: ['抓取了', '个网页'], Task: ['派出了', '个子 Agent'], AgentTeam: ['协调了', '次团队任务'], RalphCheck: ['执行了', '次 Ralph 验收'], Browser: ['操作浏览器', '次'],
     WebSearch: ['联网搜索了', '次'], Skill: ['加载了', '个 Skill'],
 };
 // Remember only the source last drawn into this mounted thinking body. A closed
@@ -979,8 +980,19 @@ export class Transcript {
                     const q = formatReplyQuote(it.text, sel && String(it.text ?? '').includes(sel) ? sel : '');
                     if (q) this.a.quoteReply(q);
                 }, 'sm') : null, Object.assign(iconBtn('refresh', '重新生成这一轮', () => !this.a.isRunning() && this.a.retry(), 'sm regen'), { hidden: !this.idle })));
-            case 'notice':
-                return h('div', { class: `notice ${it.level}`, 'data-routine': routineNotice(it) }, icon(it.level === 'info' ? 'info' : 'alert'), h('span', null, it.text), it.level === 'error' ? h('button', { class: 'btn sm retry-btn', hidden: true, onclick: () => !this.a.isRunning() && this.a.retry() }, icon('refresh'), '重试') : null);
+            case 'notice': {
+                const recActs = it.level === 'error' ? classifyErrorRecoveryActions(it.text) : [];
+                const recBar = recActs.length && this.a.recoverError
+                    ? h('div', { class: 'err-recovery-bar' }, ...recActs.map(act =>
+                        h('button', {
+                            type: 'button',
+                            class: 'err-rec-btn',
+                            onclick: () => this.a.recoverError(act.id, it.text),
+                        }, icon(act.icon), h('span', null, act.label)),
+                    ))
+                    : null;
+                return h('div', { class: `notice ${it.level}`, 'data-routine': routineNotice(it) }, icon(it.level === 'info' ? 'info' : 'alert'), h('span', null, it.text), it.level === 'error' ? h('button', { class: 'btn sm retry-btn', hidden: true, onclick: () => !this.a.isRunning() && this.a.retry() }, icon('refresh'), '重试') : null, recBar);
+            }
             case 'workflow': {
                 // Bind controls to the snapshot which supplied their labels.
                 const run = it.run;

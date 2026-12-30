@@ -7,5 +7,7 @@ export function applyAppearance(p) {
     d.dataset.width = p.width;
     d.dataset.motion = p.motion;
     d.dataset.view = p.view ?? 'normal';
-    d.dataset.accent = p.accent || '';
+    d.dataset.accent = p.accent || 'deepseek';
+    d.dataset.surfaceStyle = p.surfaceStyle || 'studio';
+    d.dataset.density = p.density || 'comfortable';
 }

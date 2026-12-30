@@ -1,5 +1,22 @@
 # 版本说明
 
+## 2.45.0 · 2026-12-30 · Studio UI 视觉重构与精细化大改 · 1-Click 报错恢复 · 自动 Pro→Flash 分层与附件即诊 v2
+
+围绕界面视觉质感跃迁与高频操作零摩擦体验，对桌面端整体视觉系统进行系统性重构，并补齐出错即恢复、云端自动快慢分层与日常开发附件即诊：
+
+- **Studio UI 视觉重构与精细化设计系统**（新增 `desktop/renderer/janus-studio-ui.css`，接入 `index.html`、`appearance.js`、`settings.js`、`rail.js`、`main.js`）：
+  - 全新设计 **3 套表面材质**（默认 `studio` 曜石深蓝灰/雪瓷白配星云微光与 1px 镜面顶边、`obsidian` 极简纯黑聚焦、`paper` 温润书房护眼）× **5 套 WCAG 校验强调色**（默认 `deepseek` 极光蓝、`green` 翡翠绿、`indigo` 星辰靛、`amber` 琥珀金、`rose` 珊瑚绯）× **2 套信息密度**（`comfortable` 舒展 / `compact` 高密专业），并修复旧深色模式 `--dom` 硬编码绿色问题让 5 套强调色贯通全局；
+  - 「设置 → 外观」升级为 **可视化材质预览画廊 + 5 色色板芯片**，所有改动即时生效免重启；最左栏主题图标新增 **右键外观快切菜单**（左键仍保持一键深浅切换）；
+  - 精细打磨全站界面细节：首屏 Bento 双卡面板与柔和星云氛围光晕、悬浮磨砂输入框（`backdrop-filter` + 焦点光环 + 渐变主发送按钮）、磨砂顶栏与数值等宽胶囊、左侧发光活跃条、精致代码块/Markdown 引用与表头、思考过程卡、协作工作台卡片及自定义细滚动条，完整适配 `reduced-motion` 与高对比度模式。
+- **1-Click 上下文报错恢复条 & 工具语义精修**（新增 `desktop/renderer/src/error-recovery.js`，接入 `transcript.js`、`main.js`、`workspace-mode.js`、`shortcuts-modal.js`）：
+  - 新增纯函数 `classifyErrorRecoveryActions()`，对话报错卡片自动按 5 大类错误（402 余额/配额、401/403 鉴权、413/context length 上下文超限、422/`reasoning_content` 思考链、429/503/超时拥堵）渲染 1-Click 恢复按钮（换模型、打开服务商设置、`/prune`、`/compact`、立即重试）；
+  - 对话流 `NAMES`/`VERBS`/`COUNT` 补齐 `AgentTeam`（「团队协作」）与 `RalphCheck`（「Ralph 验收」）专属显示；首页自动模式补入「多智能体协作团队」快捷卡，快捷键速查表同步更新 `/team`、`/ralph`、`/trajectory` 新语法。
+- **开箱即用云端 Pro → Flash 快模型自动分层**（`src/config.js`）：
+  - 新增 `defaultFastModelFor(main)` 并升级 `fastModelSpec()`：当用户未手填 `subagentModel` 时，云端旗舰主模型自动配对同族快模型承担只读探索与快速队员任务（`deepseek-v4-pro` → `deepseek-v4.1-flash`、`deepseek-reasoner` → `deepseek-chat`、`glm-5.4`/`glm-5.3` → `glm-5.3-flash`）；支持 `autoFastTier: false` 或 `subagentModel: 'inherit'` 显式关闭，对 Basalt/Strata 本机单槽模型严格返回 `undefined` 绝不跨云。
+- **附件拖入 0ms 智能即诊 v2：日常开发/日志/数据/运维全覆盖**（`desktop/renderer/src/attachment-triage.js`）：
+  - 在原有安全/逆向/取证规则之外新增 4 组日常高频规则：源代码（`.js/.ts/.py/.go/.rs/.java/.c` 等 → 走读架构/安全审查）、崩溃日志（`.log/.stacktrace` → 根因排查 + 一键 `/ralph` 自动修到全绿）、数据表/库（`.csv/.tsv/.parquet/.sqlite/.db` → 统计洞察/SQL 建表）、配置与基础设施（`Dockerfile/.yaml/.toml/.nginx/.env` → 配置审查与安全加固）。
+- **测试**：新增 `test/janus-2450.test.mjs`，端到端验证 `defaultFastModelFor`/`fastModelSpec` 自动分层与本地隔离、`classifyErrorRecoveryActions` 五类错误分流、附件分诊 v2 规则、Studio UI 视觉系统/材质预览/色板/右键快切与桌面端全接线。
+
 ## 2.44.0 · 2026-12-30 · 一键自动拆解启动 DAG · `/team`·`/ralph` 零弹窗直跑 · 输入框即诊 v3 与 DeepSeek OpenAI 思考采样适配
 
 围绕日常使用丝滑度与全开发/排障/攻防场景深度适配，补齐从一句话意图到多智能体自动落地之间的体验断层：

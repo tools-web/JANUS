@@ -30,10 +30,43 @@ export class Rail {
             b('ext', 'plug', '扩展：MCP · Skills · 子 Agent · 工具箱', e => this.extMenu(e.currentTarget)),
             h('span', { class: 'grow' }),
             b('usage', 'chart', '用量与花费', () => hk.settings('usage')),
-            b('theme', 'moon', '切换浅色 / 深色主题', () => hk.toggleTheme()),
+            b('theme', 'moon', '切换浅色 / 深色主题（右键可切材质与强调色）', () => hk.toggleTheme()),
             b('settings', 'settings', '设置（Ctrl+,）', () => hk.settings('general'), this.updDot),
             b('me', this.avatar, '账号与更多', e => hk.meMenu(e.currentTarget)));
         this.btns.get('ext').setAttribute('aria-haspopup', 'menu');
+        this.btns.get('theme').addEventListener('contextmenu', e => {
+            e.preventDefault();
+            this.appearanceMenu(e.currentTarget);
+        });
+    }
+    /** 2.45.0：左栏主题按钮右键快捷面板——免进设置即时切换材质、强调色与信息密度 */
+    appearanceMenu(anchor) {
+        const hk = this.hk;
+        const p = S.prefs ?? {};
+        const set = (patch) => hk.setAppearance?.(patch);
+        const surf = p.surfaceStyle || 'studio';
+        const acc = p.accent || 'deepseek';
+        const dens = p.density || 'comfortable';
+        const items = [
+            { header: '界面材质' },
+            { label: 'Studio 曜石层感', checked: surf === 'studio', onClick: () => set({ surfaceStyle: 'studio' }) },
+            { label: '极简纯黑 Obsidian', checked: surf === 'obsidian', onClick: () => set({ surfaceStyle: 'obsidian' }) },
+            { label: '温润书房 Paper', checked: surf === 'paper', onClick: () => set({ surfaceStyle: 'paper' }) },
+            { sep: true },
+            { header: '强调色' },
+            { label: 'DeepSeek 极光蓝', checked: acc === 'deepseek', onClick: () => set({ accent: 'deepseek' }) },
+            { label: '翡翠绿', checked: acc === 'green', onClick: () => set({ accent: 'green' }) },
+            { label: '星辰靛', checked: acc === 'indigo', onClick: () => set({ accent: 'indigo' }) },
+            { label: '琥珀金', checked: acc === 'amber', onClick: () => set({ accent: 'amber' }) },
+            { label: '珊瑚绯', checked: acc === 'rose', onClick: () => set({ accent: 'rose' }) },
+            { sep: true },
+            { header: '信息密度' },
+            { label: '舒展（默认）', checked: dens === 'comfortable', onClick: () => set({ density: 'comfortable' }) },
+            { label: '高密专业', checked: dens === 'compact', onClick: () => set({ density: 'compact' }) },
+            { sep: true },
+            { label: '打开完整外观设置…', icon: 'sliders', onClick: () => hk.settings('appearance') },
+        ];
+        showMenu(anchor, items, { width: 220, beside: true, menuLabel: '外观与质感' });
     }
     /** Keep the frequent controls in one place. Changing workspaces only
      * changes the shortcut, never the configured tools or permissions. */

@@ -52,8 +52,9 @@ export const SHORTCUT_GROUPS = [
     {
         title: '高频斜杠指令（点击直达）',
         items: [
-            { keys: ['/team'], label: '多智能体协作团队工作台（DAG 任务板 · CAS · 邮箱）', action: 'teamWorkbench' },
-            { keys: ['/trajectory'], label: '执行轨迹时间线 · KV 缓存节省 · 轮次分叉 · Ralph', action: 'trajectoryWorkbench' },
+            { keys: ['/team'], label: '多智能体协作团队（/team <目标> 零弹窗自动拆解启动）', action: 'teamWorkbench' },
+            { keys: ['/ralph'], label: 'Ralph 全自主多轮纠错（/ralph <目标> --check "npm test"）', action: 'trajectoryWorkbench' },
+            { keys: ['/trajectory'], label: '执行轨迹 · 缓存趋势柱图 · 耗时 Top5 · 轮次分叉', action: 'trajectoryWorkbench' },
             { keys: ['/context'], label: '上下文 · KV 缓存 · 轨迹深度体检', action: 'contextHud' },
             { keys: ['/wp'], label: '一键导出单题 / 批量导出全部已解 WP', action: 'exportWp' },
             { keys: ['/ctf'], label: '赛题投放与 CTF 平台自动爬题', action: 'challengeHub' },

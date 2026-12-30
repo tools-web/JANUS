@@ -231,17 +231,42 @@ export function localMaxTokens(contextWindow) {
 export function localSubagentPolicy(cfg = {}) {
     return cfg?.localSubagents === 'configured' ? 'configured' : 'local';
 }
+/** 2.45.0：云端旗舰模型在未手动填 subagentModel 时的开箱即用快模型自动配对（纯本地/Basalt 永远返回 undefined） */
+export function defaultFastModelFor(main = {}) {
+    if (!main || isLocalRuntime(main) || main.integration === 'basalt')
+        return undefined;
+    const m = String(main.model || '').trim().toLowerCase();
+    if (!m)
+        return undefined;
+    if (main.family === 'deepseek' || /^deepseek-/.test(m)) {
+        if (/^deepseek-v4(?:-pro)?$/.test(m))
+            return 'deepseek-v4.1-flash';
+        if (m === 'deepseek-reasoner')
+            return 'deepseek-chat';
+    }
+    if (main.family === 'glm' || /^glm-/.test(m)) {
+        if (/^glm-5[.-][34]$/.test(m))
+            return 'glm-5.3-flash';
+    }
+    return undefined;
+}
 /** 'fast' 档子 Agent 在当前主模型下用哪个模型规格；undefined = 和主会话同一个模型。
- *  2.9.0：Basalt 强制单模型直跑，不委派任何子 Agent 或云端 fast 档模型。 */
+ *  2.9.0：Basalt 强制单模型直跑，不委派任何子 Agent 或云端 fast 档模型。
+ *  2.45.0：DeepSeek / GLM 云端旗舰未手配 subagentModel 时自动配对同系 Flash 快模型（填 inherit / same / autoFastTier: false 可关闭）。 */
 export function fastModelSpec(cfg = {}, main = {}) {
     if (main?.integration === 'basalt')
         return undefined;
-    const spec = typeof cfg?.subagentModel === 'string' ? cfg.subagentModel.trim() : '';
-    if (!spec)
-        return undefined;
     if (isLocalRuntime(main) && localSubagentPolicy(cfg) === 'local')
         return undefined;
-    return spec;
+    const spec = typeof cfg?.subagentModel === 'string' ? cfg.subagentModel.trim() : '';
+    if (spec) {
+        if (/^(?:inherit|same|none)$/i.test(spec))
+            return undefined;
+        return spec;
+    }
+    if (cfg?.autoFastTier === false)
+        return undefined;
+    return defaultFastModelFor(main);
 }
 export const SAMPLING_PROFILES = {
     precise: { temperature: 0.5, topP: 0.95 },

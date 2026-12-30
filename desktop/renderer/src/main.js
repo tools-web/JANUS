@@ -350,6 +350,14 @@ const transcript = new Transcript({
     }),
     chatAgent: taskItem => openSubagentChat(taskItem),
     retry: () => S.current && void act(() => call('chat.retry', S.current)),
+    recoverError: (actionId) => {
+        if (actionId === 'open-providers') return void openSettings('providers');
+        if (actionId === 'switch-model') return void composer.modelBtn?.click();
+        if (actionId === 'prune') return void send('/prune', []);
+        if (actionId === 'compact') return void send('/compact', []);
+        if (actionId === 'retry' && S.current && !busy(currentView()))
+            return void act(() => call('chat.retry', S.current));
+    },
     stopWorkflow: () => stopCurrent(),
     pauseNext: setWorkflowPause,
     endCheckpoint: async run => {
@@ -792,6 +800,10 @@ const rail = new Rail({
     toggleTheme: () => void act(async () => {
         const dark = document.documentElement.dataset.dark === '1';
         S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' });
+    }),
+    setAppearance: patch => void act(async () => {
+        S.prefs = await call('prefs.set', patch);
+        applyAppearance(S.prefs);
     }),
     meMenu: anchor => sidebar.meMenu(anchor, { beside: true }),
     toolSetup: showToolSetup,

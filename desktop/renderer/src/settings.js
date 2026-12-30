@@ -343,9 +343,64 @@ async function appearancePage(el) {
         await setPrefs(patch);
         applyAppearance(S.prefs);
     };
+    const SURFACES = [
+        { id: 'studio', name: 'Studio 层感', desc: '曜石深蓝灰 / 雪瓷白 · 柔和星云光晕与立体层感' },
+        { id: 'obsidian', name: '极简纯黑', desc: '纯粹暗黑无干扰，高对比聚焦代码与终端' },
+        { id: 'paper', name: '温润书房', desc: '暖灰纸感护眼色调，适合长时间阅读与写作' },
+    ];
+    const surfaceGrid = h('div', { class: 'studio-surface-grid', role: 'radiogroup', 'aria-label': '界面材质' });
+    const drawSurfaces = (cur) => surfaceGrid.replaceChildren(...SURFACES.map(s => h('button', {
+        type: 'button',
+        class: `studio-surface-card${s.id === cur ? ' on' : ''}`,
+        role: 'radio',
+        'aria-checked': String(s.id === cur),
+        'data-surface': s.id,
+        onclick: () => {
+            drawSurfaces(s.id);
+            void set({ surfaceStyle: s.id });
+        },
+    },
+        h('div', { class: `studio-surface-thumb is-${s.id}`, 'aria-hidden': 'true' },
+            h('span', { class: 'st-side' }),
+            h('span', { class: 'st-main' }, h('span', { class: 'st-bar' }), h('span', { class: 'st-card' }))),
+        h('div', { class: 'studio-surface-meta' }, h('b', null, s.name), h('small', null, s.desc)))));
+    drawSurfaces(p.surfaceStyle || 'studio');
+
+    const ACCENTS = [
+        { id: 'deepseek', label: 'DeepSeek 蓝', color: '#3b66f5' },
+        { id: 'green', label: '翡翠绿', color: '#1d7a5a' },
+        { id: 'indigo', label: '星辰靛', color: '#6355e8' },
+        { id: 'amber', label: '琥珀金', color: '#c97a16' },
+        { id: 'rose', label: '珊瑚绯', color: '#d43d63' },
+    ];
+    const accentRow = h('div', { class: 'studio-accent-row', role: 'radiogroup', 'aria-label': '强调色' });
+    const drawAccents = (cur) => accentRow.replaceChildren(...ACCENTS.map(a => h('button', {
+        type: 'button',
+        class: `studio-swatch${a.id === cur ? ' on' : ''}`,
+        role: 'radio',
+        'aria-checked': String(a.id === cur),
+        'data-accent': a.id,
+        style: `--sw-color:${a.color}`,
+        onclick: () => {
+            drawAccents(a.id);
+            void set({ accent: a.id });
+        },
+    }, h('span', { class: 'studio-swatch-dot', 'aria-hidden': 'true' }), a.label)));
+    drawAccents(p.accent || 'deepseek');
+
     append(el, [
-        ...title('外观'),
-        group(row('主题', null, seg([['system', '跟随系统', 'monitor'], ['light', '浅色', 'sun'], ['dark', '深色', 'moon']], p.theme, v => void set({ theme: v }), 'icons')), row('强调色', 'JANUS 界面的主色，支持默认绿与靛蓝紫两种强调色', seg([['green', '默认绿'], ['indigo', '靛蓝紫']], p.accent || 'green', v => void set({ accent: v }))), row('对话字体', '对话记录使用的字体', seg([['sans', '默认'], ['serif', '衬线']], p.transcriptFont, v => void set({ transcriptFont: v }))), row('对话文字大小', '对话记录文本的大小', seg(sizes.map(([id, l]) => [id, l]), size, v => void set({ fontSize: sizes.find(s => s[0] === v)[2] }))), row('对话记录宽度', '对话记录栏和输入栏的最大宽度', seg([['narrow', '窄版'], ['medium', '中等'], ['wide', '宽幅']], p.width, v => void set({ width: v }))), row('对话视图', '工具步骤显示多少。详细：全部展开；标准：步骤多时收起；精简：只看结论（Ctrl+O 轮换）', seg([['verbose', '详细'], ['normal', '标准'], ['summary', '精简']], p.view ?? 'normal', v => void set({ view: v }))), row('动效', '减少流式回复和其他界面元素中的动画效果', seg([['system', '系统'], ['reduced', '减弱']], p.motion, v => void set({ motion: v }))), row('侧边栏会话分组', null, seg([['date', '按时间'], ['project', '按项目']], p.groupBy, v => void set({ groupBy: v })))),
+        ...title('外观', 'Studio 视觉材质、5 套精选强调色与信息密度均即时生效免重启；也可在最左栏主题图标上右键快速切换。'),
+        group(
+            row('主题', null, seg([['system', '跟随系统', 'monitor'], ['light', '浅色', 'sun'], ['dark', '深色', 'moon']], p.theme, v => void set({ theme: v }), 'icons')),
+            stackRow('界面材质', 'Studio 曜石层感、极简纯黑或温润书房，即时切换免重启', surfaceGrid),
+            stackRow('强调色', 'JANUS 全局焦点、主按钮与活跃指示条色彩', accentRow),
+            row('信息密度', '调整侧栏、首屏卡片、气泡与团队看板的排布紧凑度', seg([['comfortable', '舒展'], ['compact', '高密专业']], p.density || 'comfortable', v => void set({ density: v }))),
+            row('对话字体', '对话记录使用的字体', seg([['sans', '默认'], ['serif', '衬线']], p.transcriptFont, v => void set({ transcriptFont: v }))),
+            row('对话文字大小', '对话记录文本的大小', seg(sizes.map(([id, l]) => [id, l]), size, v => void set({ fontSize: sizes.find(s => s[0] === v)[2] }))),
+            row('对话记录宽度', '对话记录栏和输入栏的最大宽度', seg([['narrow', '窄版'], ['medium', '中等'], ['wide', '宽幅']], p.width, v => void set({ width: v }))),
+            row('对话视图', '工具步骤显示多少。详细：全部展开；标准：步骤多时收起；精简：只看结论（Ctrl+O 轮换）', seg([['verbose', '详细'], ['normal', '标准'], ['summary', '精简']], p.view ?? 'normal', v => void set({ view: v }))),
+            row('动效', '减少流式回复、磨砂层和其他界面元素中的动画效果', seg([['system', '系统'], ['reduced', '减弱']], p.motion, v => void set({ motion: v }))),
+            row('侧边栏会话分组', null, seg([['date', '按时间'], ['project', '按项目']], p.groupBy, v => void set({ groupBy: v })))),
     ]);
 }
 // ───────────────────────── 个性化 ─────────────────────────
@@ -2275,7 +2330,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.44.0（2026-12-30）'),
+        ...section('本版更新 · 2.45.0（2026-12-30）'),
+        group(
+            row('Studio UI 视觉重构与精细化设计系统', '全新推出 3 套表面材质（Studio 曜石层感 / 极简纯黑 Obsidian / 温润书房 Paper）× 5 套强调色（DeepSeek 极光蓝 / 翡翠绿 / 星辰靛 / 琥珀金 / 珊瑚绯）× 2 套信息密度（舒展 / 高密专业）；设置页新增可视化材质预览画廊与色板芯片，左栏主题图标支持右键免进设置一键切肤；全面重塑首屏 Bento 双卡面板、悬浮磨砂输入框、顶栏胶囊、代码块、表格与团队工作台质感。'),
+            row('1-Click 上下文报错恢复栏与工具语义精修', '对话报错卡片按 402 余额 / 401 鉴权 / 413 上下文超限 / 422 思考链 / 429·503 限流拥堵自动渲染一键恢复动作（切模型、开服务商设置、/prune、/compact、立即重试）；AgentTeam 与 RalphCheck 步骤补齐专属中文显示名与过程语义。'),
+            row('开箱即用快模型自动分层（Pro → Flash）与附件分诊 v2', '未手填 subagentModel 时，云端旗舰主模型自动配对快模型承担只读探索与快速队员任务（deepseek-v4-pro → deepseek-v4.1-flash、deepseek-reasoner → deepseek-chat、glm-5.4 → glm-5.3-flash），本机单槽模型严格隔离不跨云；拖入源代码、崩溃日志、CSV/SQLite 数据表与 Docker/YAML 配置时 0ms 浮现对应快捷芯片。'),
+        ),
+        ...section('2.44.0（2026-12-30）'),
         group(
             row('零摩擦「一键组建 + AI 自动拆解 DAG 并启动」与失败转 Ralph', '团队预设页与空任务板新增「⚡ 组建并自动拆解启动」，输入一句话目标即可一键建团、让队长自动拆解无写冲突 DAG 并立即跑起 Wave 1→N；看板失败/阻塞任务新增「🔁 转入 Ralph 纠错」，携带报错一键转交 Ralph 收敛修复。'),
             row('桌面端 /team 与 /ralph 智能直跑体验', '在输入框直接输入 /team <目标> 自动按当前工作域匹配预设并立即拆解启动（同时支持 /team dispatch --auto、/team auto on|off、/team report、/team dissolve）；/ralph <目标> --check "npm test" --rounds 6 直接开跑全自主多轮纠错，顶栏团队胶囊实时显示 ⚡ 全自动与 ⚠ 写冲突状态。'),
