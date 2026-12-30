@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.45.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.46.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.46.0**　**Studio UI v2 架构级全界面升级与浮层「Studio 外观工作室」（`Alt+P`）**：新增悬浮磨砂实时调色盘（首页「外观风格」、最左栏主题图标右键、个人菜单、`Ctrl+K` 或任意界面 `Alt+P` 秒开），所见即所得切换 **4 套表面材质**（新增 **极光深空 Aurora** 霓虹玻璃材质）× **6 套 WCAG 强调色**（新增 **青岚青 Cyan**）× **2 套对话排版**（`卡片层次` / `杂志极简`）× **2 套信息密度**与字号；同步重塑首屏点阵星云画布与胶囊动作条、流式遥测胶囊、审批卡、计划/改动卡、回到底部浮钮、轮次导航提示、命令中心（`Ctrl+K`）、内嵌终端、Toast 通知与团队工作台质感。
 
 **v2.45.0**　**Studio UI 视觉重构与全界面精细化大改**：全新打造 **3 套表面材质**（`Studio 曜石层感` / `极简纯黑 Obsidian` / `温润书房 Paper`）× **5 套精选强调色**（`DeepSeek 极光蓝` / `翡翠绿` / `星辰靛` / `琥珀金` / `珊瑚绯`）× **2 套信息密度**（`舒展` / `高密专业`），设置页内置可视化材质预览画廊与色板芯片，最左栏主题图标支持右键一键快切；重塑首屏 Bento 双卡面板、悬浮磨砂输入框、顶栏胶囊、代码块、Markdown 表格、思考块与协作工作台质感。同步推出 **1-Click 上下文报错恢复条**（402/401/413/422/429·503 精准动作按钮）、**云端旗舰开箱即用 Pro→Flash 快模型自动分层**（`deepseek-v4-pro` → `deepseek-v4.1-flash`、`deepseek-reasoner` → `deepseek-chat`、`glm-5.4` → `glm-5.3-flash`，本机单槽严格隔离），以及 **附件拖入即诊 v2**（源码 / 崩溃日志 / 数据表 / 基础设施配置）。
 

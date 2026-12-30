@@ -89,6 +89,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
                     action('action', '选择运行方案（F8）', hooks.runSetup, icon('sliders'), '运行方案', h('kbd', null, 'F8'), mcpState),
                     action('action', '填写目标、材料和验收标准，追加到草稿', hooks.brief, icon('edit'), '任务简报'),
                     action('action', '管理本机程序、MCP 和技能', hooks.tools, icon('layers'), '工具管理'),
+                    hooks.appearance && action('action', 'Studio 外观工作室（Alt+P）：实时切换材质、强调色、排版与密度', e => hooks.appearance(e.currentTarget), icon('palette'), '外观风格', h('kbd', null, 'Alt P')),
                     !chat && domain.id === 'security' && action('action', '打开赛题中心', hooks.challenge, icon('target'), '赛题中心'),
                     expand)),
             recovery, overview));

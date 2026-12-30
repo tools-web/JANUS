@@ -341,6 +341,7 @@ export class Sidebar {
             { label: '模型服务', icon: 'spark', onClick: () => this.hk.settings('providers') },
             { label: '用量', icon: 'chart', onClick: () => this.hk.settings('usage') },
             { label: '键盘快捷键', icon: 'keyboard', onClick: () => this.hk.settings('shortcuts') },
+            { label: 'Studio 外观工作室…', icon: 'palette', desc: 'Alt+P', onClick: () => (this.hk.openAppearance ? this.hk.openAppearance(anchor) : this.hk.settings('appearance')) },
             { label: dark ? '切换到浅色' : '切换到深色', icon: dark ? 'sun' : 'moon', onClick: () => this.hk.toggleTheme() },
             { sep: true },
             { label: '已归档的会话', icon: 'archive', onClick: () => this.hk.settings('archived') },

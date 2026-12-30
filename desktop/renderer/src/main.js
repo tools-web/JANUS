@@ -16,6 +16,7 @@ import { Panel } from './panel.js';
 import { Terminal } from './terminal.js';
 import { closeSettings, openSettings, settingsOpen, setArchiveActions, setDraftExportPreparation } from './settings-gateway.js';
 import { applyAppearance } from './appearance.js';
+import { openStudioThemePopover } from './studio-theme-popover.js';
 import { editInstructions, renderProjects, renderTasks } from './pages.js';
 import { loadAgents, renderWorkflows, runDialog } from './workflows.js';
 import { workspaceMenu } from './remote.js';
@@ -771,6 +772,7 @@ const sidebar = new Sidebar({
         const dark = document.documentElement.dataset.dark === '1';
         S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' });
     }),
+    openAppearance: anchor => openStudioAppearance(anchor),
     hide: () => setSidebar(false),
     restart: () => void restartForUpdate(),
     setGroupBy: g => void act(async () => {
@@ -805,9 +807,20 @@ const rail = new Rail({
         S.prefs = await call('prefs.set', patch);
         applyAppearance(S.prefs);
     }),
+    openAppearance: anchor => openStudioAppearance(anchor),
     meMenu: anchor => sidebar.meMenu(anchor, { beside: true }),
     toolSetup: showToolSetup,
 });
+function openStudioAppearance(anchor) {
+    openStudioThemePopover(anchor || rail.btns.get('theme'), {
+        getPrefs: () => S.prefs ?? {},
+        onApply: patch => void act(async () => {
+            S.prefs = await call('prefs.set', patch);
+            applyAppearance(S.prefs);
+        }),
+        onOpenSettings: () => openSettings('appearance'),
+    });
+}
 function showToolSetup() {
     const domain = currentWorkDomain();
     return openToolSetupWizard({ domain: currentWorkspaceMode() === 'chat' ? 'daily' : domain === 'auto' ? 'all' : domain });
@@ -1398,6 +1411,7 @@ function renderHome() {
             brief: () => openHomeBrief({ workspaceMode: wmode, workDomain: wdom,
                 getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
             tools: showToolSetup,
+            appearance: anchor => openStudioAppearance(anchor),
             challenge: () => openChallengeHub(challengeHubHooks),
             search: openSearch,
             workflows: () => go('workflows', isChat ? 'chat' : wdom === 'auto' ? 'work' : wdom),
@@ -1643,6 +1657,7 @@ function showShortcuts() {
         model: () => composer.modelMenu(),
         project: () => void pickProject(S.screen !== 'session'),
         settings: () => openSettings('general'),
+        appearanceStudio: () => openStudioAppearance(rail.btns.get('theme')),
         quickWp: () => openOrQuickExportWp('', true),
         contextHud: () => openContextHud(),
         exportWp: () => openOrQuickExportWp('', false),
@@ -3810,6 +3825,7 @@ function paletteCommands() {
         { label: '盲点审计与跨题情报复用…', icon: 'shield', hint: '/blindspot · 零 Token 体检', run: () => openSapperModal('blindspot') },
         { label: '推理验证与多视角调度台…', icon: 'target', hint: '/verify · 能力依赖与独立复核', run: () => openSapperModal('reasoning') },
         { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
+        { label: 'Studio 外观工作室（材质 / 强调色 / 排版 / 密度）…', icon: 'palette', keys: 'Alt+P', hint: '实时浮层调色盘：Studio · Aurora · 纯黑 · 书房', run: () => openStudioAppearance(rail.btns.get('theme')) },
         ...(S.screen === 'session' ? [{ label: focusMode ? '退出专注模式' : '进入专注模式', icon: 'eye', keys: 'F9', run: () => setFocusMode(!focusMode) }] : []),
         { label: '显示/隐藏侧边栏', icon: 'sidebar', keys: 'Ctrl+B', run: () => setSidebar(!sidebarShown()) },
         { label: '深度探索…', icon: 'map', hint: '目标、步骤与证据', run: () => (S.screen === 'session' ? togglePanel('exploration', true) : openHomeExploration()) },
@@ -4465,6 +4481,10 @@ document.addEventListener('keydown', e => {
     else if (e.altKey && !mod && e.key.toLowerCase() === 'j' && S.screen === 'session') {
         e.preventDefault();
         openTeamWorkbench('trajectory');
+    }
+    else if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        openStudioAppearance(rail.btns.get('theme'));
     }
     else if (mod && e.key === ',') {
         e.preventDefault();

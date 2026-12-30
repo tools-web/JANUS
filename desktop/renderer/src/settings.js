@@ -1,5 +1,6 @@
 import { applyAppearance } from './appearance.js';
 export { applyAppearance };
+import { STUDIO_ACCENTS, STUDIO_CHAT_STYLES, STUDIO_DENSITIES, STUDIO_SURFACES } from './studio-theme-popover.js';
 import { createSkillLibrary } from './skill-library.js';
 import { readCustodyView } from './custody-view.js';
 import { auditReviewPage } from './audit-review.js';
@@ -21,7 +22,7 @@ import { CHAT_MCP_LINKS, CHAT_SKILL_NAMES, CODING_ECOSYSTEM_LINKS, CODING_MCP_LI
 const GROUPS = [
     ['个人', [
             { id: 'general', label: '常规', icon: 'settings', keywords: '权限模式 发送 通知 关闭 托盘 后台 开机 联网 代理 快捷方式 文件夹 自动继续 验证 出错 自主' },
-            { id: 'appearance', label: '外观', icon: 'palette', keywords: '主题 深色 浅色 字体 字号 大小 宽度 动效 分组 对话视图 详细 精简' },
+            { id: 'appearance', label: '外观', icon: 'palette', keywords: '主题 深色 浅色 Studio 极光 Aurora 纯黑 书房 材质 强调色 排版 卡片 杂志 密度 字体 字号 大小 宽度 动效 分组 对话视图 详细 精简 Alt+P' },
             { id: 'personal', label: '个性化', icon: 'user', keywords: '自定义指令 记忆 SOLO.md 项目说明 全局' },
             { id: 'shortcuts', label: '键盘快捷键', icon: 'keyboard', keywords: '快捷键' },
         ]],
@@ -343,13 +344,8 @@ async function appearancePage(el) {
         await setPrefs(patch);
         applyAppearance(S.prefs);
     };
-    const SURFACES = [
-        { id: 'studio', name: 'Studio 层感', desc: '曜石深蓝灰 / 雪瓷白 · 柔和星云光晕与立体层感' },
-        { id: 'obsidian', name: '极简纯黑', desc: '纯粹暗黑无干扰，高对比聚焦代码与终端' },
-        { id: 'paper', name: '温润书房', desc: '暖灰纸感护眼色调，适合长时间阅读与写作' },
-    ];
     const surfaceGrid = h('div', { class: 'studio-surface-grid', role: 'radiogroup', 'aria-label': '界面材质' });
-    const drawSurfaces = (cur) => surfaceGrid.replaceChildren(...SURFACES.map(s => h('button', {
+    const drawSurfaces = (cur) => surfaceGrid.replaceChildren(...STUDIO_SURFACES.map(s => h('button', {
         type: 'button',
         class: `studio-surface-card${s.id === cur ? ' on' : ''}`,
         role: 'radio',
@@ -366,15 +362,8 @@ async function appearancePage(el) {
         h('div', { class: 'studio-surface-meta' }, h('b', null, s.name), h('small', null, s.desc)))));
     drawSurfaces(p.surfaceStyle || 'studio');
 
-    const ACCENTS = [
-        { id: 'deepseek', label: 'DeepSeek 蓝', color: '#3b66f5' },
-        { id: 'green', label: '翡翠绿', color: '#1d7a5a' },
-        { id: 'indigo', label: '星辰靛', color: '#6355e8' },
-        { id: 'amber', label: '琥珀金', color: '#c97a16' },
-        { id: 'rose', label: '珊瑚绯', color: '#d43d63' },
-    ];
     const accentRow = h('div', { class: 'studio-accent-row', role: 'radiogroup', 'aria-label': '强调色' });
-    const drawAccents = (cur) => accentRow.replaceChildren(...ACCENTS.map(a => h('button', {
+    const drawAccents = (cur) => accentRow.replaceChildren(...STUDIO_ACCENTS.map(a => h('button', {
         type: 'button',
         class: `studio-swatch${a.id === cur ? ' on' : ''}`,
         role: 'radio',
@@ -389,12 +378,13 @@ async function appearancePage(el) {
     drawAccents(p.accent || 'deepseek');
 
     append(el, [
-        ...title('外观', 'Studio 视觉材质、5 套精选强调色与信息密度均即时生效免重启；也可在最左栏主题图标上右键快速切换。'),
+        ...title('外观', '4 套 Studio 表面材质、6 套强调色、对话排版与信息密度均即时生效免重启；在任意界面按 Alt+P 或右键点击最左栏主题图标，均可弹出实时浮层调色盘。'),
         group(
             row('主题', null, seg([['system', '跟随系统', 'monitor'], ['light', '浅色', 'sun'], ['dark', '深色', 'moon']], p.theme, v => void set({ theme: v }), 'icons')),
-            stackRow('界面材质', 'Studio 曜石层感、极简纯黑或温润书房，即时切换免重启', surfaceGrid),
-            stackRow('强调色', 'JANUS 全局焦点、主按钮与活跃指示条色彩', accentRow),
-            row('信息密度', '调整侧栏、首屏卡片、气泡与团队看板的排布紧凑度', seg([['comfortable', '舒展'], ['compact', '高密专业']], p.density || 'comfortable', v => void set({ density: v }))),
+            stackRow('界面材质', 'Studio 曜石层感、极光深空 Aurora、极简纯黑或温润书房，即时切换免重启', surfaceGrid),
+            stackRow('强调色', 'JANUS 全局焦点、主按钮与活跃指示条色彩（6 套 WCAG 校验色板）', accentRow),
+            row('对话排版风格', '卡片层次带立体气泡与边框层次；杂志极简弱化边框，聚焦长文阅读体验', seg(STUDIO_CHAT_STYLES.map(c => [c.id, c.label]), p.chatStyle || 'cards', v => void set({ chatStyle: v }))),
+            row('信息密度', '调整侧栏、首屏卡片、气泡与团队看板的排布紧凑度', seg(STUDIO_DENSITIES.map(d => [d.id, d.label]), p.density || 'comfortable', v => void set({ density: v }))),
             row('对话字体', '对话记录使用的字体', seg([['sans', '默认'], ['serif', '衬线']], p.transcriptFont, v => void set({ transcriptFont: v }))),
             row('对话文字大小', '对话记录文本的大小', seg(sizes.map(([id, l]) => [id, l]), size, v => void set({ fontSize: sizes.find(s => s[0] === v)[2] }))),
             row('对话记录宽度', '对话记录栏和输入栏的最大宽度', seg([['narrow', '窄版'], ['medium', '中等'], ['wide', '宽幅']], p.width, v => void set({ width: v }))),
@@ -2330,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.45.0（2026-12-30）'),
+        ...section('本版更新 · 2.46.0（2026-12-30）'),
+        group(
+            row('浮层式「Studio 外观工作室」（Alt+P）', '全新打造免进设置的悬浮磨砂外观调色盘：在首页「外观风格」、最左栏主题图标右键、个人菜单、命令面板（Ctrl+K）或任意界面按 Alt+P 即可呼出，所见即所得实时切换明暗模式、4 套材质、6 套强调色、对话排版、信息密度与字号，支持一键恢复默认。'),
+            row('新增「极光深空 Aurora」材质 · 「青岚青」强调色 · 「杂志极简」排版', '表面材质扩展至 4 套（Studio 曜石层感 / 极光深空 Aurora / 极简纯黑 Obsidian / 温润书房 Paper），强调色扩展至 6 套 WCAG 校验色板；新增对话排版模式切换（卡片层次 / 杂志极简）。'),
+            row('全界面精细化架构级打磨', '首屏升级点阵星云画布、磨砂 Bento 双卡与胶囊化动作条；全面统一流式遥测胶囊、权限审批卡、计划/改动卡、回到底部浮钮、轮次导航提示、命令中心（Ctrl+K）、内嵌终端、Toast 通知与协作工作台的磨砂层次与微交互细节。'),
+        ),
+        ...section('2.45.0（2026-12-30）'),
         group(
             row('Studio UI 视觉重构与精细化设计系统', '全新推出 3 套表面材质（Studio 曜石层感 / 极简纯黑 Obsidian / 温润书房 Paper）× 5 套强调色（DeepSeek 极光蓝 / 翡翠绿 / 星辰靛 / 琥珀金 / 珊瑚绯）× 2 套信息密度（舒展 / 高密专业）；设置页新增可视化材质预览画廊与色板芯片，左栏主题图标支持右键免进设置一键切肤；全面重塑首屏 Bento 双卡面板、悬浮磨砂输入框、顶栏胶囊、代码块、表格与团队工作台质感。'),
             row('1-Click 上下文报错恢复栏与工具语义精修', '对话报错卡片按 402 余额 / 401 鉴权 / 413 上下文超限 / 422 思考链 / 429·503 限流拥堵自动渲染一键恢复动作（切模型、开服务商设置、/prune、/compact、立即重试）；AgentTeam 与 RalphCheck 步骤补齐专属中文显示名与过程语义。'),

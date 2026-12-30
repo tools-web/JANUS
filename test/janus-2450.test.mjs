@@ -90,7 +90,7 @@ test('v2.45.0 Studio UI visual system, appearance gallery, rail quick-switcher, 
     const wsMode = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/workspace-mode.js'), 'utf8');
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
-    assert.equal(pkg.version, '2.45.0');
+    assert.match(pkg.version, /^2\.(?:4[5-9]|[5-9]\d)\./);
     assert.ok(html.includes('href="janus-studio-ui.css"'));
     for (const token of [
         '[data-surface-style="studio"]',
@@ -117,7 +117,7 @@ test('v2.45.0 Studio UI visual system, appearance gallery, rail quick-switcher, 
     assert.ok(settings.includes('studio-accent-row'));
     assert.ok(settings.includes("surfaceStyle: s.id"));
     assert.ok(settings.includes("density: v"));
-    assert.ok(settings.includes('本版更新 · 2.45.0'));
+    assert.ok(settings.includes('2.45.0（2026-12-30）'));
 
     assert.ok(rail.includes('appearanceMenu('));
     assert.ok(rail.includes("addEventListener('contextmenu'"));

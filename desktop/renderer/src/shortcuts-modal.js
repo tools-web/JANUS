@@ -33,6 +33,7 @@ export const SHORTCUT_GROUPS = [
             { keys: ['Ctrl', 'R'], label: '终端历史命令反向快搜（终端聚焦）' },
             { keys: ['Ctrl', 'M'], label: '快速切换模型 / 服务商', action: 'model' },
             { keys: ['Ctrl', 'Shift', 'O'], label: '切换或打开项目目录', action: 'project' },
+            { keys: ['Alt', 'P'], label: '打开 Studio 外观工作室（实时切材质 / 强调色 / 排版 / 密度）', action: 'appearanceStudio' },
             { keys: ['Ctrl', ','], label: '打开 / 关闭设置', action: 'settings' },
         ],
     },

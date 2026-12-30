@@ -36,7 +36,10 @@ export class Rail {
         this.btns.get('ext').setAttribute('aria-haspopup', 'menu');
         this.btns.get('theme').addEventListener('contextmenu', e => {
             e.preventDefault();
-            this.appearanceMenu(e.currentTarget);
+            if (typeof this.hk.openAppearance === 'function')
+                this.hk.openAppearance(e.currentTarget);
+            else
+                this.appearanceMenu(e.currentTarget);
         });
     }
     /** 2.45.0：左栏主题按钮右键快捷面板——免进设置即时切换材质、强调色与信息密度 */
@@ -50,11 +53,13 @@ export class Rail {
         const items = [
             { header: '界面材质' },
             { label: 'Studio 曜石层感', checked: surf === 'studio', onClick: () => set({ surfaceStyle: 'studio' }) },
+            { label: '极光深空 Aurora', checked: surf === 'aurora', onClick: () => set({ surfaceStyle: 'aurora' }) },
             { label: '极简纯黑 Obsidian', checked: surf === 'obsidian', onClick: () => set({ surfaceStyle: 'obsidian' }) },
             { label: '温润书房 Paper', checked: surf === 'paper', onClick: () => set({ surfaceStyle: 'paper' }) },
             { sep: true },
             { header: '强调色' },
             { label: 'DeepSeek 极光蓝', checked: acc === 'deepseek', onClick: () => set({ accent: 'deepseek' }) },
+            { label: '青岚青', checked: acc === 'cyan', onClick: () => set({ accent: 'cyan' }) },
             { label: '翡翠绿', checked: acc === 'green', onClick: () => set({ accent: 'green' }) },
             { label: '星辰靛', checked: acc === 'indigo', onClick: () => set({ accent: 'indigo' }) },
             { label: '琥珀金', checked: acc === 'amber', onClick: () => set({ accent: 'amber' }) },
