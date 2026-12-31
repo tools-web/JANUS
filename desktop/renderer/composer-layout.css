@@ -4,19 +4,9 @@
     container: composer / inline-size;
     min-width: 0;
     padding: 14px 11px 10px;
-    border: 1px solid var(--line-strong);
-    border-radius: 16px;
-    background: var(--surface);
     color: var(--ink);
-    box-shadow: var(--shadow-sm);
 }
 /* Scope overrides of the old dock's !important rules to this editor. */
-.dock .composer.compose-frame { box-shadow: var(--shadow-sm) !important; }
-.composer.compose-frame:focus-within,
-.dock .composer.compose-frame:focus-within {
-    border-color: color-mix(in srgb, var(--accent) 54%, var(--line-strong)) !important;
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent) !important;
-}
 .composer.compose-frame.drop { outline: 2px dashed var(--accent); outline-offset: 3px; }
 .composer.compose-frame > textarea {
     padding: 1px 5px;
@@ -72,7 +62,6 @@
     flex: none;
     background: var(--sunken);
     color: var(--ink-2);
-    border: 1px solid var(--line-soft);
 }
 .compose-frame .cm-bar .mode-plan { color: var(--blue); }
 .compose-frame .cm-bar :is(.mode-auto, .mode-edits) { color: var(--accent-ink); }
@@ -115,10 +104,6 @@
 }
 .compose-frame .cm-bar :is(.stop-pill, .send.stop) { color: var(--red); background: var(--red-soft); }
 .compose-frame .cm-bar :is(.stop-pill, .send.stop):hover { color: #fff; background: var(--red); }
-.compose-frame .cm-bar .send:not(:disabled):not(.stop) {
-    background: var(--accent) !important;
-    color: var(--on-accent) !important;
-}
 .compose-frame .cm-bar .send.sendq { outline: 2px solid var(--accent-soft); outline-offset: 1px; }
 
 /* Label reduction is deterministic even when enhance and stop appear together. */

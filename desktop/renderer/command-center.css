@@ -12,11 +12,7 @@
     width: min(690px, 100%);
     height: min(540px, 78dvh);
     max-height: 100%;
-    background: var(--raised);
     color: var(--ink);
-    border: 1px solid var(--line-strong);
-    border-radius: 14px;
-    box-shadow: var(--shadow-lg);
     overflow: hidden;
     font-size: 13px;
     font-variant-numeric: tabular-nums;
@@ -83,7 +79,6 @@
 .cc-result:hover { background: var(--hover); }
 .cc-result[aria-selected=true] {
     background: var(--accent-soft);
-    box-shadow: inset 3px 0 0 var(--accent);
 }
 .cc-symbol {
     display: grid;

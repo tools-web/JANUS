@@ -138,7 +138,7 @@
     padding: 5px 9px; border-radius: 14px; background: var(--card-bg);
     border: 1px solid var(--card-line); box-shadow: var(--studio-card-edge);
 }
-.start-workspace .start-activity { padding: 5px 7px; font-size: 13px; color: var(--ink); }
+.start-workspace .start-activity { padding: 5px 7px; font-size: 13px; }
 .start-activity .i:last-child { margin-left: auto; }
 .start-workspace .start-metrics { gap: 2px; }
 .start-workspace .start-metric { flex: 1; flex-direction: column; gap: 0; font-size: 12px; padding: 3px; color: var(--muted); }

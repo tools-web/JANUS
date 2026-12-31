@@ -6,16 +6,9 @@
 
 /* ---------- 1. 动态领域主题色系统（随 编程 / 攻防 / 取证 / Chat 无缝切换） ---------- */
 :root {
-  --sidebar-w: 266px;
   --dom: var(--accent);
   --dom-ink: var(--accent-ink);
   --dom-soft: var(--accent-soft);
-}
-
-:root[data-dark="1"] {
-  --dom: #34d399;
-  --dom-ink: #6ee7b7;
-  --dom-soft: rgba(52, 211, 153, 0.12);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"]) {
@@ -31,11 +24,6 @@
   --dom-ink: #b45309;
   --dom-soft: rgba(217, 119, 6, 0.11);
 }
-:root[data-dark="1"][data-wmode="work"][data-wdomain="security"] {
-  --dom: #f59e0b;
-  --dom-ink: #fbbf24;
-  --dom-soft: rgba(245, 158, 11, 0.14);
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-wmode="work"][data-wdomain="security"] {
     --dom: #f59e0b;
@@ -49,11 +37,6 @@
   --dom: #7c3aed;
   --dom-ink: #6d28d9;
   --dom-soft: rgba(124, 58, 237, 0.10);
-}
-:root[data-dark="1"][data-wmode="work"][data-wdomain="forensics"] {
-  --dom: #a78bfa;
-  --dom-ink: #c4b5fd;
-  --dom-soft: rgba(167, 139, 250, 0.14);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-wmode="work"][data-wdomain="forensics"] {
@@ -69,11 +52,6 @@
   --dom-ink: #be123c;
   --dom-soft: rgba(225, 29, 72, 0.10);
 }
-:root[data-dark="1"][data-wmode="work"][data-wdomain="ir"] {
-  --dom: #fb7185;
-  --dom-ink: #fda4af;
-  --dom-soft: rgba(251, 113, 133, 0.14);
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-wmode="work"][data-wdomain="ir"] {
     --dom: #fb7185;
@@ -87,11 +65,6 @@
   --dom: #0284c7;
   --dom-ink: #0369a1;
   --dom-soft: rgba(2, 132, 199, 0.10);
-}
-:root[data-dark="1"][data-wmode="chat"] {
-  --dom: #38bdf8;
-  --dom-ink: #7dd3fc;
-  --dom-soft: rgba(56, 189, 248, 0.13);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-wmode="chat"] {
@@ -119,9 +92,6 @@
 }
 
 /* ---------- 7. 侧边栏、会话流、工具卡与弹窗全面协同精修 ---------- */
-.sidebar {
-  border-right: 1px solid var(--line-soft);
-}
 .side-top {
   padding-inline: 12px 8px;
   gap: 5px;
@@ -134,20 +104,11 @@
 }
 .nav-new {
   height: 35px;
-  border-radius: 10px;
 }
 .nav-search-btn {
   width: 35px;
   height: 35px;
   border-radius: 10px;
-}
-.sidebar .srow {
-  height: 32px;
-  border-radius: 8.5px;
-}
-.sidebar .srow.active {
-  background: color-mix(in srgb, var(--dom) 11%, var(--active));
-  box-shadow: inset 2.5px 0 0 var(--dom);
 }
 
 /* 会话顶栏实时领域模式胶囊（编程 / 攻防·RoE / 取证·只读 / Chat） */
@@ -194,51 +155,21 @@
 
 /* 会话页底部输入框 */
 .dock .composer {
-  border-radius: 18px;
   border: 1px solid var(--line-strong);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.055),
-    0 14px 36px -12px rgba(0, 0, 0, 0.38);
 }
 [data-dark="0"] .dock .composer {
   box-shadow:
     inset 0 1px 0 #ffffff,
     0 12px 30px -10px rgba(20, 22, 28, 0.08);
 }
-.dock .composer:focus-within {
-  border-color: color-mix(in srgb, var(--dom) 48%, var(--line-strong));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 0 0 3px color-mix(in srgb, var(--dom) 13%, transparent),
-    0 16px 40px -12px rgba(0, 0, 0, 0.42);
-}
 
 /* 对话气泡、代码块与工具执行行精修 */
 .msg.user .bubble {
-  border-radius: 17px 17px 5px 17px;
   padding: 10px 15px;
   line-height: 1.62;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), var(--shadow-sm);
-}
-.act-row {
-  border-radius: 9px;
-  transition: background 140ms var(--ease);
-}
-.codeblock {
-  border-radius: 11px;
-  overflow: hidden;
-  box-shadow: var(--edge), var(--shadow-sm);
-}
-.codeblock .head {
-  padding: 7px 12px;
-  background: color-mix(in srgb, var(--surface) 55%, var(--code-bg));
 }
 
 /* 浮层、命令面板与设置弹窗磨砂通透感 */
-.overlay,
-.settings-ov {
-  backdrop-filter: blur(8px);
-}
 .palette,
 .dialog,
 .settings {
@@ -246,16 +177,6 @@
 }
 
 /* 工作流与项目卡片质感升级 */
-.wf-card,
-.pcard2 {
-  border-radius: 14px;
-  transition: transform 180ms var(--ease), border-color 180ms var(--ease), box-shadow 180ms var(--ease);
-}
-.wf-card:hover,
-.pcard2:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--edge), 0 12px 28px -12px rgba(0, 0, 0, 0.32);
-}
 [data-dark="0"] .wf-card:hover,
 [data-dark="0"] .pcard2:hover {
   box-shadow: 0 10px 24px -10px rgba(20, 22, 28, 0.09);

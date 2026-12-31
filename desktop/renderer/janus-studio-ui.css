@@ -55,30 +55,6 @@
   }
 }
 
-:root[data-dark="1"]:not([data-surface-style="obsidian"]):not([data-surface-style="paper"]):not([data-surface-style="aurora"]) {
-  --bg: #090b12;
-  --side: #06080d;
-  --surface: #111521;
-  --raised: #171d2d;
-  --sunken: #0c1019;
-  --bubble: #151c2e;
-  --code-bg: #0a0e17;
-  --line: rgba(203, 213, 255, 0.095);
-  --line-strong: rgba(203, 213, 255, 0.165);
-  --line-soft: rgba(203, 213, 255, 0.052);
-  --glass: rgba(17, 21, 33, 0.84);
-  --studio-hero-glow:
-    radial-gradient(960px 420px at 50% -70px, color-mix(in srgb, var(--accent) 26%, transparent), transparent 68%),
-    radial-gradient(620px 320px at 86% 4%, rgba(34, 211, 238, 0.11), transparent 70%),
-    radial-gradient(560px 280px at 14% 10%, rgba(139, 92, 246, 0.09), transparent 72%);
-  --studio-chat-glow:
-    radial-gradient(820px 240px at 50% -110px, color-mix(in srgb, var(--accent) 13%, transparent), transparent 72%);
-  --studio-dot-grid: radial-gradient(circle, rgba(203, 213, 255, 0.085) 1px, transparent 1px);
-  --studio-card-edge: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --studio-elev: 0 6px 24px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --studio-elev-hover: 0 14px 38px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-}
-
 /* 材质 B：极光深空（aurora · 午夜星河 / 霓虹玻璃层感） */
 :root[data-surface-style="aurora"] {
   --studio-hero-glow:
@@ -102,27 +78,6 @@
   --line-strong: rgba(37, 62, 140, 0.18);
   --line-soft: rgba(37, 62, 140, 0.06);
   --glass: rgba(255, 255, 255, 0.80);
-}
-:root[data-dark="1"][data-surface-style="aurora"] {
-  --bg: #080b16;
-  --side: #050811;
-  --surface: #101627;
-  --raised: #161e35;
-  --sunken: #0b101e;
-  --bubble: #141c33;
-  --code-bg: #0a0f1c;
-  --line: rgba(147, 197, 253, 0.12);
-  --line-strong: rgba(147, 197, 253, 0.21);
-  --line-soft: rgba(147, 197, 253, 0.065);
-  --glass: rgba(16, 22, 39, 0.78);
-  --studio-hero-glow:
-    radial-gradient(920px 400px at 22% -50px, color-mix(in srgb, var(--accent) 26%, transparent), transparent 68%),
-    radial-gradient(760px 360px at 84% -20px, rgba(34, 211, 238, 0.16), transparent 68%),
-    radial-gradient(640px 300px at 50% 105%, rgba(167, 139, 250, 0.10), transparent 72%);
-  --studio-dot-grid: radial-gradient(circle, rgba(147, 197, 253, 0.11) 1px, transparent 1px);
-  --studio-card-edge: inset 0 1px 0 rgba(191, 219, 254, 0.11);
-  --studio-elev: 0 6px 22px rgba(2, 6, 23, 0.50), inset 0 1px 0 rgba(191, 219, 254, 0.08);
-  --studio-elev-hover: 0 14px 36px rgba(2, 6, 23, 0.62), inset 0 1px 0 rgba(191, 219, 254, 0.14);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-surface-style="aurora"] {
@@ -159,9 +114,6 @@
 :root[data-dark="0"][data-surface-style="obsidian"] {
   --bg: #ffffff; --side: #f5f5f6; --surface: #ffffff; --raised: #fafafa; --sunken: #f0f0f2; --bubble: #f4f4f6; --code-bg: #f6f6f8;
 }
-:root[data-dark="1"][data-surface-style="obsidian"] {
-  --bg: #09090b; --side: #060607; --surface: #111113; --raised: #17171a; --sunken: #0c0c0e; --bubble: #161619; --code-bg: #0c0c0e;
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-surface-style="obsidian"] {
     --bg: #09090b; --side: #060607; --surface: #111113; --raised: #17171a; --sunken: #0c0c0e; --bubble: #161619; --code-bg: #0c0c0e;
@@ -176,9 +128,6 @@
 :root[data-dark="0"][data-surface-style="paper"] {
   --bg: #faf8f4; --side: #f3efe8; --surface: #fffdf9; --raised: #fffdf9; --sunken: #ede8df; --bubble: #f1ece2; --code-bg: #f4f0e8;
 }
-:root[data-dark="1"][data-surface-style="paper"] {
-  --bg: #151412; --side: #100f0d; --surface: #1c1a17; --raised: #24211d; --sunken: #131210; --bubble: #22201c; --code-bg: #12110f;
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-surface-style="paper"] {
     --bg: #151412; --side: #100f0d; --surface: #1c1a17; --raised: #24211d; --sunken: #131210; --bubble: #22201c; --code-bg: #12110f;
@@ -189,10 +138,6 @@
 :root[data-accent="deepseek"] {
   --accent: #3b66f5; --accent-ink: #2750d8; --accent-soft: rgba(59, 102, 245, 0.11); --on-accent: #ffffff;
   --sel: rgba(59, 102, 245, 0.20);
-}
-:root[data-dark="1"][data-accent="deepseek"] {
-  --accent: #5b82ff; --accent-ink: #88a6ff; --accent-soft: rgba(91, 130, 255, 0.16); --on-accent: #071029;
-  --sel: rgba(91, 130, 255, 0.28);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-accent="deepseek"] {
@@ -205,10 +150,6 @@
   --accent: #087f9b; --accent-ink: #07637a; --accent-soft: rgba(8, 127, 155, 0.11); --on-accent: #ffffff;
   --sel: rgba(8, 127, 155, 0.20);
 }
-:root[data-dark="1"][data-accent="cyan"] {
-  --accent: #22d3ee; --accent-ink: #67e8f9; --accent-soft: rgba(34, 211, 238, 0.15); --on-accent: #041d24;
-  --sel: rgba(34, 211, 238, 0.26);
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-accent="cyan"] {
     --accent: #22d3ee; --accent-ink: #67e8f9; --accent-soft: rgba(34, 211, 238, 0.15); --on-accent: #041d24;
@@ -219,10 +160,6 @@
 :root[data-accent="indigo"] {
   --accent: #6355e8; --accent-ink: #4f42cc; --accent-soft: rgba(99, 85, 232, 0.11); --on-accent: #ffffff;
   --sel: rgba(99, 85, 232, 0.20);
-}
-:root[data-dark="1"][data-accent="indigo"] {
-  --accent: #8478ff; --accent-ink: #aba2ff; --accent-soft: rgba(132, 120, 255, 0.16); --on-accent: #0d0929;
-  --sel: rgba(132, 120, 255, 0.28);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-accent="indigo"] {
@@ -235,10 +172,6 @@
   --accent: #b4650c; --accent-ink: #924f07; --accent-soft: rgba(180, 101, 12, 0.12); --on-accent: #ffffff;
   --sel: rgba(180, 101, 12, 0.22);
 }
-:root[data-dark="1"][data-accent="amber"] {
-  --accent: #f0a848; --accent-ink: #f6c278; --accent-soft: rgba(240, 168, 72, 0.16); --on-accent: #241404;
-  --sel: rgba(240, 168, 72, 0.28);
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-accent="amber"] {
     --accent: #f0a848; --accent-ink: #f6c278; --accent-soft: rgba(240, 168, 72, 0.16); --on-accent: #241404;
@@ -250,10 +183,6 @@
   --accent: #c82d55; --accent-ink: #a31f42; --accent-soft: rgba(200, 45, 85, 0.11); --on-accent: #ffffff;
   --sel: rgba(200, 45, 85, 0.20);
 }
-:root[data-dark="1"][data-accent="rose"] {
-  --accent: #f26c8c; --accent-ink: #f79ab0; --accent-soft: rgba(242, 108, 140, 0.16); --on-accent: #290711;
-  --sel: rgba(242, 108, 140, 0.28);
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"])[data-accent="rose"] {
     --accent: #f26c8c; --accent-ink: #f79ab0; --accent-soft: rgba(242, 108, 140, 0.16); --on-accent: #290711;
@@ -262,11 +191,6 @@
 }
 
 /* 修复深色下 --dom 硬编码为绿色的旧样式，让 6 套强调色在常规模式下贯通全局（保留攻防/取证/应急/Chat 语义域色） */
-:root[data-dark="1"]:not([data-wdomain="security"]):not([data-wdomain="forensics"]):not([data-wdomain="ir"]):not([data-wmode="chat"]) {
-  --dom: var(--accent);
-  --dom-ink: var(--accent-ink);
-  --dom-soft: var(--accent-soft);
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"]):not([data-wdomain="security"]):not([data-wdomain="forensics"]):not([data-wdomain="ir"]):not([data-wmode="chat"]) {
     --dom: var(--accent);
@@ -876,12 +800,6 @@
 @keyframes janus-shimmer {
   100% { transform: translateX(100%); }
 }
-.think {
-  border-radius: 11px;
-  border: 1px solid color-mix(in srgb, #a78bfa 22%, var(--line));
-  border-left: 3px solid color-mix(in srgb, #a78bfa 62%, var(--accent));
-  background: color-mix(in srgb, #a78bfa 5%, var(--surface));
-}
 .think.live {
   border-color: color-mix(in srgb, #a78bfa 45%, var(--line));
 }
@@ -1444,8 +1362,6 @@
 }
 .panel-head {
   background: color-mix(in srgb, var(--side) 84%, transparent);
-  backdrop-filter: blur(14px) saturate(130%);
-  -webkit-backdrop-filter: blur(14px) saturate(130%);
   border-bottom: 1px solid var(--line);
 }
 .wf-card,

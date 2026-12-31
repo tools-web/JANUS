@@ -73,7 +73,7 @@
   color-scheme: light;
 }
 
-/* 深色：跟随系统；应用里手动选了主题时以 data-dark 为准（由主进程告知） */
+/* Electron nativeTheme.themeSource 同步手动选择和系统主题，启动和独立窗口共用这一套调色板。 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-dark="0"]) {
     --bg: #1d2129;
@@ -125,55 +125,6 @@
     color-scheme: dark;
   }
 }
-:root[data-dark="1"] {
-  --bg: #1d2129;
-  --side: #171a21;
-  --surface: #232832;
-  --raised: #292f3b;
-  --sunken: #171a21;
-  --hover: rgba(255, 255, 255, 0.05);
-  --active: rgba(255, 255, 255, 0.08);
-  --bubble: #282f3a;
-  --ink: #edf0f6;
-  --ink-2: #ced6e2;
-  --muted: #a4afc0;
-  --faint: #a4afc0;
-  --line: rgba(255, 255, 255, 0.075);
-  --line-strong: rgba(255, 255, 255, 0.13);
-  --line-soft: rgba(255, 255, 255, 0.055);
-  --side-ink: #c3cbd7;
-  --glass: rgba(35, 40, 50, 0.94);
-  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --accent: #4fb38a;
-  --accent-ink: #74cba5;
-  --accent-soft: #233a30;
-  --on-accent: #10231b;
-  --primary: #edf0f6;
-  --on-primary: #171a21;
-  --amber: #e3a54a;
-  --amber-soft: #3a2f1c;
-  --red: #ef7a66;
-  --red-soft: #3c231e;
-  --blue: #7ea6ef;
-  --add-bg: rgba(79, 179, 138, 0.13);
-  --add-ink: #8ad8aa;
-  --del-bg: rgba(239, 122, 102, 0.12);
-  --del-ink: #f2a493;
-  --code-bg: #171c24;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 18px rgba(0, 0, 0, 0.25);
-  --shadow-input: 0 2px 6px rgba(0, 0, 0, 0.18), 0 10px 30px rgba(0, 0, 0, 0.22);
-  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --scrim: rgba(0, 0, 0, 0.62);
-  --sel: rgba(79, 179, 138, 0.28);
-  --hl-kw: #d19bf0;
-  --hl-str: #8fd19e;
-  --hl-num: #f0b46b;
-  --hl-com: #6b6b74;
-  --hl-fn: #84b8f2;
-  --hl-tag: #f08a78;
-  color-scheme: dark;
-}
 
 :root[data-font="serif"] { --tfont: var(--serif); }
 :root[data-width="narrow"] { --col: 820px; }
@@ -218,13 +169,6 @@ button:disabled { cursor: default; opacity: 0.45; }
     --on-accent: #0e0d26;
     --sel: rgba(133, 131, 246, 0.30);
   }
-}
-:root[data-accent="indigo"][data-dark="1"] {
-  --accent: #8583f6;
-  --accent-ink: #b4b3fb;
-  --accent-soft: #2b2954;
-  --on-accent: #0e0d26;
-  --sel: rgba(133, 131, 246, 0.30);
 }
 :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
@@ -1850,7 +1794,6 @@ a { color: var(--accent-ink); }
 .result-section .result-actions { display: inline-flex; flex: 0 1 auto; gap: 3px; align-items: center; margin-inline-start: auto; }
 .result-section .result-actions .flag-badge { white-space: nowrap; }
 .result-section .result-ruled > summary { color: var(--muted); font-size: 11px; cursor: pointer; }
-
 
 .daily-draft { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 12px; min-height: 28px; }
 .daily-draft [role="status"] { flex: 1 1 76px; line-height: 1.55; color: var(--muted); font-weight: 600; }
