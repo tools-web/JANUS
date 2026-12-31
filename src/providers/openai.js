@@ -1,4 +1,5 @@
-import { createStreamRepeatGuard, emptyResponseError, emptyUsage, errorFromResponse, errorFromProvider, fetchWithTimeout, htmlResponseError, isHtmlResponse, hasImages, isAbort, isImageReject, midStreamError, normalize, parseRateLimit, portableMessages, portableToolIds, repairToolPairs, capImages, noteRequestSize, normalizeStopReason, sse, streamRepeatError, withRetry, wellFormedJSON, ApiError, NO_IMAGE, } from './common.js';
+import { modelRequest } from './model-request.js';
+import { createStreamRepeatGuard, emptyResponseError, emptyUsage, errorFromProvider, hasImages, isAbort, isImageReject, midStreamError, normalize, portableMessages, portableToolIds, repairToolPairs, capImages, normalizeStopReason, streamRepeatError, withRetry, ApiError, NO_IMAGE, } from './common.js';
 import { endsWithMarkerPrefix, extractBareToolCalls, extractTextToolCalls, parseToolArgs, toolMarkerIndex } from './toolparse.js';
 import { splitClosedThink, thinkSplitter } from './think.js';
 /** 服务 / 模型不支持原生工具调用时的报错（Ollama：does not support tools；llama.cpp 没开 --jinja：tools param requires --jinja） */
@@ -380,26 +381,27 @@ function responseOutput(response, r) {
     };
 }
 
+async function openAIRequest(r, req, h) {
+    assertImageCapability(r, req.messages);
+    if (isManagedLocalIntegration(r)) await ensureLocalEngine(r, { signal: req.signal, onStatus: text => h?.onRetry?.(0, 0, text) });
+    const request = modelRequest(r, req);
+    if (r.integration === 'basalt' && req.cacheKey) {
+        request.headers['x-session-id'] = String(req.cacheKey).slice(0, 128);
+        request.headers['x-session-conversations'] = '1';
+    }
+    if (r.apiKey) request.headers.authorization = `Bearer ${r.apiKey}`;
+    return request;
+}
+
 /** Responses transport, selected by the existing Astra route or an explicit service capability. */
 export class OpenAIResponsesProvider {
     r;
     dropped = new Set();
     constructor(r) { this.r = r; }
     async call(req, h) {
-        assertImageCapability(this.r, req.messages);
-        if (isManagedLocalIntegration(this.r)) await ensureLocalEngine(this.r, { signal: req.signal, onStatus: text => h?.onRetry?.(0, 0, text) });
+        const request = await openAIRequest(this.r, req, h);
         const selection = requestedServiceTier(this.r, req);
-        const headers = { 'content-type': 'application/json', 'accept': 'text/event-stream', ...this.r.headers };
-        if (this.r.integration === 'basalt' && req.cacheKey) {
-            headers['x-session-id'] = String(req.cacheKey).slice(0, 128);
-            headers['x-session-conversations'] = '1';
-        }
-        if (this.r.family === 'deepseek' && req.purpose === 'compaction')
-            headers['x-deepseek-harness-compact'] = '1';
-        if (this.r.apiKey)
-            headers.authorization = `Bearer ${this.r.apiKey}`;
         const usage = emptyUsage();
-        let rateLimit = null;
         let emitted = false;
         let text = '';
         let reasoning = '';
@@ -435,15 +437,8 @@ export class OpenAIResponsesProvider {
             reasoning = '';
             result = undefined;
             emitted = false;
-            const glmMarathon = this.r.family === 'glm' && /glm-(?:5[.-][3-9]|[6-9])/i.test(this.r.model ?? '');
-            const headersTimeoutMs = isLocalRuntime(this.r) ? 0 : glmMarathon ? 240_000 : (this.r.family === 'deepseek' || this.r.family === 'glm') ? 180_000 : 120_000;
-            const bodyText = wellFormedJSON(makeBody()); // 2.6.34：同 anthropic.js
-            const res = await fetchWithTimeout(responsesUrl(this.r.baseURL), { method: 'POST', headers, body: bodyText }, { timeoutMs: headersTimeoutMs, signal: req.signal, label: this.r.name || '模型服务' });
-            rateLimit = parseRateLimit(res.headers) ?? rateLimit;
-            if (res.ok && isHtmlResponse(res))
-                throw await htmlResponseError(res, this.r.baseURL); // 0.99.36：接口地址填错时以前报“空回复”
-            if (!res.ok) {
-                const err = noteRequestSize(await errorFromResponse(res), bodyText);
+            const { res, err } = await request.post(responsesUrl(this.r.baseURL), makeBody());
+            if (err) {
                 if ((res.status === 400 || res.status === 422) && !this.dropped.has('prompt_cache_key') && /\bprompt_cache_key\b/i.test(err.message)) {
                     this.dropped.add('prompt_cache_key');
                     throw new ApiError(err.message, res.status, true, 0);
@@ -451,11 +446,9 @@ export class OpenAIResponsesProvider {
                 throw err;
             }
             try {
-                const idleMs = isLocalRuntime(this.r) ? 0 : (this.r.family === 'deepseek' || this.r.family === 'glm') ? 300_000 : 180_000;
                 const thinkGuard = createStreamRepeatGuard();
                 const textGuard = createStreamRepeatGuard();
-                const isKeepAlive = (ev) => ev.event === 'ping' || /^\s*\{\s*"type"\s*:\s*"ping"\s*\}\s*$/.test(ev.data);
-                for await (const ev of sse(res, req.signal, { idleMs, isKeepAlive })) {
+                for await (const ev of request.stream(res)) {
                     throwIfAborted(req.signal);
                     let d;
                     try { d = JSON.parse(ev.data); } catch { continue; }
@@ -515,7 +508,7 @@ export class OpenAIResponsesProvider {
             }
             catch (e) {
                 if (isAbort(e, req.signal))
-                    return { content: text ? [{ type: 'text', text }] : [], stopReason: 'aborted', usage, rateLimit, serviceTier: serviceTierResult(selection, null) };
+                    return { content: text ? [{ type: 'text', text }] : [], stopReason: 'aborted', usage, rateLimit: request.rateLimit, serviceTier: serviceTierResult(selection, null) };
                 assertImageFallbackAllowed(this.r, e, req.messages);
                 const inputImages = hasImages(req.messages) || req.messages.some(m => m.content.some(b => b.type === 'tool_result' && Array.isArray(b.content) && b.content.some(x => x.type === 'image')));
                 if (!emitted && !noImg && !noImgRetried && isImageReject(e) && inputImages) {
@@ -536,7 +529,7 @@ export class OpenAIResponsesProvider {
             else if (!text && outText)
                 h.onText(outText);
         }
-        return { ...result, usage, rateLimit };
+        return { ...result, usage, rateLimit: request.rateLimit };
     }
 }
 
@@ -585,21 +578,10 @@ export class OpenAIProvider {
         return false;
     }
     async call(req, h) {
-        assertImageCapability(this.r, req.messages);
-        if (isManagedLocalIntegration(this.r)) await ensureLocalEngine(this.r, { signal: req.signal, onStatus: text => h?.onRetry?.(0, 0, text) });
+        const request = await openAIRequest(this.r, req, h);
         const selection = requestedServiceTier(this.r, req);
         let actualServiceTier = null;
-        const headers = { 'content-type': 'application/json', 'accept': 'text/event-stream', ...this.r.headers };
-        if (this.r.integration === 'basalt' && req.cacheKey) {
-            headers['x-session-id'] = String(req.cacheKey).slice(0, 128);
-            headers['x-session-conversations'] = '1';
-        }
-        if (this.r.family === 'deepseek' && req.purpose === 'compaction')
-            headers['x-deepseek-harness-compact'] = '1';
-        if (this.r.apiKey)
-            headers.authorization = `Bearer ${this.r.apiKey}`;
         const usage = emptyUsage();
-        let rateLimit = null;
         let text = '';
         let reasoning = '';
         let calls = [];
@@ -701,17 +683,8 @@ export class OpenAIProvider {
             for (const k of this.dropped)
                 delete body[k];
             finalizeRequest(body, this.r, req, selection, false);
-            const glmMarathon = this.r.family === 'glm' && /glm-(?:5[.-][3-9]|[6-9])/i.test(this.r.model ?? '');
-            const headersTimeoutMs = isLocalRuntime(this.r) ? 0 : glmMarathon ? 240_000 : (this.r.family === 'deepseek' || this.r.family === 'glm') ? 180_000 : 120_000;
-            const bodyText = wellFormedJSON(body); // 2.6.34：同 anthropic.js
-            const res = await fetchWithTimeout(`${this.r.baseURL}/chat/completions`, {
-                method: 'POST', headers, body: bodyText,
-            }, { timeoutMs: headersTimeoutMs, signal: req.signal, label: this.r.name || '模型服务' });
-            rateLimit = parseRateLimit(res.headers) ?? rateLimit;
-            if (res.ok && isHtmlResponse(res))
-                throw await htmlResponseError(res, this.r.baseURL); // 0.99.36：接口地址填错时以前报“空回复”
-            if (!res.ok) {
-                const err = noteRequestSize(await errorFromResponse(res), bodyText);
+            const { res, err } = await request.post(`${this.r.baseURL}/chat/completions`, body);
+            if (err) {
                 // 模型 / 服务不支持原生工具调用：改用文本工具调用，立刻重试
                 if (!this.textTools && body.tools && [400, 404, 422, 500, 501].includes(res.status) && TOOLS_UNSUPPORTED.test(err.message)) {
                     this.textTools = true;
@@ -805,14 +778,12 @@ export class OpenAIProvider {
             streamDone = true;
         };
         const readStream = async (res) => {
-            const idleMs = isLocalRuntime(this.r) ? 0 : (this.r.family === 'deepseek' || this.r.family === 'glm') ? 300_000 : 180_000;
             const thinkGuard = createStreamRepeatGuard();
             const textGuard = createStreamRepeatGuard();
             const byIndex = new Map();
             let firstTokenAt = 0;
             let streamChunks = 0;
-            const isKeepAlive = (ev) => ev.event === 'ping' || /^\s*\{\s*"type"\s*:\s*"ping"\s*\}\s*$/.test(ev.data);
-            for await (const ev of sse(res, req.signal, { idleMs, isKeepAlive })) {
+            for await (const ev of request.stream(res)) {
                 throwIfAborted(req.signal);
                 if (ev.data === '[DONE]') {
                     streamDone = true;
@@ -900,7 +871,7 @@ export class OpenAIProvider {
         catch (e) {
             if (isAbort(e, req.signal)) {
                 const shown = held ? text.slice(0, sent) : text;
-                return { content: shown.trim() ? [{ type: 'text', text: shown }] : [], stopReason: 'aborted', usage, rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier) };
+                return { content: shown.trim() ? [{ type: 'text', text: shown }] : [], stopReason: 'aborted', usage, rateLimit: request.rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier) };
             }
             assertImageFallbackAllowed(this.r, e, req.messages);
             // 服务端嫌图片不支持：去掉图片重试一次，别整轮失败（成功就往下正常收尾）
@@ -912,7 +883,7 @@ export class OpenAIProvider {
                 catch (retryError) {
                     if (!isAbort(retryError, req.signal)) throw retryError;
                     const shown = held ? text.slice(0, sent) : text;
-                    return { content: shown.trim() ? [{ type: 'text', text: shown }] : [], stopReason: 'aborted', usage, rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier) };
+                    return { content: shown.trim() ? [{ type: 'text', text: shown }] : [], stopReason: 'aborted', usage, rateLimit: request.rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier) };
                 }
             }
             else {
@@ -930,7 +901,7 @@ export class OpenAIProvider {
             // 0.99.48：GLM 的 sensitive → 内容安全拦截、network_error → 没收完整（自动重试）、model_context_window_exceeded → 上下文满了被截断
             const norm = streamDone ? normalizeStopReason(finish) : 'incomplete';
             const stopReason = ['max_tokens', 'content_filter', 'context_full'].includes(norm) ? norm : 'incomplete';
-            return { content, stopReason, usage, rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier) };
+            return { content, stopReason, usage, rateLimit: request.rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier) };
         }
         // 2.6.7：网关偶尔吐出“有参数、没函数名”的调用。以前直接丢掉 —— 模型以为调了，
         // solo 当没发生，这一轮常常空着结束。现在保留成名字为空的调用：agent 不执行、回一句明确的话让模型改正；
@@ -979,7 +950,7 @@ export class OpenAIProvider {
         // 0.99.49：工具调用写进了思考里（Qwen 等在 LM Studio 上常见；LM Studio 0.4.7 起不再解析思考里的调用），
         // 正文又是空的 —— 告诉模型调用写错了地方，而不是笼统的“你什么都没回”
         const inReasoning = !hasCalls && !unreadMarkup && !text.trim() && reasoning && toolMarkerIndex(reasoning) >= 0 ? { where: 'reasoning' } : null;
-        return { content, stopReason, usage, rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier),
+        return { content, stopReason, usage, rateLimit: request.rateLimit, serviceTier: serviceTierResult(selection, actualServiceTier),
             ...(timings ? { timings } : {}),
             ...(!hasCalls && rejectedCalls ? { rejectedToolCalls: rejectedCalls } : {}),
             ...(!hasCalls && (unreadMarkup || inReasoning) ? { unreadToolMarkup: unreadMarkup ?? inReasoning } : {}) };

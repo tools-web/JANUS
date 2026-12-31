@@ -1,7 +1,8 @@
-import { createStreamRepeatGuard, emptyResponseError, emptyUsage, errorFromProvider, errorFromResponse, fetchWithTimeout, htmlResponseError, isHtmlResponse, hasImages, isAbort, isImageReject, midStreamError, normalize, parseRateLimit, portableMessages, portableToolIds, ANTHROPIC_TOOL_ID, capImages, noteRequestSize, normalizeStopReason, sse, streamRepeatError, withRetry, wellFormedJSON, ApiError, NO_IMAGE, } from './common.js';
+import { createStreamRepeatGuard, emptyResponseError, emptyUsage, errorFromProvider, hasImages, isAbort, isImageReject, midStreamError, normalize, portableMessages, portableToolIds, ANTHROPIC_TOOL_ID, capImages, normalizeStopReason, streamRepeatError, withRetry, ApiError, NO_IMAGE, } from './common.js';
 import { endsWithMarkerPrefix, extractTextToolCalls, parseToolArgs, toolMarkerIndex } from './toolparse.js';
 import { assertImageCapability, assertImageFallbackAllowed } from '../image-policy.js';
-import { isLocalRuntime } from '../local-provider.js';
+import { isGlmForcedThinking, modelRequest } from './model-request.js';
+export { isGlmForcedThinking, providerTimeouts as anthropicProviderTimeouts } from './model-request.js';
 import { anthropicCacheControl } from '../prompt-cache-guard.js';
 const newCallId = () => `toolu_${Math.random().toString(36).slice(2, 14)}`;
 /**
@@ -33,10 +34,6 @@ export function mapDeepSeekEffort(effort) {
         return 'max';
     return 'high';
 }
-/** 内部实现说明 */
-export function isGlmForcedThinking(model) {
-    return /glm-(?:5[.-][3-9]|[6-9])/i.test(String(model ?? ''));
-}
 export function mapGlmAnthropicEffort(effort) {
     if (!effort || effort === 'off')
         return undefined;
@@ -45,18 +42,6 @@ export function mapGlmAnthropicEffort(effort) {
     if (effort === 'xhigh' || effort === 'max' || effort === 'ultra')
         return 'max';
     return 'high';
-}
-/** 按模型家族与思考架构计算响应头超时和流空闲超时（GLM-5.4 Loop Transformer 深度思考需放宽首包等待） */
-export function anthropicProviderTimeouts(r) {
-    if (isLocalRuntime(r))
-        return { headersTimeoutMs: 0, idleMs: 0 };
-    if (r.family === 'glm') {
-        const marathon = isGlmForcedThinking(r.model);
-        return { headersTimeoutMs: marathon ? 240_000 : 180_000, idleMs: 300_000 };
-    }
-    if (r.family === 'deepseek')
-        return { headersTimeoutMs: 180_000, idleMs: 300_000 };
-    return { headersTimeoutMs: 120_000, idleMs: 180_000 };
 }
 export class AnthropicProvider {
     r;
@@ -175,22 +160,12 @@ export class AnthropicProvider {
     }
     async call(req, h) {
         assertImageCapability(this.r, req.messages);
-        const headers = {
-            'content-type': 'application/json',
-            'accept': 'text/event-stream',
-            'anthropic-version': '2023-06-01',
-            ...this.r.headers,
-        };
-        if (this.r.family === 'deepseek' && req.purpose === 'compaction')
-            headers['x-deepseek-harness-compact'] = '1';
-        if (this.r.apiKey)
-            headers['x-api-key'] = this.r.apiKey;
-        if (this.r.authToken)
-            headers.authorization = `Bearer ${this.r.authToken}`;
+        const request = modelRequest(this.r, req, { 'anthropic-version': '2023-06-01' });
+        if (this.r.apiKey) request.headers['x-api-key'] = this.r.apiKey;
+        if (this.r.authToken) request.headers.authorization = `Bearer ${this.r.authToken}`;
         let noImg = false;
         let noImgRetried = false;
         const usage = emptyUsage();
-        let rateLimit = null;
         let blocks = [];
         let stopReason = 'end_turn';
         let refusalDetail = '';
@@ -205,14 +180,8 @@ export class AnthropicProvider {
             stopReason = 'end_turn';
             refusalDetail = '';
             const bodyObj = this.body(req, noImg);
-            const { headersTimeoutMs } = anthropicProviderTimeouts(this.r);
-            const bodyText = wellFormedJSON(bodyObj); // 2.6.34：孤立代理项换成 U+FFFD，免得 400 卡死会话
-            const res = await fetchWithTimeout(this.url(), { method: 'POST', headers, body: bodyText }, { timeoutMs: headersTimeoutMs, signal: req.signal, label: this.r.name || '模型服务' });
-            rateLimit = parseRateLimit(res.headers) ?? rateLimit;
-            if (res.ok && isHtmlResponse(res))
-                throw await htmlResponseError(res, this.r.baseURL); // 0.99.36：接口地址填错时以前报“空回复”
-            if (!res.ok) {
-                const err = noteRequestSize(await errorFromResponse(res), bodyText);
+            const { res, err } = await request.post(this.url(), bodyObj);
+            if (err) {
                 if ((res.status === 400 || res.status === 422) && this.learnFrom(err.message, bodyObj))
                     throw new ApiError(err.message, res.status, true, 0);
                 throw err;
@@ -327,11 +296,9 @@ export class AnthropicProvider {
             ended = true;
         };
         const readStream = async (res) => {
-            const { idleMs } = anthropicProviderTimeouts(this.r);
             const thinkGuard = createStreamRepeatGuard();
             const textGuard = createStreamRepeatGuard();
-            const isKeepAlive = (ev) => ev.event === 'ping' || /^\s*\{\s*"type"\s*:\s*"ping"\s*\}\s*$/.test(ev.data);
-            for await (const ev of sse(res, req.signal, { idleMs, isKeepAlive })) {
+            for await (const ev of request.stream(res)) {
                 let d;
                 try {
                     d = JSON.parse(ev.data);
@@ -496,10 +463,10 @@ export class AnthropicProvider {
                 // 0.99.49：调用写进了思考块、正文又是空的 —— 告诉模型写错了地方（同 openai.js）
                 const inReasoning = !clean.some(b => b.type === 'tool_use' || (b.type === 'text' && b.text.trim()))
                     && clean.some(b => b.type === 'thinking' && toolMarkerIndex(String(b.thinking ?? '')) >= 0);
-                return { content: clean, stopReason, usage, rateLimit, ...(refusalDetail ? { refusalDetail } : {}), ...(inReasoning ? { unreadToolMarkup: { where: 'reasoning' } } : {}) };
+                return { content: clean, stopReason, usage, rateLimit: request.rateLimit, ...(refusalDetail ? { refusalDetail } : {}), ...(inReasoning ? { unreadToolMarkup: { where: 'reasoning' } } : {}) };
             }
             // 没收到结束事件就断开：只留已经输出的文字，工具调用一个都不执行（可能没收全），交给上层自动重试这一轮
-            return { content: blocks.filter(b => b?.type === 'text' && (b._held ? b.text.slice(0, b._sent ?? 0) : b.text)).map(b => ({ type: 'text', text: b._held ? b.text.slice(0, b._sent ?? 0) : b.text })), stopReason: 'incomplete', usage, rateLimit };
+            return { content: blocks.filter(b => b?.type === 'text' && (b._held ? b.text.slice(0, b._sent ?? 0) : b.text)).map(b => ({ type: 'text', text: b._held ? b.text.slice(0, b._sent ?? 0) : b.text })), stopReason: 'incomplete', usage, rateLimit: request.rateLimit };
         };
         try {
             await withRetry(attempt, req.signal, h.onRetry);
@@ -508,7 +475,7 @@ export class AnthropicProvider {
             if (isAbort(e, req.signal)) {
                 // 被用户打断：只保留已生成的文本
                 const partial = blocks.filter(b => b?.type === 'text' && b.text).map(b => ({ type: 'text', text: b.text }));
-                return { content: partial, stopReason: 'aborted', usage, rateLimit };
+                return { content: partial, stopReason: 'aborted', usage, rateLimit: request.rateLimit };
             }
             assertImageFallbackAllowed(this.r, e, req.messages);
             // 服务端嫌图片不支持（能力表把这个模型标成会看图、其实不会）：去掉图片重试一次，别整轮失败

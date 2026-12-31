@@ -202,8 +202,21 @@ async function graph() {
     console.log(JSON.stringify({ revision, node: process.version, unit: 'ms', validations: [measure(32), measure(1024)] }));
 }
 
+async function payload() {
+    const { wellFormedJSON } = await import('../src/providers/common.js');
+    const input = fixture(800, 64);
+    const measure = () => timings(() => wellFormedJSON(input), 3);
+    const clean = JSON.stringify(input);
+    assert.equal(wellFormedJSON(input), clean);
+    const normal = measure();
+    input.messages.at(-1).content[0].content += '\ud800';
+    assert.equal(JSON.parse(wellFormedJSON(input)).messages.at(-1).content[0].content.at(-1), '�');
+    console.log(JSON.stringify({ revision, node: process.version, unit: 'ms', bytes: Buffer.byteLength(clean), normal, truncated: measure() }));
+}
+
 try {
-    if (process.argv.includes('--team')) {
+    if (process.argv.includes('--payload')) await payload();
+    else if (process.argv.includes('--team')) {
         const { AgentTeam } = await import('../src/agent-team.js');
         console.log(JSON.stringify({ revision, node: process.version, unit: 'ms', ...teamTimings(AgentTeam) }));
     } else if (process.argv.includes('--graph')) await graph();

@@ -3,30 +3,12 @@ import { imageSize } from '../image-fit.js';
 export const NO_IMAGE = '[图片已省略，当前模型未收到图像。不要猜测画面、坐标或操作结果。电脑操作可用 Computer 的 list_windows、ui_tree 核对目标控件，避免重复执行已有回执的动作。网页可用 Browser snapshot。只有明确提供本地图片路径时才用 OcrRead 读取文件。]';
 export const emptyUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 
-// 内部实现说明
-// 工具输出 / 摘要 / 标签到处用 .slice 截断，截断点落在 emoji（或 𠮷 这类扩展汉字）的两半之间就留下孤立代理项；
-// 内部实现说明
-// 发送前统一把孤立代理项换成 U+FFFD。快路径：整段请求里没有 \ud8xx–\udfxx 转义就原样返回（绝大多数请求零额外开销）。
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-const toWellFormed = typeof String.prototype.toWellFormed === 'function'
-    ? (s) => (s.isWellFormed() ? s : s.toWellFormed())
-    : (s) => s.replace(LONE_SURROGATE, '�');
-function wellFormedDeep(v) {
-    if (typeof v === 'string') return toWellFormed(v);
-    if (Array.isArray(v)) return v.map(wellFormedDeep);
-    if (v && typeof v === 'object') {
-        if (typeof v.toJSON === 'function') return wellFormedDeep(v.toJSON());
-        const o = {};
-        for (const k of Object.keys(v)) o[toWellFormed(k)] = wellFormedDeep(v[k]);
-        return o;
-    }
-    return v;
-}
-/** 发给模型服务前序列化请求体：保证没有孤立代理项（见上） */
+// JSON.stringify escapes isolated surrogate halves, but emits actual paired characters.
+// Consume escaped backslashes first so a literal "\\ud800" in source code survives.
+// Repair the wire text instead of copying the tree or invoking getters/toJSON twice.
 export function wellFormedJSON(body) {
     const text = JSON.stringify(body);
-    if (!/\\ud[89a-f][0-9a-f]{2}/i.test(text)) return text;
-    return JSON.stringify(wellFormedDeep(body));
+    return text?.includes('\\ud') ? text.replace(/\\\\|\\ud[89a-f][0-9a-f]{2}/g, token => token.length === 2 ? token : '�') : text;
 }
 /** 内部实现说明 */
 export function parseRateLimit(headers) {
