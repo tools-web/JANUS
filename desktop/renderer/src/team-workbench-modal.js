@@ -2,7 +2,9 @@ import { call } from './api.js';
 import { S } from './state.js';
 import { badge, button, pager } from './team-controls.js';
 import { deliveryPane } from './team-deliveries.js';
-import { boardIndex } from './team-board-model.js';
+import { boardIndex, hasReceipt } from './team-board-model.js';
+import { CHECK_LABELS, TASK_CHECKS, checkNames } from './checks.js';
+import { mapPane } from './team-map.js';
 import { h, icon } from './dom.js';
 import { confirmDialog, copyText, errorToast, openDialog, promptDialog, toast } from './ui.js';
 
@@ -61,7 +63,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     let ralphGoalDraft = String(opts.ralphGoal || '').trim();
     const onOpenSession = typeof opts.onOpenSession === 'function' ? opts.onOpenSession : null;
     const tabs = [['board', '任务看板', 'layers'], ['deliveries', '交接复核', 'shield-check'],
-        ['roster', '队员与邮箱', 'message'], ['trajectory', '轨迹与 Ralph', 'pulse']];
+        ['map', '协作图', 'branch'], ['roster', '队员与邮箱', 'message'], ['trajectory', '轨迹与 Ralph', 'pulse']];
     let activeTab = tabs.some(([id]) => id === initialTab) ? initialTab : 'board';
     let loadSeq = 0, refreshTimer, closeDlg;
     const eventPageSize = 160;
@@ -72,7 +74,20 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     const view = { filter: 'all', query: '', wave: -1, page: 0, highlight: '', collapsed: compact.matches, offsets: [] };
     const drafts = new Map();
     const queueSize = h('b', { class: 'tw-count', 'aria-hidden': 'true' });
-    let desk = {};
+    let desk = {}, graph = {}, indexed;
+    function indexFor({ team, isLocal }) {
+        if (indexed?.team !== team || indexed?.isLocal !== isLocal)
+            indexed = { team, isLocal, model: boardIndex(team, isLocal) };
+        return indexed.model;
+    }
+    function follow(id) {
+        graph = { id, detail: true };
+        switchTab('map');
+    }
+    function review(id) {
+        desk = { id, detail: true };
+        switchTab('deliveries');
+    }
     const bodyEl = h('div', { class: 'tw-body', role: 'tabpanel', oninput: e => {
         if (e.target.name) drafts.set(e.target.name, e.target.value);
     } });
@@ -114,7 +129,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         if (refreshTimer || (kind === 'trajectory' && (activeTab !== 'trajectory' || eventOffset))) return;
         refreshTimer = setTimeout(() => {
             refreshTimer = null;
-            if (bodyEl.isConnected) void render();
+            if (bodyEl.isConnected) void render(false, true);
         }, 260);
     }
 
@@ -132,6 +147,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         if (cachedTeamData?.team?.unsaved && activeTab !== 'trajectory')
             nodes.unshift(h('div', { class: 'notice warn', role: 'alert' }, icon('alert'),
                 '团队进度未完整保存。请先导出任务报告并检查存储空间，下次写入将重试。'));
+        bodyEl.dataset.rendered = activeTab;
         bodyEl.replaceChildren(...nodes.filter(Boolean));
         for (const el of bodyEl.querySelectorAll('[name]'))
             if (drafts.has(el.name)) el.value = drafts.get(el.name);
@@ -145,7 +161,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             if (top || left) bodyEl.querySelector(selector)?.scrollTo(left, top);
     }
 
-    async function render(fresh = false) {
+    async function render(fresh = false, background = false) {
         clearTimeout(refreshTimer);
         refreshTimer = null;
         const seq = ++loadSeq;
@@ -157,7 +173,11 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             const data = { ...await call('team.get', sid, activeTab, previous?.revision) };
             if (seq !== loadSeq) return;
             if (composing) { refreshPending = true; return; }
-            if (data.revision && data.revision === previous?.revision) data.team = previous.team;
+            if (data.revision && data.revision === previous?.revision) {
+                data.team = previous.team;
+                if (background && cachedTeamData?.team === data.team && data.isLocal === cachedTeamData.isLocal
+                    && bodyEl.dataset.rendered === activeTab) return;
+            }
             if (data.revision && owner) boards.set(owner, data);
             if (!data.team?.active) boards.delete(owner);
             cachedTeamData = data;
@@ -167,6 +187,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                 goalDraft = '';
                 drafts.clear();
                 desk = {};
+                graph = {};
                 Object.assign(view, { filter: 'all', query: '', wave: -1, page: 0, highlight: '', offsets: [] });
             }
             showTeam();
@@ -194,7 +215,12 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         if (activeTab === 'board') return renderBoard(cachedTeamData);
         if (activeTab === 'roster') return renderRoster(cachedTeamData);
         const locate = id => { view.jump = id; switchTab('board'); };
-        present(deliveryPane(team, desk, { drafts, change, locate }));
+        if (!team?.tasks?.length) return present(h('div', { class: 'tw-empty' }, icon('layers'),
+            h('h3', null, '暂无团队任务'), '在任务看板添加任务后，便可以查看依赖和交付记录。',
+            button('打开看板', () => switchTab('board'), '', 'layers')));
+        const model = indexFor(cachedTeamData);
+        present(activeTab === 'map' ? mapPane(team, graph, model, { locate, review })
+            : deliveryPane(team, desk, model, { drafts, change, locate, follow }));
     }
 
     async function change(method, ...args) {
@@ -226,6 +252,8 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         const priority = select('优先级', [['high', '高'], ['normal', '普通'], ['low', '低']], original?.priority || 'normal');
         const deps = input('deps', '如 T1, T2', original?.blockedBy?.join(', '));
         const files = input('files', '相对路径，用逗号分隔', original?.files?.join(', '));
+        const checks = TASK_CHECKS.map(key => h('input', { type: 'checkbox', value: key,
+            'data-focus': 'editor-' + key, checked: original?.requiredChecks?.includes(key) }));
         const detail = h('textarea', { class: 'input', 'data-focus': 'editor-detail', rows: 2,
             placeholder: '详细要求与验收标准' }, original?.description || '');
         function close() {
@@ -236,6 +264,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             if (!title.value.trim()) { title.focus(); toast('请输入任务标题', 'warn'); return; }
             const spec = { title: title.value.trim(), role: role.value, priority: priority.value,
                 agentType: team.members.find(m => m.id === role.value)?.agentType || original?.agentType || 'worker',
+                requiredChecks: checks.filter(box => box.checked).map(box => box.value),
                 blockedBy: deps.value.split(/[,\s]+/).filter(Boolean),
                 files: files.value.split(/[,\n]+/).map(s => s.trim()).filter(Boolean), description: detail.value.trim() };
             const seq = ++loadSeq, savedEditor = editor;
@@ -264,6 +293,10 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             h('div', { class: 'tw-form-row' }, field('标题', title), field('负责人', role), field('优先级', priority)),
             h('div', { class: 'tw-form-row' }, field('前置任务', deps), field('目标文件', files)),
             field('验收条件', detail),
+            h('div', { class: 'tw-required', role: 'group', 'aria-label': '必验项' },
+                h('strong', null, icon('shield-check'), '必验项'),
+                checks.map(box => field(CHECK_LABELS[box.value], box)),
+                h('small', null, '勾选后，缺少最新通过记录的交付将转入人工复核。')),
             conflict, h('div', { class: 'tw-actions' }, button('取消', close, 'ghost'), saveBtn));
         editor.checkVersion = index => {
             if (!original) return;
@@ -321,7 +354,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         }
 
         const { stats, tasks, dag } = team;
-        const { byId, members, eligible, delays, critical, filters, columns } = boardIndex(team, isLocal);
+        const { byId, members, eligible, delays, critical, filters, columns, status } = indexFor(data);
         const dispatch = async autoAdvance => {
             const res = await call('team.dispatchReady', sid, { autoAdvance });
             toast(`已通知队长${isLocal ? '顺序执行' : '派发'} ${res.count} 项任务`, 'ok');
@@ -398,13 +431,6 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             card?.focus({ preventScroll: true });
             card?.scrollIntoView({ block: 'center' });
         }
-        const status = t => {
-            if (delays.has(t.id)) return ['等文件', 'warn'];
-            if (eligible.has(t.id)) return ['可执行', 'ok'];
-            if (t.status === 'pending' && t.unmetDeps?.some(id => !byId.has(id))) return ['缺少依赖', 'err'];
-            return { pending: ['等依赖', ''], in_progress: ['执行中', 'info'], review: ['待复核', 'purple'],
-                completed: ['已完成', 'ok'], blocked: ['受阻', 'err'], failed: ['失败', 'err'] }[t.status] || [t.status, ''];
-        };
         function taskCard(t) {
             const actions = [];
             const invoke = (action, options) => change(action, t.id, { ...options, expectedVersion: t.version });
@@ -414,14 +440,14 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             if (t.assigned) actions.push(button('停止并重置', () => confirmRemoval('停止当前执行',
                 `将停止「${t.title}」的执行并重置任务，已写入的文件会保留。`,
                 () => invoke('team.retryTask', { reason: '用户停止执行，请检查现有修改后继续。' })), 'ghost'));
-            else if (t.status === 'in_progress') actions.push(
-                button('提交复核', () => invoke('team.submitReview', { actor, summary: '工作台提交复核' })),
-                button('完成', () => invoke('team.completeTask', { actor }), 'primary', 'check'));
-            if (['review', 'completed', 'failed', 'blocked'].includes(t.status))
-                actions.push(button('查看交接', () => {
-                    desk = { id: t.id, detail: true };
-                    switchTab('deliveries');
-                }, t.status === 'review' ? 'primary' : 'ghost', 'shield-check'));
+            else if (t.status === 'in_progress') {
+                const required = t.requiredChecks?.length;
+                actions.push(button('提交复核', () => invoke('team.submitReview', { actor, summary: '工作台提交复核' }),
+                    required ? 'primary' : '', 'shield-check'));
+                if (!required) actions.push(button('完成', () => invoke('team.completeTask', { actor }), 'primary', 'check'));
+            }
+            if (hasReceipt(t))
+                actions.push(button('查看交接', () => review(t.id), t.status === 'review' ? 'primary' : 'ghost', 'shield-check'));
             if (['failed', 'blocked'].includes(t.status)) actions.push(
                 button('重试', () => invoke('team.retryTask', { reason: '工作台重试' }), 'primary', 'refresh'),
                 button('转入 Ralph 纠错', () => {
@@ -441,13 +467,15 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             const owner = t.owner || t.role || t.agentType;
             const card = h('article', { class: `tw-task is-${t.status}${eligible.has(t.id) ? ' is-ready' : ''}${delay ? ' is-delayed' : ''}${view.highlight === t.id ? ' is-highlight' : ''}`,
                 'data-task-id': t.id, tabindex: -1, 'aria-label': `${t.id} ${t.title}` },
-                h('div', { class: 'tw-task-top' }, h('b', { class: 'tw-task-id' }, t.id), h('span', { class: 'tw-task-ver' }, `v${t.version}`),
+                h('div', { class: 'tw-task-top' }, h('button', { type: 'button', class: 'tw-task-id', onclick: () => follow(t.id),
+                    title: '查看协作图', 'aria-label': '查看 ' + t.id + ' 的协作图' }, icon('branch'), t.id), h('span', { class: 'tw-task-ver' }, `v${t.version}`),
                     critical.has(t.id) && h('span', { class: 'tw-star', title: '关键路径', 'aria-label': '关键路径' }, icon('star')),
                     h('span', { class: 'grow' }), badge(...status(t))),
                 h('div', { class: 'tw-task-title' }, t.title), note(t.description),
                 h('div', { class: 'tw-by' }, icon('user'), members.get(owner) || owner,
                     t.priority !== 'normal' && badge(t.priority === 'high' ? '高优先' : '低优先', t.priority === 'high' ? 'warn' : '')),
                 delay && button(`等待 ${delay.owner} 释放 ${delay.file}`, () => locate(delay.owner), 'ghost tw-wait', 'clock'),
+                t.requiredChecks?.length ? h('div', { class: 'tw-task-deps' }, icon('shield-check'), '必验 · ' + checkNames(t.requiredChecks)) : null,
                 note(t.reviewNote, 'tw-feedback'), note(t.resultSummary),
                 t.verification && !t.resultSummary?.includes(t.verification) && note(t.verification, 'tw-verified'),
                 paths(t.files, false), paths(t.deliverables, true),

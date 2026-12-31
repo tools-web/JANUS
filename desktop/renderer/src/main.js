@@ -3761,6 +3761,7 @@ function paletteCommands() {
         { label: '赛题投放 / CTF 平台自动爬题…', icon: 'target', hint: '/ctf · 加新题 / 自动登录做题', run: () => openChallengeHub(challengeHubHooks) },
         ...(v ? [
             { label: '多智能体协作团队工作台（共享 DAG · CAS · 邮箱）…', icon: 'layers', keys: 'Alt+T', hint: '/team · 预设组建 / 派发就绪任务', run: () => openTeamWorkbench('board') },
+            { label: '协作图 · 上下游任务与验收条件…', icon: 'branch', hint: '/team map · 查看依赖与阻塞', run: () => openTeamWorkbench('map') },
             { label: '交接复核 · 验证记录与下游依赖…', icon: 'shield-check', hint: '/team review · 通过或退回', run: () => openTeamWorkbench('deliveries') },
             { label: 'DeepSeek Harness 执行轨迹 · Ralph · 插件内核…', icon: 'pulse', keys: 'Alt+J', hint: '/trajectory · /ralph · 轮次分叉与导出', run: () => openTeamWorkbench('trajectory') },
             { label: 'JANUS Architecture Studio（9 节点运行时拓扑指挥台）…', icon: 'flow', keys: 'Alt+G', hint: '/arch · 实时拓扑 / 规范预言机 / 风险雷达', run: () => openArchStudio() },

@@ -891,3 +891,28 @@ test('check requirements round trip through tool, edit, template and automatic p
     assert.equal(tm.getTask('A').status, 'completed');
     assert.deepEqual(tm.getTask('A').evidence.missing, []);
 });
+
+test('map and review reuse board order, missing edges and the live revision, even at wide fan-out', async () => {
+    const { boardIndex } = await import('../desktop/renderer/src/team-board-model.js');
+    const { parseSlashTeamCommand } = await import('../desktop/renderer/src/slash-team-parse.js');
+    const tm = board();
+    tm.createTeam({ tasks: [task('A', [], ['ui/view.ts']), task('B', [], ['ui/view.ts']),
+        ...Array.from({ length: 4096 }, (_, i) => task('C' + i, i ? ['A'] : ['A', 'B', 'absent']))] });
+    const current = tm.readWorkbench('map');
+    assert.ok(current.revision);
+    assert.deepEqual(tm.readWorkbench('board', current.revision), { revision: current.revision });
+    const index = boardIndex(current.team, false);
+    const a = index.byId.get('A'), b = index.byId.get('B');
+    const next = index.children(a);
+    assert.equal(next.length, 4096);
+    assert.equal(index.children(a), next, 'changing focus must not scan all tasks again');
+    assert.equal(index.children(b)[0], next[0]);
+    assert.equal(index.status(next[0])[0], '缺少依赖');
+    assert.equal(index.status(b)[0], '等文件');
+    assert.equal(boardIndex(current.team, true).status(b)[0], '可执行');
+    assert.deepEqual([...index.matching('all', 'Ui/vieW build')], [a, b]);
+    assert.deepEqual([...index.matching('attention', '')], [next[0]]);
+    assert.equal(index.unlocks(a, next[0]), false);
+    assert.equal(index.unlocks(a, next[1]), true);
+    for (const word of ['map', '协作图']) assert.deepEqual(parseSlashTeamCommand(word), { action: 'open', tab: 'map' });
+});

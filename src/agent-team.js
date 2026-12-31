@@ -1179,7 +1179,7 @@ export class AgentTeam {
 
     // Session-local validators cover same-millisecond changes and reloads. Never persist them.
     readWorkbench(tab, previous) {
-        if (!this.active || !['board', 'deliveries', 'roster'].includes(tab)) return { team: this.snapshot() };
+        if (!this.active || !['board', 'deliveries', 'map', 'roster'].includes(tab)) return { team: this.snapshot() };
         const { teamId, active, members, messages, tasks } = this.state;
         if (tab === 'roster') {
             const stats = { review: tasks.filter(t => t.status === 'review').length };

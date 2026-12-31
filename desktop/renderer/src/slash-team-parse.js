@@ -21,6 +21,8 @@ export function parseSlashTeamCommand(rawArg = '', domain = '') {
         return { action: 'open', tab: 'board' };
     const parts = trimmed.split(/\s+/).filter(Boolean);
     const head = parts[0].toLowerCase();
+    if (parts.length === 1 && (head === 'map' || head === '协作图'))
+        return { action: 'open', tab: 'map' };
     if (parts.length === 1 && (head === 'review' || head === '交接复核'))
         return { action: 'open', tab: 'deliveries' };
     if (head === 'roster' || head === 'mail' || head === 'mailbox')
