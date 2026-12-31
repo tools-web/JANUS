@@ -1364,6 +1364,7 @@ export class Manager {
                 ? { ...estimateDeepSeekCacheSavings(a.usage, a.provider.r.model), model: a.provider.r.model, isDeepSeek: true }
                 : undefined),
             flowState: typeof a.flowReport === 'function' ? a.flowReport() : undefined,
+            agentOps: typeof a.agentOpsSnapshot === 'function' ? a.agentOpsSnapshot() : undefined,
             competition: l.competition ? campaignSummary(l.competition) : undefined,
             flags: displayFlags,
             resultTopics: knownResultTopics(l.competition,displayFlags,l.notes),

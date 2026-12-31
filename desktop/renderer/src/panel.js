@@ -20,6 +20,7 @@ import { OcrReviewSection } from './ocr-review.js';
 import { domainForWorkflow, orderActivityTabs } from './workbench-domains.js';
 import { autoFollowTarget, workbenchNavigation } from './workbench-tabs.js';
 import { ExplorationPanel } from './exploration-panel.js';
+import { createOpsCockpit } from './ops-cockpit.js';
 /** 活动记录里一步的执行依据：[图标, 文字, 样式] */
 const NOTE_LABEL = { goal: '目标', answer: '答案', fact: '已确认', hypothesis: '假设', flag: 'flag' };
 /** 2.6.71：源码文件预览内按行实时搜词（返回 1-based 命中行号数组） */
@@ -1808,16 +1809,23 @@ export class Panel {
         const wfSec = this.wfSection(st?.workflow ?? activityFlow(v?.items, st?.running), v?.sid, st, v?.items);
         const diagSec = this.diagSection(v?.items, st?.cwd);
         const nbSec = notebookSection(st?.notes, id => this.freshMark(id, this.seenNotes), id => this.jumpToNote(id));
-        // 五个固定的格子：过程切页条 + 顶部 flag + 流程图（只在内容变了时换，免得动画重来）+ 本轮摘要（按需折叠，不抢主视觉）+ 其余区
+        // 五个固定的格子：过程切页条 + 2.55.0 实时 Agent Ops 遥测驾驶舱 + 顶部 flag + 流程图 + 本轮摘要 + 其余区
         if (!this.tasksWrap) {
             this.tasksSub = h('div');
+            this.opsCockpit = createOpsCockpit({
+                onContext: () => this.hooks?.openContext?.(),
+                onTeam: () => this.hooks?.openTeam?.('board'),
+                onTrajectory: () => this.hooks?.openTeam?.('trajectory'),
+            });
+            this.tasksOps = h('div', { class: 'tasks-ops-slot' }, this.opsCockpit.el);
             this.tasksTop = h('div');
             this.tasksWf = h('div');
             this.tasksAccept = h('div');
             this.tasksRest = h('div');
-            this.tasksWrap = h('div', { class: 'tasks-wrap' }, this.tasksSub, this.tasksTop, this.tasksWf, this.tasksAccept, this.tasksRest);
+            this.tasksWrap = h('div', { class: 'tasks-wrap' }, this.tasksSub, this.tasksOps, this.tasksTop, this.tasksWf, this.tasksAccept, this.tasksRest);
         }
         this.tasksSub.replaceChildren(this.processSubbar('tasks'));
+        this.opsCockpit?.update(st);
         const acceptReport = turnAcceptance(v, S.prefs);
         const acceptKey = acceptReport?.hasActivity ? JSON.stringify([v?.sid, acceptReport.domain, acceptReport.pills, acceptReport.rows]) : '';
         if (this.tasksAcceptKey !== acceptKey) {

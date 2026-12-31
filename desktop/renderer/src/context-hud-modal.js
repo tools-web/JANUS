@@ -221,7 +221,9 @@ export function openContextHudModal(sid, hooks = {}) {
         const tsf = audit?.toolSurface;
         const sp = audit?.spans;
         const bg = audit?.budget;
-        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans || bg?.usedTokens) {
+        const em = audit?.episodicMemory;
+        const bs = audit?.branchSearch;
+        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans || bg?.usedTokens || em?.totalEpisodes || bs?.totalBranches) {
             const archRows = [];
             if (fl?.totalSteps) {
                 const gateTxt = fl.verificationGate === 'passed' ? '已验通过' : fl.verificationGate === 'failed' ? '验收未过' : fl.verificationGate === 'unverified' ? '待验收' : '无代码改动';
@@ -234,6 +236,17 @@ export function openContextHudModal(sid, hooks = {}) {
                 const bgTone = bg.reserveStatus === 'reserve_low' ? 'bad' : bg.reserveStatus === 'caution' ? 'warn' : 'ok';
                 archRows.push(h('div', { class: `chud-rx ${bgTone}` },
                     h('b', null, `PEVR 预算守卫：剩余 ${bg.remainingPct ?? 100}%（${fmtTokens(bg.remainingTokens || 0)}）· 均耗 ~${fmtTokens(bg.avgBurnPerTurn || 0)}/轮${bg.estimatedTurnsRemaining != null ? ` · 预估可续航 ${bg.estimatedTurnsRemaining} 轮` : ''}${bg.burnSpikes ? ` · 峰值 ${bg.burnSpikes} 次` : ''}`)));
+            }
+            if (bs && (bs.totalBranches > 0 || bs.complexity?.score)) {
+                const bsTone = bs.prunedCount > 0 ? 'warn' : bs.evaluatorRecommended ? 'info' : 'ok';
+                archRows.push(h('div', { class: `chud-rx ${bsTone}` },
+                    h('b', null, `LATS 假设树与复杂度路由：${bs.complexity?.tier || 'balanced'}（${bs.complexity?.score ?? 20}/100）· 共 ${bs.totalBranches || 0} 分支 · 剪枝 ${bs.prunedCount || 0} · 回溯 ${bs.backtracks || 0}${bs.evaluatorRecommended ? ' · 建议独立复核' : ''}`),
+                    bs.activeBranch?.label ? h('p', null, `当前活跃分支（${bs.activeBranch.id}）：${bs.activeBranch.label}`) : null));
+            }
+            if (em && (em.totalEpisodes > 0 || em.recallHits > 0)) {
+                archRows.push(h('div', { class: `chud-rx ${em.recallHits > 0 ? 'ok' : 'info'}` },
+                    h('b', null, `跨会话项目情景记忆：累计 ${em.totalEpisodes || 0} 条（已验配方 ${em.verifiedRecipes || 0} 条）· 本会话召回 ${em.recallHits || 0} 次 · 新增 ${em.storedThisSession || 0} 条`),
+                    em.recent?.length ? h('p', null, `最近沉淀：${em.recent.slice(-2).map(e => `[${e.kind}] ${e.verifyCmd || e.summary}`).join('；')}`) : null));
             }
             if (rxm && (rxm.critiquesIssued > 0 || rxm.lessonCount > 0 || rxm.rollbackAdvisories > 0)) {
                 const rxTone = rxm.rollbackAdvisories > 0 ? 'bad' : rxm.lessonCount > 0 ? 'ok' : 'info';

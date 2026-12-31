@@ -22,6 +22,8 @@ import { ReflexionEngine } from './reflexion-engine.js';
 import { analyzeToolSurface } from './tool-router.js';
 import { ExecutionSpanTree, createStandardMiddlewarePipeline } from './middleware-pipeline.js';
 import { AgentBudgetGovernor } from './plan-contract.js';
+import { EpisodicMemoryStore } from './episodic-memory.js';
+import { HypothesisTreePlanner } from './branch-search.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
@@ -558,6 +560,9 @@ export class Agent {
         this.spanTree = new ExecutionSpanTree();
         // 2.54.0：PEVR 预算感知合约调度器与 FinOps 燃速守卫
         this.budgetGovernor = new AgentBudgetGovernor({ contextWindow: o.provider?.r?.contextWindow || 128_000 });
+        // 2.55.0：跨会话项目级情景/程序化记忆库 + LATS 有界假设树规划与复杂度路由
+        this.episodicMemory = o.episodicMemory ?? (o.isSubagent ? null : new EpisodicMemoryStore({ cwd: this.cwd, persist: o.persistMemory !== false }));
+        this.branchSearch = new HypothesisTreePlanner();
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
         // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
@@ -1405,6 +1410,16 @@ export class Agent {
             const pastedTraps = detectCtfTrap(pastedPlain);
             if (pastedTraps.length && !/(?:写|加|新增|更新|创建|编辑|修改|完善|设计)[^\n]{0,20}(?:skill|技能|规则|检测|测试|单测)/i.test(pastedPlain)) {
                 notes.push({ type: 'text', text: ctfTrapNote('用户粘贴的题面/文本', pastedTraps) });
+            }
+            // 2.55.0：复杂度路由评估 + 跨会话项目级情景记忆检索（仅动态追加，零前缀缓存失效）
+            if (!instant && !this.o.isSubagent) {
+                this.branchSearch.beginTurn({ prompt: pastedPlain, modifiedFiles: this.flow?.modifiedFiles?.size || 0 });
+                if (this.episodicMemory && pastedPlain.trim().length >= 6) {
+                    const recalled = this.episodicMemory.retrieve({ query: pastedPlain, limit: 3 });
+                    const memBlock = this.episodicMemory.formatRetrievalBlock(recalled);
+                    if (memBlock)
+                        notes.push({ type: 'text', text: memBlock });
+                }
             }
         }
         const ts = Date.now();
@@ -2403,6 +2418,68 @@ export class Agent {
     budgetReport() {
         this.budgetGovernor.setContextWindow(this.provider?.r?.contextWindow || 128_000);
         return this.budgetGovernor.summary();
+    }
+    memoryReport() {
+        return this.episodicMemory ? this.episodicMemory.summary() : null;
+    }
+    branchReport() {
+        return this.branchSearch.snapshot();
+    }
+    /** 2.55.0：供桌面右栏实时 Agent Operations Console 消费的轻量遥测快照（零敏感原文） */
+    agentOpsSnapshot() {
+        const bg = this.budgetReport();
+        const rx = this.reflexionReport();
+        const sp = this.spanReport();
+        const ts = this.toolSurfaceReport();
+        const mem = this.memoryReport();
+        const bs = this.branchReport();
+        return {
+            budget: {
+                remainingPct: bg.remainingPct,
+                usedTokens: bg.usedTokens,
+                contextWindow: bg.contextWindow,
+                avgBurnPerTurn: bg.avgBurnPerTurn,
+                estimatedTurnsRemaining: bg.estimatedTurnsRemaining,
+                reserveStatus: bg.reserveStatus,
+                burnSpikes: bg.burnSpikes,
+            },
+            reflexion: {
+                critiquesIssued: rx.critiquesIssued || 0,
+                lessonCount: rx.lessonCount || 0,
+                rollbackAdvisories: rx.rollbackAdvisories || 0,
+            },
+            spans: {
+                totalSpans: sp.totalSpans || 0,
+                errorSpans: sp.errorSpans || 0,
+                p50Ms: sp.p50Ms || 0,
+                p95Ms: sp.p95Ms || 0,
+                alertCount: sp.middleware?.alertCount || 0,
+                slowest: (sp.slowest || []).slice(0, 3),
+            },
+            toolSurface: {
+                totalTools: ts.totalTools || 0,
+                mcpCount: ts.mcpCount || 0,
+                unusedMcpCount: ts.unusedMcpCount || 0,
+                schemaPct: ts.schemaPct || 0,
+                status: ts.status || 'healthy',
+            },
+            episodicMemory: mem ? {
+                totalEpisodes: mem.totalEpisodes || 0,
+                verifiedRecipes: mem.verifiedRecipes || 0,
+                recallHits: mem.recallHits || 0,
+                storedThisSession: mem.storedThisSession || 0,
+            } : null,
+            branchSearch: {
+                complexity: bs.complexity,
+                activeBranch: bs.activeBranch,
+                totalBranches: bs.totalBranches,
+                prunedCount: bs.prunedCount,
+                backtracks: bs.backtracks,
+                verifiedBranches: bs.verifiedBranches,
+                evaluatorRecommended: bs.evaluatorRecommended,
+                branches: bs.branches,
+            },
+        };
     }
     toolSurfaceReport() {
         const used = new Set();
@@ -3516,10 +3593,11 @@ export class Agent {
             if (this._raceGroup && this.parent && !out.isError && !out.pending && rawToolText && tool.name !== 'TodoWrite' && tool.name !== 'Skill') {
                 this.root.raceCoordinator.checkText(this._raceGroup, this.subId, rawToolText, { formats: this.root.o.flagFormats?.() });
             }
-            // 2.11.0 / 2.50.0 / 2.51.0 / 2.52.0：死路去重 + 执行状态机跃迁背压 + Reflexion 自我反思与程序化经验蒸馏（零前缀缓存击穿）
+            // 2.11.0 / 2.50.0 / 2.51.0 / 2.52.0 / 2.55.0：死路去重 + 执行状态机 + Reflexion 反思 + LATS 假设树剪枝回溯 + 跨会话记忆自动沉淀
             let deadEndHint = '';
             let flowNudge = '';
             let reflexionCritique = '';
+            let branchAdvisory = '';
             if (!out.pending && !signal.aborted && !this.o.phasePolicy) {
                 const mutatedFile = input?.file_path ?? input?.path ?? '';
                 if (!out.isError && (tool.name === 'Edit' || tool.name === 'Write')) {
@@ -3544,6 +3622,8 @@ export class Agent {
                 });
                 flowNudge = fl.nudge;
                 const isVerifyStep = fl.kind === 'verify' || fl.kind === 'shell_verify' || fl.kind === 'subagent_verify';
+                const isWriteStep = !out.isError && (tool.name === 'Edit' || tool.name === 'Write' || tool.name === 'MultiEdit');
+                const isReviewStep = tool.name === 'Task' && /review|verif|audit|check/i.test(String(input?.subagent_type || input?.description || ''));
                 const rx = this.reflexion.observe({
                     toolName: tool.name,
                     input,
@@ -3560,6 +3640,37 @@ export class Agent {
                     });
                 }
                 reflexionCritique = rx.critique;
+                const bs = this.branchSearch.observeStep({
+                    toolName: tool.name,
+                    isError: Boolean(out.isError),
+                    isVerify: isVerifyStep,
+                    isWrite: isWriteStep,
+                    isReview: isReviewStep,
+                    summary: out.isError ? fullToolText.slice(0, 140) : (mutatedFile || String(input?.command || '').slice(0, 100)),
+                });
+                branchAdvisory = bs.advisory;
+                if (this.episodicMemory && !out.isError) {
+                    if (isVerifyStep && tool.shell && input?.command) {
+                        this.episodicMemory.recordEpisode({
+                            kind: 'verify_recipe',
+                            category: 'verification',
+                            summary: `Verified workspace check passed`,
+                            verifyCmd: String(input.command),
+                            files: [...this.flow.modifiedFiles],
+                            confidence: 0.85,
+                        });
+                    }
+                    else if (rx.lesson) {
+                        this.episodicMemory.recordEpisode({
+                            kind: 'procedural_fix',
+                            category: rx.lesson.category || 'recovery',
+                            summary: rx.lesson.trigger || `Recovered ${tool.name} failure`,
+                            fix: rx.lesson.resolvedBy || '',
+                            files: [...this.flow.modifiedFiles],
+                            confidence: 0.8,
+                        });
+                    }
+                }
             }
             const postAdvisories = (!out.pending && !signal.aborted && !this.o.phasePolicy)
                 ? this.middleware.runAfter({ toolName: tool.name, input, isError: Boolean(out.isError), durationMs: Date.now() - t0 })
@@ -3637,6 +3748,8 @@ export class Agent {
                     content = content ? `${content}\n${flowNudge}` : flowNudge;
                 if (reflexionCritique)
                     content = content ? `${content}\n${reflexionCritique}` : reflexionCritique;
+                if (branchAdvisory)
+                    content = content ? `${content}\n${branchAdvisory}` : branchAdvisory;
                 if (mwAdvisories.length)
                     content = content ? `${content}\n${mwAdvisories.join('\n')}` : mwAdvisories.join('\n');
                 if (!content)

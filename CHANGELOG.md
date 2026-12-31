@@ -1,5 +1,20 @@
 # 版本说明
 
+## 2.55.0 · 2026-12-31 · 跨会话情景记忆 · LATS 假设树规划路由 · Studio UI v7 实时遥测指挥台（Agent Operations Console）
+
+融合 2026 最新 Agentic 工程范式（跨会话三层情景/程序化记忆、LATS 有界假设树回溯与动态复杂度路由、GAN 式生成/评估分离），并推出 **Studio UI v7 旗舰 Agent Operations Console** 工作台重塑：
+
+- **跨会话项目级情景与程序化记忆库**（`src/episodic-memory.js`、`src/agent.js`、`desktop/main/main.js`、`desktop/renderer/src/context-hud-modal.js`）：
+  - 新增 `EpisodicMemoryStore`，按项目工作区哈希隔离落盘（`${SOLO_HOME}/memory/projects/<hash>.json`，上限 64 条价值淘汰、原子写入），写入前通过 `scrubEpisodeText()` 强制脱敏 API Token / JWT / 私钥块与本机私密用户名路径；
+  - 自动沉淀通过验证门禁的测试/构建命令配方（`verify_recipe`）及 Reflexion 恢复经验（`procedural_fix`）；新会话发起时按中英文词项 + 文件名 + 置信度与时间衰减召回 Top-3 经验，以零前缀缓存击穿的 `<episodic-memory>` 动态块注入本轮上下文。
+- **LATS 有界假设树规划器、动态复杂度路由与 GAN 评估分离守卫**（`src/branch-search.js`、`src/agent.js`、`src/trajectory-doctor.js`）：
+  - 新增 `classifyTaskComplexity()` 确定性评估任务复杂度（0–100），划分 `fast` / `balanced` / `deep_reasoning` / `tree_search` 路由策略与推理档位建议；
+  - 新增 `HypothesisTreePlanner` 维护有界假设树（≤12 节点、深度 ≤4），活跃分支连续失败 ≥2 次自动剪枝并基于 UCB 评分回溯切换备选方案，发出 `[Branch Search · BACKTRACK]` 结构化指引；连续自改代码 ≥3 次未经过独立测试/评审时触发 `EVALUATOR_SEPARATION_NEEDED` 处方。
+- **Studio UI v7 · 2026 Agent Operations Console 旗舰工作台升级**（`desktop/renderer/src/ops-cockpit.js`、`desktop/renderer/src/panel.js`、`desktop/renderer/src/start-workspace.js`、`desktop/renderer/src/main.js`、`desktop/main/manager.js`、`desktop/renderer/janus-studio-ui.css`）：
+  - **右栏实时 Agent Operations Console**：在工作台「过程」页顶部集成可折叠液态玻璃驾驶舱，实时渲染**双原生 SVG 发光环形表盘**（PEVR 上下文预算余量 + KV 缓存命中率）、5 阶段执行状态机迷你流水线、LATS 假设树 / 跨会话记忆 / Reflexion & Span P95 / 工具面健康度 2×2 Bento 卡片、热点 Span 瀑布微条与一键直达控制室/团队/轨迹按钮；
+  - **首屏旗舰舞台升级**：重塑为宽幅 960px 液态玻璃英雄舞台（`.start-hero-shell`）、4 项引擎能力徽章带（`.start-arch-ribbon`）与 4 格驾驶舱快捷控制条（`.start-cockpit-bar`），同步为左/右活动栏与侧栏选中会话注入发光指示条。
+- **测试**：新增 `test/janus-2550.test.mjs`，端到端验证 `EpisodicMemoryStore` 脱敏/持久化/跨会话召回、`HypothesisTreePlanner` 复杂度路由/自动剪枝回溯/GAN 守卫、`Agent` 实跑集成（`memoryReport`/`branchReport`/`agentOpsSnapshot`）、`trajectory-doctor` 处方以及 `ops-cockpit` 与 Studio UI v7 接线。
+
 ## 2.54.0 · 2026-12-30 · PEVR 预算感知合约调度器 · FinOps 燃速守卫 · Studio UI v6 全站液态玻璃精修
 
 引入 Plan-Execute-Verify-Replan 预算治理层并完成团队工作台、命令中心与全站控件的最终视觉闭环：

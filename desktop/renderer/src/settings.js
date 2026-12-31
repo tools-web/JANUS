@@ -2320,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.54.0（2026-12-30）'),
+        ...section('本版更新 · 2.55.0（2026-12-31）'),
+        group(
+            row('跨会话项目情景与程序化记忆库（EpisodicMemoryStore）', '新增 src/episodic-memory.js：按项目工作区隔离持久化经脱敏清理的验证配方与故障恢复经验（自动剔除 API Key/JWT/私有路径），跨会话按词项、文件名与时间衰减召回并动态注入 <episodic-memory> 块，零前缀缓存击穿。'),
+            row('LATS 有界假设树规划器与动态复杂度路由（HypothesisTreePlanner）', '新增 src/branch-search.js：确定性评估任务复杂度（Fast / Balanced / Deep / LATS Tree Search）并维护有界假设树，活跃分支连续失败自动剪枝死路并回溯切换新分支；内置 GAN 式生成/评估分离守卫，连续自改代码 ≥3 次自动提醒独立验证或评审。'),
+            row('Studio UI v7 · 2026 Agent Operations Console 旗舰工作台升级', '工作台右栏新增实时 Agent Operations Console（ops-cockpit.js）：内联双 SVG 发光环形仪表盘（PEVR 预算余量 + KV 缓存命中）、5 阶段迷你流水线、2×2 架构遥测卡与热点 Span 瀑布微条；首屏重塑为带能力徽章带与 4 格驾驶舱快捷控制条的旗舰英雄舞台，并为左/右活动栏与侧栏选中会话注入发光指示条。'),
+        ),
+        ...section('2.54.0（2026-12-30）'),
         group(
             row('PEVR 预算感知合约调度器与 FinOps 燃速守卫（AgentBudgetGovernor）', '新增 src/plan-contract.js 并接入 Agent 运行时、trajectory-doctor 与 /context 控制室：实时追踪每轮 Token 燃速与预估续航轮次，预留 18% 验收预算池（不足且有未验收改动时触发 VERIFY_RESERVE_LOW 提醒），检测单轮高燃烧峰值（BURN_SPIKE），并支持结构化任务执行合约门禁评估。'),
             row('Studio UI v6：多智能体团队工作台、命令中心与全站表单液态玻璃精修', '全面升级 Alt+T 团队工作台（分段玻璃标签栏、顶部微光横幅、悬浮任务卡）、Ctrl+K 命令中心（磨砂晶体弹窗、发光高亮图标）以及全站输入框/下拉控件的精致焦点光环与 1px 高光棱线。'),

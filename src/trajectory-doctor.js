@@ -51,6 +51,8 @@ export function analyzeSessionTrajectory({
     toolSurface = null,
     spans = null,
     budget = null,
+    episodicMemory = null,
+    branchSearch = null,
     now = Date.now(),
 } = {}) {
     const allMessages = [...(Array.isArray(archived) ? archived : []), ...(Array.isArray(messages) ? messages : [])];
@@ -334,6 +336,24 @@ export function analyzeSessionTrajectory({
             });
         }
     }
+    if (branchSearch && typeof branchSearch === 'object') {
+        if ((branchSearch.prunedCount || 0) > 0) {
+            prescriptions.push({
+                level: 'medium',
+                code: 'HYPOTHESIS_BRANCH_PRUNED',
+                title: `LATS 假设树已自动剪枝 ${branchSearch.prunedCount} 条失败分支并回溯 ${branchSearch.backtracks || 0} 次`,
+                action: '建议优先验证当前活跃备选假设，避免重新落入已剪枝方案的同类根因。',
+            });
+        }
+        if (branchSearch.evaluatorRecommended) {
+            prescriptions.push({
+                level: 'low',
+                code: 'EVALUATOR_SEPARATION_NEEDED',
+                title: `连续 ${branchSearch.selfEditChain || 3} 次自改代码尚未经过独立验收或只读评审`,
+                action: '建议遵循生成/评估分离原则，运行确定性测试门禁或派发独立只读 reviewer 子 Agent 交叉复核。',
+            });
+        }
+    }
     if (!prescriptions.length) {
         prescriptions.push({
             level: 'ok',
@@ -372,6 +392,8 @@ export function analyzeSessionTrajectory({
         ...(toolSurface ? { toolSurface } : {}),
         ...(spans ? { spans } : {}),
         ...(budget ? { budget } : {}),
+        ...(episodicMemory ? { episodicMemory } : {}),
+        ...(branchSearch ? { branchSearch } : {}),
         tools: {
             totalCalls: toolCallsTotal,
             totalErrors: toolErrorsTotal,

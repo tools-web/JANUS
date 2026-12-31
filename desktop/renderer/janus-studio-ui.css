@@ -1,7 +1,8 @@
 /* ============================================================================
-   JANUS v2.54.0 · Studio UI v6 全站液态玻璃 Bento 旗舰设计系统
-   - 首屏 Agentic Command Center、实时 5 阶段流水线、语义时间线步骤卡、AI 身份徽标与悬浮操作胶囊
-   - 彻底接管旧版扁平化 !important 规则，全站统一液态玻璃 Bento（项目页/定时任务/控制室/团队/命令中心/工作流库）
+   JANUS v2.55.0 · Studio UI v7 · 2026 Agent Operations Console 旗舰工作台设计系统
+   - 首屏 Agentic Command Center 英雄舞台 + 能力徽章带 + 4 格驾驶舱控制卡 + 语义 Bento 任务卡
+   - 右栏实时 Agent Operations Console（双 SVG 环形遥测表盘 / 5 阶段迷你流水线 / LATS 假设树 / 跨会话记忆 / Span 瀑布条）
+   - 彻底接管旧版扁平化 !important 规则，全站统一液态玻璃 Bento 与左/右活动栏发光指示体系
    ============================================================================ */
 
 /* ---------- 1. 四套表面材质令牌（studio / aurora / obsidian / paper） ---------- */
@@ -1993,6 +1994,502 @@
   background: color-mix(in srgb, var(--accent) 5%, var(--surface));
 }
 
+/* ---------- 10.5. Studio UI v7：首屏旗舰舞台、驾驶舱控制卡、全局活动栏与右栏 Agent Ops 遥测台 ---------- */
+.start-inner {
+  width: min(100%, 960px);
+}
+.start-hero-shell {
+  position: relative;
+  overflow: hidden;
+  padding: 20px 22px 16px;
+  margin: 0 0 18px;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  background:
+    radial-gradient(520px 200px at 8% -20%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+    radial-gradient(420px 180px at 94% 0%, rgba(34, 211, 238, 0.13), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--raised) 84%, transparent), color-mix(in srgb, var(--surface) 92%, transparent));
+  box-shadow: var(--studio-elev), var(--studio-card-edge);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+.start-hero-shell::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--accent) 55%, #fff) 45%, rgba(34, 211, 238, 0.55) 75%, transparent 100%);
+  opacity: 0.65;
+  pointer-events: none;
+}
+.start-hero-shell .start-head {
+  margin: 0 0 10px;
+}
+.start-hero-shell .start-hero-sub {
+  margin: 0 0 12px;
+}
+.start-arch-ribbon {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+.sar-pill {
+  --sar-c: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--sar-c) 72%, var(--ink));
+  background: color-mix(in srgb, var(--sar-c) 11%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--sar-c) 28%, transparent);
+}
+.sar-pill .i { width: 12px; height: 12px; color: var(--sar-c); }
+.sar-pill.is-accent { --sar-c: var(--accent); }
+.sar-pill.is-ok { --sar-c: #10b981; }
+.sar-pill.is-cyan { --sar-c: #06b6d4; }
+.sar-pill.is-violet { --sar-c: #8b5cf6; }
+
+/* 首屏 4 格驾驶舱快捷控制条 */
+.start-cockpit-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 10px;
+}
+.start-cockpit-bar[hidden] { display: none; }
+.start-cockpit-tile {
+  --sct-c: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(120px 64px at 0% 50%, color-mix(in srgb, var(--sct-c) 12%, transparent), transparent 76%),
+    color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--studio-card-edge);
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 150ms ease, background 140ms ease;
+}
+.start-cockpit-tile.tone-indigo { --sct-c: #6366f1; }
+.start-cockpit-tile.tone-cyan { --sct-c: #06b6d4; }
+.start-cockpit-tile.tone-emerald { --sct-c: #10b981; }
+.start-cockpit-tile.tone-amber { --sct-c: #f59e0b; }
+.start-cockpit-tile:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--sct-c) 50%, var(--line-strong));
+  background:
+    radial-gradient(140px 72px at 0% 50%, color-mix(in srgb, var(--sct-c) 18%, transparent), transparent 78%),
+    color-mix(in srgb, var(--raised) 94%, transparent);
+  box-shadow: var(--studio-elev);
+}
+.sct-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--sct-c);
+  background: color-mix(in srgb, var(--sct-c) 15%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--sct-c) 32%, transparent);
+}
+.sct-ic .i { width: 14px; height: 14px; }
+.sct-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.sct-copy b {
+  font-size: 12.2px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sct-copy small {
+  font-size: 10.6px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sct-kbd {
+  flex: none;
+  font: 10px/15px var(--mono);
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--muted);
+}
+@container start (max-width: 720px) {
+  .start-cockpit-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container start (max-width: 420px) {
+  .start-cockpit-bar { grid-template-columns: minmax(0, 1fr); }
+  .start-hero-shell { padding: 15px 15px 12px; }
+}
+
+/* 左/右活动栏与侧栏会话选中态液态发光指示条 */
+.rail .rail-btn {
+  position: relative;
+  border-radius: 10px;
+  transition: background 140ms ease, color 140ms ease, transform 120ms ease;
+}
+.rail .rail-btn.on::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--accent), #22d3ee);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.wb-rail .wb-btn {
+  position: relative;
+  border-radius: 10px;
+}
+.wb-rail .wb-btn.on::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--accent), #22d3ee);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.sidebar .srow.on {
+  position: relative;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 6%, transparent)) !important;
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line)) !important;
+}
+.sidebar .srow.on::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.panel {
+  background: color-mix(in srgb, var(--surface) 92%, var(--bg));
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+}
+
+/* 右栏实时 Agent Operations Console（双 SVG 环形遥测台） */
+.tasks-ops-slot { margin: 0 0 10px; }
+.ops-cockpit {
+  position: relative;
+  overflow: hidden;
+  padding: 12px;
+  border-radius: 15px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  background:
+    radial-gradient(240px 110px at 10% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 74%),
+    radial-gradient(180px 90px at 96% 8%, rgba(34, 211, 238, 0.10), transparent 74%),
+    linear-gradient(180deg, color-mix(in srgb, var(--raised) 86%, transparent), color-mix(in srgb, var(--surface) 94%, transparent));
+  box-shadow: var(--studio-elev), var(--studio-card-edge);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ops-cockpit[hidden] { display: none; }
+.ops-cockpit.is-collapsed { gap: 0; padding: 9px 11px; }
+.oc-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.oc-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 10.5px/1 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.oc-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.20), 0 0 8px rgba(16, 185, 129, 0.65);
+}
+.ops-cockpit.is-running .oc-pulse {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent), 0 0 10px var(--accent);
+  animation: jfs-pulse 1.5s ease-in-out infinite;
+}
+.oc-tier, .oc-gate {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.4px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--muted);
+}
+.oc-tier.is-ok, .oc-gate.is-ok { color: #34d399; border-color: rgba(16, 185, 129, 0.36); background: rgba(16, 185, 129, 0.12); }
+.oc-tier.is-info { color: #38bdf8; border-color: rgba(56, 189, 248, 0.36); background: rgba(56, 189, 248, 0.12); }
+.oc-tier.is-accent { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 38%, transparent); background: var(--accent-soft); }
+.oc-tier.is-warn, .oc-gate.is-warn { color: #fbbf24; border-color: rgba(245, 158, 11, 0.38); background: rgba(245, 158, 11, 0.12); }
+.oc-gate.is-bad { color: #fb7185; border-color: rgba(244, 63, 94, 0.38); background: rgba(244, 63, 94, 0.12); }
+:root[data-dark="0"] .oc-tier.is-ok, :root[data-dark="0"] .oc-gate.is-ok { color: #047857; }
+:root[data-dark="0"] .oc-tier.is-info { color: #0369a1; }
+:root[data-dark="0"] .oc-tier.is-warn, :root[data-dark="0"] .oc-gate.is-warn { color: #b45309; }
+:root[data-dark="0"] .oc-gate.is-bad { color: #be123c; }
+.oc-toggle {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 120ms ease, transform 150ms ease, color 120ms ease;
+}
+.oc-toggle:hover { background: var(--hover); color: var(--ink); }
+.ops-cockpit.is-collapsed .oc-toggle { transform: rotate(-90deg); }
+
+/* 双 SVG 环形遥测表盘 */
+.oc-gauges {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.oc-gauge {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--sunken) 72%, transparent);
+  min-width: 0;
+}
+.oc-ring-wrap {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.oc-ring-svg {
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+.oc-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 10%, transparent);
+  stroke-width: 4.5;
+}
+.oc-ring-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 320ms cubic-bezier(.22, 1, .36, 1), stroke 180ms ease;
+}
+.oc-ring-svg.is-ok .oc-ring-arc { stroke: #10b981; filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.50)); }
+.oc-ring-svg.is-info .oc-ring-arc { stroke: #06b6d4; filter: drop-shadow(0 0 4px rgba(6, 182, 212, 0.50)); }
+.oc-ring-svg.is-warn .oc-ring-arc { stroke: #f59e0b; filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.50)); }
+.oc-ring-svg.is-bad .oc-ring-arc { stroke: #f43f5e; filter: drop-shadow(0 0 4px rgba(244, 63, 94, 0.55)); }
+.oc-ring-svg.is-muted .oc-ring-arc { stroke: var(--faint); }
+.oc-ring-val {
+  position: absolute;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.oc-gauge-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.oc-gauge-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.oc-gauge-sub {
+  font-size: 10.2px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 5 阶段迷你流水线 */
+.oc-pipe {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sunken) 78%, transparent);
+  border: 1px solid var(--line-soft);
+}
+.oc-pipe-line {
+  flex: 1;
+  height: 1.5px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  min-width: 6px;
+}
+.oc-pipe-line.lit {
+  background: linear-gradient(90deg, var(--accent), #22d3ee);
+}
+.oc-pipe-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  font-size: 10.3px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.oc-pipe-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  flex: none;
+}
+.oc-pipe-node.is-done { color: var(--ink-2); }
+.oc-pipe-node.is-done .oc-pipe-dot { background: #10b981; }
+.oc-pipe-node.is-active { color: var(--ink); font-weight: 620; }
+.oc-pipe-node.is-active .oc-pipe-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.oc-pipe-node.is-recovery { color: #fbbf24; font-weight: 620; }
+.oc-pipe-node.is-recovery .oc-pipe-dot { background: #f59e0b; }
+
+/* 2×2 架构遥测 Bento 卡片 */
+.oc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.oc-tile {
+  display: grid;
+  gap: 2px;
+  padding: 8px 9px;
+  border-radius: 11px;
+  border: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  min-width: 0;
+}
+.oc-tile.is-ok { border-color: rgba(16, 185, 129, 0.28); background: radial-gradient(120px 60px at 0% 0%, rgba(16, 185, 129, 0.10), transparent 76%), color-mix(in srgb, var(--surface) 86%, transparent); }
+.oc-tile.is-info { border-color: rgba(56, 189, 248, 0.28); background: radial-gradient(120px 60px at 0% 0%, rgba(56, 189, 248, 0.10), transparent 76%), color-mix(in srgb, var(--surface) 86%, transparent); }
+.oc-tile.is-warn { border-color: rgba(245, 158, 11, 0.34); background: radial-gradient(120px 60px at 0% 0%, rgba(245, 158, 11, 0.11), transparent 76%), color-mix(in srgb, var(--surface) 86%, transparent); }
+.oc-tile.is-bad { border-color: rgba(244, 63, 94, 0.36); background: radial-gradient(120px 60px at 0% 0%, rgba(244, 63, 94, 0.12), transparent 76%), color-mix(in srgb, var(--surface) 86%, transparent); }
+.oc-tl { font-size: 10.3px; color: var(--muted); }
+.oc-tv { font-size: 12.2px; font-weight: 660; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oc-ts { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 热点 Span 瀑布微条 */
+.oc-spans {
+  display: grid;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sunken) 70%, transparent);
+  border: 1px solid var(--line-soft);
+}
+.oc-spans-h {
+  font-size: 10.2px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.oc-span-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 44px;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+}
+.oc-span-n { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oc-span-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  overflow: hidden;
+}
+.oc-span-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #22d3ee);
+}
+.oc-span-ms { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 驾驶舱一键快捷栏 */
+.oc-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.oc-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, color 130ms ease;
+}
+.oc-act .i { width: 12px; height: 12px; color: var(--accent-ink); }
+.oc-act:hover {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line-strong));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--ink);
+}
+
 /* ---------- 11. 高密专业模式（data-density="compact"） ---------- */
 :root[data-density="compact"] .srow { height: 26px; }
 :root[data-density="compact"] .nav-item { height: 27px; font-size: 12.5px; }
@@ -2041,11 +2538,13 @@
     -webkit-backdrop-filter: none !important;
   }
   .jfs-node.is-active .jfs-dot,
+  .ops-cockpit.is-running .oc-pulse,
   .act-row.tool-draft::after {
     animation: none !important;
   }
   .start-workspace .start-row:hover,
   .start-workspace .start-mission:hover,
+  .start-workspace .start-cockpit-tile:hover,
   .start-workspace .start-hero-chip:hover,
   .start-workspace .start-activity:hover,
   .pcard2:hover,

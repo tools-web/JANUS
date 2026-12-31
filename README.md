@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.54.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.55.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.55.0**　**跨会话情景记忆 · LATS 假设树规划路由 · Studio UI v7 实时遥测指挥台（Agent Operations Console）**：新增 **`EpisodicMemoryStore`（`src/episodic-memory.js`）**实现按项目隔离、强制密钥/私密路径脱敏的跨会话情景与程序化验证配方记忆（词项+文件名+时间衰减检索，零前缀缓存失效动态注入）；新增 **`HypothesisTreePlanner` 与 `classifyTaskComplexity()`（`src/branch-search.js`）**提供 LATS 有界假设树死路剪枝回溯、动态复杂度路由（`fast` / `balanced` / `deep_reasoning` / `tree_search`）与 GAN 式生成/评估分离守卫；同步推出 **Studio UI v7 · 2026 Agent Operations Console**——右栏工作台新增带**双 SVG 发光环形表盘**（PEVR 预算余量 + KV 缓存命中）、5 阶段迷你流水线、2×2 架构遥测卡与热点 Span 瀑布微条的实时驾驶舱（`ops-cockpit.js`），首屏重塑为带能力徽章带与 4 格驾驶舱控制卡的旗舰英雄舞台，并为左/右活动栏与侧栏会话注入发光指示体系。
 
 **v2.54.0**　**PEVR 预算感知合约调度器 · FinOps 燃速守卫 · Studio UI v6 全站液态玻璃精修**：新增 **`AgentBudgetGovernor`（`src/plan-contract.js`）**实时追踪单轮 Token 燃烧速率与预估剩余续航轮次，默认预留 18% 验收预算池（触发 `VERIFY_RESERVE_LOW` / `BURN_SPIKE` 诊断并直连 `/context` 控制室与 `trajectory-doctor`）且支持显式执行合约门禁；同步推出 **Studio UI v6**，完成多智能体团队工作台（`Alt+T`）、命令中心（`Ctrl+K`）与全站表单控件的液态玻璃高光棱线精修。
 

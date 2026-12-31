@@ -93,6 +93,40 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
         h('div', { class: 'start-hero-links' },
             !chat && hooks.team && action('hero-chip', '多智能体协作团队工作台（Alt+T）', () => hooks.team(), icon('layers'), h('span', null, '多智能体团队'), h('kbd', null, 'Alt T')),
             hooks.trajectory && action('hero-chip', '执行轨迹、缓存与工具体检（Alt+J）', () => hooks.trajectory(), icon('pulse'), h('span', null, '轨迹体检'), h('kbd', null, 'Alt J'))));
+    const archRibbon = h('div', { class: 'start-arch-ribbon', 'aria-label': 'Agent 运行时引擎特性' },
+        h('span', { class: 'sar-pill is-accent' }, icon('pulse'), '6 阶段状态机'),
+        h('span', { class: 'sar-pill is-ok' }, icon('shield-check'), 'PEVR 预算守卫'),
+        h('span', { class: 'sar-pill is-cyan' }, icon('flow'), 'LATS 假设树'),
+        h('span', { class: 'sar-pill is-violet' }, icon('book'), '跨会话情景记忆'));
+    const cockpitTiles = [
+        !chat && hooks.team && {
+            tone: 'indigo', ic: 'layers', title: '多智能体团队', sub: 'DAG 并行派发 · 写冲突检测', kbd: 'Alt T', run: () => hooks.team(),
+        },
+        {
+            tone: 'cyan', ic: 'sliders', title: '运行方案与模型', sub: '权限护栏 · MCP · 推理档位', kbd: 'F8', run: () => hooks.runSetup?.(),
+        },
+        hooks.trajectory && {
+            tone: 'emerald', ic: 'pulse', title: '架构遥测与体检', sub: '缓存命中 · 燃速 · 反思诊断', kbd: 'Alt J', run: () => hooks.trajectory(),
+        },
+        hooks.appearance && {
+            tone: 'amber', ic: 'palette', title: 'Studio 外观工作室', sub: '4 材质 × 6 强调色 · 即时预览', kbd: 'Alt P', run: (e) => hooks.appearance(e.currentTarget),
+        },
+    ].filter(Boolean);
+    const cockpitBar = h('section', { class: 'start-cockpit-bar', 'aria-label': 'Agent 驾驶舱快捷控制' },
+        ...cockpitTiles.map(t => h('button', {
+            type: 'button',
+            class: `start-cockpit-tile tone-${t.tone}`,
+            title: `${t.title} · ${t.sub}`,
+            onclick: t.run,
+        },
+            h('span', { class: 'sct-ic' }, icon(t.ic)),
+            h('span', { class: 'sct-copy' }, h('b', null, t.title), h('small', null, t.sub)),
+            t.kbd ? h('kbd', { class: 'sct-kbd' }, t.kbd) : null)));
+    const heroShell = h('div', { class: 'start-hero-shell' },
+        h('header', { class: 'start-head' },
+            h('h1', null, logo(), greeting() + (user ? '，' + user : '')), active),
+        heroSub,
+        archRibbon);
     const overview = h('div', { class: 'start-overview', id: 'start-overview' },
         h('section', { class: 'start-group', 'aria-label': '最近会话' },
             h('div', { class: 'start-group-head' }, h('h2', null, '最近会话'), filters.el),
@@ -103,9 +137,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     expand.setAttribute('aria-controls', overview.id);
     const el = h('div', { class: 'start-workspace' },
         h('div', { class: 'start-inner' },
-            h('header', { class: 'start-head' },
-                h('h1', null, logo(), greeting() + (user ? '，' + user : '')), active),
-            heroSub,
+            heroShell,
             h('section', { class: 'start-compose', 'aria-label': '新会话' },
                 h('div', { class: 'start-context' }, project, domains, guard),
                 editor,
@@ -116,7 +148,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
                     hooks.appearance && action('action', 'Studio 外观工作室（Alt+P）：实时切换材质、强调色、排版与密度', e => hooks.appearance(e.currentTarget), icon('palette'), '外观风格', h('kbd', null, 'Alt P')),
                     !chat && domain.id === 'security' && action('action', '打开赛题中心', hooks.challenge, icon('target'), '赛题中心'),
                     expand)),
-            recovery, missions, overview));
+            recovery, missions, cockpitBar, overview));
 
     function toggleOverview() {
         compact = !compact;
@@ -126,6 +158,7 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     function syncOverview() {
         overview.hidden = compact;
         missions.hidden = compact || !cards?.length;
+        cockpitBar.hidden = compact;
         expand.setAttribute('aria-expanded', String(!compact));
         const label = compact ? '展开列表' : '收起列表';
         expand.title = label;
