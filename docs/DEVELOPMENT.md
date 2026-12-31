@@ -1,8 +1,8 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.59.0 源码版。先读 [用途与责任声明](../DISCLAIMER.md)。开发和复测环境使用 Windows、Node.js 24、npm 和 Electron 44.5.1。若使用单目录开发版，请在 `resources/app` 中修改代码，从上两级目录启动 `JANUS.exe`。
+本目录对应 JANUS Desktop 2.60.0 源码版。先读 [用途与责任声明](../DISCLAIMER.md)。开发和复测环境使用 Windows、Node.js 24、npm 和 Electron 44.5.1。若使用单目录开发版，请在 `resources/app` 中修改代码，从上两级目录启动 `JANUS.exe`。
 
-[2.59.0 性能对比和验证方法](performance-2.59.md)包含基准数据、UI 预览和复测命令。日常更新可运行 `npm run verify`。只检查整个目录的占用时，运行 `npm run size` 或打开「设置 → 关于与更新 → 检查目录体积」。
+[2.60.0 性能对比和验证方法](performance-2.60.md)包含基准数据、UI 预览和复测命令。日常更新可运行 `npm run verify`。用 `npm run bench:team` 测量任务交接、共享笔记和历史记录索引，用 `npm run ui:check -- --dark --deliveries` 验证完整复核流程。只检查整个目录的占用时，运行 `npm run size` 或打开「设置 → 关于与更新 → 检查目录体积」。
 
 团队调度从 [team-plan.js](../src/team-plan.js) 进入，子智能体并发队列见 [subagent-slots.js](../src/subagent-slots.js)。[插件市场](../desktop/renderer/src/mcp-market.js)与[清单解析](../desktop/renderer/src/mcp-import.js)分开维护。新插件或 UI 改动请复测窄窗口、两种主题和无账号场景。应用目录体积按十进制 1 GB 验收，安装包在开发目录之外构建。
 

@@ -7,11 +7,12 @@
     "test:agent": "node --test --test-concurrency=4 --test-timeout=35000 test/runtime-*.test.mjs test/workspace-*.test.mjs test/janus-24*.test.mjs test/janus-25*.test.mjs test/home-*.test.mjs test/inbox-*.test.mjs test/task-inbox.test.mjs test/held-messages.test.mjs",
     "ui:check": "node scripts/smoke-ui.cjs",
     "bench": "node scripts/bench-runtime.mjs",
+    "bench:team": "node scripts/bench-runtime.mjs --handoff",
     "size": "node scripts/check-size.mjs",
     "verify": "npm run test:agent && npm run bench && npm run size"
   },
   "productName": "JANUS",
-  "version": "2.59.0",
+  "version": "2.60.0",
   "type": "module",
   "main": "desktop/main/bootstrap.js",
   "license": "SEE LICENSE IN LICENSE",
