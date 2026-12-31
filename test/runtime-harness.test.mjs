@@ -416,3 +416,23 @@ test('compound conclusions require each claimed kind, including Chinese lists an
     assert.deepEqual(claims('跳过了构建，但测试已通过。'), ['test']);
     assert.deepEqual(claims('Do not say "tests passed". 不能说测试通过。'), []);
 });
+
+test('a peer edit after verification expires its evidence without copying file ownership', async () => {
+    const root = fixture(), signal = AbortSignal.timeout(3000);
+    const shell = { name: 'Bash', shell: true, readOnly: true, schema: { type: 'object', properties: {} },
+        run: async () => ({ exitCode: 0, content: 'ok' }) };
+    const reader = fixture({ cwd: root.cwd, tools: [shell] }), writer = fixture({ cwd: root.cwd });
+    reader.parent = writer.parent = root;
+    const verify = id => reader.runTools([{ id, name: 'Bash', input: { command: 'npm test' } }], signal);
+    await verify('initial');
+    writer.trackOutcome({ name: 'Edit' }, { file_path: 'component.js' }, { content: 'ok' }, signal);
+    assert.equal(reader.flowReport().verificationGate, 'unverified');
+    assert.deepEqual(reader.specOracle.passedChecks, []);
+    assert.equal(reader.specReport().revision, 1);
+    assert.equal(reader.specOracle.touchedFiles.size, 0);
+    assert.equal(writer.specReport().revision, 1);
+    assert.equal(root.specReport().revision, 1);
+    await verify('recheck');
+    assert.deepEqual(reader.specOracle.passedChecks, ['test']);
+    assert.equal(root.specOracle.checkGate, 'unverified');
+});

@@ -1,3 +1,4 @@
+import { TASK_CHECKS } from '../../desktop/renderer/src/checks.js';
 import { TEAM_PRESETS, unlockNotice } from '../agent-team.js';
 
 const text = description => ({ type: 'string', description });
@@ -8,7 +9,7 @@ const paths = list({ type: 'string' });
 const priority = option('high', 'normal', 'low');
 const taskFields = {
     ...fields('title', 'description', 'role', 'agent_type'), priority,
-    blocked_by: paths, target_files: paths,
+    blocked_by: paths, target_files: paths, required_checks: list(option(...TASK_CHECKS)),
 };
 const coordination = {
     task_id: text('Task to inspect or change'),
@@ -27,7 +28,7 @@ const worker = {
     schema: schema({ action: option(...workerActions), ...coordination }),
 };
 const captain = {
-    description: `Manage a shared task DAG. create_team takes a preset (${TEAM_PRESETS.map(p => p.id + ' ' + p.name).join(', ')}) or members, and tasks. Declare blocked_by IDs and target_files to avoid concurrent edits.
+    description: `Manage a shared task DAG. create_team takes a preset (${TEAM_PRESETS.map(p => p.id + ' ' + p.name).join(', ')}) or members, and tasks. Use required_checks for mandatory evidence. Declare blocked_by IDs and target_files to avoid concurrent edits.
 Use status for readiness, status with task_id for details. Claim READY work with expected_version. Task(team_task_id) automatically claims and settles delegated tasks. Manual workers submit_review or complete_task. Another reviewer completes with reason if evidence is missing, or uses reject_task. fail_task reports blockers. retry_task resets, reap_stale releases abandoned work. Auto advance schedules subsequent waves. Ralph tracks repeated checks.`,
     schema: schema({
         action: option(...workerActions, 'create_team', 'add_member', 'add_task', 'update_task', 'retry_task',
@@ -50,7 +51,7 @@ Use status for readiness, status with task_id for details. Claim READY work with
 function taskSpec(t) {
     return { id: t.task_id || t.id, title: t.title, description: t.description, role: t.role,
         agentType: t.agent_type || t.agentType, blockedBy: t.blocked_by || t.blockedBy,
-        files: t.target_files ?? t.files, priority: t.priority };
+        files: t.target_files ?? t.files, priority: t.priority, requiredChecks: t.required_checks ?? t.requiredChecks };
 }
 
 const reply = (content, display) => ({ content, display });

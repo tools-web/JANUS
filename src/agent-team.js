@@ -13,9 +13,8 @@ import { PATHS } from './config.js';
 import { redactSecrets } from './redact.js';
 import { advanceRalphState, buildRalphHandover, buildRalphRoundPrompt, createRalphState } from './deepseek-harness.js';
 import { atomicWriteJson, checkpoint, MAX_MESSAGES, readBoard } from './team-store.js';
+import { checkNames, requiredChecks } from '../desktop/renderer/src/checks.js';
 
-const CHECK_NAMES = { test: '测试', types: '类型检查', lint: '代码规范', build: '构建', check: '检查' };
-const checkNames = checks => checks.map(check => CHECK_NAMES[check] || '检查').join('、');
 const VALID_MSG_KINDS = new Set(['info', 'handoff', 'review_request', 'blocker', 'finding']);
 
 function safeId(raw, fallback = 'session') {
@@ -159,14 +158,9 @@ export function saveTeamTemplate(tpl = {}, home = PATHS.home) {
     const members = roster(Array.isArray(tpl.members) ? tpl.members.slice(0, 16) : [], 'fast');
     if (!members.length) throw new Error('团队模板至少需要 1 名队员');
     const tasks = (Array.isArray(tpl.tasks) ? tpl.tasks : []).slice(0, 40).map((t, idx) => ({
-        id: String(t.id || `T${idx + 1}`).trim(),
+        ...taskDefinition(t, { id: members[0].id }), id: String(t.id || `T${idx + 1}`).trim(),
         title: redactSecrets(clip(t.title || `任务 ${idx + 1}`, 160)).text,
         description: redactSecrets(String(t.description || '').slice(0, 600)).text,
-        role: String(t.role || members[0].id).trim(),
-        agentType: String(t.agentType || 'worker').trim(),
-        blockedBy: dependencies(t.blockedBy),
-        files: normalizeTargetFiles(t.files),
-        priority: Object.hasOwn(PRIORITY_RANK, t.priority) ? t.priority : 'normal',
     }));
     const entry = {
         id: cleanId,
@@ -229,6 +223,17 @@ function memberFor(members, role, type) {
         ?? (type ? members.find(m => m.agentType === type) : undefined);
 }
 
+function taskDefinition(spec, member) {
+    return {
+        role: String(spec.role || member?.id || 'builder-a').trim(),
+        agentType: String(spec.agentType || member?.agentType || 'worker').trim(),
+        priority: Object.hasOwn(PRIORITY_RANK, spec.priority) ? spec.priority : 'normal',
+        blockedBy: dependencies(spec.blockedBy),
+        files: normalizeTargetFiles(Array.isArray(spec.targetFiles) ? spec.targetFiles : spec.files),
+        requiredChecks: requiredChecks(spec.requiredChecks),
+    };
+}
+
 function buildTasks(specs, members, existing = []) {
     const ids = new Set(existing.map(t => t.id));
     let next = 1;
@@ -248,11 +253,7 @@ function buildTasks(specs, members, existing = []) {
         const now = Date.now();
         return {
             id, title, description: String(spec.description ?? '').trim(),
-            role: String(spec.role || member?.id || 'builder-a'),
-            agentType: String(spec.agentType || member?.agentType || 'worker'),
-            priority: Object.hasOwn(PRIORITY_RANK, spec.priority) ? spec.priority : 'normal',
-            blockedBy: dependencies(spec.blockedBy),
-            files: normalizeTargetFiles(Array.isArray(spec.targetFiles) ? spec.targetFiles : spec.files),
+            ...taskDefinition(spec, member),
             status: 'pending', owner: null, version: 1,
             resultSummary: '', deliverables: [], reviewNote: '', reviewer: null,
             createdAt: now, updatedAt: now, startedAt: null, finishedAt: null,
@@ -304,6 +305,7 @@ export class AgentTeam {
                     sid: this.sid,
                     members: Array.isArray(parsed.members) ? parsed.members : [],
                     tasks: Array.isArray(parsed.tasks) ? parsed.tasks.map(t => ({ ...t, files: normalizeTargetFiles(t.files),
+                        requiredChecks: requiredChecks(t.requiredChecks),
                         blockedBy: dependencies(t.blockedBy), deliverables: Array.isArray(t.deliverables) ? t.deliverables : [] })) : [],
                     messages: Array.isArray(parsed.messages) ? parsed.messages : [],
                 };
@@ -444,8 +446,9 @@ export class AgentTeam {
         for (const id of dispatchIds) {
             const t = byId.get(id);
             const files = t.files.length ? ` · files=${clip(t.files.join(','), 150)}` : '';
+            const checks = t.requiredChecks?.length ? ` · checks=${t.requiredChecks.join(',')}` : '';
             const detail = t.description ? ` · ${clip(t.description, 220)}` : '';
-            lines.push(`- [${id} v${t.version}] ${t.role}/${t.agentType} · ${t.priority}${critical.has(id) ? ' ★关键路径' : ''} · ${t.title}${files}${detail}`);
+            lines.push(`- [${id} v${t.version}] ${t.role}/${t.agentType} · ${t.priority}${critical.has(id) ? ' ★关键路径' : ''} · ${t.title}${checks}${files}${detail}`);
         }
         if (deferred.length) {
             lines.push('同波次文件写冲突提醒（含在途任务），以下任务须等待文件释放。');
@@ -632,10 +635,11 @@ export class AgentTeam {
         const text = String(entry.result || '').trim();
         const oracle = entry.agent?.specOracle;
         const declared = new Set(lease.task.files.map(name => name.toLowerCase()));
-        const deliverables = [...(oracle?.touchedFiles || []), ...(entry.salvagedFiles || [])];
+        const deliverables = [...new Set([...(oracle?.touchedFiles || []), ...(entry.salvagedFiles || [])])];
         const outside = declared.size ? deliverables.filter(name => !declared.has(name.toLowerCase())).length : 0;
         // Only facts from the child runtime go into the receipt. No command line or stdout.
-        const missing = oracle?.missingChecks(text) || [];
+        const required = lease.task.requiredChecks;
+        const missing = oracle?.missingChecks(text, required) ?? [...required];
         const passed = oracle?.passedChecks || [];
         const gate = oracle?.checkGate || 'none';
         lease.task.evidence = { revision: oracle?.revision || 0, gate, passed, missing, outside,
@@ -765,27 +769,20 @@ export class AgentTeam {
         const task = this._checkedTask(taskId, expectedVersion);
         if (task.status === 'completed' || task.status === 'review' || (patch.status && patch.status !== task.status))
             throw new Error('编辑不能更改状态或改写已提交的任务，请先处理复核或新建任务');
-        if (patch.blockedBy !== undefined) {
-            const deps = dependencies(patch.blockedBy);
-            if (this.wouldCreateCycle(task.id, deps))
-                throw new Error(`更新任务 "${task.id}" 的 blockedBy 会产生依赖环`);
-            task.blockedBy = deps;
+        const definition = taskDefinition({
+            role: String(patch.role || '').trim() || task.role,
+            agentType: String(patch.agentType || '').trim() || task.agentType,
+            priority: Object.hasOwn(PRIORITY_RANK, patch.priority) ? patch.priority : task.priority,
+            files: patch.targetFiles ?? patch.files ?? task.files, blockedBy: patch.blockedBy ?? task.blockedBy,
+            requiredChecks: patch.requiredChecks === undefined ? task.requiredChecks : patch.requiredChecks,
+        });
+        if (patch.blockedBy !== undefined && this.wouldCreateCycle(task.id, definition.blockedBy))
+            throw new Error(`更新任务 "${task.id}" 的 blockedBy 会产生依赖环`);
+        if (patch.blockedBy !== undefined || patch.files !== undefined || patch.targetFiles !== undefined)
             this.#index = undefined;
-        }
-        if (patch.title !== undefined && String(patch.title).trim())
-            task.title = clip(patch.title, 160);
-        if (patch.description !== undefined)
-            task.description = String(patch.description).trim();
-        if (patch.role !== undefined && String(patch.role).trim())
-            task.role = String(patch.role).trim();
-        if (patch.agentType !== undefined && String(patch.agentType).trim())
-            task.agentType = String(patch.agentType).trim();
-        if (Object.hasOwn(PRIORITY_RANK, patch.priority))
-            task.priority = patch.priority;
-        if (patch.files !== undefined || patch.targetFiles !== undefined) {
-            task.files = normalizeTargetFiles(patch.targetFiles ?? patch.files);
-            this.#index = undefined;
-        }
+        Object.assign(task, definition);
+        if (patch.title !== undefined && String(patch.title).trim()) task.title = clip(patch.title, 160);
+        if (patch.description !== undefined) task.description = String(patch.description).trim();
         this._transition(task, task.status === 'in_progress' ? 'pending' : task.status);
         this._save();
         this._emit('team.task.updated', `更新任务 [${task.id}] → ${task.status} (v${task.version})`, { taskId: task.id, status: task.status, version: task.version });
@@ -848,6 +845,10 @@ export class AgentTeam {
         const task = this._checkedTask(taskId, expectedVersion);
         this._assertDeliverable(task);
         if (task.status !== 'in_progress') throw new Error('请先认领任务再提交复核');
+        if (task.requiredChecks.length && !task.evidence) {
+            task.evidence = { revision: 0, gate: 'none', passed: [], missing: [...task.requiredChecks], needsNote: true };
+            task.verification = `缺少${checkNames(task.requiredChecks)}通过记录`;
+        }
         task.reviewId = randomUUID();
         const who = task.reviewFrom = task.owner || String(actor || 'captain').trim();
         const now = Date.now();
@@ -884,6 +885,8 @@ export class AgentTeam {
         if (task.status === 'completed') return { task, newlyUnblocked: [] };
         this._assertDeliverable(task);
         const checking = task.status === 'review';
+        if (!checking && task.requiredChecks.some(key => !task.evidence?.passed.includes(key)))
+            throw Object.assign(new Error('此任务有必验项，请先认领并提交复核'), { code: 'CHECKS_REQUIRED' });
         const who = String(actor || (checking ? 'captain' : task.owner) || 'captain').trim();
         if (checking) {
             const memberId = name => memberFor(this.state.members, name)?.id ?? name;
@@ -997,6 +1000,7 @@ export class AgentTeam {
             `<team-task-assignment task_id="${clip(t.id, 100)}" version="v${t.version}" role="${clip(t.role, 80)}">`,
             `Assigned DAG Task: [${clip(t.id, 100)}] ${t.title}`,
             this.state.goal && `Team objective: ${clip(this.state.goal, 260)}`,
+            t.requiredChecks.length && `Required checks: ${t.requiredChecks.join(', ')}. Report any gap; only current results count.`,
             t.description && `Requirements: ${clip(t.description, 1250)}`,
             t.files.length && `Assigned Target Files (exclusive): ${clip(t.files.join(', '), 1000)}`,
             t.reviewNote && `Previous Review Feedback: ${clip(t.reviewNote, 400)}`,
@@ -1036,8 +1040,9 @@ export class AgentTeam {
             '| ID | 状态 | 版本 | 标题 | 负责人 | 依赖 | 摘要 / 交付物 |',
             '| --- | --- | --- | --- | --- | --- | --- |',
             ...snap.tasks.map(t => {
+                const required = t.requiredChecks?.length ? ` · 必验 ${checkNames(t.requiredChecks)}` : '';
                 const deliv = t.deliverables?.length ? ` (${t.deliverables.join(', ')})` : '';
-                const sum = `${t.resultSummary || '—'}${deliv}${t.approvedBy ? ` · ${t.approvedBy} 复核${t.reviewNote ? ' · ' + t.reviewNote : ''}` : ''}${t.verification && !t.resultSummary.includes(t.verification) ? ` · ${t.verification}` : ''}`.replace(/\|/g, '\\|');
+                const sum = `${t.resultSummary || '—'}${deliv}${required}${t.approvedBy ? ` · ${t.approvedBy} 复核${t.reviewNote ? ' · ' + t.reviewNote : ''}` : ''}${t.verification && !t.resultSummary.includes(t.verification) ? ` · ${t.verification}` : ''}`.replace(/\|/g, '\\|');
                 return `| \`${t.id}\` | ${t.ready ? 'READY' : t.status} | v${t.version} | ${t.title.replace(/\|/g, '\\|')} | ${t.owner || '—'} | ${t.blockedBy?.join(', ') || '—'} | ${sum} |`;
             }),
         ];
@@ -1060,18 +1065,9 @@ export class AgentTeam {
     /** 2.43.0：将当前活跃团队（自定义花名册、分层模型/力度与可选 DAG 蓝图）导出为可复用模板对象 */
     exportAsTemplate({ id, name, description = '', includeTasks = true } = {}) {
         const members = roster(this.state.members, 'inherit');
-        const tasks = includeTasks
-            ? (this.state.tasks || []).map(t => ({
-                id: t.id,
-                title: t.title,
-                description: t.description,
-                role: t.role,
-                agentType: t.agentType,
-                blockedBy: [...(t.blockedBy || [])],
-                files: [...(t.files || [])],
-                priority: t.priority,
-            }))
-            : [];
+        const tasks = includeTasks ? this.state.tasks.map(t => ({
+            id: t.id, title: t.title, description: t.description, ...taskDefinition(t),
+        })) : [];
         return {
             id: id || undefined,
             name: String(name || this.state.name || '自定义协作团队').trim(),
@@ -1268,8 +1264,9 @@ export class AgentTeam {
                 const tag = pending.has(id) ? 'WAIT_FILE' : t.ready ? 'READY' : t.status.toUpperCase();
                 const deps = t.blockedBy.length ? ` deps=[${clip(t.blockedBy.join(','), 100)}]` : '';
                 const own = t.owner ? ` owner=${t.owner}` : '';
+                const checks = t.requiredChecks?.length ? ` checks=[${t.requiredChecks.join(',')}]` : '';
                 const fls = t.files?.length ? ` files=[${clip(t.files.join(','), 106)}]` : '';
-                lines.push(`- [${t.id} v${t.version}] (${tag}, role=${t.role}/${t.agentType}${own}${deps}${fls}) ${t.title}${t.resultSummary ? ` — ${clip(t.resultSummary, 100)}` : ''}`);
+                lines.push(`- [${t.id} v${t.version}] (${tag}, role=${t.role}/${t.agentType}${own}${deps}${fls}${checks}) ${t.title}${t.resultSummary ? ` — ${clip(t.resultSummary, 100)}` : ''}`);
             }
             if (start + rows.length < snap.tasks.length) lines.push(page
                 ? `next_offset=${start + rows.length}` : '用 AgentTeam(action="status", offset=0) 按创建顺序分页读取全部任务。');

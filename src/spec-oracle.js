@@ -119,17 +119,41 @@ export class SpecContractEngine {
     #failedChecks = new Map();
     #provenance;
     #passed = new Set();
-    checkEpoch = 0;
+    #workspace = { edits: 0 };
+    #seen = 0;
+    #epoch = 0;
+    #flow;
+
+    // Workers share only an edit counter. Evidence, failures and file ownership remain local.
+    shareWorkspace(parent, flow) {
+        this.#flow = flow;
+        if (this.#workspace === parent.#workspace) return this.syncWorkspace();
+        this.#workspace = parent.#workspace;
+        this.#seen = this.#workspace.edits;
+        if (this.oracleRuns.length) this.invalidateRevision();
+    }
+
+    syncWorkspace() {
+        if (this.#seen === this.#workspace.edits) return;
+        this.invalidateRevision();
+        this.#flow?.noteEdit();
+    }
+
+    get checkEpoch() {
+        this.syncWorkspace();
+        return this.#epoch;
+    }
     staleChecks = 0;
 
     // Historic rows may fall out of the display window. Only live evidence can justify a claim.
     get passedChecks() {
+        this.syncWorkspace();
         const current = new Set(this.#passed);
         for (const { check } of this.#failedChecks.values()) current.delete(check);
         return [...current];
     }
-    missingChecks(text) {
-        const claims = claimedChecks(text);
+    missingChecks(text, required = []) {
+        const claims = [...new Set([...claimedChecks(text), ...required])];
         if (!claims.length) return [];
         const passed = this.passedChecks;
         return claims.filter(check => check === 'check' ? !passed.length : !passed.includes(check));
@@ -140,6 +164,7 @@ export class SpecContractEngine {
         return this.#failedChecks.size ? Array.from(this.#failedChecks.values()).at(-1) : null;
     }
     get checkGate() {
+        this.syncWorkspace();
         if (this.oracleRuns.at(-1)?.revision !== this.revision)
             return this.revision ? 'unverified' : 'none';
         return this.#failedChecks.size ? 'failed' : 'passed';
@@ -165,7 +190,8 @@ export class SpecContractEngine {
         this.#provenance = null;
         this.#failedChecks.clear();
         this.#passed.clear();
-        this.checkEpoch++;
+        this.#seen = this.#workspace.edits;
+        this.#epoch++;
         this.staleChecks = 0;
         this.touchedFiles.clear();
         this.scopeDrifts.length = this.oracleRuns.length = this.repairRounds = this.revision = 0;
@@ -184,11 +210,13 @@ export class SpecContractEngine {
     invalidateRevision() {
         this.#provenance = null;
         this.#passed.clear();
-        this.checkEpoch++;
+        this.#seen = this.#workspace.edits;
+        this.#epoch++;
         this.revision++;
     }
 
-    checkFileScope(filePath) {
+    checkFileScope(filePath, propagated = false) {
+        if (!propagated) this.#workspace.edits++;
         this.invalidateRevision();
         const rel = normRelPath(filePath, this.cwd);
         if (!rel) return { ok: true, drift: false, advisory: '' };

@@ -15,7 +15,7 @@ export const TIER_META = {
     tree_search: { label: '树搜索', tone: 'warn' },
 };
 
-export const CHECK_LABELS = { test: '测试', lint: '代码规范', build: '构建', types: '类型检查', check: '静态检查' };
+export { CHECK_LABELS } from './checks.js';
 
 export const VERIFY_BADGES = {
     none: { cls: 'muted', text: '尚未验收' },

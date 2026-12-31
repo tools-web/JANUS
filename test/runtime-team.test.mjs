@@ -821,3 +821,73 @@ test('live and archived copies count once, and a resumed task keeps the same ide
     assert.equal(details.meta.historicalOnly, true);
     assert.equal(parent.buildSubagentSyncBrief(task.id, fb).agentId, 'kept');
 });
+
+test('a completed peer check expires before handoff, including while a worker waits for a reply', async () => {
+    const parent = captain((_request, _prompt, _signal, child) => {
+        if (child.messages.length === 1) child.specOracle.recordOracleRun({ command: 'npm test', check: 'test', passed: true });
+        return 'Tests passed.';
+    });
+    parent.team.createTeam({ tasks: [task('A'), task('B', ['A'])] });
+    const first = await launch(parent, 'A', { interactiveRefine: true });
+    const waiting = parent.subagents.get(first.agentId);
+    assert.deepEqual(waiting.agent.specOracle.passedChecks, ['test']);
+    parent.trackOutcome({ name: 'Edit' }, { file_path: 'src/other.js' }, { content: 'ok' }, AbortSignal.timeout(5000));
+    const turn = await parent.chatWithSubagent(first.agentId, 'Finish the report');
+    await turn.done;
+    const receipt = parent.team.getTask('A');
+    assert.equal(receipt.status, 'review');
+    assert.deepEqual(receipt.evidence.passed, []);
+    assert.deepEqual(receipt.evidence.missing, ['test']);
+    assert.equal(receipt.evidence.gate, 'unverified');
+    assert.deepEqual(receipt.deliverables, []);
+    assert.equal(parent.team.summary().ready, 0);
+});
+
+test('selected checks must have current receipts even without a success claim, including on manual paths', async () => {
+    const parent = captain((_request, prompt, _signal, child) => {
+        assert.match(prompt, /Required checks: test, types/);
+        child.specOracle.recordOracleRun({ check: 'test', command: 'npm test', passed: true });
+        return 'Change ready for review.';
+    });
+    const tm = parent.team;
+    tm.createTeam({ tasks: [{ ...task('A'), requiredChecks: ['test', 'test', 'types'] }, task('B', ['A'])] });
+    await launch(parent, 'A');
+    const t = tm.getTask('A');
+    assert.equal(t.status, 'review');
+    assert.deepEqual(t.requiredChecks, ['test', 'types']);
+    assert.deepEqual(t.evidence.missing, ['types']);
+    assert.equal(t.evidence.needsNote, true);
+    assert.throws(() => tm.completeTask('A', { actor: 'builder-b' }), { code: 'REVIEW_NOTE_REQUIRED' });
+    tm.rejectTask('A', { reason: 'Verify types' });
+    assert.throws(() => tm.completeTask('A'), { code: 'CHECKS_REQUIRED' });
+    tm.claimTask('A', 'builder-a');
+    assert.throws(() => tm.completeTask('A', { summary: 'All checks passed.' }), { code: 'CHECKS_REQUIRED' });
+    tm.submitForReview('A', { summary: 'Manual work' });
+    assert.deepEqual(t.evidence.missing, ['test', 'types']);
+    assert.throws(() => tm.completeTask('A', { actor: 'builder-a', reviewNote: 'self' }), { code: 'SELF_REVIEW' });
+    assert.deepEqual(tm.completeTask('A', { actor: 'builder-b', reviewNote: 'Reviewed offline reports' })
+        .newlyUnblocked.map(t => t.id), ['B']);
+    assert.deepEqual(t.evidence.passed, []);
+    assert.match(tm.exportReportMarkdown(), /Reviewed offline reports/);
+});
+
+test('check requirements round trip through tool, edit, template and automatic pass', async () => {
+    const { makeAgentTeamTool } = await import('../src/tools/agent-team.js');
+    const parent = captain((_r, _p, _s, child) => {
+        for (const check of ['test', 'lint']) child.specOracle.recordOracleRun({ command: 'npm run ' + check, check, passed: true });
+        return 'Delivered';
+    });
+    const tm = parent.team, tool = makeAgentTeamTool(tm);
+    await tool.run({ action: 'create_team', tasks: [{ id: 'A', title: 'Add readme', required_checks: ['build'] }] }, {});
+    assert.deepEqual(tm.getTask('A').requiredChecks, ['build']);
+    const before = tm.snapshot();
+    assert.throws(() => tm.updateTask('A', { title: 'invalid edit', requiredChecks: ['not-a-command'] }));
+    assert.deepEqual(tm.snapshot(), before);
+    await tool.run({ action: 'update_task', task_id: 'A', expected_version: 1, required_checks: ['test','lint'] }, {});
+    assert.deepEqual(tm.getTask('A').requiredChecks, ['test', 'lint']);
+    const tpl = saveTeamTemplate(tm.exportAsTemplate(), home);
+    assert.deepEqual(tpl.tasks[0].requiredChecks, ['test', 'lint']);
+    await launch(parent, 'A');
+    assert.equal(tm.getTask('A').status, 'completed');
+    assert.deepEqual(tm.getTask('A').evidence.missing, []);
+});

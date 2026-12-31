@@ -344,7 +344,13 @@ export class Agent {
     steerQueue = [];
     /** 这条会话启动的后台命令（id → 命令），结束时提醒模型；子 agent 的登记到父 agent 上 */
     bgWatch = new Map();
-    parent;
+    #parent;
+    get parent() { return this.#parent; }
+    set parent(agent) {
+        this.#parent = agent;
+        if (agent?.cwd === this.cwd && agent?.specOracle)
+            this.specOracle.shareWorkspace(agent.specOracle, this.flow);
+    }
     /** 这个 agent 是子 agent 时的 id 和角色（0.28：证据板按角色标注谁记的） */
     subId;
     roleLabel;
@@ -2294,6 +2300,7 @@ export class Agent {
         return this.root.schedulerStats.summary();
     }
     flowReport() {
+        this.specOracle.syncWorkspace();
         return this.flow.snapshot();
     }
     reflexionReport() {
@@ -2769,10 +2776,11 @@ export class Agent {
                 // 2.10.0：攻防极速夺旗模式（Flag-First）跳过收尾核验、Flag 二次确认、Trace 清理与哨兵收口催促，拿到 Flag 立刻结束
                 const flagFast = this.isFlagFirstMode();
                 const finalReplyText = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-                const missing = this.specOracle.missingChecks(finalReplyText);
+                const missing = this.specOracle.missingChecks(finalReplyText, this.requiredChecks);
+                const mandatory = this.requiredChecks?.some(key => missing.includes(key));
                 const claimedPass = missing.length > 0;
                 const waitingOnBgRun = !claimedPass && this.hasPendingBackgroundWork();
-                const needsVerify = (!waitingOnBgRun && this.editedCode.size > 0)
+                const needsVerify = mandatory || (!waitingOnBgRun && this.editedCode.size > 0)
                     || (claimedPass && (this.turnEdited.size > 0 || this.lastVerifyFailure || this.flow.lastVerifyAt >= this.turnStartedAt));
                 if (!flagFast && needsVerify && !this.verifyNudged && this.mode !== 'plan' && this.behavior('verifyNudge') && this.tools.some(t => t.shell)) {
                     this.verifyNudged = true;
@@ -2786,7 +2794,7 @@ export class Agent {
                         canDelegateVerifier,
                     });
                     this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `<system-reminder>\n${reminder}\n</system-reminder>` }] });
-                    this.ui.info(claimedPass
+                    this.ui.info(mandatory ? '当前任务仍缺少指定的验收记录，已提醒队员核对' : claimedPass
                         ? '检测到未获实跑通过背书的“测试/构建通过”结论，已要求 JANUS 补充真实运行核验'
                         : this.lastVerifyFailure
                             ? '最近一次验证命令尚未跑通，已提醒 JANUS 修复并重新验证后再收尾'
@@ -3032,7 +3040,7 @@ export class Agent {
                 const file = step.filePath;
                 const code = isCodePath(file);
                 for (let a = this; a && a.cwd === this.cwd; a = a.parent) {
-                    const { advisory } = a.specOracle.checkFileScope(file);
+                    const { advisory } = a.specOracle.checkFileScope(file, a !== this);
                     if (advisory) step.advisory ||= advisory;
                     if (a !== this) a.flow.noteEdit(file);
                     if (code) {
@@ -3365,10 +3373,6 @@ export class Agent {
             };
             let out;
             const checkEpoch = this.specOracle.checkEpoch;
-            // A concurrent peer may change the workspace without touching this worker's receipt.
-            let workspace = this;
-            if (tool.shell) while (workspace.parent && workspace.parent.cwd === this.cwd) workspace = workspace.parent;
-            const sharedEpoch = workspace.specOracle.checkEpoch;
             const spanTarget = typeof input?.command === 'string'
                 ? input.command.trim().replace(/\s+/g, ' ').slice(0, 80)
                 : String(input?.file_path ?? input?.path ?? input?.url ?? '').trim().slice(-80);
@@ -3434,10 +3438,7 @@ export class Agent {
                     out = { ...out, flag: `防使绊子拦截：${ctfTraps.join('、')}` };
                 }
             }
-            if (workspace.specOracle.checkEpoch !== sharedEpoch && this.specOracle.checkEpoch === checkEpoch) {
-                this.specOracle.invalidateRevision();
-                this.flow.noteEdit();
-            }
+            this.specOracle.syncWorkspace();
             const step = this.trackOutcome(tool, input, out, signal, fullToolText, checkEpoch);
             // 2.11.0：同题并发竞速轨道在工具输出率先出现真实非占位符 Flag 时，立刻中止同组其余冗余轨道（不等本轮文字收尾）
             if (this._raceGroup && this.parent && !out.isError && !out.pending && rawToolText && tool.name !== 'TodoWrite' && tool.name !== 'Skill') {
@@ -4554,6 +4555,7 @@ export class Agent {
             const raw = req.timeoutMs !== undefined ? req.timeoutMs : typeof configured === 'function' ? configured() : configured;
             const limit = raw !== undefined ? Number(raw) : onLocalEngine ? 0 : background ? SUBAGENT_BG_TIMEOUT_MS : SUBAGENT_FG_TIMEOUT_MS;
             stopTimer = watchSubagent(entry, limit, !direct);
+            if (!(direct ? req.refineOnly : entry.interactiveRefine)) sub.requiredChecks = entry.assignment?.task.requiredChecks;
             const outcome = direct ? await sub.loop(ac.signal) : await this.#delegatedLoop(entry, ac);
             const awaiting = (direct ? req.refineOnly : entry.interactiveRefine) && !entry._hadExecUserTurn;
             const winner = raceReg?.active && this.root.raceCoordinator.winnerIfLost(raceReg.group, id);
