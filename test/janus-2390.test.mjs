@@ -112,13 +112,15 @@ test('2.39.0 DeepSeek business error diagnostics handle 402 balance, 422 reasoni
     assert.match(e503.message, /高负载繁忙/);
 });
 
-test('2.39.0 Workflow editor, DAG UI, docked Team panel, coding cards & CLI commands are wired', () => {
+test('2.39.0 Workflow editor, DAG UI, docked Team panel, coding cards & CLI commands are wired', async () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
     assert.match(pkg.version, /^2\.(?:39|[4-9]\d)\.\d+$/);
 
     const wfJs = fs.readFileSync(path.join(ROOT, 'desktop', 'renderer', 'src', 'workflows.js'), 'utf8');
-    assert.match(wfJs, /team:\s*'多智能体团队'/);
-    assert.match(wfJs, /ralph:\s*'Ralph 迭代'/);
+    const { FLOW_KIND } = await import('../desktop/renderer/src/flow.js');
+    assert.deepEqual(FLOW_KIND.team, ['layers', '多智能体团队']);
+    assert.deepEqual(FLOW_KIND.ralph, ['refresh', 'Ralph 迭代']);
+    assert.match(wfJs, /editableKinds\.map/);
     assert.match(wfJs, /fork_context: true/);
 
     const twJs = fs.readFileSync(path.join(ROOT, 'desktop', 'renderer', 'src', 'team-workbench-modal.js'), 'utf8');

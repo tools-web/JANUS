@@ -114,3 +114,14 @@ test('time labels keep short runs visible and avoid false precision for historic
     assert.equal(elapsedLabel({ minutes: 1.4 }), '约 1.4 分钟');
     assert.equal(elapsedLabel({}), '未知');
 });
+
+test('history, the step list and the activity graph agree on legacy run statuses', async () => {
+    const { stepStatus } = await import('../desktop/renderer/src/workflow-status.js');
+    const aliases = [' completed ', 'SUCCEEDED', 'error', 'canceled', 'resuming', 'skipped', 'invalid'];
+    const statuses = ['done', 'done', 'failed', 'cancelled', 'resumed', 'skipped', 'unknown'];
+    const [row] = workflowRunSummaries([{ result: 'aborted', steps: aliases.map((status, i) => ({ id: String(i), status })) }]);
+    assert.deepEqual(row.steps.map(s => s.status), statuses);
+    assert.equal(row.result, 'stopped');
+    assert.deepEqual(aliases.map(value => stepStatus(value, 'unknown')), statuses);
+    for (const v of [null, {}, 'constructor', 'toString', '']) assert.equal(stepStatus(v), 'pending');
+});

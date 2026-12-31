@@ -83,5 +83,19 @@ module.exports = async ({ app, p, resize, capture }) => {
     await resize(880, 720);
     await fitsDialog();
     await p.keyboard.press('Escape');
-    console.log('OK: Alt+G, real empty state, exact chart, keyboard, stale checks, stable panels and 540 px');
+    const cards = await p.evaluate(async () => {
+        const { workflowCard } = await import('./src/workflows.js');
+        const combinations = [['running', true], ['waiting', true], ['resuming', true], ['completed'], ['error'],
+            ['stopped'], ['canceled'], ['paused'], ['interrupted']];
+        return combinations.map(([raw, active = false]) => {
+            const card = workflowCard({ name: 'fixture', active, index: 1, result: active ? '' : raw, phase: raw,
+                steps: [{ kind: 'agent', title: 'plan', status: 'succeeded' }, { kind: 'agent', title: 'task', status: raw }] },
+            { running: () => false });
+            if (card.querySelector('[data-step-status]')?.dataset.stepStatus !== 'done') throw Error('step status mismatch');
+            if (raw !== 'completed' && !card.querySelector('.wf-status-banner')) throw Error('missing state banner');
+            return card.dataset.wfState;
+        });
+    });
+    assert.deepEqual(cards, ['running', 'waiting', 'resumed', 'done', 'failed', 'stopped', 'cancelled', 'paused', 'interrupted']);
+    console.log('OK: Alt+G, real empty state, exact chart, keyboard, stale checks, stable panels, nine workflow states and 540 px');
 };

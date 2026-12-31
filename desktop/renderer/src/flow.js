@@ -2,6 +2,8 @@
 // 运行时只更新状态（节点、连线的样式类），DOM 常驻、交给 CSS 过渡，所以不闪、动画不重来。
 import { h, icon, svg } from './dom.js';
 import { workflowEdges, workflowProblems } from './workflow-graph.js';
+import { STEP_LABEL, flowStatus } from './workflow-status.js';
+
 export const FLOW_KIND = {
     agent: ['spark', 'AI 步骤'],
     parallel: ['layers', '并行子 Agent'],
@@ -228,34 +230,11 @@ function nodeEl(steps, v, p) {
     el._base = st.sub ?? label;
     return el;
 }
-function normalizeFlowStatus(s) {
-    const raw = typeof s === 'string' ? s.trim().toLowerCase() : '';
-    if (raw === 'canceled')
-        return 'cancelled';
-    if (raw === 'resuming')
-        return 'resumed';
-    if (raw === 'error')
-        return 'failed';
-    if (raw === 'completed' || raw === 'succeeded')
-        return 'done';
-    return raw;
-}
-function statusIcon(s) {
-    if (s === 'running' || s === 'starting')
-        return [h('span', { class: 'spinner' })];
-    if (s === 'resumed')
-        return [icon('refresh')];
-    if (s === 'done')
-        return [icon('check')];
-    if (s === 'failed')
-        return [icon('x')];
-    if (s === 'waiting')
-        return [icon('pin')];
-    if (s === 'stopped' || s === 'cancelled')
-        return [icon('stop')];
-    if (s === 'skipped')
-        return [icon('right')];
-    return [];
+const glyphs = { resumed: 'refresh', done: 'check', failed: 'x', waiting: 'pin', stopped: 'stop', cancelled: 'stop', skipped: 'right' };
+export function stepStatusIcon(state, index) {
+    if (state === 'running' || state === 'starting') return h('span', { class: 'spinner' });
+    if (Object.hasOwn(glyphs, state)) return icon(glyphs[state]);
+    return index == null ? null : h('span', { class: 'num' }, String(index + 1));
 }
 export class FlowView {
     el;
@@ -511,12 +490,11 @@ export class FlowView {
                 cur = k;
             }
         }
-        const FLOW_STATUS_LABEL = { starting: '启动中', running: '运行中', resumed: '断点恢复', waiting: '等待确认', done: '已完成', failed: '失败', stopped: '已停止', cancelled: '已取消', skipped: '已跳过' };
         steps.forEach((st, i) => {
             const el = this.nodes[i];
             if (!el)
                 return;
-            const s = normalizeFlowStatus(st.status);
+            const s = flowStatus(st.status);
             const cls = ['fn', `k-${st.kind}`, st.color && `ag-${st.color}`, s && `s-${s}`, wf.active && i === wf.index && 'cur', wf.result && s === 'pending' && 'skip', el.classList.contains('flash') && 'flash'].filter(Boolean).join(' ');
             if (el.className !== cls)
                 el.className = cls;
@@ -540,19 +518,21 @@ export class FlowView {
                                     : choice ? `→ ${choice}` : el._base;
             if (el._sub.textContent !== sub)
                 el._sub.textContent = sub;
-            const tip = [st.title || `第 ${i + 1} 步`, FLOW_STATUS_LABEL[s], note].filter(Boolean).join(' · ');
+            const tip = [st.title || `第 ${i + 1} 步`, STEP_LABEL[s], note].filter(Boolean).join(' · ');
             if (el.title !== tip)
                 el.title = tip;
             if (el._status !== s) {
                 el._status = s;
-                el._st.replaceChildren(...statusIcon(s));
+                const mark = stepStatusIcon(s);
+                if (mark) el._st.replaceChildren(mark);
+                else el._st.replaceChildren();
             }
             const v = st.visits ?? 0;
             el._v.hidden = v < 2;
             if (v >= 2)
                 el._v.textContent = `×${v}`;
         });
-        const endResult = normalizeFlowStatus(wf.result);
+        const endResult = flowStatus(wf.result);
         this.nodes[n]?.classList.toggle('on', taken.size > 0);
         const endPill = this.nodes[n + 1];
         if (endPill) {

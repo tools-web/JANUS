@@ -1,24 +1,6 @@
 // Read-only display projection. Never expose stored notes, commands, inputs or session titles.
 import { projectKey } from './inbox-model.js';
-const RESULTS = new Set(['done', 'failed', 'stopped', 'cancelled', 'paused']);
-const STATUSES = new Set(['starting', 'pending', 'running', 'resumed', 'waiting', 'done', 'failed', 'stopped', 'cancelled', 'skipped']);
-const normalizeResult = value => {
-    if (typeof value !== 'string') return 'unknown';
-    const v = value.trim().toLowerCase();
-    if (v === 'canceled' || v === 'cancelled') return 'cancelled';
-    if (v === 'aborted') return 'stopped';
-    if (v === 'completed' || v === 'succeeded') return 'done';
-    if (v === 'error') return 'failed';
-    return RESULTS.has(v) ? v : 'unknown';
-};
-const normalizeStatus = value => {
-    if (typeof value !== 'string') return 'unknown';
-    const v = value.trim().toLowerCase();
-    if (v === 'canceled' || v === 'cancelled') return 'cancelled';
-    if (v === 'resuming' || v === 'resumed') return 'resumed';
-    if (v === 'error') return 'failed';
-    return STATUSES.has(v) ? v : 'unknown';
-};
+import { stepStatus, runResult } from './workflow-status.js';
 const safeSessionId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : null;
 const validId = id => typeof id === 'string' && id.length <= 160 && id.trim() && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(id);
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
@@ -28,13 +10,13 @@ export function workflowRunSummaries(runs) {
     return (Array.isArray(runs) ? runs : []).slice(-30).filter(r => r && typeof r === 'object' && !Array.isArray(r)).map(r => {
         const at = validTime(r.at) ? r.at : null;
         const steps = (Array.isArray(r.steps) ? r.steps : []).slice(0, 128).map(step => ({
-            id: validId(step?.id) ? step.id : null, status: normalizeStatus(step?.status),
+            id: validId(step?.id) ? step.id : null, status: stepStatus(step?.status, 'unknown'),
             visits: nonnegative(step?.visits) ? step.visits : null,
         }));
         const index = n => nonnegative(n) && n < steps.length ? n : null;
         const resumedFrom = index(r.resumedFrom);
         return {
-            sessionId: safeSessionId(r.sessionId), at, result: normalizeResult(r.result),
+            sessionId: safeSessionId(r.sessionId), at, result: runResult(r.result),
             runStartedAt: validTime(r.runStartedAt) && r.runStartedAt > 0 && at !== null && r.runStartedAt <= at ? r.runStartedAt : null,
             durationMs: nonnegative(r.durationMs) ? r.durationMs : null,
             minutes: Number.isFinite(r.minutes) && r.minutes >= 0 ? r.minutes : null,

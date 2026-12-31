@@ -3,7 +3,8 @@ import { S, currentLoc, currentView } from './state.js';
 import { clear, debounce, h, icon, iconBtn, isRemote, locLabel } from './dom.js';
 import { confirmDialog, copyText, errorToast, openDialog, promptDialog, showMenu, toast } from './ui.js';
 import { workspaceMenu } from './remote.js';
-import { FlowView, flowProblems } from './flow.js';
+import { FLOW_KIND, FlowView, flowProblems, stepStatusIcon } from './flow.js';
+import { STEP_LABEL, stepStatus, flowStatus } from './workflow-status.js';
 import { prepareDomainTask, templateDomain } from './workbench-domains.js';
 import { writingTemplateInfo, filterWorkflowCatalog, loadPinnedWorkflows, sortWorkflowsWithPins, togglePinnedWorkflow } from './workflow-catalog.js';
 import { createLibraryControls } from './workflow-library-ui.js';
@@ -65,11 +66,10 @@ export async function loadAgents() {
     }
     catch { }
 }
-const KIND_LABEL = { agent: 'AI 步骤', parallel: '并行子 Agent', team: '多智能体团队', ralph: 'Ralph 迭代', review: '审查循环', command: '运行命令', approval: '等我确认', route: '分支' };
-const KIND_ICON = { agent: 'spark', parallel: 'layers', team: 'layers', ralph: 'refresh', review: 'shield', command: 'terminal', approval: 'pin', route: 'branch' };
+const editableKinds = Object.keys(FLOW_KIND).filter(k => k !== 'turn');
 /** 「去往」下拉：下一步 / 某一步 / 结束（0.26 流程图） */
 function targetSelect(steps, self, value, onChange) {
-    const sel = h('select', { class: 'select tgt', 'aria-label': '跳转目标' }, h('option', { value: 'next' }, '下一步（默认）'), ...steps.map((x, j) => (x === self ? null : h('option', { value: x.id }, `${j + 1}. ${x.title || KIND_LABEL[x.kind]}`))), h('option', { value: 'end' }, '结束'));
+    const sel = h('select', { class: 'select tgt', 'aria-label': '跳转目标' }, h('option', { value: 'next' }, '下一步（默认）'), ...steps.map((x, j) => (x === self ? null : h('option', { value: x.id }, `${j + 1}. ${x.title || FLOW_KIND[x.kind]?.[1]}`))), h('option', { value: 'end' }, '结束'));
     sel.value = value && [...sel.options].some(o => o.value === value) ? value : 'next';
     sel.addEventListener('change', () => onChange(sel.value));
     return sel;
@@ -982,7 +982,7 @@ export function runDialog(w, hk, presetLoc, options = {}) {
                 h('span', null, `这个工作流来自项目文件（${w.path ?? '.solo/workflows'}），里面的命令运行前会先问你。`)) : null);
     const steps = h('div', { class: 'wf-preview workflow-run-steps', role: 'list' },
         w.steps.map((s, i) => h('div', { class: 'r', role: 'listitem' },
-            h('span', { class: 'n' }, String(i + 1)), icon(KIND_ICON[s.kind]),
+            h('span', { class: 'n' }, String(i + 1)), icon(FLOW_KIND[s.kind]?.[0]),
             h('span', { class: 't', title: s.title }, s.title), stepWho(s), checkpoints.buttons?.[i])));
     const launch = createWorkflowLaunch({
         workflow: w, project: locBtn, template: tplSelect, form, fields, steps, checkpoints: checkpoints.header,
@@ -1165,8 +1165,8 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
                     class: 'wf-var-chip', type: 'button', title: '按标题选择前面步骤的结果',
                     onclick: e => showMenu(e.currentTarget, wf.steps.slice(0, stepIndex).flatMap((step, position) => {
                         const n = position + 1;
-                        const prefix = n + '. ' + (step.title || KIND_LABEL[step.kind]);
-                        const items = [{ label: prefix, icon: KIND_ICON[step.kind], onClick: () => insertToken('{{步骤' + n + '}}') }];
+                        const prefix = n + '. ' + (step.title || FLOW_KIND[step.kind]?.[1]);
+                        const items = [{ label: prefix, icon: FLOW_KIND[step.kind]?.[0], onClick: () => insertToken('{{步骤' + n + '}}') }];
                         if (step.kind === 'command') items.push({ label: prefix + ' · 回执', icon: 'list', onClick: () => insertToken('{{步骤' + n + '回执}}') });
                         return items;
                     }), { width: 270 }),
@@ -1225,11 +1225,11 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
     };
     const drawSteps = () => {
         varBars.length = 0;
-        stepsEl.replaceChildren(...wf.steps.map((s, i) => stepEditor(s, i)), h('div', { class: 'wf-add' }, ...Object.keys(KIND_LABEL).map(k => h('button', { class: 'btn sm', onclick: () => {
+        stepsEl.replaceChildren(...wf.steps.map((s, i) => stepEditor(s, i)), h('div', { class: 'wf-add' }, ...editableKinds.map(k => h('button', { class: 'btn sm', onclick: () => {
                 wf.steps.push(blankStep(k));
                 drawSteps();
                 editor.jump(wf.steps.length - 1);
-            } }, icon(KIND_ICON[k]), `+ ${KIND_LABEL[k]}`))));
+            } }, icon(FLOW_KIND[k]?.[0]), `+ ${FLOW_KIND[k]?.[1]}`))));
         refresh();
     };
     const blankStep = (k) => {
@@ -1250,7 +1250,7 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
         return { id: newId(), kind: 'agent', title: '', prompt: '' };
     };
     const stepEditor = (s, i) => {
-        const kind = h('select', { class: 'select', 'aria-label': '第 ' + (i + 1) + ' 步类型', style: 'width: 150px' }, Object.keys(KIND_LABEL).map(k => h('option', { value: k }, KIND_LABEL[k])));
+        const kind = h('select', { class: 'select', 'aria-label': '第 ' + (i + 1) + ' 步类型', style: 'width: 150px' }, editableKinds.map(k => h('option', { value: k }, FLOW_KIND[k]?.[1])));
         kind.value = s.kind;
         kind.addEventListener('change', () => {
             const fresh = blankStep(kind.value);
@@ -1443,73 +1443,38 @@ export async function editWorkflow(src, saved, generated = false, optimized = nu
     refresh();
 }
 // ───────────────────────── 会话里的进度卡片 ─────────────────────────
-const STATUS_TEXT = { starting: '启动中', pending: '', running: '进行中', resumed: '断点恢复', resuming: '断点恢复', done: '完成', failed: '失败', skipped: '跳过', waiting: '等你确认', stopped: '已停止', cancelled: '已取消', canceled: '已取消' };
 const EXECUTION_NOTE = '历史执行记录，不代表当前工作树已重新验证。';
 const EXECUTION_OUTCOMES = { passed: '当时成功', failed: '当时失败', aborted: '已中断', cancelled: '已取消', canceled: '已取消', timeout: '超时', unknown: '结果未知', 'not-run': '未执行' };
 const executionText = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : '';
 const executionDisclosure = new Map();
-function normalizeStepStatus(status) {
-    const raw = typeof status === 'string' ? status.trim().toLowerCase() : '';
-    if (raw === 'canceled') return 'cancelled';
-    if (raw === 'resuming') return 'resumed';
-    if (raw === 'error') return 'failed';
-    if (raw === 'completed' || raw === 'succeeded') return 'done';
-    if (['starting', 'pending', 'running', 'resumed', 'waiting', 'done', 'failed', 'stopped', 'cancelled', 'skipped'].includes(raw))
-        return raw;
-    return 'pending';
-}
-function normalizeRunLifecycle(run) {
+function normalizeRunLifecycle(run, statuses) {
     const steps = Array.isArray(run?.steps) ? run.steps : [];
-    const rawPhase = typeof run?.phase === 'string' ? run.phase.trim().toLowerCase()
-        : typeof run?.status === 'string' ? run.status.trim().toLowerCase() : '';
-    const rawResult = typeof run?.result === 'string' ? run.result.trim().toLowerCase() : '';
+    const rawPhase = flowStatus(typeof run?.phase === 'string' ? run.phase : run?.status);
+    const rawResult = flowStatus(run?.result);
     const resumedFrom = Number.isSafeInteger(run?.resumedFrom) && run.resumedFrom >= 0 && run.resumedFrom < steps.length ? run.resumedFrom : null;
-    const resumed = Boolean(run?.resumed || resumedFrom !== null || (Number.isSafeInteger(run?.resumeCount) && run.resumeCount > 0) || rawPhase === 'resumed' || rawPhase === 'resuming');
+    const resumed = Boolean(run?.resumed || resumedFrom !== null || (Number.isSafeInteger(run?.resumeCount) && run.resumeCount > 0) || rawPhase === 'resumed');
     const safeIdx = steps.length ? Math.max(0, Math.min(Number.isSafeInteger(run?.index) ? run.index : 0, steps.length - 1)) : 0;
     const curStep = steps[safeIdx] ?? null;
-    const curStatus = normalizeStepStatus(curStep?.status);
-    let state = 'starting';
+    const curStatus = statuses[safeIdx];
+    const pristine = () => statuses.every(s => s === 'pending' || s === 'starting');
+    let state;
     if (run?.active) {
-        if (curStatus === 'waiting' || rawPhase === 'waiting')
-            state = 'waiting';
-        else if (rawPhase === 'starting' || (steps.length > 0 && !resumed && steps.every(s => ['pending', 'starting'].includes(normalizeStepStatus(s?.status)))))
-            state = 'starting';
-        else if (rawPhase === 'resumed' || rawPhase === 'resuming' || curStatus === 'resumed')
-            state = 'resumed';
-        else
-            state = 'running';
-    }
-    else if (rawPhase === 'interrupted') state = 'interrupted';
-    else if (rawPhase === 'paused' || rawResult === 'paused') state = 'paused';
-    else if (rawResult === 'done' || rawResult === 'completed' || rawResult === 'succeeded' || rawPhase === 'done') {
-        state = 'done';
-    }
-    else if (rawResult === 'failed' || rawResult === 'error' || rawPhase === 'failed') {
-        state = 'failed';
-    }
-    else if (rawResult === 'cancelled' || rawResult === 'canceled' || rawPhase === 'cancelled' || rawPhase === 'canceled') {
-        state = 'cancelled';
-    }
-    else if (rawResult === 'stopped' || rawResult === 'aborted' || rawPhase === 'stopped') {
-        state = 'stopped';
-    }
-    else if (rawPhase === 'starting' || (!rawResult && steps.every(s => ['pending', 'starting'].includes(normalizeStepStatus(s?.status))))) {
-        state = 'starting';
-    }
-    else if (resumed) {
-        state = 'resumed';
-    }
+        if (curStatus === 'waiting' || rawPhase === 'waiting') state = 'waiting';
+        else if (rawPhase === 'starting' || (steps.length && !resumed && pristine())) state = 'starting';
+        else state = rawPhase === 'resumed' || curStatus === 'resumed' ? 'resumed' : 'running';
+    } else if (rawPhase === 'interrupted') state = rawPhase;
     else {
-        state = 'running';
+        state = ['paused', 'done', 'failed', 'cancelled', 'stopped'].find(s => rawPhase === s || rawResult === s);
+        if (!state && rawResult === 'aborted') state = 'stopped';
+        if (!state) state = rawPhase === 'starting' || (!rawResult && pristine()) ? 'starting' : resumed ? 'resumed' : 'running';
     }
-    const focusIdx = state === 'failed'
-        ? (curStatus === 'failed' ? safeIdx : Math.max(0, steps.findIndex(s => normalizeStepStatus(s?.status) === 'failed')))
-        : (state === 'cancelled' || state === 'stopped')
-            ? (['cancelled', 'stopped'].includes(curStatus) ? safeIdx : (() => {
-                const idx = steps.findIndex(s => ['cancelled', 'stopped'].includes(normalizeStepStatus(s?.status)));
-                return idx >= 0 ? idx : safeIdx;
-            })())
-            : safeIdx;
+    const stopped = s => s === 'cancelled' || s === 'stopped';
+    let focusIdx = safeIdx;
+    if (state === 'failed' && curStatus !== 'failed') focusIdx = Math.max(0, statuses.indexOf('failed'));
+    if (stopped(state) && !stopped(curStatus)) {
+        const first = statuses.findIndex(stopped);
+        if (first >= 0) focusIdx = first;
+    }
     const focusStep = steps[focusIdx] ?? curStep;
     const reason = executionText(run?.reason ?? run?.cancelReason ?? run?.error ?? focusStep?.note ?? curStep?.note, 260).trim();
     const stepNo = steps.length ? Math.min(focusIdx + 1, steps.length) : 0;
@@ -1599,107 +1564,59 @@ const fmtDur = (ms) => {
     const m = Math.floor(s / 60);
     return `${m}m ${s % 60}s`;
 };
-function stepStatusIcon(status, index) {
-    if (status === 'running' || status === 'starting')
-        return h('span', { class: 'spinner' });
-    if (status === 'resumed')
-        return icon('refresh');
-    if (status === 'done')
-        return icon('check');
-    if (status === 'failed')
-        return icon('x');
-    if (status === 'waiting')
-        return icon('pin');
-    if (status === 'stopped' || status === 'cancelled')
-        return icon('stop');
-    if (status === 'skipped')
-        return icon('right');
-    return h('span', { class: 'num' }, String(index + 1));
-}
 function workflowStatusBanner(life) {
     const stepRef = life.total ? `第 ${life.stepNo}/${life.total} 步${life.stepTitle ? ` · ${life.stepTitle}` : ''}` : '';
     const resumeTag = life.resumed
         ? (life.resumedFrom !== null ? `从第 ${life.resumedFrom + 1} 步断点恢复` : '断点恢复执行')
         : '';
-    if (life.state === 'starting') {
-        return h('div', { class: 'wf-status-banner s-starting', role: 'status' },
-            icon('play'),
-            h('div', { class: 'wf-sb-copy' },
-                h('b', null, '正在启动工作流'),
-                stepRef ? h('span', null, `准备执行 ${stepRef}`) : null));
-    }
-    if (life.state === 'resumed') {
-        return h('div', { class: 'wf-status-banner s-resumed', role: 'status' },
-            icon('refresh'),
-            h('div', { class: 'wf-sb-copy' },
-                h('b', null, resumeTag || '断点恢复中'),
-                stepRef ? h('span', null, `当前步骤：${stepRef}${life.reason ? ` · ${life.reason}` : ''}`) : null));
-    }
-    if (life.state === 'waiting') {
-        return h('div', { class: 'wf-status-banner s-waiting', role: 'status' },
-            icon('pin'),
-            h('div', { class: 'wf-sb-copy' },
-                h('b', null, `等待确认 · ${stepRef || '当前步骤'}`),
-                life.reason ? h('span', null, life.reason) : h('span', null, '请在下方确认卡片选择继续、停止或补充修改意见')));
-    }
-    if (life.state === 'running') {
-        return h('div', { class: 'wf-status-banner s-running', role: 'status' },
-            icon('pulse'),
-            h('div', { class: 'wf-sb-copy' },
-                h('b', null, `运行中 · ${stepRef || '执行中'}`),
-                life.reason ? h('span', null, life.reason) : null));
-    }
-    if (life.state === 'failed') {
-        return h('div', { class: 'wf-status-banner s-failed', role: 'status' },
-            icon('alert'),
-            h('div', { class: 'wf-sb-copy' },
-                h('b', null, `在${stepRef ? ` ${stepRef} ` : '当前步骤'}失败`),
-                h('span', null, life.reason || '步骤执行失败，可查看下方命令回执或点击“重试这一步并继续”')));
-    }
-    if (life.state === 'paused' || life.state === 'interrupted')
-        return h('div', {class:'wf-status-banner s-stopped',role:'status'}, icon('stop'),
-            h('div', {class:'wf-sb-copy'}, h('b', null, (life.state === 'paused' ? '已暂停' : '已中断') + (stepRef ? ' · '+stepRef : '')),
-                h('span', null, life.reason || '此卡保留工作流停点，普通对话的进度见顶栏。')));
-    if (life.state === 'cancelled' || life.state === 'stopped') {
-        const label = life.state === 'cancelled' ? '已取消' : '已停止';
-        return h('div', { class: `wf-status-banner s-${life.state}`, role: 'status' },
-            icon('stop'),
-            h('div', { class: 'wf-sb-copy' },
-                h('b', null, `${label}${stepRef ? ` · 停在 ${stepRef}` : ''}`),
-                h('span', null, life.reason || '此卡保留工作流停点。普通对话的进度见顶栏；要恢复此工作流，请点“从这一步继续”。')));
-    }
-    if (life.state === 'done' && resumeTag) {
-        return h('div', { class: 'wf-status-banner s-done', role: 'status' },
-            icon('check'),
-            h('div', { class: 'wf-sb-copy' },
-                h('b', null, '已完成'),
-                h('span', null, `${resumeTag}后顺利跑完全部步骤`)));
+    const { state, reason } = life;
+    const banner = (glyph, title, body, tone = state) => h('div', { class: 'wf-status-banner s-' + tone, role: 'status' },
+        icon(glyph), h('div', { class: 'wf-sb-copy' }, h('b', null, title), body && h('span', null, body)));
+    switch (state) {
+        case 'starting': return banner('play', '正在启动工作流', stepRef && '准备执行 ' + stepRef);
+        case 'resumed': return banner('refresh', resumeTag || '断点恢复中',
+            stepRef && '当前步骤 · ' + stepRef + (reason ? ' · ' + reason : ''));
+        case 'waiting': return banner('pin', '等待确认 · ' + (stepRef || '当前步骤'), reason || '请在下方确认卡片选择继续、停止或补充修改意见');
+        case 'running': return banner('pulse', '运行中 · ' + (stepRef || '执行中'), reason);
+        case 'failed': return banner('alert', `在${stepRef ? ` ${stepRef} ` : '当前步骤'}失败`,
+            reason || '步骤执行失败，可查看下方命令回执或点击“重试这一步并继续”');
+        case 'paused': case 'interrupted':
+            return banner('stop', stopLabel[state] + (stepRef ? ' · ' + stepRef : ''),
+                reason || '此卡保留工作流停点，普通对话的进度见顶栏。', 'stopped');
+        case 'cancelled': case 'stopped':
+            return banner('stop', STEP_LABEL[state] + (stepRef ? ' · 停在 ' + stepRef : ''),
+                reason || '此卡保留工作流停点。要恢复工作流，请点“从这一步继续”。');
+        case 'done': if (resumeTag) return banner('check', '已完成', resumeTag + '后顺利跑完全部步骤');
     }
     return null;
 }
+const stopLabel = { stopped: STEP_LABEL.stopped, paused: '已暂停', interrupted: '已中断' };
+function runBadge(life, active, position) {
+    const state = life.state;
+    const badge = (tone, text, glyph) => h('span', { class: 'badge ' + tone },
+        glyph ? icon(glyph) : h('span', { class: 'spinner' }), text);
+    const where = position ? ' · ' + position : '';
+    if (state === 'starting') return badge('wf-badge-starting', STEP_LABEL.starting);
+    if (state === 'resumed') return badge('wf-badge-resumed', STEP_LABEL.resumed + where);
+    if (state === 'waiting') return badge('amber', STEP_LABEL.waiting + where, 'pin');
+    if (active) return badge('accent', position || '运行中');
+    if (state === 'done') return badge('green', STEP_LABEL.done, 'check');
+    if (state === 'failed') return badge('red', STEP_LABEL.failed, 'x');
+    if (state === 'cancelled') return badge('wf-badge-cancelled', STEP_LABEL.cancelled, 'stop');
+    return stopLabel[state] ? badge('wf-badge-stopped', stopLabel[state], 'stop') : null;
+}
 export function workflowCard(run, a) {
     const steps = Array.isArray(run?.steps) ? run.steps : [];
-    const done = steps.filter(s => normalizeStepStatus(s?.status) === 'done').length;
-    const skipped = steps.filter(s => normalizeStepStatus(s?.status) === 'skipped').length;
-    const life = normalizeRunLifecycle(run);
+    let done = 0, skipped = 0;
+    const statuses = steps.map(s => {
+        const value = stepStatus(s?.status);
+        if (value === 'done') done++;
+        if (value === 'skipped') skipped++;
+        return value;
+    });
+    const life = normalizeRunLifecycle(run, statuses);
     const stepPos = steps.length ? `第 ${Math.min((Number.isSafeInteger(run?.index) ? run.index : 0) + 1, steps.length)}/${steps.length} 步` : '';
-    const badge = life.state === 'starting'
-        ? h('span', { class: 'badge wf-badge-starting' }, h('span', { class: 'spinner' }), '启动中')
-        : life.state === 'resumed'
-            ? h('span', { class: 'badge wf-badge-resumed' }, h('span', { class: 'spinner' }), `断点恢复${stepPos ? ` · ${stepPos}` : ''}`)
-            : life.state === 'waiting'
-                ? h('span', { class: 'badge amber' }, icon('pin'), `等待确认${stepPos ? ` · ${stepPos}` : ''}`)
-                : run.active
-                    ? h('span', { class: 'badge accent' }, h('span', { class: 'spinner' }), stepPos || '运行中')
-                    : life.state === 'done'
-                        ? h('span', { class: 'badge green' }, icon('check'), '已完成')
-                        : life.state === 'failed'
-                            ? h('span', { class: 'badge red' }, icon('x'), '失败')
-                            : life.state === 'cancelled'
-                                ? h('span', { class: 'badge wf-badge-cancelled' }, icon('stop'), '已取消')
-                                : ['stopped','paused','interrupted'].includes(life.state)
-                                    ? h('span', { class: 'badge wf-badge-stopped' }, icon('stop'), {stopped:'已停止',paused:'已暂停',interrupted:'已中断'}[life.state])
-                                    : null;
+    const badge = runBadge(life, run.active, stepPos);
     const inputs = Object.entries(run.inputs ?? {}).filter(([, v]) => typeof v === 'string' && v.trim());
     const totalMs = run.finished && run.started ? Math.max(0, run.finished - run.started - (run.pausedMs || 0)) : null;
     const banner = workflowStatusBanner(life);
@@ -1712,10 +1629,10 @@ export function workflowCard(run, a) {
         inputs.length ? h('div', { class: 'wf-in' }, inputs.map(([k, v]) => h('div', null, h('b', null, `${k}：`), v.length > 160 ? `${v.slice(0, 160)}…` : v))) : null,
         banner,
         h('div', { class: 'wf-track' }, steps.map((s, i) => {
-            const st = normalizeStepStatus(s?.status);
+            const st = statuses[i];
             const visits = Number.isSafeInteger(s?.visits) && s.visits > 1 ? s.visits : 0;
             const noteText = typeof s?.note === 'string' && s.note.trim() ? s.note.trim() : '';
-            const statusLabel = STATUS_TEXT[st] || '';
+            const statusLabel = STEP_LABEL[st] || '';
             return h('div', { class: `wf-t s-${st} ${i === run.index && run.active ? 'cur' : ''}`, 'data-step-status': st },
                 h('span', { class: 'st' }, stepStatusIcon(st, i)),
                 run.pauseBefore?.includes(i) ? icon('checkpoint', 'wf-checkpoint-mark') : null,
