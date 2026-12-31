@@ -31,8 +31,8 @@ import { SpecContractEngine } from './spec-oracle.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { SubagentSlots } from './subagent-slots.js';
-import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
-import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder, traceFromMessages } from './trace.js';
+import { emptyNotes, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
+import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder } from './trace.js';
 import { coerceInputToSchema, validateInput, invalidInputMessage, recordToolError, toolRules } from './validate.js';
 import { REDACT_NOTE, redactSecrets } from './redact.js';
 import { isLocalRuntime, isLoopbackURL, isManagedLocalIntegration, lmStudioModelInfo, localGateState, localProviderEndpoints } from './local-provider.js';
@@ -68,9 +68,6 @@ import { recoverRejectedImage } from './image-recovery.js';
 import { draftThrottle } from './tool-draft.js';
 import { TOOL_NAME_ALIASES, canonicalToolName, normToolName } from './tool-names.js';
 import { INTERACTIVE_REFINE_INSTRUCTION, MAX_CHAT_LOG_PERSISTED, MAX_CHAT_TEXT_PERSISTED, appendSubChatEntry, buildBatchSubagentRefinementBrief, buildSubagentCompletionRefinementNote, buildSubagentRefinementBrief, formatDirectUserSubagentPrompt, nextSubChatId, normalizeSubagentChatLog, reconstructChatLog, recordUserRefinement } from './subagent-chat.js';
-const MAX_RESULT_CHARS = 80_000;
-/** 超过这么长的工具输出存成文件，上下文里只留开头和结尾 */
-const SPILL_CHARS = 30_000;
 /** 这些工具的结果不存文件（读文件本来就分段；子 agent 报告、Skill 说明要完整给模型） */
 const NO_SPILL = new Set(['Read', 'Task', 'Skill', 'TodoWrite', 'AskUserQuestion', 'Notes']);
 /** 最多记住几个已结束的子 agent（用来续用；已结束子 agent 的核验证据与简报摘要另存于 subArtifacts，不受此淘汰影响） */
@@ -4133,75 +4130,52 @@ export class Agent {
         root.ui.trace?.(root.traceState());
     }
     /** 合并主会话消息 + 子 Agent 共享侦查笔记的统一视图（skip：跳过正在执行的那次调用） */
-    notesState(skipCallId, excludeSubId, messagesSlice = this.messages) {
-        const normSub = (raw) => Array.isArray(raw)
-            ? { added: raw, overrides: {}, ts: 0 }
-            : { added: Array.isArray(raw?.added) ? raw.added : [], overrides: raw?.overrides && typeof raw.overrides === 'object' ? raw.overrides : {}, ts: Number(raw?.ts) || 0 };
+    notesState(skip, excludeSubId, messages = this.messages) {
+        const at = messages.findLastIndex(m => m?.kind === 'summary');
+        const saved = messages[at]?.meta?.compact?.notes?.items ?? [];
+        const options = { start: at + 1, skip };
         const root = this.root;
         if (this !== root) {
-            const key = this.subId ?? 'sub';
-            let start = 0;
-            const base = root.notesState(undefined, key);
-            const items = base.items.map(x => ({ ...x }));
-            for (let i = messagesSlice.length - 1; i >= 0; i--) {
-                if (messagesSlice[i]?.kind === 'summary') {
-                    for (const sx of messagesSlice[i].meta?.compact?.notes?.items ?? []) {
-                        if (!items.some(e => e.id === sx.id && e.text === sx.text))
-                            items.push({ ...sx });
-                    }
-                    start = i + 1;
-                    break;
-                }
+            const { items } = root.notesState(undefined, this.subId ?? 'sub');
+            for (const note of saved)
+                if (!items.some(x => x.id === note.id && x.text === note.text)) items.push(note);
+            const inherited = new Set(items.map(x => x.id));
+            const state = replayNoteCalls({ items }, messages, options);
+            for (const item of state.items) {
+                if (inherited.has(item.id)) continue;
+                item.by ||= this.roleLabel || 'agent';
+                if (this.challengeTopic) item.topic ||= this.challengeTopic;
             }
-            const baseIds = new Set(items.map(x => x.id));
-            const replayed = replayNoteCalls({ items }, messagesSlice, { start, skip: skipCallId });
-            for (const x of replayed.items) {
-                if (!baseIds.has(x.id) && !x.by)
-                    x.by = this.roleLabel || 'agent';
-                if (!baseIds.has(x.id) && !x.topic && this.challengeTopic)
-                    x.topic = this.challengeTopic;
-            }
-            return replayed;
+            return state;
         }
-        let start = 0;
-        const items = [];
-        for (let i = messagesSlice.length - 1; i >= 0; i--) {
-            if (messagesSlice[i]?.kind === 'summary') {
-                for (const sx of messagesSlice[i].meta?.compact?.notes?.items ?? [])
-                    items.push({ ...sx });
-                start = i + 1;
-                break;
+
+        // replayNoteCalls clones its inputs. Keep the compact snapshot and worker reports immutable.
+        const items = saved.slice(), byId = new Map(items.map(item => [item.id, item]));
+        const patches = [];
+        for (const [key, entry] of this._subNotes ?? []) {
+            if (key === excludeSubId) continue;
+            const added = Array.isArray(entry) ? entry : entry?.added;
+            for (const item of Array.isArray(added) ? added : []) {
+                let id = item.id, n = 1;
+                const other = byId.get(id);
+                if (other && other.kind === item.kind && other.text === item.text) continue;
+                while (byId.has(id)) id = `${item.id}~${++n}`;
+                items.push(id === item.id ? item : { ...item, id });
+                byId.set(id, item);
             }
+            if (entry?.overrides && typeof entry.overrides === 'object')
+                for (const [id, patch] of Object.entries(entry.overrides))
+                    patches.push({ id, patch, ts: Number(entry.ts) || 0 });
         }
-        for (const [subKey, rawEntry] of this._subNotes ?? []) {
-            if (subKey === excludeSubId)
-                continue;
-            const entry = normSub(rawEntry);
-            for (const raw of entry.added) {
-                if (items.some(e => e.id === raw.id && e.kind === raw.kind && e.text === raw.text))
-                    continue;
-                let id = raw.id;
-                let n = 1;
-                while (items.some(e => e.id === id))
-                    id = `${raw.id}~${++n}`;
-                items.push({ ...raw, id });
-            }
-        }
-        const touchedAt = new Map();
-        const state = replayNoteCalls({ items }, messagesSlice, {
-            start,
-            skip: skipCallId,
-            onTouch: (id, ts) => touchedAt.set(id, ts),
-        });
-        for (const [subKey, rawEntry] of this._subNotes ?? []) {
-            if (subKey === excludeSubId)
-                continue;
-            const entry = normSub(rawEntry);
-            for (const [id, ov] of Object.entries(entry.overrides)) {
-                const idx = state.items.findIndex(e => e.id === id);
-                if (idx >= 0 && !(touchedAt.has(id) && touchedAt.get(id) > entry.ts))
-                    state.items[idx] = { ...state.items[idx], ...ov };
-            }
+        if (!patches.length) return replayNoteCalls({ items }, messages, options);
+
+        // Track timestamps only when another author has proposed changes to existing notes.
+        const touched = new Map();
+        const state = replayNoteCalls({ items }, messages, { ...options, onTouch: (id, ts) => touched.set(id, ts) });
+        const positions = new Map(state.items.map((x, i) => [x.id, i]));
+        for (const { id, patch, ts } of patches) {
+            const i = positions.get(id);
+            if (i !== undefined && !(touched.get(id) > ts)) state.items[i] = { ...state.items[i], ...patch };
         }
         return state;
     }

@@ -620,3 +620,31 @@ test('a session indexes task cards and child tools once, including replays and r
     assert.deepEqual([...v.taskItems.keys()], ['a', 'b']);
     assert.equal(other.taskItems.size + other.childrenByParent.size, 0);
 });
+
+test('shared notes preserve compaction, authors and later edits without diffing an uncontested history', () => {
+    const root = captain(() => 'done');
+    let serialized = 0;
+    const note = text => ({ id: 'layout', kind: 'fact', status: 'open', text });
+    const stored = { ...note('first draft'), toJSON() { serialized++; return { ...this }; } };
+    const compact = (...items) => ({ kind: 'summary', meta: { compact: { notes: { items } } } });
+    root.messages = [compact(note('old')), compact(stored),
+        { role: 'assistant', ts: 40, content: [{ type: 'tool_use', name: 'Notes', id: 'edit',
+            input: { ops: [{ action: 'update', id: 'layout', text: 'current' }] } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'edit' }] }];
+    root._subNotes.set('a', [note('first draft'), note('contrast')]);
+    root._subNotes.set('b', { added: [note('spacing')] });
+    const result = root.notesState();
+    assert.deepEqual(result.items.map(n => [n.id, n.text]), [['layout', 'current'], ['layout~2', 'contrast'], ['layout~3', 'spacing']]);
+    assert.equal(stored.text, 'first draft');
+    assert.equal(serialized, 0);
+    root._subNotes.set('reviewer', { overrides: { layout: { text: 'reviewed' } }, ts: 20 });
+    assert.equal(root.notesState().items[0].text, 'current');
+    assert.equal(root.notesState('edit').items[0].text, 'reviewed');
+    root._subNotes.get('reviewer').ts = 50;
+    const child = captain(() => 'done');
+    child.parent = root;
+    child.subId = 'b';
+    child.messages = [compact(note('reviewed'))];
+    assert.deepEqual(child.notesState().items.map(n => n.text), ['reviewed', 'contrast']);
+    assert.equal(root.notesState(undefined, 'reviewer').items[0].text, 'current');
+});

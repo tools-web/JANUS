@@ -68,6 +68,24 @@ function historyLookup(timings) {
     return { unit: 'ms / index lookup without DOM', open: timings(open, 2), refresh: timings(refresh, 20) };
 }
 
+function sharedNotes(home, timings) {
+    const { parent } = setup(home);
+    const note = i => ({ id: 'note-' + i, kind: 'fact', text: 'Component ' + i, status: 'open' });
+    const items = Array.from({ length: 48 }, (_, i) => note(i));
+    parent.messages = [{ kind: 'summary', meta: { compact: { notes: { items } } } }];
+    for (let i = 0; i < 16; i++) parent._subNotes.set('view-' + i, { added: [note(48 + i)], overrides: {} });
+    for (let i = 0; i < 32; i++) {
+        const id = 'step-' + i, ops = [{ action: 'update', id: items[i].id, status: 'confirmed' }];
+        parent.messages.push({ role: 'assistant', content: [{ type: 'tool_use', name: 'Notes', id, input: { ops } }] },
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: id }] });
+    }
+    return timings(() => {
+        const notes = parent.notesState().items;
+        assert.equal(notes.length, 64);
+        assert.equal(notes.filter(n => n.status === 'confirmed').length, 32);
+    }, 2);
+}
+
 function fanOut(home) {
     const { team } = setup(home);
     const downstream = Array.from({ length: 400 }, (_, i) => ({
@@ -113,5 +131,5 @@ export async function measureHandoff(home, timings) {
     }
     samples.sort((a, b) => a - b);
     return { unit: 'ms / 32 workers', workers: 32, concurrency: 4, samples: samples.length, errors: 0,
-        history: historyLookup(timings), down400: fanOut(home), up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
+        history: historyLookup(timings), notesMs: sharedNotes(home, timings), down400: fanOut(home), up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
 }
