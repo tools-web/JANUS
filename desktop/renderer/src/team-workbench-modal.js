@@ -337,7 +337,9 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             else await copyText(file.content);
             toast(download ? '团队报告已下载' : '团队报告已复制', 'ok');
         };
-        const launch = button(`${isLocal ? '顺序执行' : '派发'} ${eligible.size} 项`, () => dispatch(false), 'primary', 'play',
+        const limit = team.dispatch.waveSize;
+        const batch = eligible.size > limit ? `${limit} / ${eligible.size}` : eligible.size;
+        const launch = button(`${isLocal ? '顺序执行' : '派发'} ${batch} 项`, () => dispatch(false), 'primary', 'play',
             eligible.size ? `本轮执行 ${[...eligible].slice(0, 8).join('、')}` : '暂无可执行任务，请检查依赖和目标文件');
         launch.disabled = !eligible.size;
         nodes.push(h('section', { class: 'tw-banner tw-overview' },

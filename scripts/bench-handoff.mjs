@@ -42,6 +42,20 @@ function setup(home) {
     return { parent, team, count: () => calls, worker: () => workerTool };
 }
 
+function fanOut(home) {
+    const { team } = setup(home);
+    const downstream = Array.from({ length: 400 }, (_, i) => ({
+        id: 'D' + i, blockedBy: ['root'], files: [`src/${i}/` + 'a'.repeat(140)],
+        title: 'Presentation '.repeat(12), description: 'Check screen reader output. '.repeat(180),
+    }));
+    team.createTeam({ tasks: [{ id: 'root', title: 'Build root' }, ...downstream] });
+    const lease = team.beginAssignment(team.getTask('root'), 1, 'builder-a');
+    const notice = team.finishAssignment(lease, { status: 'done', result: 'approved interface' });
+    assert.equal(team.snapshot().stats.ready, 400);
+    const wave = team.buildWaveDispatchPrompt();
+    return { ready: downstream.length, noticeChars: notice.length, firstWave: wave.dispatchIds.length, waveChars: wave.prompt.length };
+}
+
 export async function measureHandoff(home, timings) {
     const { team } = setup(home);
     const long = team.renderTaskAssignmentBrief('many');
@@ -73,5 +87,5 @@ export async function measureHandoff(home, timings) {
     }
     samples.sort((a, b) => a - b);
     return { unit: 'ms / 32 workers', workers: 32, concurrency: 4, samples: samples.length, errors: 0,
-        up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
+        down400: fanOut(home), up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
 }

@@ -1,4 +1,4 @@
-import { TEAM_PRESETS } from '../agent-team.js';
+import { TEAM_PRESETS, unlockNotice } from '../agent-team.js';
 
 const text = description => ({ type: 'string', description });
 const option = (...values) => ({ type: 'string', enum: values });
@@ -120,7 +120,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     const taskId = id || bound?.task.id;
                     if (taskId) return reply(team.taskPage(taskId, expectedVersion, input.offset), `交付详情 · ${taskId}`);
                     const snap = team.snapshot();
-                    const brief = team.renderBoardPrompt({ memberId: actor, snapshot: snap }) || 'No active collaboration team in this session yet. Call AgentTeam(action="create_team", ...) to create one.';
+                    const brief = team.renderBoardPrompt({ memberId: actor, snapshot: snap, offset: input.offset }) || 'No active collaboration team in this session yet. Call AgentTeam(action="create_team", ...) to create one.';
                     return reply(`${brief}${localNote}`,
                         snap.active ? `${snap.stats.completed}/${snap.stats.total} 完成 · ${snap.stats.ready} 就绪` : '未组建团队');
                 }
@@ -187,10 +187,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                         actor, summary, deliverables,
                         reviewNote: reason,
                     });
-                    const unlockNote = newlyUnblocked.length
-                        ? `\nNewly unblocked READY tasks:\n${newlyUnblocked.map(t => `- [${t.id} v${t.version}] (${t.role}/${t.agentType}) ${t.title}`).join('\n')}`
-                        : '';
-                    return reply(`Completed [${task.id} v${task.version}] "${task.title}".${unlockNote}`,
+                    return reply(`Completed [${task.id} v${task.version}] "${task.title}".${unlockNotice(newlyUnblocked)}`,
                         `${task.id} 已完成${newlyUnblocked.length ? ` · 解锁 ${newlyUnblocked.length} 项` : ''}`);
                 }
                 case 'reject_task': {

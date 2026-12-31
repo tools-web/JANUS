@@ -46,7 +46,7 @@ function roster(members, defaultModel, now) {
 
 function clip(s, max = 300) {
     const t = String(s ?? '').trim();
-    return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+    return t.length > max ? `${t.slice(0, max - 1).toWellFormed()}…` : t;
 }
 
 function normalizeTargetFiles(files) {
@@ -281,6 +281,16 @@ function buildTasks(specs, members, existing = []) {
     });
 }
 
+// Bound a captain turn to the default number of worker slots. The board keeps every eligible ID.
+const WAVE_SIZE = 16;
+
+export function unlockNotice(tasks) {
+    if (!tasks.length) return '';
+    const shown = tasks.slice(0, 8).map(t => clip(`${t.id} (v${t.version}, ${t.role}/${t.agentType}: ${t.title})`, 180));
+    const more = tasks.length > shown.length ? ` (${tasks.length} total; page all tasks via AgentTeam(action="status", offset=0))` : '';
+    return ` · newly unblocked READY tasks: ${shown.join('; ')}${more}`;
+}
+
 export class AgentTeam {
     sid;
     filePath;
@@ -439,18 +449,21 @@ export class AgentTeam {
         const ready = readyTaskIds.map(id => byId.get(id));
         const deferred = dispatch.deferred.filter(d => !isLocal || d.running);
         const deferredIds = deferred.map(d => d.id);
-        const dispatchIds = isLocal ? dispatch.sequentialIds : dispatch.safeBatchIds;
+        const eligible = isLocal ? dispatch.sequentialIds : dispatch.safeBatchIds;
+        const dispatchIds = eligible.slice(0, WAVE_SIZE);
         if (!dispatchIds.length) return null;
         const critical = new Set(dag.criticalPathDepth > 1 ? dag.criticalPathIds : []);
         const lines = [
             `【${snapshot.name} · ${isLocal ? '本机顺序执行' : '本轮并行派发'}${waveNumber ? ` · 第 ${waveNumber} 波` : ''}】`,
             `${ready.length} 项就绪，本轮仅执行以下 ${dispatchIds.length} 项，按优先级和关键路径排序。`,
         ];
+        if (eligible.length > dispatchIds.length)
+            lines.push(`其余 ${eligible.length - dispatchIds.length} 项留待后续批次，本轮不要提前认领。`);
         for (const id of dispatchIds) {
             const t = byId.get(id);
-            const files = t.files?.length ? ` · files=${t.files.join(',')}` : '';
-            const detail = t.description ? ` · ${isLocal ? t.description : clip(t.description, 240)}` : '';
-            lines.push(`- [${id} v${t.version}] ${t.role}/${t.agentType} · ${t.priority}${files}${critical.has(id) ? ' ★关键路径' : ''} · ${t.title}${detail}`);
+            const files = t.files.length ? ` · files=${clip(t.files.join(','), 150)}` : '';
+            const detail = t.description ? ` · ${clip(t.description, 220)}` : '';
+            lines.push(`- [${id} v${t.version}] ${t.role}/${t.agentType} · ${t.priority}${critical.has(id) ? ' ★关键路径' : ''} · ${t.title}${files}${detail}`);
         }
         if (deferred.length) {
             lines.push('同波次文件写冲突提醒（含在途任务），以下任务须等待文件释放。');
@@ -458,7 +471,7 @@ export class AgentTeam {
                 lines.push(`- ${d.id} 等待 ${d.owner} 释放 ${d.file}`);
         }
         lines.push(isLocal
-            ? '逐项用 AgentTeam(action="claim_task") 认领，核验后用 complete_task 提交变更、交付物和验证结果。本机不并发。'
+            ? '逐项用 AgentTeam(action="claim_task") 认领，本机不并发。执行前用 status 和 task_id 分页读完省略的要求和路径。核验后用 complete_task 提交交付物和验证结果。'
             : `在同一轮为每项调用一次 Task，传入 team_task_id 和 expected_version（例如 "${dispatchIds[0]}" 和 ${byId.get(dispatchIds[0]).version}）。系统会提供要求、上游摘要和相关消息。长任务用 AgentTeam 的 status 按 task_id 分页读取。只在需要父会话记录时启用 fork_context。核验每项交付物和测试结果，报告阻塞原因。`);
         const conflicts = deferred.map(d => ({ file: d.file, taskIds: [d.owner, d.id] }));
         const signature = dispatchIds.map(id => `${id}:v${byId.get(id).version}`).join(',');
@@ -662,8 +675,7 @@ export class AgentTeam {
             return note(`moved to review · ${reason || 'review_request posted to team mailbox'}`);
         }
         const { newlyUnblocked } = this.completeTask(id, report);
-        const ready = newlyUnblocked.map(t => `${t.id} (v${t.version}, ${t.role}/${t.agentType}: ${t.title})`);
-        return note(ready.length ? `completed · newly unblocked READY tasks: ${ready.join('; ')}` : 'completed');
+        return note('completed' + unlockNotice(newlyUnblocked));
     }
 
     wouldCreateCycle(taskId, blockedBy = []) {
@@ -1229,7 +1241,7 @@ export class AgentTeam {
         if (stats.total) stats.progressPct = Math.round(stats.completed / stats.total * 100);
         for (const m of this.state.messages)
             if (mailFor(m, 'captain') && !m.readBy.includes('captain')) stats.unreadForCaptain++;
-        const dispatch = planDispatch(tasks, ready);
+        const dispatch = { ...planDispatch(tasks, ready), waveSize: WAVE_SIZE };
         this.#counts = { ...stats, fileConflicts: dag.fileConflicts.length,
             parallel: dispatch.safeBatchIds.length, sequential: dispatch.sequentialIds.length };
         const view = { ...this.state, tasks, stats, dag, readyTaskIds: ready.map(t => t.id), dispatch };
@@ -1245,16 +1257,17 @@ export class AgentTeam {
         const { parallel, sequential, ...counts } = this.#counts;
         return {
             active, name, preset, memberCount: members.length, autoAdvance, autoWaveCount, maxAutoWaves, ...counts,
-            dispatchable: active ? (isLocal ? sequential : parallel) : 0,
+            dispatchable: active ? Math.min(WAVE_SIZE, isLocal ? sequential : parallel) : 0,
             ralph: ralph && { id: ralph.id, goal: ralph.goal, round: ralph.round, maxRounds: ralph.maxRounds, status: ralph.status },
         };
     }
 
-    renderBoardPrompt({ memberId = 'captain', maxTasks = 24, snapshot: snap = this.snapshot() } = {}) {
+    renderBoardPrompt({ memberId = 'captain', maxTasks = 24, snapshot: snap = this.snapshot(), offset } = {}) {
         if (!snap.active && !snap.tasks.length && !snap.ralph)
             return '';
         const lines = [];
-        if (snap.active) {
+        const page = Number.isSafeInteger(offset) && offset >= 0;
+        if (snap.active && !page) {
             lines.push(`## 协作团队：${snap.name}（${snap.preset} · 进度 ${snap.stats.completed}/${snap.stats.total} · ${snap.stats.progressPct}%）`);
             if (snap.goal)
                 lines.push(`- 总目标：${snap.goal}`);
@@ -1263,25 +1276,32 @@ export class AgentTeam {
         if (snap.tasks.length) {
             lines.push('', '### 共享任务 DAG（CAS 认领需附 expected_version）');
             const pending = new Set(snap.dispatch.deferred.map(d => d.id));
-            const byId = new Map(snap.tasks.map(t => [t.id, t]));
-            const visible = new Set([...snap.dispatch.safeBatchIds, ...byId.keys()]);
-            let shown = 0;
-            for (const id of visible) {
-                if (shown++ >= maxTasks) break;
-                const t = byId.get(id);
+            // Explicit pages use creation order even if a claim changes readiness mid-read.
+            const start = page ? offset : 0;
+            if (page) maxTasks = WAVE_SIZE;
+            let rows = snap.tasks.slice(start, start + maxTasks);
+            if (!page && snap.dispatch.safeBatchIds.length) {
+                const byId = new Map(snap.tasks.map(t => [t.id, t]));
+                const ids = new Set([...snap.dispatch.safeBatchIds.slice(0, maxTasks), ...rows.map(t => t.id)]);
+                rows = [...ids].slice(0, maxTasks).map(id => byId.get(id));
+            }
+            for (const t of rows) {
+                const { id } = t;
                 const tag = pending.has(id) ? 'WAIT_FILE' : t.ready ? 'READY' : t.status.toUpperCase();
-                const deps = t.blockedBy.length ? ` deps=[${t.blockedBy.join(',')}]` : '';
+                const deps = t.blockedBy.length ? ` deps=[${clip(t.blockedBy.join(','), 100)}]` : '';
                 const own = t.owner ? ` owner=${t.owner}` : '';
-                const fls = t.files?.length ? ` files=[${t.files.slice(0, 4).join(',')}]` : '';
+                const fls = t.files?.length ? ` files=[${clip(t.files.join(','), 106)}]` : '';
                 lines.push(`- [${t.id} v${t.version}] (${tag}, role=${t.role}/${t.agentType}${own}${deps}${fls}) ${t.title}${t.resultSummary ? ` — ${clip(t.resultSummary, 100)}` : ''}`);
             }
-            if (snap.tasks.length > maxTasks) lines.push(`另有 ${snap.tasks.length - maxTasks} 项，可在任务板查看。`);
+            if (start + rows.length < snap.tasks.length) lines.push(page
+                ? `next_offset=${start + rows.length}` : '用 AgentTeam(action="status", offset=0) 按创建顺序分页读取全部任务。');
+            if (page) return lines.join('\n');
             for (const d of snap.dispatch.deferred.slice(0, 6))
                 lines.push(`- ${d.id} 等待 ${d.owner} 释放 ${d.file}`);
             if (snap.dag?.fileConflicts?.length) {
                 lines.push('', '### ⚠ 同波次文件写冲突预警（请勿并发修改同一文件，建议加 blockedBy 串行化）');
                 for (const c of snap.dag.fileConflicts.slice(0, 6))
-                    lines.push(`- Wave ${c.wave + 1}: \`${c.file}\` 被 ${c.taskIds.join(' / ')} 同时声明`);
+                    lines.push(`- Wave ${c.wave + 1}: \`${c.file}\` 被 ${clip(c.taskIds.join(' / '), 120)} 同时声明`);
             }
         }
         const unread = this.readMailbox(memberId, { unreadOnly: true, limit: 8 });

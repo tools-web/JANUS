@@ -558,3 +558,41 @@ test('a bound worker receives only its four coordination actions without changin
     assert.equal(parent.team.getTask('A').status, 'review');
     assert.equal(parent.team.readMailbox('captain').find(m => m.content === 'ready').taskId, 'A');
 });
+
+test('large fan-out stays discoverable with bounded notices, status pages and wave prompts', async () => {
+    const { makeAgentTeamTool } = await import('../src/tools/agent-team.js');
+    const tm = board(), tool = makeAgentTeamTool(tm);
+    const rows = Array.from({ length: 400 }, (_, i) => ({
+        ...task('D' + i, ['root'], [`src/${i}/` + 'a'.repeat(140)]),
+        title: 'Presentation '.repeat(12), description: 'Check screen reader output. '.repeat(180),
+    }));
+    tm.createTeam({ tasks: [task('root'), ...rows] });
+    const lease = tm.beginAssignment(tm.getTask('root'), 1, 'builder-a');
+    const note = tm.finishAssignment(lease, { status: 'done', result: 'approved interface' });
+    assert.ok(note.length <= 1800, 'unbounded notice: ' + note.length);
+    assert.match(note, /400.+status/si);
+    for (const isLocal of [true, false]) {
+        assert.equal(tm.summary(isLocal).ready, rows.length);
+        const wave = tm.buildWaveDispatchPrompt({ isLocal });
+        assert.equal(wave.dispatchIds.length, tm.summary(isLocal).dispatchable);
+        assert.ok(wave.prompt.length < 12000, 'unbounded prompt: ' + wave.prompt.length);
+        assert.match(wave.prompt, /status/);
+        assert.ok(!wave.prompt.includes('D399'));
+    }
+    const listed = [];
+    for (let offset = 0; offset != null;) {
+        const { content } = await tool.run({ action: 'status', offset }, {});
+        assert.ok(content.length < 12000);
+        listed.push(...[...content.matchAll(/^- \[(D\d+) v1\]/gm)].map(m => m[1]));
+        const next = /next_offset=(\d+)/.exec(content);
+        if (next) assert.ok(+next[1] > offset);
+        offset = next && +next[1];
+    }
+    assert.deepEqual(listed, rows.map(t => t.id));
+    const wave = tm.buildWaveDispatchPrompt();
+    const earlier = tm.snapshot();
+    for (const id of wave.dispatchIds) tm.completeTask(id);
+    assert.match(tm.renderBoardPrompt({ snapshot: earlier }), /\[D0 v1\] \(READY/);
+    assert.doesNotMatch(tm.renderBoardPrompt(), /\[D0 v1\] \(READY/);
+    assert.equal(tm.buildWaveDispatchPrompt().dispatchIds[0], rows[wave.dispatchIds.length].id);
+});
