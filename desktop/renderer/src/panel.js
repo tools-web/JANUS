@@ -1,3 +1,4 @@
+import { taskAgentId } from './task-index.js';
 import { createWorkspaceSplitter } from './workspace-splitter.js';
 import { answerOutcome, displayFlagLiteral, isFlagContext, projectResultRows } from './result-rows.js';
 import { renderTurnAcceptance, turnAcceptance } from './turn-acceptance.js';
@@ -2264,7 +2265,6 @@ export class Panel {
         }
         const running = tasks.filter(t => t.status === 'running').length;
         const failedTasks = tasks.filter(t => t.status === 'error' || t.status === 'stopped' || t.isError);
-        const extractResumeId = out => String(out ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || '';
         const dispatchSubagentPrompt = async (promptText, toastMsg) => {
             try {
                 if (v.state?.running) {
@@ -2286,7 +2286,7 @@ export class Panel {
                 const inp = t.input ?? {};
                 const desc = inp.description || t.label || `子任务 ${idx + 1}`;
                 const subType = inp.subagent_type || 'explore';
-                const rid = extractResumeId(t.output);
+                const rid = taskAgentId(t);
                 return rid
                     ? `${idx + 1}. 「${desc}」（类型: ${subType}，可直接 Task resume="${rid}" 续跑）`
                     : `${idx + 1}. 「${desc}」（类型: ${subType}）— 原任务：${String(inp.prompt ?? '').replace(/\s+/g, ' ').slice(0, 220)}`;
@@ -2308,7 +2308,7 @@ export class Panel {
             const kids = [...(v.childrenByParent.get(t.id)?.values() ?? [])];
             const open = this.openAgents.has(t.id);
             const isFailed = t.status === 'error' || t.status === 'stopped' || Boolean(t.isError);
-            const resumeId = extractResumeId(t.output);
+            const resumeId = taskAgentId(t);
             const retrySingle = async (ev) => {
                 ev?.stopPropagation?.();
                 const desc = input.description || t.label || '子 Agent';

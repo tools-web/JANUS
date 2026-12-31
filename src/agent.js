@@ -67,7 +67,7 @@ import { isInvalidImageError } from './providers/common.js';
 import { recoverRejectedImage } from './image-recovery.js';
 import { draftThrottle } from './tool-draft.js';
 import { TOOL_NAME_ALIASES, canonicalToolName, normToolName } from './tool-names.js';
-import { INTERACTIVE_REFINE_INSTRUCTION, MAX_CHAT_LOG_PERSISTED, MAX_CHAT_TEXT_PERSISTED, appendSubChatEntry, buildBatchSubagentRefinementBrief, buildSubagentCompletionRefinementNote, buildSubagentRefinementBrief, formatDirectUserSubagentPrompt, nextSubChatId, normalizeSubagentChatLog, reconstructChatLog, recordUserRefinement } from './subagent-chat.js';
+import { fromHistoricalTask, subagentMeta, INTERACTIVE_REFINE_INSTRUCTION, MAX_CHAT_LOG_PERSISTED, MAX_CHAT_TEXT_PERSISTED, appendSubChatEntry, buildBatchSubagentRefinementBrief, buildSubagentCompletionRefinementNote, buildSubagentRefinementBrief, formatDirectUserSubagentPrompt, nextSubChatId, normalizeSubagentChatLog, reconstructChatLog, recordUserRefinement } from './subagent-chat.js';
 /** 这些工具的结果不存文件（读文件本来就分段；子 agent 报告、Skill 说明要完整给模型） */
 const NO_SPILL = new Set(['Read', 'Task', 'Skill', 'TodoWrite', 'AskUserQuestion', 'Notes']);
 /** 最多记住几个已结束的子 agent（用来续用；已结束子 agent 的核验证据与简报摘要另存于 subArtifacts，不受此淘汰影响） */
@@ -4450,7 +4450,7 @@ export class Agent {
         const { id: agentId, callId, status: subStatus, userTurns, pendingSync } = entry;
         this.ui.toolPatch?.(callId, { agentId, subStatus, userTurns: userTurns || 0, pendingSync: !!pendingSync, ...extra });
         if (item) this._emitSubEvent({ kind: 'item', agentId, callId, item: { ...item } });
-        this._emitSubEvent({ kind: 'meta', agentId, callId, meta: this._subagentMeta(entry) });
+        this._emitSubEvent({ kind: 'meta', agentId, callId, meta: subagentMeta(entry) });
     }
 
     #registerChild(entry, item) {
@@ -5070,7 +5070,7 @@ export class Agent {
                 case 'status': {
                     if ((ev.text || null) === entry.liveStatus) return;
                     entry.liveStatus = ev.text || null;
-                    emit({ kind: 'meta', meta: this._subagentMeta(entry) });
+                    emit({ kind: 'meta', meta: subagentMeta(entry) });
                     break;
                 }
                 case 'notice': {
@@ -5114,124 +5114,44 @@ export class Agent {
         }
         return { entry: null, artifact: null };
     }
-    _subagentMeta(src, live = true) {
-        const callIds = [...new Set([...(src.callIds ?? []), src.callId].filter(Boolean))];
-        const log = Array.isArray(src.chatLog) ? src.chatLog : [];
-        const lastAssistant = [...log].reverse().find(x => x.kind === 'assistant' && x.text);
-        const previewSource = lastAssistant?.text || src.result || src.report || src.error || '';
-        return {
-            id: src.id,
-            callId: src.callId || callIds[0] || '',
-            callIds,
-            type: src.type || 'agent',
-            description: src.description || '子 Agent',
-            initialPrompt: String(src.initialPrompt ?? ''),
-            status: src.status || 'done',
-            background: Boolean(src.background),
-            interactiveRefine: Boolean(src.interactiveRefine),
-            liveStatus: live ? (src.liveStatus || null) : null,
-            started: src.started ?? 0,
-            finished: src.finished ?? null,
-            userTurns: Number(src.userTurns ?? 0),
-            pendingSync: Boolean(src.pendingSync),
-            changedFiles: [...(src.salvagedFiles ?? src.changedFiles ?? [])].slice(0, 16),
-            error: src.error || undefined,
-            messageCount: log.length,
-            lastPreview: String(previewSource).replace(/\s+/g, ' ').trim().slice(0, 140),
-            live,
-        };
+    // The live entry supersedes its saved report. A badge never needs chat text or sorting.
+    *#childRows() {
+        for (const row of this.subArtifacts.values())
+            if (row?.id && !this.subagents.has(row.id)) yield row;
+        yield* this.subagents.values();
     }
+
     listSubagents() {
-        const byId = new Map();
-        for (const art of this.subArtifacts.values()) {
-            if (art?.id)
-                byId.set(art.id, this._subagentMeta(art, false));
-        }
-        for (const e of this.subagents.values()) {
-            byId.set(e.id, this._subagentMeta(e, true));
-        }
-        return [...byId.values()].sort((a, b) => (b.started ?? 0) - (a.started ?? 0));
+        return Array.from(this.#childRows(), row => subagentMeta(row, this.subagents.has(row.id)))
+            .sort((a, b) => b.started - a.started);
     }
+
     subagentsSummary() {
-        const list = this.listSubagents();
-        let running = 0, awaitingUser = 0, pendingSync = 0, totalUserTurns = 0;
-        for (const s of list) {
-            if (s.status === 'running') running++;
-            else if (s.status === 'awaiting_user') awaitingUser++;
-            if (s.pendingSync) pendingSync++;
-            totalUserTurns += s.userTurns || 0;
+        const counts = { total: 0, running: 0, awaitingUser: 0, pendingSync: 0, totalUserTurns: 0 };
+        for (const row of this.#childRows()) {
+            counts.total++;
+            if (row.status === 'running') counts.running++;
+            else if (row.status === 'awaiting_user') counts.awaitingUser++;
+            if (row.pendingSync) counts.pendingSync++;
+            counts.totalUserTurns += Number(row.userTurns) || 0;
         }
-        return { total: list.length, running, awaitingUser, pendingSync, totalUserTurns };
+        return counts;
     }
+
     getSubagentHistory(ref, fallback = null) {
         const { entry, artifact } = this.findSubagent(ref);
-        if (entry) {
-            if (!entry.chatLog?.length) {
-                entry.chatLog = reconstructChatLog({
-                    initialPrompt: entry.initialPrompt || fallback?.prompt || '',
-                    report: entry.result || fallback?.output || '',
-                    messages: entry.agent?.messages,
-                    started: entry.started,
-                    finished: entry.finished ?? Date.now(),
-                });
-            }
-            return {
-                meta: this._subagentMeta(entry, true),
-                items: entry.chatLog.map(x => ({ ...x })),
-            };
-        }
-        if (artifact) {
-            const items = artifact.chatLog?.length
-                ? artifact.chatLog.map(x => ({ ...x }))
-                : reconstructChatLog({
-                    initialPrompt: artifact.initialPrompt || fallback?.prompt || '',
-                    report: artifact.report || fallback?.output || '',
-                    started: artifact.started,
-                    finished: artifact.finished ?? Date.now(),
-                });
-            return {
-                meta: this._subagentMeta({
-                    ...artifact,
-                    initialPrompt: artifact.initialPrompt || fallback?.prompt || '',
-                    chatLog: items,
-                }, false),
-                items,
-            };
-        }
-        if (fallback && typeof fallback === 'object') {
-            const id = String(fallback.agentId || ref || fallback.callId || 'subagent');
-            const items = reconstructChatLog({
-                initialPrompt: String(fallback.prompt ?? ''),
-                report: String(fallback.output ?? ''),
-                started: fallback.ts ?? Date.now(),
-                finished: fallback.ts ?? Date.now(),
-            });
-            return {
-                meta: {
-                    id,
-                    callId: String(fallback.callId || ref || ''),
-                    callIds: [String(fallback.callId || ref || '')].filter(Boolean),
-                    type: String(fallback.agentType || 'explore'),
-                    description: String(fallback.description || '子 Agent'),
-                    initialPrompt: String(fallback.prompt ?? ''),
-                    status: fallback.status === 'error' ? 'failed' : (fallback.status || 'done'),
-                    background: Boolean(fallback.background),
-                    interactiveRefine: Boolean(fallback.interactiveRefine),
-                    liveStatus: null,
-                    started: fallback.ts ?? Date.now(),
-                    finished: fallback.ts ?? Date.now(),
-                    userTurns: Number(fallback.userTurns ?? 0),
-                    pendingSync: Boolean(fallback.pendingSync),
-                    changedFiles: [],
-                    messageCount: items.length,
-                    lastPreview: String(fallback.output ?? '').replace(/\s+/g, ' ').trim().slice(0, 140),
-                    live: false,
-                    historicalOnly: true,
-                },
-                items,
-            };
-        }
-        return null;
+        const src = entry ?? artifact ?? fromHistoricalTask(ref, fallback);
+        if (!src) return null;
+        const initialPrompt = src.initialPrompt || fallback?.prompt || '';
+        const items = src.chatLog?.length ? src.chatLog : reconstructChatLog({
+            initialPrompt, report: src.result || src.report || fallback?.output || '',
+            messages: entry?.agent?.messages, started: src.started, finished: src.finished ?? Date.now(),
+        });
+        if (entry) entry.chatLog = items;
+        return {
+            meta: subagentMeta(entry || { ...src, initialPrompt, chatLog: items }, !!entry),
+            items: items.map(item => ({ ...item })),
+        };
     }
     /**
      * 2.7.0：用户直接与指定子 Agent 对话（运行中实时插话 steer；空闲/已完成/已停止/待细化则原上下文独立续跑，不阻塞或打断主 Agent）。
@@ -5363,17 +5283,7 @@ export class Agent {
     }
     buildSubagentSyncBrief(ref, fallback = null) {
         const { entry, artifact } = this.findSubagent(ref);
-        const src = entry ?? artifact ?? (fallback ? {
-            id: String(fallback.agentId || ref || 'subagent'),
-            type: String(fallback.agentType || 'explore'),
-            description: String(fallback.description || '子 Agent'),
-            status: String(fallback.status || 'done'),
-            initialPrompt: String(fallback.prompt ?? ''),
-            result: String(fallback.output ?? ''),
-            userTurns: Number(fallback.userTurns ?? 0),
-            userRefinements: [],
-            changedFiles: [],
-        } : null);
+        const src = entry ?? artifact ?? fromHistoricalTask(ref, fallback);
         if (!src) throw new Error(`找不到对应的子 Agent（${ref}）`);
         return {
             agentId: src.id,
@@ -5404,10 +5314,7 @@ export class Agent {
             entry.pendingSync = false;
             const syncItem = appendSubChatEntry(entry, { kind: 'sync', mode, text: noteText });
             this._recordSubArtifact(entry, entry.agent);
-            this.ui.toolPatch?.(entry.callId, { pendingSync: false });
-            if (syncItem)
-                this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...syncItem } });
-            this._emitSubEvent({ kind: 'meta', agentId: entry.id, callId: entry.callId, meta: this._subagentMeta(entry) });
+            this.#publishChild(entry, syncItem);
         }
         else if (artifact) {
             artifact.pendingSync = false;
@@ -5416,14 +5323,14 @@ export class Agent {
                 { id: nextSubChatId('sy'), kind: 'sync', mode, text: noteText, ts: Date.now() },
             ], { maxEntries: MAX_CHAT_LOG_PERSISTED, maxChars: MAX_CHAT_TEXT_PERSISTED });
             this.ui.toolPatch?.(artifact.callId, { pendingSync: false });
-            this._emitSubEvent({ kind: 'meta', agentId: artifact.id, callId: artifact.callId, meta: this._subagentMeta(artifact, false) });
+            this._emitSubEvent({ kind: 'meta', agentId: artifact.id, callId: artifact.callId, meta: subagentMeta(artifact, false) });
         }
         return built;
     }
     /** 2.7.1：一次性汇总并同步全部 pendingSync 子 Agent 的细化结果给主 Agent */
     syncAllPendingSubagents(mode = 'note') {
         const safeMode = mode === 'continue' ? 'continue' : 'note';
-        const pending = this.listSubagents().filter(s => s.pendingSync);
+        const pending = [...this.#childRows()].filter(s => s.pendingSync).sort((a, b) => (b.started || 0) - (a.started || 0));
         if (!pending.length) return { count: 0, agentIds: [], descriptions: [], brief: '' };
         const parts = [];
         for (const s of pending) {

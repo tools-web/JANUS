@@ -53,7 +53,8 @@ import { CaseStore } from '../../src/case.js';
 import { bindInferredDomain, carryInferredDomain, inferredDomainLock, isCtfSession } from '../../src/tool-domains.js';
 import { catastrophicDangerReason } from '../../src/permissions.js';
 import { collectTurnDeliverables, formatDeliverablesSummary } from '../../src/deliverables.js';
-import { formatSubagentChatMarkdown } from '../../src/subagent-chat.js';
+import { formatSubagentChatMarkdown, fromHistoricalTask, subagentMeta } from '../../src/subagent-chat.js';
+import { fallbackFromTaskItem, taskAgentId } from '../renderer/src/task-index.js';
 let seq = 0;
 /** 内存里最多保留的空闲会话数 */
 const MAX_IDLE_LIVE = 8;
@@ -2234,79 +2235,33 @@ export class Manager {
     }
     _fallbackSubagentFromItems(l, ref) {
         const key = String(ref ?? '').trim();
-        if (!key || !Array.isArray(l?.items)) return null;
-        const match = [...l.items].reverse().find(it => {
-            if (it?.kind !== 'tool' || it.name !== 'Task') return false;
-            if (it.id === key || it.agentId === key) return true;
-            const outId = String(it.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1];
-            return outId === key;
-        });
-        if (!match) return null;
-        const outId = match.agentId || String(match.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || match.input?.resume || '';
-        return {
-            agentId: outId || undefined,
-            callId: match.id,
-            agentType: String(match.input?.subagent_type || 'explore'),
-            description: String(match.input?.description || match.label || '子 Agent'),
-            prompt: String(match.input?.prompt ?? ''),
-            output: String(match.output ?? ''),
-            status: match.subStatus || (match.status === 'error' ? 'failed' : match.status || 'done'),
-            background: match.input?.run_in_background === true,
-            interactiveRefine: Boolean(match.interactiveRefine || match.input?.interactive_refine),
-            userTurns: Number(match.userTurns ?? 0),
-            pendingSync: Boolean(match.pendingSync),
-            ts: match.ts ?? Date.now(),
-        };
+        if (!key) return null;
+        return fallbackFromTaskItem(l.items?.findLast(item => item?.kind === 'tool' && item.name === 'Task'
+            && (item.id === key || taskAgentId(item) === key)));
     }
+
     async listSubagents(id) {
-        const l = await this.ensure(id);
-        const list = l.agent.listSubagents ? l.agent.listSubagents() : [];
-        const coveredCalls = new Set();
-        const coveredIds = new Set();
-        for (const s of list) {
-            coveredIds.add(s.id);
-            if (s.callId) coveredCalls.add(s.callId);
-            for (const cid of s.callIds ?? []) coveredCalls.add(cid);
-        }
-        // 兼容旧会话：把尚未进入 subArtifacts 的历史 Task 卡片也纳入切换器，确保所有子 Agent 都能点开对话
-        for (const it of [...(l.items ?? [])].reverse()) {
-            if (it?.kind !== 'tool' || it.name !== 'Task') continue;
-            if (coveredCalls.has(it.id)) continue;
-            const rid = it.agentId || String(it.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || it.input?.resume || '';
-            if (rid && coveredIds.has(rid)) continue;
-            const key = rid || it.id;
-            coveredCalls.add(it.id);
-            coveredIds.add(key);
-            list.push({
-                id: key,
-                callId: it.id,
-                callIds: [it.id],
-                type: String(it.input?.subagent_type || 'explore'),
-                description: String(it.input?.description || it.label || '子 Agent'),
-                initialPrompt: String(it.input?.prompt ?? ''),
-                status: it.subStatus || (it.status === 'error' ? 'failed' : it.status || 'done'),
-                background: it.input?.run_in_background === true,
-                interactiveRefine: Boolean(it.interactiveRefine || it.input?.interactive_refine),
-                liveStatus: null,
-                started: it.ts ?? 0,
-                finished: it.status === 'running' ? null : (it.ts ?? 0),
-                userTurns: Number(it.userTurns ?? 0),
-                pendingSync: Boolean(it.pendingSync),
-                changedFiles: [],
-                messageCount: (it.input?.prompt ? 1 : 0) + (it.output ? 1 : 0),
-                lastPreview: String(it.output ?? '').replace(/\s+/g, ' ').trim().slice(0, 140),
-                live: false,
-                historicalOnly: true,
-            });
+        const { agent, items = [] } = await this.ensure(id);
+        const list = agent.listSubagents?.() ?? [];
+        const ids = new Set(list.map(s => s.id));
+        const calls = new Set(list.flatMap(s => s.callIds ?? [s.callId]));
+        // Legacy conversations may only contain a Task card. Prefer its latest continuation.
+        for (let i = items.length - 1; i >= 0; i--) {
+            const item = items[i];
+            if (item?.kind !== 'tool' || item.name !== 'Task' || calls.has(item.id)) continue;
+            const fb = fallbackFromTaskItem(item);
+            const src = fromHistoricalTask(item.id, fb);
+            if (ids.has(src.id)) continue;
+            calls.add(item.id);
+            ids.add(src.id);
+            list.push({ ...subagentMeta(src, false), messageCount: Number(!!fb.prompt) + Number(!!fb.output) });
         }
         return list;
     }
+
     async subagentHistory(id, ref, fallback = null) {
         const l = await this.ensure(id);
-        const fb = fallback || this._fallbackSubagentFromItems(l, ref);
-        const res = l.agent.getSubagentHistory?.(ref, fb) ?? null;
-        if (!res) return null;
-        return res;
+        return l.agent.getSubagentHistory?.(ref, fallback || this._fallbackSubagentFromItems(l, ref)) ?? null;
     }
     async chatSubagent(id, ref, text, opts = {}) {
         const l = await this.ensure(id);

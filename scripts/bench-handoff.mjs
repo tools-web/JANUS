@@ -68,6 +68,28 @@ function historyLookup(timings) {
     return { unit: 'ms / index lookup without DOM', open: timings(open, 2), refresh: timings(refresh, 20) };
 }
 
+// Same bounds as the desktop: 96 archives, with the latest 24 still live.
+function memberTimings(home, timings) {
+    const { parent } = setup(home);
+    for (let i = 0; i < 96; i++) {
+        const id = 'member-' + i;
+        const chatLog = Array.from({ length: 60 }, (_, n) => ({ kind: 'assistant', text: 'Result ' + i + '.' + n }));
+        const row = { id, status: 'done', userTurns: 1, chatLog, started: i };
+        parent.subArtifacts.set(id, row);
+        if (i >= 72) parent.subagents.set(id, { ...row, userTurns: 2, pendingSync: true,
+            status: i >= 92 ? 'running' : 'awaiting_user', chatLog: Array(4).fill(chatLog).flat() });
+    }
+    const expected = { total: 96, running: 4, awaitingUser: 20, pendingSync: 24, totalUserTurns: 120 };
+    assert.deepEqual(parent.subagentsSummary(), expected);
+    const summary = timings(() => parent.subagentsSummary(), 100);
+    const roster = timings(() => parent.listSubagents(), 20);
+    const list = parent.listSubagents();
+    assert.equal(list.length, 96);
+    assert.equal(list[0].messageCount, 240);
+    assert.equal(list.at(-1).lastPreview, 'Result 0.59');
+    return { summary, roster };
+}
+
 function sharedNotes(home, timings) {
     const { parent } = setup(home);
     const note = i => ({ id: 'note-' + i, kind: 'fact', text: 'Component ' + i, status: 'open' });
@@ -131,5 +153,5 @@ export async function measureHandoff(home, timings) {
     }
     samples.sort((a, b) => a - b);
     return { unit: 'ms / 32 workers', workers: 32, concurrency: 4, samples: samples.length, errors: 0,
-        history: historyLookup(timings), notesMs: sharedNotes(home, timings), down400: fanOut(home), up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
+        history: historyLookup(timings), members: memberTimings(home, timings), notesMs: sharedNotes(home, timings), down400: fanOut(home), up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
 }

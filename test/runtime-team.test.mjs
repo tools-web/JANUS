@@ -792,3 +792,32 @@ test('a resumed turn returns the slot and publishes one failure even when its lo
     assert.equal(parent.team.readMailbox('captain').filter(m => m.kind === 'blocker').length, 1);
     assert.equal(entry.chatLog.filter(item => item.level === 'error').length, 1);
 });
+
+test('live and archived copies count once, and a resumed task keeps the same identity in history', async () => {
+    const parent = captain(() => 'unused');
+    const old = { id: 'one', callId: 'previous', status: 'done', userTurns: 8, pendingSync: true };
+    parent.subArtifacts.set('one', old);
+    parent.subArtifacts.set('two', { ...old, id: 'two', callId: 'call-2', report: 'second report', started: 1 });
+    parent.subagents.set('one', { id: 'one', callId: 'now', callIds: new Set(['previous', 'now']), userTurns: 2,
+        status: 'running', started: 2, chatLog: [{ kind: 'assistant', text: 'current' }] });
+    assert.deepEqual(parent.subagentsSummary(), { total: 2, running: 1, awaitingUser: 0, pendingSync: 1, totalUserTurns: 10 });
+    const items = parent.listSubagents();
+    assert.deepEqual(items.map(t => t.id), ['one', 'two']);
+    const current = parent.getSubagentHistory('previous');
+    assert.equal(current.meta.lastPreview, 'current');
+    current.items[0].text = 'mutated';
+    assert.equal(parent.listSubagents()[0].lastPreview, 'current');
+    assert.equal(parent.getSubagentHistory('call-2').meta.lastPreview, 'second report');
+    const { fallbackFromTaskItem, taskAgentId } = await import('../desktop/renderer/src/task-index.js');
+    const task = { id: 'call-old', input: { resume: 'kept', prompt: 'Refine', description: 'Older work' },
+        output: 'See sibling (agent_id: other)', status: 'error', ts: 500 };
+    assert.equal(taskAgentId(task), 'kept');
+    assert.equal(taskAgentId({ ...task, agentId: 'explicit' }), 'explicit');
+    assert.equal(taskAgentId({ ...task, input: {} }), 'other');
+    const fb = fallbackFromTaskItem(task);
+    const details = parent.getSubagentHistory(task.id, fb);
+    assert.equal(details.meta.id, 'kept');
+    assert.equal(details.meta.status, 'failed');
+    assert.equal(details.meta.historicalOnly, true);
+    assert.equal(parent.buildSubagentSyncBrief(task.id, fb).agentId, 'kept');
+});

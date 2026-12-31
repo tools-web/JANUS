@@ -33,3 +33,27 @@ export function updateViewItem(view, patch, current = view.byId.get(patch.id)) {
     }
     indexItem(view, current);
 }
+
+// The report may quote a sibling. Explicit identity and resume metadata always win.
+export function taskAgentId(item) {
+    return item.agentId || item.input?.resume || String(item.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || '';
+}
+
+export function fallbackFromTaskItem(it) {
+    if (!it || typeof it !== 'object') return null;
+    const inp = it.input ?? {};
+    return {
+        agentId: taskAgentId(it) || undefined,
+        callId: it.id,
+        agentType: String(inp.subagent_type || 'explore'),
+        description: String(inp.description || it.label || '子 Agent'),
+        prompt: String(inp.prompt ?? ''),
+        output: String(it.output ?? ''),
+        status: it.subStatus || (it.status === 'error' ? 'failed' : it.status || 'done'),
+        background: inp.run_in_background === true,
+        interactiveRefine: Boolean(it.interactiveRefine || inp.interactive_refine),
+        userTurns: Number(it.userTurns ?? 0),
+        pendingSync: Boolean(it.pendingSync),
+        ts: it.ts ?? Date.now(),
+    };
+}

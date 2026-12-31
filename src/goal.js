@@ -875,7 +875,10 @@ export function createPersistentGoalController(deps = {}) {
     const isStreaming = deps.isStreaming ?? (() => false);
     const isCompacting = deps.isCompacting ?? (() => false);
     const getUsage = deps.getUsage ?? (() => emptyGoalUsage());
-    const listSubagents = deps.listSubagents ?? (() => []);
+    const listSubagents = () => {
+        const rows = deps.listSubagents?.();
+        return Array.isArray(rows) ? rows : [];
+    };
     const sendPrompt = deps.sendPrompt ?? (async () => {});
     const sendCustomMessage = deps.sendCustomMessage ?? (async () => {});
     const abortSession = deps.abort ?? (async () => {});
@@ -893,7 +896,7 @@ export function createPersistentGoalController(deps = {}) {
         if (!m) return [];
         const ids = new Set(m.subagentIds);
         const last = m.goal.rounds.at(-1);
-        const runs = Array.isArray(listSubagents()) ? listSubagents() : [];
+        const runs = listSubagents();
         return runs.filter(run => {
             if (!run || !run.id) return false;
             if (ids.has(run.id)) return true;
@@ -983,7 +986,7 @@ export function createPersistentGoalController(deps = {}) {
         const cur = currentUsage();
         const last = stored.rounds.at(-1);
         const recoveredSubagentIds = last && last.endedAt === undefined
-            ? (Array.isArray(listSubagents()) ? listSubagents() : [])
+            ? listSubagents()
                 .filter(run => {
                     const ts = typeof run?.startedAt === 'number' ? run.startedAt : Date.parse(run?.startedAt);
                     return run?.id && Number.isFinite(ts) && ts >= last.startedAt && ts <= (stored.endedAt ?? at);

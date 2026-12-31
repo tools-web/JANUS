@@ -31,25 +31,7 @@ export function statusMeta(status) {
     return STATUS_META[String(status || 'done')] || { label: String(status || '已完成'), cls: 'is-done' };
 }
 
-export function fallbackFromTaskItem(it) {
-    if (!it || typeof it !== 'object') return null;
-    const inp = it.input ?? {};
-    const outId = it.agentId || String(it.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || inp.resume || '';
-    return {
-        agentId: outId || undefined,
-        callId: it.id,
-        agentType: String(inp.subagent_type || 'explore'),
-        description: String(inp.description || it.label || '子 Agent'),
-        prompt: String(inp.prompt ?? ''),
-        output: String(it.output ?? ''),
-        status: it.subStatus || (it.status === 'error' ? 'failed' : it.status || 'done'),
-        background: inp.run_in_background === true,
-        interactiveRefine: Boolean(it.interactiveRefine || inp.interactive_refine),
-        userTurns: Number(it.userTurns ?? 0),
-        pendingSync: Boolean(it.pendingSync),
-        ts: it.ts ?? Date.now(),
-    };
-}
+export { fallbackFromTaskItem } from './task-index.js';
 
 function fmtClock(ts) {
     if (!Number.isFinite(ts) || ts <= 0) return '';

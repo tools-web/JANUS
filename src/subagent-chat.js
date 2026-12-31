@@ -289,3 +289,47 @@ function summarizeToolInput(input) {
     }
     return '';
 }
+
+export function fromHistoricalTask(ref, fallback) {
+    if (!fallback || typeof fallback !== 'object') return null;
+    return {
+        id: String(fallback.agentId || ref || fallback.callId || 'subagent'),
+        callId: String(fallback.callId || ref || ''),
+        type: String(fallback.agentType || 'explore'),
+        description: String(fallback.description || '子 Agent'),
+        initialPrompt: String(fallback.prompt ?? ''), report: String(fallback.output ?? ''),
+        status: fallback.status === 'error' ? 'failed' : (fallback.status || 'done'),
+        started: fallback.ts ?? Date.now(), finished: fallback.status === 'running' ? null : fallback.ts ?? Date.now(),
+        background: fallback.background, interactiveRefine: fallback.interactiveRefine,
+        userTurns: fallback.userTurns, pendingSync: fallback.pendingSync, historicalOnly: true,
+    };
+}
+
+export function subagentMeta(src, live = true) {
+    const callIds = [...new Set([...(src.callIds ?? []), src.callId].filter(Boolean))];
+    const log = Array.isArray(src.chatLog) ? src.chatLog : [];
+    const lastAssistant = log.findLast(x => x.kind === 'assistant' && x.text);
+    const previewSource = lastAssistant?.text || src.result || src.report || src.error || '';
+    return {
+        id: src.id,
+        callId: src.callId || callIds[0] || '',
+        callIds,
+        type: src.type || 'agent',
+        description: src.description || '子 Agent',
+        initialPrompt: String(src.initialPrompt ?? ''),
+        status: src.status || 'done',
+        background: Boolean(src.background),
+        interactiveRefine: Boolean(src.interactiveRefine),
+        liveStatus: live ? (src.liveStatus || null) : null,
+        started: src.started ?? 0,
+        finished: src.finished ?? null,
+        userTurns: Number(src.userTurns ?? 0),
+        pendingSync: Boolean(src.pendingSync),
+        changedFiles: [...(src.salvagedFiles ?? src.changedFiles ?? [])].slice(0, 16),
+        error: src.error || undefined,
+        messageCount: log.length,
+        lastPreview: String(previewSource).replace(/\s+/g, ' ').trim().slice(0, 140),
+        live,
+        ...(src.historicalOnly ? { historicalOnly: true } : {}),
+    };
+}
