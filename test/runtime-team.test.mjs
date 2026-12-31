@@ -916,3 +916,37 @@ test('map and review reuse board order, missing edges and the live revision, eve
     assert.equal(index.unlocks(a, next[1]), true);
     for (const word of ['map', '协作图']) assert.deepEqual(parseSlashTeamCommand(word), { action: 'open', tab: 'map' });
 });
+
+test('bounded status, member and dispatch prompts match full snapshots across state transitions', async () => {
+    const tm = board();
+    const tasks = [task('A', [], ['ui/view.js']), task('B', [], ['UI/view.js']),
+        ...Array.from({ length: 512 }, (_, i) => task(String(i), i ? [String(i - 1)] : ['A']))];
+    tasks[3].requiredChecks = ['lint'];
+    tm.createTeam({ tasks });
+    const snapshot = tm.snapshot.bind(tm);
+    const compare = () => {
+        const full = snapshot();
+        for (const offset of [undefined, 0, 2, 491, 515]) {
+            const opts = { offset, memberId: 'builder-a' };
+            assert.equal(tm.renderBoardPrompt(opts), tm.renderBoardPrompt({ ...opts, snapshot: full }));
+        }
+        for (const isLocal of [true, false])
+            assert.deepEqual(tm.buildWaveDispatchPrompt({ isLocal }), tm.buildWaveDispatchPrompt({ isLocal, snapshot: full }));
+    };
+    tm.snapshot = () => assert.fail('text reads must not build complete cards and DAG edges');
+    compare();
+    tm.claimTask('A', 'builder-a', 1);
+    compare();
+    tm.sendMessage({ from: 'captain', to: 'builder-a', content: 'latest changes' });
+    compare();
+    tm.completeTask('A');
+    compare();
+    tm.updateTask('B', { title: 'new title', priority: 'high' });
+    compare();
+    const { makeAgentTeamTool } = await import('../src/tools/agent-team.js');
+    const reply = await makeAgentTeamTool(() => tm).run({ action: 'status', offset: 3 }, {});
+    assert.match(reply.content, /checks=\[lint\]/);
+    tm.snapshot = snapshot;
+    tm.createTeam({ tasks: [task('replacement')] });
+    compare();
+});

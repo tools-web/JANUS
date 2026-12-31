@@ -203,7 +203,10 @@ async function graph() {
 }
 
 try {
-    if (process.argv.includes('--graph')) await graph();
+    if (process.argv.includes('--team')) {
+        const { AgentTeam } = await import('../src/agent-team.js');
+        console.log(JSON.stringify({ revision, node: process.version, unit: 'ms', ...teamTimings(AgentTeam) }));
+    } else if (process.argv.includes('--graph')) await graph();
     else if (process.argv.includes('--durable')) await durable();
     else if (process.argv.includes('--handoff')) {
         const { measureHandoff } = await import('./bench-handoff.mjs');

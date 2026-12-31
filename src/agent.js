@@ -1893,28 +1893,28 @@ export class Agent {
                 if (reaped.length)
                     this.ui.warn(`自动回收 ${reaped.length} 项超时无响应的孤儿任务（${reaped.map(r => r.taskId).join(', ')}）回 pending，继续推进 DAG…`);
             }
-            const snap = tm.snapshot();
-            if (snap.stats.inProgress > 0) return;
+            const stats = tm.summary();
+            if (stats.inProgress > 0) return;
             const onLocal = isLocalRuntime(this.provider?.r);
-            const nextWave = tm.buildWaveDispatchPrompt({ snapshot: snap, isLocal: onLocal, waveNumber: (tm.state.autoWaveCount || 0) + 1 });
+            const nextWave = tm.buildWaveDispatchPrompt({ isLocal: onLocal, waveNumber: (tm.state.autoWaveCount || 0) + 1 });
             if (!nextWave) {
                 tm.setAutoAdvance(false);
-                if (snap.stats.total > 0 && snap.stats.completed === snap.stats.total) {
-                    tm._emit?.('team.autowave.done', `协作团队「${snap.name}」全部 ${snap.stats.total} 项 DAG 任务已全自动推进完成`, {
-                        completed: snap.stats.completed,
+                if (stats.total > 0 && stats.completed === stats.total) {
+                    tm._emit?.('team.autowave.done', `协作团队「${stats.name}」全部 ${stats.total} 项 DAG 任务已全自动推进完成`, {
+                        completed: stats.completed,
                         waves: tm.state.autoWaveCount || 0,
                     });
-                    this.ui.info(`多智能体团队「${snap.name}」全部 ${snap.stats.total} 项 DAG 任务已全自动推进完成！`);
+                    this.ui.info(`多智能体团队「${stats.name}」全部 ${stats.total} 项 DAG 任务已全自动推进完成！`);
                 }
-                else if (snap.stats.review > 0) {
-                    this.ui.info(`当前有 ${snap.stats.review} 项任务处于「交叉复核」，全自动波次推进已暂停等待复核放行。`);
+                else if (stats.review > 0) {
+                    this.ui.info(`当前有 ${stats.review} 项任务处于「交叉复核」，全自动波次推进已暂停等待复核放行。`);
                 }
-                else if (snap.stats.failed > 0) {
-                    this.ui.warn(`当前有 ${snap.stats.failed} 项任务失败/阻塞，全自动波次推进已暂停等待重试或介入。`);
+                else if (stats.failed > 0) {
+                    this.ui.warn(`当前有 ${stats.failed} 项任务失败/阻塞，全自动波次推进已暂停等待重试或介入。`);
                 }
-                else if (snap.stats.waitingDeps) {
-                    const stalled = snap.tasks.find(t => t.status === 'pending' && t.unmetDeps?.length);
-                    this.ui.warn(`自动推进已暂停。${stalled.id} 仍在等待 ${stalled.unmetDeps.slice(0, 5).join('、')}，请核对前置任务。`);
+                else if (stats.waitingDeps) {
+                    const stalled = tm.state.tasks.find(t => t.status === 'pending' && !tm.isTaskReady(t));
+                    this.ui.warn(`自动推进已暂停。${stalled.id} 仍在等待 ${tm.getBlockedReasons(stalled).slice(0, 5).join('、')}，请核对前置任务。`);
                 }
                 return;
             }

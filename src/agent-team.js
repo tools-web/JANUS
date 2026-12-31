@@ -281,6 +281,7 @@ export class AgentTeam {
     #append;
     #unsaved = false;
     #counts;
+    #prompt;
     #index;
     #revision;
     get #graph() { return this.#index ??= indexTasks(this.state.tasks); }
@@ -315,7 +316,7 @@ export class AgentTeam {
     }
 
     _save(task, message) {
-        this.#revision = this.#counts = undefined;
+        this.#revision = this.#counts = this.#prompt = undefined;
         this.state.updatedAt = Date.now();
         if (!this.persist) return;
         try {
@@ -388,7 +389,7 @@ export class AgentTeam {
         for (const t of this.state.tasks) this._invalidateAssignment(t);
         this.state = draft;
         this.#index = plan;
-        this.#revision = undefined;
+        this.#revision = this.#prompt = undefined;
         const snapshot = this.snapshot();
         this._emit('team.created', `组建协作团队「${draft.name}」（${normalizedMembers.length} 名队员，${draft.tasks.length} 项任务）`, {
             teamId, preset: draft.preset, memberCount: normalizedMembers.length, taskCount: draft.tasks.length,
@@ -426,11 +427,28 @@ export class AgentTeam {
         return this.snapshot();
     }
 
-    buildWaveDispatchPrompt({ isLocal = false, waveNumber = 0, snapshot = this.snapshot() } = {}) {
-        if (!snapshot.active || !snapshot.stats.ready) return null;
-        const { dispatch, dag, readyTaskIds } = snapshot;
-        const byId = new Map(snapshot.tasks.map(t => [t.id, t]));
-        const ready = readyTaskIds.map(id => byId.get(id));
+    // A live read reuses the DAG's task index. A supplied snapshot must remain
+    // independent of later claims, even when IDs are reused in a new team.
+    #forPrompt(snapshot) {
+        if (!snapshot && this.#prompt) return this.#prompt;
+        const view = snapshot ? { ...snapshot } : { ...this.state, ...this.#plan(true) };
+        view.delayed = new Set(view.dispatch.deferred.map(d => d.id));
+        if (snapshot) {
+            const index = new Map(snapshot.tasks.map(t => [t.id, t]));
+            view.find = id => index.get(id);
+        } else {
+            view.find = id => this.getTask(id);
+            this.#prompt = view;
+        }
+        return view;
+    }
+
+    buildWaveDispatchPrompt({ isLocal = false, waveNumber = 0, snapshot } = {}) {
+        const board = this.#forPrompt(snapshot);
+        if (!board.active || !board.stats.ready) return null;
+        const { dispatch, dag, find } = board;
+        const ready = snapshot ? snapshot.readyTaskIds.map(find)
+            : board.ready.map(t => ({ ...t, assigned: false, ready: true, unmetDeps: [] }));
         const deferred = dispatch.deferred.filter(d => !isLocal || d.running);
         const deferredIds = deferred.map(d => d.id);
         const eligible = isLocal ? dispatch.sequentialIds : dispatch.safeBatchIds;
@@ -438,13 +456,13 @@ export class AgentTeam {
         if (!dispatchIds.length) return null;
         const critical = new Set(dag.criticalPathDepth > 1 ? dag.criticalPathIds : []);
         const lines = [
-            `【${snapshot.name} · ${isLocal ? '本机顺序执行' : '本轮并行派发'}${waveNumber ? ` · 第 ${waveNumber} 波` : ''}】`,
+            `【${board.name} · ${isLocal ? '本机顺序执行' : '本轮并行派发'}${waveNumber ? ` · 第 ${waveNumber} 波` : ''}】`,
             `${ready.length} 项就绪，本轮仅执行以下 ${dispatchIds.length} 项，按优先级和关键路径排序。`,
         ];
         if (eligible.length > dispatchIds.length)
             lines.push(`其余 ${eligible.length - dispatchIds.length} 项留待后续批次，本轮不要提前认领。`);
         for (const id of dispatchIds) {
-            const t = byId.get(id);
+            const t = find(id);
             const files = t.files.length ? ` · files=${clip(t.files.join(','), 150)}` : '';
             const checks = t.requiredChecks?.length ? ` · checks=${t.requiredChecks.join(',')}` : '';
             const detail = t.description ? ` · ${clip(t.description, 220)}` : '';
@@ -456,11 +474,11 @@ export class AgentTeam {
                 lines.push(`- ${d.id} 等待 ${d.owner} 释放 ${d.file}`);
         }
         lines.push(isLocal
-            ? '逐项用 AgentTeam(action="claim_task") 认领，本机不并发。执行前用 status 和 task_id 分页读完省略的要求和路径。核验后用 complete_task 提交交付物和验证结果。'
-            : `在同一轮为每项调用一次 Task，传入 team_task_id 和 expected_version（例如 "${dispatchIds[0]}" 和 ${byId.get(dispatchIds[0]).version}）。系统会提供要求、上游摘要和相关消息。长任务用 AgentTeam 的 status 按 task_id 分页读取。只在需要父会话记录时启用 fork_context。核验每项交付物和测试结果，报告阻塞原因。`);
+            ? '逐项用 AgentTeam(action="claim_task") 认领，本机不并发。执行前用 status 和 task_id 分页读完省略的要求和路径。有必验项时用 submit_review 提交证据，其他任务核验后用 complete_task 交付。'
+            : `在同一轮为每项调用一次 Task，传入 team_task_id 和 expected_version（例如 "${dispatchIds[0]}" 和 ${find(dispatchIds[0]).version}）。系统会提供要求、上游摘要和相关消息。长任务用 AgentTeam 的 status 按 task_id 分页读取。只在需要父会话记录时启用 fork_context。核验每项交付物和测试结果，报告阻塞原因。`);
         const conflicts = deferred.map(d => ({ file: d.file, taskIds: [d.owner, d.id] }));
-        const signature = dispatchIds.map(id => `${id}:v${byId.get(id).version}`).join(',');
-        return { prompt: lines.join('\n'), ready, conflicts, safeBatchIds: dispatch.safeBatchIds, dispatchIds, deferredIds, signature };
+        const signature = dispatchIds.map(id => `${id}:v${find(id).version}`).join(',');
+        return { prompt: lines.join('\n'), ready, conflicts, safeBatchIds: dispatch.safeBatchIds.slice(), dispatchIds, deferredIds, signature };
     }
 
     /** 2.44.0：为刚组建或空任务板的团队生成「自动拆解 DAG 并立即启动 Wave 1」队长指令 */
@@ -1237,7 +1255,8 @@ export class AgentTeam {
         };
     }
 
-    renderBoardPrompt({ memberId = 'captain', maxTasks = 24, snapshot: snap = this.snapshot(), offset } = {}) {
+    renderBoardPrompt({ memberId = 'captain', maxTasks = 24, snapshot, offset } = {}) {
+        const snap = this.#forPrompt(snapshot);
         if (!snap.active && !snap.tasks.length && !snap.ralph) return '';
         const lines = [];
         const page = Number.isSafeInteger(offset) && offset >= 0;
@@ -1249,19 +1268,18 @@ export class AgentTeam {
         }
         if (snap.tasks.length) {
             lines.push('', '### 共享任务 DAG（CAS 认领需附 expected_version）');
-            const pending = new Set(snap.dispatch.deferred.map(d => d.id));
             // Explicit pages use creation order even if a claim changes readiness mid-read.
             const start = page ? offset : 0;
             if (page) maxTasks = WAVE_SIZE;
             let rows = snap.tasks.slice(start, start + maxTasks);
             if (!page && snap.dispatch.safeBatchIds.length) {
-                const byId = new Map(snap.tasks.map(t => [t.id, t]));
                 const ids = new Set([...snap.dispatch.safeBatchIds.slice(0, maxTasks), ...rows.map(t => t.id)]);
-                rows = [...ids].slice(0, maxTasks).map(id => byId.get(id));
+                rows = [...ids].slice(0, maxTasks).map(snap.find);
             }
             for (const t of rows) {
                 const { id } = t;
-                const tag = pending.has(id) ? 'WAIT_FILE' : t.ready ? 'READY' : t.status.toUpperCase();
+                const ready = snapshot ? t.ready : this.isTaskReady(t);
+                const tag = snap.delayed.has(id) ? 'WAIT_FILE' : ready ? 'READY' : t.status.toUpperCase();
                 const deps = t.blockedBy.length ? ` deps=[${clip(t.blockedBy.join(','), 100)}]` : '';
                 const own = t.owner ? ` owner=${t.owner}` : '';
                 const checks = t.requiredChecks?.length ? ` checks=[${t.requiredChecks.join(',')}]` : '';

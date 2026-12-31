@@ -119,10 +119,10 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                 case 'status': {
                     const taskId = id || bound?.task.id;
                     if (taskId) return reply(team.taskPage(taskId, expectedVersion, input.offset), `交付详情 · ${taskId}`);
-                    const snap = team.snapshot();
-                    const brief = team.renderBoardPrompt({ memberId: actor, snapshot: snap, offset: input.offset }) || 'No active collaboration team in this session yet. Call AgentTeam(action="create_team", ...) to create one.';
+                    const brief = team.renderBoardPrompt({ memberId: actor, offset: input.offset }) || 'No active collaboration team in this session yet. Call AgentTeam(action="create_team", ...) to create one.';
+                    const stats = team.summary();
                     return reply(`${brief}${localNote}`,
-                        snap.active ? `${snap.stats.completed}/${snap.stats.total} 完成 · ${snap.stats.ready} 就绪` : '未组建团队');
+                        stats?.active ? `${stats.completed}/${stats.total} 完成 · ${stats.ready} 就绪` : '未组建团队');
                 }
                 case 'add_member': {
                     const m = team.addMember({
