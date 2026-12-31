@@ -56,6 +56,7 @@ import { effectiveHomeOptions, mergeHomeOptions, pendingSessionOptions } from '.
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
 import { openContextHudModal, openSkillDoctorModal } from './context-hud-modal.js';
+import { openArchStudioModal } from './arch-studio-modal.js';
 import { openSapperKbModal } from './sapper-kb-modal.js';
 import { openShortcutsModal } from './shortcuts-modal.js';
 import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
@@ -313,6 +314,7 @@ const toBottomBtn = h('button', { type: 'button', class: 'to-bottom no-drag', ti
 const flowStepper = createFlowStepper({ onInspect: () => openTeamWorkbench('trajectory') });
 const studioStatusBar = createStudioStatusBar({
     onContext: () => openContextHud(),
+    onArch: () => openArchStudio(),
     onTeam: () => openTeamWorkbench('board'),
     onTrajectory: () => openTeamWorkbench('trajectory'),
     onOps: () => togglePanel('tasks'),
@@ -1154,7 +1156,7 @@ function syncSubagentsPill(v) {
         ? `${awaiting} 个子 Agent 正在等你直接对话细化需求，点击立即沟通`
         : `共 ${total} 个子 Agent${running ? `（${running} 个运行中）` : ''}${pendingSync ? `，${pendingSync} 个有未同步细化结果` : ''} — 点击直接对话`;
 }
-panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), chatAgent: taskItem => openSubagentChat(taskItem), openTeam: tab => openTeamWorkbench(tab), openContext: () => openContextHud(), openInsights: tab => openInsightsModal(tab), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: (w, save, reason) => workspace?.resize('panel', w, save, reason), onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
+panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), chatAgent: taskItem => openSubagentChat(taskItem), openTeam: tab => openTeamWorkbench(tab), openContext: () => openContextHud(), openArch: () => openArchStudio(), openInsights: tab => openInsightsModal(tab), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: (w, save, reason) => workspace?.resize('panel', w, save, reason), onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
 const challengeHubHooks = {
     dispatchToCurrent: async (prompt, atts = []) => {
         await send(prompt, atts);
@@ -1432,6 +1434,7 @@ function renderHome() {
                 getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
             tools: showToolSetup,
             appearance: anchor => openStudioAppearance(anchor),
+            archStudio: () => openArchStudio(),
             team: () => openTeamWorkbench('board'),
             trajectory: () => openTeamWorkbench('trajectory'),
             challenge: () => openChallengeHub(challengeHubHooks),
@@ -2954,6 +2957,9 @@ async function send(text, atts) {
         if (cmd[1] === 'trajectory' || cmd[1] === 'trace-view' || cmd[1] === 'timeline') {
             return void openTeamWorkbench('trajectory');
         }
+        if (cmd[1] === 'arch' || cmd[1] === 'architecture' || cmd[1] === 'topology') {
+            return void openArchStudio();
+        }
         if (cmd[1] === 'ralph') {
             const v = currentView();
             const parsed = parseSlashRalphCommand(arg);
@@ -3402,6 +3408,16 @@ async function compact(focus) {
         return;
     await act(() => call('chat.compact', v.sid, focus));
 }
+function openArchStudio() {
+    const v = currentView();
+    return openArchStudioModal({
+        sid: v?.sid || '',
+        liveState: v?.state || null,
+        onContext: () => openContextHud(),
+        onTeam: () => openTeamWorkbench('board'),
+        onAppearance: anchor => openStudioAppearance(anchor),
+    });
+}
 function openContextHud() {
     const v = currentView();
     if (!v) return toast('请先打开一个会话再查看上下文与轨迹体检');
@@ -3831,6 +3847,7 @@ function paletteCommands() {
         ...(v ? [
             { label: '多智能体协作团队工作台（共享 DAG · CAS · 邮箱）…', icon: 'layers', keys: 'Alt+T', hint: '/team · 预设组建 / 派发就绪任务', run: () => openTeamWorkbench('board') },
             { label: 'DeepSeek Harness 执行轨迹 · Ralph · 插件内核…', icon: 'pulse', keys: 'Alt+J', hint: '/trajectory · /ralph · 轮次分叉与导出', run: () => openTeamWorkbench('trajectory') },
+            { label: 'JANUS Architecture Studio（9 节点运行时拓扑指挥台）…', icon: 'flow', keys: 'Alt+G', hint: '/arch · 实时拓扑 / 规范预言机 / 风险雷达', run: () => openArchStudio() },
             { label: '打开子 Agent 直接对话抽屉（需求细化）…', icon: 'message', keys: 'Alt+A', hint: '/agents · 运行中插话 / 多轮细化', run: () => openSubagentChat() },
             { label: '查看本会话真实交付物核验清单…', icon: 'check', hint: '/deliverables · 零开销磁盘与验证核对', run: () => openInsightsModal('deliverables') },
             { label: '一键导出某个题目 Writeup (WP)…', icon: 'book', hint: '/wp · 选定单题秒出或 AI 精修', run: () => openChallengeWriteupModal(v.sid) },
@@ -4512,6 +4529,10 @@ document.addEventListener('keydown', e => {
     else if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         openStudioAppearance(rail.btns.get('theme'));
+    }
+    else if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        openArchStudio();
     }
     else if (mod && e.key === ',') {
         e.preventDefault();

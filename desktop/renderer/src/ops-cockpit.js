@@ -70,7 +70,7 @@ function svgGauge({ pct = 0, label = '', valueText = '', subText = '', tone = 'a
             h('small', { class: 'oc-gauge-sub' }, subText || '就绪')));
 }
 
-export function createOpsCockpit({ onContext, onTeam, onTrajectory } = {}) {
+export function createOpsCockpit({ onContext, onArch, onTeam, onTrajectory } = {}) {
     let collapsed = readCollapsed();
     let lastSig = '';
     const el = h('section', { class: 'ops-cockpit', 'aria-label': 'Agent 实时架构遥测台', hidden: true });
@@ -247,6 +247,7 @@ export function createOpsCockpit({ onContext, onTeam, onTrajectory } = {}) {
         }
 
         const actions = h('div', { class: 'oc-actions' },
+            onArch && h('button', { type: 'button', class: 'oc-act is-primary', onclick: () => onArch() }, icon('flow'), '拓扑图'),
             onContext && h('button', { type: 'button', class: 'oc-act', onclick: () => onContext() }, icon('pulse'), '控制室'),
             onTeam && h('button', { type: 'button', class: 'oc-act', onclick: () => onTeam() }, icon('layers'), '团队'),
             onTrajectory && h('button', { type: 'button', class: 'oc-act', onclick: () => onTrajectory() }, icon('chart'), '轨迹'));

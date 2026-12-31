@@ -1,8 +1,7 @@
 /* ============================================================================
-   JANUS v2.56.0 · Studio UI v8 · Linear × Cursor × Windsurf 旗舰 AI 工作台设计系统
-   - 全局常驻底部 AI Pulse 遥测状态栏（呼吸状态点 / 内联 PEVR 进度条 / KV 命中 / 动作风险护盾 / 一键工作台控制）
-   - 旗舰思考手风琴卡、精装工具调用卡与线性点阵执行流程图节点（.flow-wrap / .fn）
-   - 首屏 960px 液态玻璃舞台 + 右栏双 SVG 环形表盘 Agent Operations Console
+   JANUS v2.57.0 · Studio UI v9 · Visual Architecture Studio & Flagship Bento 设计系统
+   - 新增 JANUS Architecture Studio（Alt+G / /arch）：12 栏液态玻璃 Bento + 9 节点交互式运行时拓扑画布
+   - 全局 29px AI Pulse 状态栏 + 右栏双 SVG 环形表盘驾驶舱 + 首屏 960px 旗舰舞台 + 设置/工作流全站玻璃精修
    ============================================================================ */
 
 /* ---------- 1. 四套表面材质令牌（studio / aurora / obsidian / paper） ---------- */
@@ -2161,20 +2160,20 @@
   background: linear-gradient(180deg, var(--accent), #22d3ee);
   box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent);
 }
-.wb-rail .wb-btn {
+.wb-rail .wb-rail-btn {
   position: relative;
   border-radius: 10px;
 }
-.wb-rail .wb-btn.on::after {
+.wb-rail .wb-rail-btn.on::after {
   content: '';
   position: absolute;
-  right: -4px;
+  left: -3px;
   top: 22%;
   bottom: 22%;
   width: 3px;
   border-radius: 999px;
   background: linear-gradient(180deg, var(--accent), #22d3ee);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 65%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 .sidebar .srow.on {
   position: relative;
@@ -2464,8 +2463,13 @@
 /* 驾驶舱一键快捷栏 */
 .oc-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.oc-act.is-primary {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--ink);
 }
 .oc-act {
   display: inline-flex;
@@ -2709,6 +2713,267 @@
 }
 .fn.s-failed {
   border-color: rgba(244, 63, 94, 0.55);
+}
+
+/* ---------- 10.7. Studio UI v9：JANUS Architecture Studio（Alt+G 12 栏 Bento 拓扑台）+ 设置/工作流玻璃精修 ---------- */
+.sar-pill.is-cta {
+  margin-left: auto;
+  cursor: pointer;
+  color: var(--ink);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, var(--surface)), color-mix(in srgb, #06b6d4 16%, var(--surface)));
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line-strong));
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 22%, transparent);
+  transition: transform 130ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.sar-pill.is-cta kbd {
+  font: 9.5px/13px var(--mono);
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--muted);
+}
+.sar-pill.is-cta:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--line-strong));
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.ssb-btn.is-arch {
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.arch-studio {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+  width: min(980px, 88vw);
+  max-height: 74vh;
+  overflow: auto;
+  padding: 2px;
+}
+.as-span-8 { grid-column: span 8; }
+.as-span-4 { grid-column: span 4; }
+.as-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(280px 120px at 10% 0%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 72%),
+    color-mix(in srgb, var(--surface) 90%, transparent);
+  box-shadow: var(--studio-elev), var(--studio-card-edge);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  min-width: 0;
+}
+.as-card-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.as-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.as-card-title .i { width: 14px; height: 14px; color: var(--accent-ink); }
+.as-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.as-dot.is-ok { background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.65); }
+.as-dot.is-info { background: #38bdf8; box-shadow: 0 0 8px rgba(56, 189, 248, 0.65); }
+.as-dot.is-accent { background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent); }
+.as-dot.is-warn { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.65); }
+.as-dot.is-bad { background: #f43f5e; box-shadow: 0 0 8px rgba(244, 63, 94, 0.65); }
+.as-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 10.6px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.as-pill.is-ok { color: #34d399; border-color: rgba(16, 185, 129, 0.36); background: rgba(16, 185, 129, 0.12); }
+.as-pill.is-info { color: #38bdf8; border-color: rgba(56, 189, 248, 0.36); background: rgba(56, 189, 248, 0.12); }
+.as-pill.is-accent { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 38%, transparent); background: var(--accent-soft); }
+.as-pill.is-warn { color: #fbbf24; border-color: rgba(245, 158, 11, 0.38); background: rgba(245, 158, 11, 0.12); }
+.as-pill.is-bad { color: #fb7185; border-color: rgba(244, 63, 94, 0.40); background: rgba(244, 63, 94, 0.12); }
+:root[data-dark="0"] .as-pill.is-ok { color: #047857; }
+:root[data-dark="0"] .as-pill.is-info { color: #0369a1; }
+:root[data-dark="0"] .as-pill.is-warn { color: #b45309; }
+:root[data-dark="0"] .as-pill.is-bad { color: #be123c; }
+
+/* 交互式 9 节点拓扑画布 */
+.as-canvas {
+  position: relative;
+  border-radius: 13px;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1px),
+    radial-gradient(360px 180px at 50% 50%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 72%),
+    color-mix(in srgb, var(--sunken) 92%, var(--bg));
+  background-size: 20px 20px, auto, auto;
+  overflow: hidden;
+}
+.as-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.as-node-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+.as-node {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--raised) 92%, transparent), color-mix(in srgb, var(--surface) 95%, transparent));
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--studio-elev), var(--studio-card-edge);
+  transition: transform 130ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.as-node:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+}
+.as-node.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent), 0 8px 24px -6px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+.as-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.as-node-step { font-size: 9.5px; color: var(--muted); letter-spacing: 0.06em; }
+.as-node-title { font-size: 12px; font-weight: 620; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-node-badge { font-size: 10.4px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 节点下钻详情栏 */
+.as-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: color-mix(in srgb, var(--sunken) 78%, transparent);
+}
+.as-insp-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.as-insp-desc { margin: 0; font-size: 11.6px; color: var(--muted); line-height: 1.5; }
+.as-insp-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.as-im {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+}
+.as-im span { font-size: 10.3px; color: var(--muted); }
+.as-im strong { font-size: 11.8px; color: var(--ink); }
+
+/* 右侧分支列表、燃速火花条、记忆列表与风险条 */
+.as-branch-list, .as-mem-list { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.as-branch, .as-mem-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--sunken) 72%, transparent);
+  font-size: 11.4px;
+}
+.as-branch.is-active { border-color: color-mix(in srgb, var(--accent) 44%, transparent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.as-branch.is-verified { border-color: rgba(16, 185, 129, 0.36); }
+.as-branch.is-pruned { opacity: 0.62; text-decoration: line-through; }
+.as-br-id, .as-mem-k { font-size: 10px; padding: 1px 5px; border-radius: 5px; background: var(--raised); border: 1px solid var(--line); color: var(--accent-ink); flex: none; }
+.as-br-lbl, .as-mem-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.as-br-st { font-size: 10px; color: var(--muted); flex: none; }
+.as-spec-foot { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.as-big-row { display: flex; align-items: baseline; gap: 8px; }
+.as-big { font-size: 24px; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); }
+.as-big-row small { font-size: 11px; color: var(--muted); }
+.as-spark { display: flex; align-items: flex-end; gap: 4px; height: 34px; margin-top: auto; }
+.as-spark > i { flex: 1; border-radius: 3px; background: color-mix(in srgb, var(--accent) 34%, transparent); }
+.as-spark > i.lit { background: linear-gradient(180deg, #22d3ee, var(--accent)); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent); }
+.as-empty { margin: 4px 0; font-size: 11.4px; color: var(--muted); line-height: 1.55; }
+.as-risk-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--sunken); border: 1px solid var(--line-soft); gap: 1px; }
+.as-risk-bar > i.t0 { background: #10b981; }
+.as-risk-bar > i.t1 { background: #38bdf8; }
+.as-risk-bar > i.t2 { background: #f59e0b; }
+.as-risk-bar > i.t3 { background: #f43f5e; }
+.as-risk-leg { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); }
+.as-risk-leg .bad { color: #fb7185; font-weight: 640; }
+.as-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+@media (max-width: 860px) {
+  .as-span-8, .as-span-4 { grid-column: span 12; }
+  .as-node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 设置弹窗（.settings）与工作流库（.wf-card）全站液态玻璃精修 */
+.settings {
+  border-radius: 18px !important;
+  border: 1px solid var(--line-strong) !important;
+  background: var(--glass) !important;
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.52), var(--studio-card-edge) !important;
+}
+.settings .s-nav {
+  background: color-mix(in srgb, var(--side) 84%, transparent);
+  border-right: 1px solid var(--line-soft);
+}
+.settings .s-item {
+  border-radius: 9px;
+  transition: background 120ms ease, color 120ms ease;
+}
+.settings .s-item.on {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent) 7%, transparent));
+  color: var(--ink);
+  box-shadow: inset 2.5px 0 0 var(--accent);
+}
+.settings .card {
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  box-shadow: var(--studio-card-edge);
 }
 
 /* ---------- 11. 高密专业模式（data-density="compact"） ---------- */

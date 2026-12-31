@@ -225,7 +225,8 @@ export function openContextHudModal(sid, hooks = {}) {
         const bs = audit?.branchSearch;
         const rk = audit?.actionRisk;
         const sal = audit?.salience;
-        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans || bg?.usedTokens || em?.totalEpisodes || bs?.totalBranches || rk?.totalAssessed || sal?.prunedCalls) {
+        const spec = audit?.specOracle;
+        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans || bg?.usedTokens || em?.totalEpisodes || bs?.totalBranches || rk?.totalAssessed || sal?.prunedCalls || spec?.oracleTotal || spec?.handoffCount) {
             const archRows = [];
             if (fl?.totalSteps) {
                 const gateTxt = fl.verificationGate === 'passed' ? '已验通过' : fl.verificationGate === 'failed' ? '验收未过' : fl.verificationGate === 'unverified' ? '待验收' : '无代码改动';
@@ -259,6 +260,11 @@ export function openContextHudModal(sid, hooks = {}) {
             if (sal && sal.prunedCalls > 0) {
                 archRows.push(h('div', { class: 'chud-rx ok' },
                     h('b', null, `显著性上下文提纯（Attention Sinks）：已提纯 ${sal.prunedCalls} 次超大输出 · 剔除 ${sal.omittedLines || 0} 行噪声 · 约省 ~${fmtTokens(sal.savedTokensEst || 0)} tokens`)));
+            }
+            if (spec && (spec.oracleTotal > 0 || spec.handoffCount > 0 || spec.scopeDriftCount > 0)) {
+                const spTone = spec.exhausted ? 'bad' : spec.scopeDriftCount > 0 ? 'warn' : spec.status === 'verified' ? 'ok' : 'info';
+                archRows.push(h('div', { class: `chud-rx ${spTone}` },
+                    h('b', null, `规范验收预言机 & A2A 信封：${spec.status} · Oracle ${spec.oraclePassed || 0}/${spec.oracleTotal || 0}（φ=${spec.repairMultiplier ?? 1}）· 越界 ${spec.scopeDriftCount || 0} · A2A 交接 ${spec.handoffCount || 0} 次 · #${spec.provenanceHash || 'init'}`)));
             }
             if (rxm && (rxm.critiquesIssued > 0 || rxm.lessonCount > 0 || rxm.rollbackAdvisories > 0)) {
                 const rxTone = rxm.rollbackAdvisories > 0 ? 'bad' : rxm.lessonCount > 0 ? 'ok' : 'info';

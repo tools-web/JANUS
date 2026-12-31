@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.56.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.57.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.57.0**　**规范驱动验收预言机 · A2A 结构化交接信封 · Studio UI v9 可视化架构拓扑指挥台（Architecture Studio · `Alt+G`）**：新增 **`SpecContractEngine` 与 `createA2AHandoffEnvelope()`（`src/spec-oracle.js`）**实现机读文件边界锁定（越界修改触发 `SPEC_SCOPE_DRIFT`）、非 LLM 确定性验收预言机修复乘数 `φ` / 修复超限升级（`ORACLE_REPAIR_EXHAUSTED`）与防多跳权限扩张的 A2A 结构化交接信封协议（含产物 SHA-256 溯源哈希）；同步推出 **Studio UI v9 · JANUS Architecture Studio（`Alt+G` / `/arch`）**——12 栏液态玻璃 Bento 指挥台内置 **9 节点交互式 SVG 运行时拓扑画布**（点击任意节点实时下钻状态）、LATS 分支与规范预言机面板、PEVR 燃速火花图、跨会话记忆库与 T0–T3 风险分布雷达，并完成设置弹窗与右侧活动栏玻璃精修。
 
 **v2.56.0**　**动作风险爆炸半径治理 · 显著性上下文提纯 · Studio UI v8 全局 AI Pulse 状态栏与流程图重塑**：新增 **`ActionRiskEngine`（`src/action-risk.js`）**在工具执行前完成 T0–T3 确定性动作风险与爆炸半径分级（自动拦截预警破坏性 Shell 与越出工作区写入，接入 `trajectory-doctor` 与风险护盾）；新增 **`pruneToolOutputBySalience`（`src/salience-pruner.js`）**结合首尾 Attention Sinks 保留高信噪比报错、栈帧、Diff hunk 与符号签名，替代盲目中段截断；同步推出 **Studio UI v8**——新增主列常驻 **29px 全局底部 AI Pulse 遥测状态栏（`studio-statusbar.js`）**（呼吸状态点 / 内联 PEVR 预算条 / KV 命中 / 风险护盾 / 一键团队·遥测·外观），并全面升级思考手风琴卡、工具 IO 载荷卡与带点阵画布的发光执行流程图节点。
 

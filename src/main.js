@@ -23,7 +23,7 @@ import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
 import { diagnoseDeepSeekCache } from './deepseek-harness.js';
 import { isLocalRuntime } from './local-provider.js';
-const VERSION = '2.56.0';
+const VERSION = '2.57.0';
 /** /tries：让主 agent 并行试 N 条路再核验结果。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：

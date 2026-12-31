@@ -95,9 +95,15 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
             hooks.trajectory && action('hero-chip', '执行轨迹、缓存与工具体检（Alt+J）', () => hooks.trajectory(), icon('pulse'), h('span', null, '轨迹体检'), h('kbd', null, 'Alt J'))));
     const archRibbon = h('div', { class: 'start-arch-ribbon', 'aria-label': 'Agent 运行时引擎特性' },
         h('span', { class: 'sar-pill is-accent' }, icon('pulse'), '6 阶段状态机'),
-        h('span', { class: 'sar-pill is-ok' }, icon('shield-check'), 'PEVR 预算守卫'),
-        h('span', { class: 'sar-pill is-cyan' }, icon('flow'), 'LATS 假设树'),
-        h('span', { class: 'sar-pill is-violet' }, icon('book'), '跨会话情景记忆'));
+        h('span', { class: 'sar-pill is-ok' }, icon('shield-check'), 'PEVR + 风险门禁'),
+        h('span', { class: 'sar-pill is-cyan' }, icon('flow'), 'LATS + 规范预言机'),
+        h('span', { class: 'sar-pill is-violet' }, icon('book'), '跨会话记忆 + A2A'),
+        hooks.archStudio && h('button', {
+            type: 'button',
+            class: 'sar-pill is-cta',
+            title: '打开 JANUS Architecture Studio 9 节点实时拓扑指挥台（Alt+G）',
+            onclick: () => hooks.archStudio(),
+        }, icon('spark'), '架构拓扑图', h('kbd', null, 'Alt G')));
     const cockpitTiles = [
         !chat && hooks.team && {
             tone: 'indigo', ic: 'layers', title: '多智能体团队', sub: 'DAG 并行派发 · 写冲突检测', kbd: 'Alt T', run: () => hooks.team(),

@@ -55,6 +55,7 @@ export function analyzeSessionTrajectory({
     branchSearch = null,
     actionRisk = null,
     salience = null,
+    specOracle = null,
     now = Date.now(),
 } = {}) {
     const allMessages = [...(Array.isArray(archived) ? archived : []), ...(Array.isArray(messages) ? messages : [])];
@@ -365,6 +366,24 @@ export function analyzeSessionTrajectory({
             action: lastHi ? `最近高危动作：${lastHi.tool}（${lastHi.reason}）；建议优先采用可逆受限方案或在改动前确认检查点。` : '建议复核破坏性或越界写入动作，必要时使用消息检查点回滚。',
         });
     }
+    if (specOracle && typeof specOracle === 'object') {
+        if ((specOracle.scopeDriftCount || 0) > 0) {
+            prescriptions.push({
+                level: 'medium',
+                code: 'SPEC_SCOPE_DRIFT',
+                title: `规范边界检测到 ${specOracle.scopeDriftCount} 次越界文件修改`,
+                action: `越界文件：${(specOracle.recentDrifts || []).map(d => d.file).join('、') || '未命名'}；请收紧编辑范围或显式更新规范边界。`,
+            });
+        }
+        if (specOracle.exhausted) {
+            prescriptions.push({
+                level: 'high',
+                code: 'ORACLE_REPAIR_EXHAUSTED',
+                title: `验收预言机已连续失败 ${specOracle.repairRounds} 轮（修复乘数 φ=${specOracle.repairMultiplier}）`,
+                action: '停止增量修补，建议回滚到最近绿灯检查点重新核对规范合约或拆解方案。',
+            });
+        }
+    }
     if (!prescriptions.length) {
         prescriptions.push({
             level: 'ok',
@@ -407,6 +426,7 @@ export function analyzeSessionTrajectory({
         ...(branchSearch ? { branchSearch } : {}),
         ...(actionRisk ? { actionRisk } : {}),
         ...(salience ? { salience } : {}),
+        ...(specOracle ? { specOracle } : {}),
         tools: {
             totalCalls: toolCallsTotal,
             totalErrors: toolErrorsTotal,

@@ -2320,7 +2320,12 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.56.0（2026-12-31）'),
+        ...section('本版更新 · 2.57.0（2026-12-31）'),
+        group(
+            row('规范驱动验收预言机与 A2A 结构化交接信封（SpecContractEngine）', '新增 src/spec-oracle.js：支持机读规范边界锁定（Scope Envelope，越界修改触发 [Spec Oracle · SCOPE_DRIFT]）、非 LLM 确定性验收预言机修复乘数 φ 与连续失败升级护栏（ORACLE_REPAIR_EXHAUSTED），以及防多跳权限扩张的 A2A 结构化任务交接信封（含产物 SHA-256 摘要与权限租约）。'),
+            row('Studio UI v9 · JANUS Architecture Studio（Alt+G / /arch）可视拓扑指挥台', '全新 12 栏液态玻璃 Bento 可视化架构指挥台（arch-studio-modal.js）：内置 9 节点交互式运行时拓扑管线图（点击节点实时下钻指标）、LATS 假设树 & 规范预言机、PEVR 燃速火花图、跨会话情景记忆库与 T0–T3 动作风险分布雷达，并同步完成设置弹窗与右栏活动条玻璃精修。'),
+        ),
+        ...section('2.56.0（2026-12-31）'),
         group(
             row('动作风险分级与爆炸半径治理引擎（ActionRiskEngine）', '新增 src/action-risk.js：在工具调用前按副作用确定性评定 T0–T3 风险等级（自动识别 rm -rf / git reset --hard / git push --force / DROP TABLE / curl|sh / 越出工作区写入等 T3 高影响动作），发出 [Action Risk · T3_HIGH_BLAST] 事前护栏提醒并直连 trajectory-doctor、/context 控制室与底部状态栏。'),
             row('显著性上下文提纯与 Attention Sinks（Salience Context Pruner）', '新增 src/salience-pruner.js：面对超大工具输出不再盲目掐头去尾丢失中间报错，而是逐行计算 Error/FAIL/Assertion/栈帧/Diff hunk/函数签名显著性，同时保留首尾 Attention Sinks 与高信号行簇并统计节省 Token。'),

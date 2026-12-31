@@ -26,6 +26,7 @@ import { EpisodicMemoryStore } from './episodic-memory.js';
 import { HypothesisTreePlanner } from './branch-search.js';
 import { ActionRiskEngine } from './action-risk.js';
 import { SaliencePrunerStats, pruneToolOutputBySalience } from './salience-pruner.js';
+import { SpecContractEngine } from './spec-oracle.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
@@ -568,6 +569,8 @@ export class Agent {
         // 2.56.0：动作风险分级/爆炸半径治理引擎 + 显著性上下文提纯统计
         this.actionRisk = new ActionRiskEngine({ cwd: this.cwd });
         this.salienceStats = new SaliencePrunerStats();
+        // 2.57.0：规范驱动验收预言机（Spec-Driven Verification Oracle）与 A2A 结构化交接信封
+        this.specOracle = new SpecContractEngine({ cwd: this.cwd });
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
         // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
@@ -2436,7 +2439,17 @@ export class Agent {
     salienceReport() {
         return this.root.salienceStats.summary();
     }
-    /** 2.55.0 / 2.56.0：供桌面右栏实时 Agent Operations Console 与底部遥测状态栏消费的轻量快照（零敏感原文） */
+    specReport() {
+        return this.specOracle.summary();
+    }
+    buildA2AHandoff(opts = {}) {
+        return this.specOracle.recordHandoff({
+            sessionId: this.o.sessionId || '',
+            fromAgent: this.roleLabel || 'captain',
+            ...opts,
+        });
+    }
+    /** 2.55.0 / 2.56.0 / 2.57.0：供桌面右栏实时 Agent Operations Console、底部状态栏与架构工作室消费的轻量快照（零敏感原文） */
     agentOpsSnapshot() {
         const bg = this.budgetReport();
         const rx = this.reflexionReport();
@@ -2446,6 +2459,7 @@ export class Agent {
         const bs = this.branchReport();
         const rk = this.riskReport();
         const sal = this.salienceReport();
+        const spec = this.specReport();
         return {
             budget: {
                 remainingPct: bg.remainingPct,
@@ -2481,6 +2495,7 @@ export class Agent {
                 verifiedRecipes: mem.verifiedRecipes || 0,
                 recallHits: mem.recallHits || 0,
                 storedThisSession: mem.storedThisSession || 0,
+                recent: mem.recent || [],
             } : null,
             branchSearch: {
                 complexity: bs.complexity,
@@ -2498,11 +2513,25 @@ export class Agent {
                 externalOpsCount: rk.externalOpsCount,
                 maxScore: rk.maxScore,
                 totalAssessed: rk.totalAssessed,
+                tierCounts: rk.tierCounts,
             },
             salience: {
                 prunedCalls: sal.prunedCalls,
                 omittedLines: sal.omittedLines,
                 savedTokensEst: sal.savedTokensEst,
+            },
+            specOracle: {
+                status: spec.status,
+                specId: spec.specId,
+                touchedFilesCount: spec.touchedFilesCount,
+                scopeDriftCount: spec.scopeDriftCount,
+                oracleTotal: spec.oracleTotal,
+                oraclePassed: spec.oraclePassed,
+                oracleFailed: spec.oracleFailed,
+                repairMultiplier: spec.repairMultiplier,
+                exhausted: spec.exhausted,
+                handoffCount: spec.handoffCount,
+                provenanceHash: spec.provenanceHash,
             },
         };
     }
@@ -3633,6 +3662,9 @@ export class Agent {
                 if (!out.isError && (tool.name === 'Edit' || tool.name === 'Write')) {
                     this.root.deadEnds.noteCodeMutation(mutatedFile);
                     this.reflexion.noteFileModified(mutatedFile);
+                    const sc = this.specOracle.checkFileScope(mutatedFile);
+                    if (sc.advisory)
+                        preAdvisories.push(sc.advisory);
                 }
                 const de = this.root.deadEnds.observe({
                     toolName: tool.name,
@@ -3679,6 +3711,26 @@ export class Agent {
                     summary: out.isError ? fullToolText.slice(0, 140) : (mutatedFile || String(input?.command || '').slice(0, 100)),
                 });
                 branchAdvisory = bs.advisory;
+                if (isVerifyStep) {
+                    const or = this.specOracle.recordOracleRun({
+                        command: String(input?.command || tool.name),
+                        passed: !out.isError,
+                        summary: fullToolText.slice(0, 120),
+                    });
+                    if (or.advisory)
+                        branchAdvisory = branchAdvisory ? `${branchAdvisory}\n${or.advisory}` : or.advisory;
+                }
+                if (tool.name === 'Task' && !out.isError) {
+                    this.specOracle.recordHandoff({
+                        sessionId: this.o.sessionId || '',
+                        fromAgent: this.roleLabel || 'captain',
+                        toAgent: String(input?.subagent_type || 'worker'),
+                        state: 'completed',
+                        objective: String(input?.description || input?.prompt || '').slice(0, 200),
+                        scopeLease: { readOnly: /explore|review|verif|audit|plan/i.test(String(input?.subagent_type || '')) },
+                        artifacts: fullToolText ? [{ name: `${input?.subagent_type || 'subagent'}_report`, summary: fullToolText.slice(0, 240) }] : [],
+                    });
+                }
                 if (this.episodicMemory && !out.isError) {
                     if (isVerifyStep && tool.shell && input?.command) {
                         this.episodicMemory.recordEpisode({

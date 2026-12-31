@@ -1,5 +1,18 @@
 # 版本说明
 
+## 2.57.0 · 2026-12-31 · 规范驱动验收预言机 · A2A 结构化交接信封 · Studio UI v9 可视化架构拓扑指挥台
+
+引入 2026 规范驱动开发（Spec-Driven Agentic Development）与 A2A 多智能体交接协议，并打造全新 **JANUS Architecture Studio（`Alt+G` / `/arch`）** 可视化运行时拓扑指挥台：
+
+- **规范驱动验收预言机与 A2A 结构化交接信封**（`src/spec-oracle.js`、`src/agent.js`、`src/trajectory-doctor.js`、`desktop/main/main.js`）：
+  - 新增 `SpecContractEngine`：以机读规范合约锁定任务允许/禁止修改的文件边界（Scope Envelope），越界编辑时发出 `[Spec Oracle · SCOPE_DRIFT]` 提醒；追踪确定性非 LLM 验证门禁的通过/失败轮次与修复乘数 `φ`，连续失败达上限时发出 `[Spec Oracle · REPAIR_EXHAUSTED]` 升级建议并计算规范溯源 SHA-256 哈希；
+  - 新增 `createA2AHandoffEnvelope()` 与 `validateA2AHandoff()`：实现符合 2026 A2A 隐蔽执行范式的结构化任务交接信封（含产物 SHA-256 摘要与 `scopeLease` 权限租约校验，阻断只读父租约向可写子信封的多跳提权）。
+- **Studio UI v9 · JANUS Architecture Studio 可视化架构拓扑指挥台**（`desktop/renderer/src/arch-studio-modal.js`、`desktop/renderer/src/main.js`、`desktop/renderer/src/start-workspace.js`、`desktop/renderer/src/studio-statusbar.js`、`desktop/renderer/src/ops-cockpit.js`、`desktop/renderer/janus-studio-ui.css`）：
+  - 支持通过 `Alt+G`、`/arch`、`Ctrl+K`、首屏英雄舞台按钮、底部 AI Pulse 状态栏及右栏驾驶舱一键直达；
+  - 12 栏液态玻璃 Bento 布局内嵌 **9 节点交互式 SVG 运行时拓扑画布**（覆盖复杂度路由、情景记忆、LATS 假设树、规范边界 & A2A、动作风险 T0–T3、中间件 & Span、显著性提纯、6 阶段状态机与 Reflexion/PEVR 预算），点击任意节点实时下钻指标；配套 LATS 分支列表、燃速火花柱、记忆库与 T0–T3 风险分布雷达；
+  - 修复右侧工作台活动栏 `.wb-rail-btn.on` 发光指示条，并统一升级设置弹窗（`.settings`/`.s-nav`/`.card`）液态玻璃质感。
+- **测试**：新增 `test/janus-2570.test.mjs`，端到端验证 `SpecContractEngine` 边界漂移与修复乘数超限、A2A 多跳防提权校验、`Agent` 实时集成（`specReport`/`buildA2AHandoff`/`agentOpsSnapshot`）、`trajectory-doctor` 处方及 `arch-studio-modal` 与 Studio UI v9 接线。
+
 ## 2.56.0 · 2026-12-31 · 动作风险爆炸半径治理 · 显著性上下文提纯 · Studio UI v8 全局 AI Pulse 状态栏与流程图重塑
 
 落地 2026 生产级 Agent 运行时安全治理与信噪比上下文工程，并补齐 Linear × Cursor × Windsurf 级全局底部遥测状态栏与对话/流程图精装视觉：

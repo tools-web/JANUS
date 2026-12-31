@@ -29,7 +29,7 @@ const TIER_SHORT = {
     tree_search: 'LATS',
 };
 
-export function createStudioStatusBar({ onContext, onTeam, onTrajectory, onOps, onAppearance } = {}) {
+export function createStudioStatusBar({ onContext, onArch, onTeam, onTrajectory, onOps, onAppearance } = {}) {
     let lastSig = '';
     const el = h('footer', { class: 'studio-statusbar no-drag', role: 'status', 'aria-label': 'JANUS 实时遥测状态栏' });
 
@@ -137,6 +137,9 @@ export function createStudioStatusBar({ onContext, onTeam, onTrajectory, onOps, 
         const right = h('div', { class: 'ssb-group ssb-right' });
         if (model) {
             right.append(h('span', { class: 'ssb-muted mono ssb-hide-md', title: `当前模型：${st?.model || model}` }, model));
+        }
+        if (onArch) {
+            right.append(h('button', { type: 'button', class: 'ssb-btn is-arch', title: '打开 JANUS Architecture Studio 拓扑指挥台（Alt+G）', onclick: () => onArch() }, icon('flow'), h('span', null, '架构图')));
         }
         if (onTeam) {
             right.append(h('button', { type: 'button', class: 'ssb-btn', title: '多智能体协作团队（Alt+T）', onclick: () => onTeam() }, icon('layers'), h('span', null, '团队')));

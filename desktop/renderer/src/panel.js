@@ -1814,6 +1814,7 @@ export class Panel {
             this.tasksSub = h('div');
             this.opsCockpit = createOpsCockpit({
                 onContext: () => this.hooks?.openContext?.(),
+                onArch: () => this.hooks?.openArch?.(),
                 onTeam: () => this.hooks?.openTeam?.('board'),
                 onTrajectory: () => this.hooks?.openTeam?.('trajectory'),
             });
