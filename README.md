@@ -1,23 +1,23 @@
 <p align="center"><img src="desktop/assets/icon.png" width="84" alt="JANUS"></p>
 <h1 align="center">JANUS Desktop</h1>
 
-<p align="center"><strong>在一个工作台里分派任务、核对改动，决定哪些交付可以通过。</strong></p>
+<p align="center"><strong>给队员分派任务，沿依赖图追踪交付，用运行记录核对验收结果。</strong></p>
 <p align="center">
-  <a href="https://github.com/tools-web/JANUS/releases/download/v2.60.0/JANUS-Setup.exe"><strong>下载 Windows x64 安装程序</strong></a> ·
-  <a href="https://github.com/tools-web/JANUS/releases/tag/v2.60.0">v2.60.0 发布说明</a> ·
-  <a href="docs/performance-2.60.md">性能与复测</a> ·
+  <a href="https://github.com/tools-web/JANUS/releases/download/v2.61.0/JANUS-Setup.exe"><strong>下载 Windows x64 安装程序</strong></a> ·
+  <a href="https://github.com/tools-web/JANUS/releases/tag/v2.61.0">v2.61.0 发布说明</a> ·
+  <a href="docs/performance-2.61.md">性能与复测</a> ·
   <a href="CHANGELOG.md">更新日志</a>
 </p>
 <p align="center">Windows x64 · 非商业学习交流 · <a href="https://github.com/tools-web">tools-web</a></p>
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/deliveries-260-light.png">
-  <img src="docs/images/deliveries-260.png" alt="JANUS 2.60.0 交接复核。左侧按交付状态筛选，右侧显示 T2 的检查记录、文件、上下游依赖和复核意见。">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/map-261-light.png">
+  <img src="docs/images/map-261.png" alt="JANUS 2.61.0 协作图。T2 依赖已完成的 T1，通过后能解锁 T5，T6 还在等待 T3。">
 </picture>
 
-**通过这项交付，谁能继续工作？** 在图中的 Atlas 演示项目里，T2 的测试、类型检查和代码规范检查都已通过。复核 T2 后，T5 可以开始，T6 还需要 T3 的结果。选择下游任务即可回到看板定位。
+**批准 T2 后，谁能继续工作？** 在这个列表渲染示例中，T5 可以开始。T6 还在等 T3，所以连线是虚线。点击 T6 就能追到缺少的前置任务，点「交接复核」可以核对当前交付的文件和检查结果。截图来自 Windows 安装版中的离线演示项目。
 
-[安装与更新](#安装与更新) · [第一次使用](#第一次使用) · [交接复核](#交接复核) · [连接 GitHub](#连接-github) · [插件市场](#插件市场) · [从 GitHub 选装技能](#从-github-选装技能) · [团队工作台](#团队工作台) · [从源码运行](#从源码运行) · [常见问题](#常见问题)
+[安装与更新](#安装与更新) · [第一次使用](#第一次使用) · [协作图](#协作图) · [交接复核](#交接复核) · [运行时架构](#运行时架构) · [连接 GitHub](#连接-github) · [插件市场](#插件市场) · [从 GitHub 选装技能](#从-github-选装技能) · [团队工作台](#团队工作台) · [从源码运行](#从源码运行) · [常见问题](#常见问题)
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -30,13 +30,13 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [JANUS-Setup.exe](https://github.com/tools-web/JANUS/releases/download/v2.60.0/JANUS-Setup.exe) | Windows x64 全量安装程序，含桌面运行时与卸载程序。首次安装可直接使用。 |
-| [JANUS-Setup.exe.sha256](https://github.com/tools-web/JANUS/releases/download/v2.60.0/JANUS-Setup.exe.sha256) | 对照 `Get-FileHash .\JANUS-Setup.exe -Algorithm SHA256` 的输出检查下载是否完整。 |
-| [latest.json](https://github.com/tools-web/JANUS/releases/download/v2.60.0/latest.json) | 客户端使用的版本、文件大小、摘要和更新说明。 |
+| [JANUS-Setup.exe](https://github.com/tools-web/JANUS/releases/download/v2.61.0/JANUS-Setup.exe) | Windows x64 全量安装程序，含桌面运行时与卸载程序。首次安装可直接使用。 |
+| [JANUS-Setup.exe.sha256](https://github.com/tools-web/JANUS/releases/download/v2.61.0/JANUS-Setup.exe.sha256) | 对照 `Get-FileHash .\JANUS-Setup.exe -Algorithm SHA256` 的输出检查下载是否完整。 |
+| [latest.json](https://github.com/tools-web/JANUS/releases/download/v2.61.0/latest.json) | 客户端使用的版本、文件大小、摘要和更新说明。 |
 
 **已有安装版**可在「设置 → 关于与更新」选择「立即检查更新」，再选择「下载并校验」和「立即升级并重启」。更新源为 `tools-web/JANUS`。客户端会读取 [GitHub 最新发布](https://github.com/tools-web/JANUS/releases/latest)，遇到 API 限流时可回退到更新清单。自动检查可以在同一页关闭。
 
-**已有单目录开发版**若包含 `resources/app/.git`，请使用[单目录开发版说明](#单目录开发版)保留本机资料和 Git 工作区。[v2.58.0](https://github.com/tools-web/JANUS/releases/tag/v2.58.0) 是源码发布，已有 2.59.0 安装版可直接更新到 2.60.0。
+**已有单目录开发版**若包含 `resources/app/.git`，请使用[单目录开发版说明](#单目录开发版)保留本机资料和 Git 工作区。[v2.58.0](https://github.com/tools-web/JANUS/releases/tag/v2.58.0) 是源码发布，已在 2.60.0 安装版上验证覆盖升级，模拟会话、偏好和笔记均保留。
 
 > [!NOTE]
 > 本次 Windows 安装包面向通用编程和研究，未附带私人配置、模型权重、私有知识库、专用攻防工具或密码求解组件。源码和历史记录可包含其他模块。安装包未做 Windows 代码签名，请核对下载来源和摘要。
@@ -57,26 +57,61 @@
   <img src="docs/images/workbench.png" alt="工作台的任务收件箱、项目输入区与最近会话">
 </picture>
 
-[窄窗口首页](docs/images/workbench-compact.png) · [模型服务](docs/images/providers.png) · [模型直聊](docs/images/text-chat.png) · [权限设置](docs/images/permissions.png) · [会话验收](docs/images/checks-260.png) · [只读复核](docs/images/review-only.png)
+[窄窗口首页](docs/images/workbench-compact.png) · [模型服务](docs/images/providers.png) · [模型直聊](docs/images/text-chat.png) · [权限设置](docs/images/permissions.png) · [会话验收](docs/images/checks-261.png) · [只读复核](docs/images/review-only.png)
 
 「模型直聊」只发送你提交给模型的内容。需要核对实际操作时，进入「设置 → 行动复核」按时间、工具和结果筛选。导出前请脱敏。
 
 </details>
 
+## 协作图
+
+按 `Alt+T` 选择「协作图」，或用 `Ctrl+K` 搜索。也可以直接输入 `/team map`。
+
+1. **找到任务。** 用编号、文件名或队员名搜索，在「关键路径」和「待处理」之间切换。按 `↑` `↓` 浏览结果。
+2. **追踪依赖。** 中间是当前任务，两边是上游和下游。实线表示前置条件已满足，或当前任务通过即可解锁。虚线表示还有依赖未完成。相邻任务较多时可以翻页。
+3. **决定下一步。** 点「定位任务」回到看板操作，或打开交接复核。窄窗口保留列表和详情，见[窄窗协作图](docs/images/map-261-compact.png)。
+
+创建或编辑任务时，可以把 **测试、类型检查、代码规范、构建** 设为必验项。下方是可以直接交给队长的示例。
+
+> 把列表渲染和键盘导航分给不同队员，写清各自要修改的文件。两项都需要通过测试和类型检查。让复核员在两项交付后一起验证滚动位置和焦点顺序。
+
+<details>
+<summary>查看任务编辑器和交接记录</summary>
+
+![编辑任务时选择必验项](docs/images/required-261.png)
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/deliveries-261-light.png">
+  <img src="docs/images/deliveries-261.png" alt="交接复核按状态筛选，右侧显示检查记录、文件和依赖。">
+</picture>
+
+</details>
+
 ## 交接复核
 
-在会话里按 `Alt+T` 选择 **交接复核**，也可按 `Ctrl+K` 搜索「交接复核」或输入 `/team review`。左侧列表按状态、任务编号、队员或交付文件筛选。按 `↑` `↓` 切换记录，复核意见跟随当前交付版本。窄窗口可在[列表与详情](docs/images/deliveries-260-compact.png)之间往返。
+在会话里按 `Alt+T` 选择 **交接复核**，也可按 `Ctrl+K` 搜索「交接复核」或输入 `/team review`。左侧列表按状态、任务编号、队员或交付文件筛选。按 `↑` `↓` 切换记录，复核意见跟随当前交付版本。人工放行会记录复核人和依据，同时保留原来的检查缺口。窄窗口可在[列表与详情](docs/images/deliveries-261-compact.png)之间往返。
 
-1. **看检查结果。** 在示例 T3 里，队员写了「测试已通过」，实际只记录到代码规范检查通过。JANUS 会标出「缺少测试」，等你补充人工复核依据或写明原因退回。
+1. **看检查结果。** 图中 T3 的必验项是测试，队员只交付了代码规范检查记录。JANUS 标出「缺少测试」，你可以写明原因退回，或在独立核验后填写人工复核依据。
 2. **看文件和依赖。** 核实改动是否覆盖任务要求，再看哪些后续任务仍有其他前置条件。队员在同一工作目录继续修改时，较早的检查会失效。
 3. **通过或退回。** 交付人不能自行复核通过。遇到新版本或团队已经解散时，旧窗口无法提交原决定。点击「下一项待复核」继续，或在右侧运行概览查看最近的分项检查。
 
 <details>
 <summary>查看 T3 的检查缺口和复核表单</summary>
 
-![T3 只记录了代码规范检查，缺少测试。填写复核依据前，确认通过按钮保持禁用。](docs/images/review-260.png)
+![T3 只记录了代码规范检查，缺少测试。填写复核依据前，确认通过按钮保持禁用。](docs/images/review-261.png)
 
 </details>
+
+## 运行时架构
+
+按 `Alt+G` 打开架构工作台。选择「验证与交接」，查看哪些检查仍对当前修改有效。用方向键切换节点，右侧的方案和下方的预算、记忆、动作分布会留在原位。点击「刷新」获取最新记录。图中用离线样例展示检查过期和预算曲线。
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/studio-261-light.png">
+  <img src="docs/images/studio-261.png" alt="运行时架构的九个节点。右侧显示本次测试和类型检查通过，上一版代码规范检查已过期。">
+</picture>
+
+**验收期间文件又变了怎么办？** 同一工作目录的其他队员继续编辑后，先前通过的检查可能已经过期。目标如果在验收过程中遇到修改，会显示「待重新验收」。等改动稳定后，点击目标栏重新确认并保存。同一目标被同时唤醒时只执行一次检查。
 
 ## 连接 GitHub
 
@@ -131,8 +166,8 @@ MCP 插件提供工具，Skill 提供完成任务的方法。以 [pstack](https:
 ## 团队工作台
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/team-260-light.png">
-  <img src="docs/images/team-260.png" alt="团队看板的四层依赖图和文件占用提示，下面保留待执行、执行中、交叉复核、已完成与受阻四列。">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/team-261-light.png">
+  <img src="docs/images/team-261.png" alt="团队看板的四层依赖图和文件占用提示，下面保留待执行、执行中、交叉复核、已完成与受阻四列。">
 </picture>
 
 看板示例中，T2 和 T3 都要修改 `src/list.ts`。本轮先安排高优先级的 T2，T3 等待文件释放。队长一次最多派发 16 项，更多可执行任务会保留在看板里。选择「连续派发」可在设定的波次上限内继续，遇到需要复核的阻塞时先处理交付。单槽本机模型顺序执行。
@@ -144,11 +179,12 @@ MCP 插件提供工具，Skill 提供完成任务的方法。以 [pstack](https:
 | 如何调整队员 | 在「队员与邮箱」选择模型和思考力度。每个队员有独立的对话草稿。 |
 | 哪些结果仍需确认 | 在「交叉复核」点击「查看交接」，按文件或队员查看[具体依据](#交接复核)。 |
 | 时间花在哪了 | 按 `Alt+J`，查看工具累计耗时和错误率，筛选失败记录，或向前翻页。 |
-| 如何查看架构关系 | 按 `Alt+G` 打开架构工作台，按 `Ctrl+K` 查找命令。 |
+| 如何追踪下游依赖 | 在[协作图](#协作图)里点击相邻任务，查看还要等谁。 |
+| 如何查看架构关系 | 按 `Alt+G` 打开[运行时架构](#运行时架构)，选择节点查看记录。 |
 
-[窄窗口看板](docs/images/team-260-compact.png) · [队员与邮箱](docs/images/roster-260.png) · [轨迹与耗时](docs/images/trajectory-260.png) · [模型工具调用体检](docs/model-tool-check.md)
+[窄窗口看板](docs/images/team-261-compact.png) · [队员与邮箱](docs/images/roster-261.png) · [轨迹与耗时](docs/images/trajectory-261.png) · [模型工具调用体检](docs/model-tool-check.md)
 
-在 512 项任务的离线基准中，32 个子任务从派发到写回结果的中位耗时由 **7.215 ms 降至 3.278 ms**。这个指标只计算本地调度，子任务使用固定回复，未计入模型推理、网络或磁盘写入。[查看复测命令、桌面实测和性能取舍](docs/performance-2.60.md)。
+与 2.60.0 对照，512 项任务板上 32 项认领与交付的写盘中位耗时从 **136.89 ms 降到 24.87 ms**，重载多 1.09 ms。架构工作台连续切换九个节点从 **30.8 ms 降到 14.9 ms**，任务板刷新多 1.0 ms。五轮离线测试均未计入云端推理。[查看性能数据、内存开销与复测命令](docs/performance-2.61.md)。
 
 ## 从源码运行
 
@@ -163,7 +199,7 @@ npm run verify
 npm run bench:team
 ```
 
-`npm run size` 按十进制 1 GB 计算整个目录，包括 Git 历史、依赖、缓存和本机资料。超过上限会返回失败，检查过程不会删除文件。[了解验证和存储规则](docs/performance-2.60.md)
+`npm run size` 按十进制 1 GB 计算整个目录，包括 Git 历史、依赖、缓存和本机资料。超过上限会返回失败，检查过程不会删除文件。[了解验证和存储规则](docs/performance-2.61.md)
 
 ### 新建源码环境
 

@@ -1,12 +1,28 @@
 # 运行与源码导览
 
-本目录对应 JANUS Desktop 2.60.0 源码版。先读 [用途与责任声明](../DISCLAIMER.md)。开发和复测环境使用 Windows、Node.js 24、npm 和 Electron 44.5.1。若使用单目录开发版，请在 `resources/app` 中修改代码，从上两级目录启动 `JANUS.exe`。
+本目录对应 JANUS Desktop 2.61.0 源码版。先读 [用途与责任声明](../DISCLAIMER.md)。开发和复测环境使用 Windows、Node.js 24、npm 和 Electron 44.5.1。若使用单目录开发版，请在 `resources/app` 中修改代码，从上两级目录启动 `JANUS.exe`。
 
-[2.60.0 性能对比和验证方法](performance-2.60.md)包含基准数据、UI 预览和复测命令。日常更新可运行 `npm run verify`。用 `npm run bench:team` 测量任务交接、共享笔记和历史记录索引，用 `npm run ui:check -- --dark --deliveries` 验证完整复核流程。只检查整个目录的占用时，运行 `npm run size` 或打开「设置 → 关于与更新 → 检查目录体积」。
+[2.61.0 性能对比和验证方法](performance-2.61.md)包含基准数据、UI 预览和复测命令。日常更新可运行 `npm run verify`。用 `npm run bench:team` 测量任务交接、共享笔记和历史记录索引，用 `npm run ui:check -- --dark --deliveries` 验证完整复核流程。只检查整个目录的占用时，运行 `npm run size` 或打开「设置 → 关于与更新 → 检查目录体积」。
 
 团队调度从 [team-plan.js](../src/team-plan.js) 进入，子智能体并发队列见 [subagent-slots.js](../src/subagent-slots.js)。[插件市场](../desktop/renderer/src/mcp-market.js)与[清单解析](../desktop/renderer/src/mcp-import.js)分开维护。新插件或 UI 改动请复测窄窗口、两种主题和无账号场景。应用目录体积按十进制 1 GB 验收，安装包在开发目录之外构建。
 
 [GitHub 技能导入](../src/skillinstall.js)按提交建立目录索引，预览时才读取所选定义。桌面进程保留本次预览，界面只提交一次性确认编号。重新浏览或更换预览会使旧编号失效。[运行时](../src/runtime.js)分开维护用户可点名的全部技能与允许模型调用的子集。热加载后，两者都会更新。
+
+## 2.61.0 协作与验收
+
+| 要调整的行为 | 代码入口 | 回归依据 |
+| --- | --- | --- |
+| 任务派发、交付、独立复核 | [AgentTeam](../src/agent-team.js) 和 [AgentTeam 工具](../src/tools/agent-team.js) | [任务与恢复测试](../test/runtime-team.test.mjs) |
+| 工作目录发生修改后让旧证据失效 | [检查记录](../src/spec-oracle.js) 和 [目标验收](../src/goal.js) | [运行时测试](../test/runtime-harness.test.mjs) |
+| 统一请求、超时和重试时的限额信息 | [模型请求](../src/providers/model-request.js) 和 [消息缓存](../src/prompt-cache-guard.js) | [离线响应测试](../test/runtime-transport.test.mjs) |
+| 协作图、交付列表和任务定位 | [共享列表](../desktop/renderer/src/team-explorer.js)、[关系索引](../desktop/renderer/src/team-board-model.js)和[任务连线](../desktop/renderer/src/team-map.js) | [交接操作](../scripts/smoke-deliveries.cjs) |
+| 运行时架构、检查状态与预算 | [架构工作台](../desktop/renderer/src/arch-studio-modal.js)和[工作流状态](../desktop/renderer/src/workflow-status.js) | [架构和运行卡片](../scripts/smoke-studio.cjs) |
+
+**必验项。** 模型调用 AgentTeam 时使用 `required_checks`。内部任务使用 `requiredChecks`，可选值由[同一份列表](../desktop/renderer/src/checks.js)定义。检查通过后再次编辑会让旧证据失效。同一目录的父子会话只共享修改计数，各自保留检查记录和文件归属。人工放行会留下复核意见和原先的检查缺口。
+
+**恢复。** [任务存储](../src/team-store.js)按一个会话一个写入者设计。少于 64 项的任务板直接写入完整快照。更大的任务板把认领、提交、复核等单项变更追加到旁边的 `.json.changes`，结构变化或达到 64 条、128 KiB 上限时换用新快照。恢复时校对快照标识和记录顺序，只接受有换行结尾的完整记录。迁移用户数据时请先退出应用，并将两个文件一起迁移。旧版本只读完整快照，回退版本前请保留增量文件。
+
+**源码接口。** `buildWaveDispatchPrompt()` 返回 `readyCount` 表示就绪总数。`dispatchIds` 是本轮实际派发的编号，需要整个队列时读 `snapshot().readyTaskIds`。桌面与 CLI 共用 [目标命令解析](../desktop/renderer/src/goal-command.js)。目标推进由 [Agent.pursueGoal](../src/agent.js) 驱动，已移除没有调用方的 `createPersistentGoalController` 及其配套导出。
 
 ## 从干净配置开始
 
