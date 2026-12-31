@@ -2312,9 +2312,9 @@ export class Agent {
             middleware: this.middleware.summary(),
         };
     }
-    budgetReport() {
+    budgetReport(options) {
         this.budgetGovernor.setContextWindow(this.provider?.r?.contextWindow || 128_000);
-        return this.budgetGovernor.summary();
+        return this.budgetGovernor.summary(options);
     }
     memoryReport() {
         return this.episodicMemory ? this.episodicMemory.summary() : null;

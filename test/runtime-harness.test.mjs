@@ -436,3 +436,17 @@ test('a peer edit after verification expires its evidence without copying file o
     assert.deepEqual(reader.specOracle.passedChecks, ['test']);
     assert.equal(root.specOracle.checkGate, 'unverified');
 });
+
+test('Studio receives only measured turn deltas on request and no raw usage history on live updates', () => {
+    const a = fixture();
+    const recent = () => runtimeReports(a).budget.recentTokens;
+    assert.deepEqual(recent(), []);
+    for (let i = 1; i <= 26; i++) a.budgetGovernor.observeUsage({
+        activeContextTokens: i * 30, turnInput: i, turnOutput: 30, turnCacheRead: 8,
+    });
+    const values = recent();
+    assert.deepEqual(values, Array.from({ length: 20 }, (_, i) => i + 37));
+    values.pop();
+    assert.equal(recent().length, 20);
+    assert.equal(Object.hasOwn(a.agentOpsSnapshot().budget, 'recentTokens'), false);
+});

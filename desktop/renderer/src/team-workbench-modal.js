@@ -63,7 +63,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     let ralphGoalDraft = String(opts.ralphGoal || '').trim();
     const onOpenSession = typeof opts.onOpenSession === 'function' ? opts.onOpenSession : null;
     const tabs = [['board', '任务看板', 'layers'], ['deliveries', '交接复核', 'shield-check'],
-        ['map', '协作图', 'branch'], ['roster', '队员与邮箱', 'message'], ['trajectory', '轨迹与 Ralph', 'pulse']];
+        ['roster', '队员与邮箱', 'message'], ['trajectory', '轨迹与 Ralph', 'pulse'], ['map', '协作图', 'branch']];
     let activeTab = tabs.some(([id]) => id === initialTab) ? initialTab : 'board';
     let loadSeq = 0, refreshTimer, closeDlg;
     const eventPageSize = 160;

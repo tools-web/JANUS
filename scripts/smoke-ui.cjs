@@ -194,6 +194,11 @@ async function check() {
             await p.waitForFunction(w => Math.abs(innerWidth - w) < 4, w, { polling: 50 });
             await p.waitForTimeout(360);
         };
+        if (process.argv.includes('--studio') || process.argv.includes('--measure-studio')) {
+            await require('./smoke-studio.cjs')({ app, p, resize, capture: captures ? capture : async () => {} });
+            assert.deepEqual(errors, []);
+            return;
+        }
         if (deliveries) {
             await require('./smoke-deliveries.cjs').check({ app, p, action, resize, capture: captures ? capture : async () => {} });
             assert.deepEqual(errors, []);

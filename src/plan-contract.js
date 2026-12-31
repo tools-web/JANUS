@@ -107,7 +107,7 @@ export class AgentBudgetGovernor {
         }
     }
 
-    summary() {
+    summary({ history = false } = {}) {
         const count = this.turnDeltas.length;
         const avgBurnPerTurn = count
             ? Math.round(this.turnDeltas.reduce((s, x) => s + x.delta, 0) / count)
@@ -128,6 +128,7 @@ export class AgentBudgetGovernor {
             remainingTokens,
             remainingPct,
             avgBurnPerTurn,
+            ...(history && { recentTokens: this.turnDeltas.map(x => x.delta) }),
             estimatedTurnsRemaining,
             burnSpikes: this.burnSpikes,
             reserveStatus,

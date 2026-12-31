@@ -1,24 +1,16 @@
-import { h, icon } from './dom.js';
+import { h, icon, svg } from './dom.js';
 import { badge, button } from './team-controls.js';
 import { hasReceipt } from './team-board-model.js';
 import { gap, line, neighbors, section, taskExplorer, verification } from './team-explorer.js';
 
 // Connector coordinates are proportions of the grid tracks. No resize observer or layout reads.
 function connectors(edges, incoming) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 100 100');
-    svg.setAttribute('preserveAspectRatio', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    edges.forEach((tone, i) => {
+    const wires = edges.map((tone, i) => {
         const port = (i + 0.5) * 100 / edges.length;
         const [a, b] = incoming ? [port, 50] : [50, port];
-        const path = document.createElementNS(ns, 'path');
-        path.setAttribute('class', tone);
-        path.setAttribute('d', `M0 ${a} C55 ${a} 45 ${b} 100 ${b}`);
-        svg.append(path);
+        return svg('path', { class: tone, d: `M0 ${a} C55 ${a} 45 ${b} 100 ${b}` });
     });
-    return svg;
+    return svg('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, ...wires);
 }
 
 export function mapPane(team, state, model, { locate, review }) {

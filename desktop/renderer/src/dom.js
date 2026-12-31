@@ -126,15 +126,15 @@ const PATHS = {
     star: 'M12 3.2l2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
     message: 'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z',
 };
+export function svg(tag, attrs, ...children) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const name in attrs) el.setAttribute(name, attrs[name]);
+    if (children.length) el.append(...children);
+    return el;
+}
 export function icon(name, cls = '') {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('class', `i ${cls}`);
-    svg.setAttribute('aria-hidden', 'true');
-    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    p.setAttribute('d', PATHS[name] ?? PATHS.info);
-    svg.appendChild(p);
-    return svg;
+    return svg('svg', { viewBox: '0 0 24 24', class: `i ${cls}`, 'aria-hidden': 'true' },
+        svg('path', { d: PATHS[name] ?? PATHS.info }));
 }
 export function iconBtn(name, title, onclick, cls = '') {
     return h('button', { class: `icon-btn ${cls}`, title, 'aria-label': title, onclick }, icon(name));

@@ -2176,12 +2176,23 @@
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+.dialog.wide:has(> .arch-studio) {
+  width: min(1110px, 100%);
+  --glass: var(--bg);
+  max-height: calc(100dvh - 76px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  backdrop-filter: none;
+}
+.as-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .arch-studio {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 12px;
-  width: min(980px, 88vw);
-  max-height: 74vh;
+  width: 100%;
+  min-height: 0;
+  overflow-wrap: anywhere;
   overflow: auto;
   padding: 2px;
 }
@@ -2274,6 +2285,8 @@
   height: 100%;
   pointer-events: none;
 }
+.as-svg path { stroke: var(--line-strong); stroke-width: 1.4; fill: none; }
+.as-svg path.lit { stroke: url(#as-edge-grad); stroke-width: 2.4; stroke-dasharray: 6 4; }
 .as-node-grid {
   position: relative;
   z-index: 1;
@@ -2282,6 +2295,7 @@
   gap: 12px 14px;
 }
 .as-node {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2363,7 +2377,7 @@
 .as-big { font-size: 24px; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); }
 .as-big-row small { font-size: 11px; color: var(--muted); }
 .as-spark { display: flex; align-items: flex-end; gap: 4px; height: 34px; margin-top: auto; }
-.as-spark > i { flex: 1; border-radius: 3px; background: color-mix(in srgb, var(--accent) 34%, transparent); }
+.as-spark > i { min-height: 1px; max-width: 20%; flex: 1; border-radius: 3px; background: color-mix(in srgb, var(--accent) 34%, transparent); }
 .as-spark > i.lit { background: linear-gradient(180deg, #22d3ee, var(--accent)); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent); }
 .as-empty { margin: 4px 0; font-size: 11.4px; color: var(--muted); line-height: 1.55; }
 .as-risk-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--sunken); border: 1px solid var(--line-soft); gap: 1px; }
@@ -2376,7 +2390,10 @@
 .as-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
 @media (max-width: 860px) {
   .as-span-8, .as-span-4 { grid-column: span 12; }
-  .as-node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dialog.wide:has(> .arch-studio) { padding: 12px; }
+  .as-node { padding: 8px; }
+  .as-node-title { white-space: normal; }
+  .as-node-grid { gap: 8px; }
 }
 
 /* Keep project text and settings labels from bleeding through reviews. */

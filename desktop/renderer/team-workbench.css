@@ -3,7 +3,7 @@
    严格复用现有深色/浅色设计系统变量（--bg / --surface / --raised / --line / --ink）
    ========================================================================== */
 
-.overlay:has(.tw-modal) { align-items: center; padding: 42px 12px 18px; }
+.overlay:has(.tw-modal, .arch-studio) { align-items: center; padding: 42px 12px 18px; }
 .dialog.wide:has(> .tw-modal) {
   width: min(1220px, 100%);
   height: min(880px, 100dvh - 70px);

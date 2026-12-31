@@ -16,7 +16,7 @@ const fields = {
 
 export function runtimeReports(agent, { compact = false } = {}) {
     const reports = {
-        budget: agent.budgetReport(), reflexion: agent.reflexionReport(),
+        budget: agent.budgetReport({ history: !compact }), reflexion: agent.reflexionReport(),
         spans: agent.spanReport(), toolSurface: agent.toolSurfaceReport(compact),
         episodicMemory: agent.memoryReport(), branchSearch: agent.branchReport(),
         actionRisk: agent.riskReport(), salience: agent.salienceReport(), specOracle: agent.specReport(),
