@@ -744,3 +744,51 @@ test('a missing journal is repaired from the live board before the next transiti
     team.completeTask('R1');
     assert.deepEqual(AgentTeam.load(team.sid).snapshot(), team.snapshot());
 });
+
+test('the first run and a direct continuation both deduct pauses but cap wall time', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+    const timer = t.mock.timers;
+    let step = 0;
+    const seen = [];
+    const parent = captain((_req, _prompt, signal, child) => {
+        child.beginPause();
+        timer.tick(120);
+        seen.push(signal.aborted);
+        if (++step === 3) {
+            timer.tick(180);
+            seen.push(signal.aborted);
+        }
+        child.endPause();
+        return 'Ready';
+    });
+    parent.team.createTeam({ tasks: [task('A')] });
+    const first = await launch(parent, 'A', { interactiveRefine: true, timeoutMs: 100 });
+    assert.equal(first.status, 'awaiting_user');
+    const follow = await parent.chatWithSubagent(first.agentId, 'Keep waiting', { refineOnly: true, timeoutMs: 100 });
+    await follow.done;
+    assert.equal(parent.subagents.get(first.agentId).status, 'awaiting_user');
+    const last = await parent.chatWithSubagent(first.agentId, 'Proceed', { timeoutMs: 100 });
+    await last.done;
+    assert.deepEqual(seen, [false, false, false, true]);
+    assert.equal(parent.subagents.get(first.agentId).status, 'timeout');
+    assert.equal(parent.team.getTask('A').status, 'failed');
+    assert.equal(parent.subRunning, 0);
+});
+
+test('a resumed turn returns the slot and publishes one failure even when its loop throws', async () => {
+    let count = 0;
+    const parent = captain(() => {
+        if (count++) throw Object.assign(new Error('cannot prepare the report'), { status: 400, code: 'BAD_INPUT' });
+        return 'Draft';
+    });
+    parent.team.createTeam({ tasks: [task('A')] });
+    const first = await launch(parent, 'A', { interactiveRefine: true });
+    const follow = await parent.chatWithSubagent(first.agentId, 'Proceed');
+    await follow.done;
+    const entry = parent.subagents.get(first.agentId);
+    assert.equal(entry.status, 'failed');
+    assert.equal(entry.errorMeta?.code, 'BAD_INPUT');
+    assert.equal(parent.subRunning, 0);
+    assert.equal(parent.team.readMailbox('captain').filter(m => m.kind === 'blocker').length, 1);
+    assert.equal(entry.chatLog.filter(item => item.level === 'error').length, 1);
+});

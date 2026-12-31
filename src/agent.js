@@ -30,7 +30,7 @@ import { SaliencePrunerStats, pruneToolOutputBySalience } from './salience-prune
 import { SpecContractEngine } from './spec-oracle.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
-import { SubagentSlots } from './subagent-slots.js';
+import { SubagentSlots, watchSubagent } from './subagent-slots.js';
 import { emptyNotes, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
 import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder } from './trace.js';
 import { coerceInputToSchema, validateInput, invalidInputMessage, recordToolError, toolRules } from './validate.js';
@@ -4430,6 +4430,220 @@ export class Agent {
         if (entry.status !== 'awaiting_user') delete entry.assignment;
     }
 
+    async #awaitStopped(entry, limit, signal) {
+        const timer = new AbortController();
+        const stop = signal ? AbortSignal.any([signal, timer.signal]) : timer.signal;
+        try { await Promise.race([entry.settled, sleep(limit, stop).catch(() => {})]); }
+        finally { timer.abort(); }
+    }
+
+    #linkChild(sub, entry) {
+        sub.parent = this;
+        sub.subId = entry.id;
+        sub.roleLabel = entry.type;
+        sub.sessionRules = this.sessionRules;
+        sub.mode = this.mode;
+        sub.web = this.web;
+    }
+
+    #publishChild(entry, item, extra) {
+        const { id: agentId, callId, status: subStatus, userTurns, pendingSync } = entry;
+        this.ui.toolPatch?.(callId, { agentId, subStatus, userTurns: userTurns || 0, pendingSync: !!pendingSync, ...extra });
+        if (item) this._emitSubEvent({ kind: 'item', agentId, callId, item: { ...item } });
+        this._emitSubEvent({ kind: 'meta', agentId, callId, meta: this._subagentMeta(entry) });
+    }
+
+    #registerChild(entry, item) {
+        const { promise, resolve } = Promise.withResolvers();
+        entry.settled = promise;
+        this.subagents.delete(entry.id);
+        this.subagents.set(entry.id, entry);
+        this.pruneSubagents();
+        this.#publishChild(entry, item, entry.interactiveRefine ? { interactiveRefine: true } : {});
+        return resolve;
+    }
+
+    #refinement(entry, text, refineOnly, steered = false) {
+        if (!refineOnly) entry._hadExecUserTurn = true;
+        recordUserRefinement(entry, text, { refineOnly, steered });
+        return appendSubChatEntry(entry, { kind: 'user', text, steered, refineOnly });
+    }
+
+    #mergeChildChanges(changes) {
+        if (!changes?.size) return;
+        if (this.turnChanges) {
+            for (const [path, before] of changes)
+                if (!this.turnChanges.has(path)) this.turnChanges.set(path, before);
+        } else {
+            const cp = this.saveCheckpoint(changes);
+            void this.recordAfterState?.(cp, [...changes.keys()])?.catch?.(() => {});
+        }
+    }
+
+    async #delegatedLoop(entry, ac) {
+        const { id, agent: sub } = entry;
+        let outcome;
+        for (let attempt = 0;; attempt++) {
+            try {
+                outcome = await sub.loop(ac.signal);
+                break;
+            }
+            catch (e) {
+                if (ac.signal.aborted || attempt >= SUB_NET_RESUMES || !isTransientFailure(e))
+                    throw e;
+                const wait = Math.round((this.o.subResumeBaseMs ?? SUB_RESUME_BASE_MS) * (attempt + 1) * (0.7 + 0.6 * Math.random()));
+                const why = String(e?.message ?? e).split(/[：:\n]/)[0].slice(0, 60);
+                this.ui.info(`子 Agent「${entry.description}」网络或服务暂时不通（${why}），${Math.round(wait / 1000)} 秒后从断点接着做（第 ${attempt + 1} 次）`);
+                entry.resumes = attempt + 1;
+                if (typeof sub.beginPause === 'function' && typeof sub.endPause === 'function') {
+                    sub.beginPause();
+                    try {
+                        await sleep(wait, ac.signal);
+                    }
+                    finally {
+                        sub.endPause();
+                    }
+                }
+                else {
+                    sub.pausedMs = (sub.pausedMs ?? 0) + wait;
+                    await sleep(wait, ac.signal);
+                }
+                sub.midRetries = sub.incompleteRetries = 0;
+            }
+        }
+        // SubagentStop hook：退出码 2 时把原因交给子 agent，让它接着做（最多 3 次）
+        for (let n = 0; outcome === 'done' && n < 3 && this.hooks?.has('SubagentStop', entry.type) && !ac.signal.aborted; n++) {
+            const r = await this.hooks.run('SubagentStop', { subagent_type: entry.type, description: entry.description, agent_id: id, report: lastAssistantText(sub.messages).slice(0, 20_000), stop_hook_active: n > 0 }, ac.signal);
+            r.errors.forEach(e => this.ui.warn(e));
+            if (!r.block || ac.signal.aborted) break;
+            this.ui.info(`SubagentStop hook 要求子 Agent 继续：${r.block.slice(0, 200)}`);
+            sub.messages.push({ role: 'user', kind: 'hook', content: [{ type: 'text', text: `[SubagentStop hook feedback: the task is not finished yet]\n${r.block}` }] });
+            outcome = await sub.loop(ac.signal);
+        }
+        return outcome;
+    }
+
+    // Delegation and a direct follow-up share one admission, timeout and cleanup path.
+    // Only the delegated loop applies automatic retries and the captain's stop hooks.
+    async #driveChild(entry, sink, settle, req, { background = false, raceReg, direct = false }) {
+        const { id, agent: sub, abort: ac } = entry;
+        const onLocalEngine = isLocalRuntime(sub.provider?.r);
+        const started = Date.now();
+        let release, stopTimer;
+        try {
+            const permit = this.acquireSubagent(sub, onLocalEngine, ac.signal);
+            release = typeof permit === 'function' ? permit : await permit;
+            ac.signal.throwIfAborted();
+            if (permit !== release) sub.ui.status(null);
+            // 0.99.54：后台批量派发子 Agent（如一次派 10 个做题子 Agent）时错峰启动（间隔 260~380ms），消除同毫秒并发 TLS 握手冲击系统代理连接池
+            if (background && !onLocalEngine && !ac.signal.aborted) {
+                const now = Date.now();
+                const gap = 260 + Math.floor(Math.random() * 120);
+                const nextSlot = Math.max(now, (this._lastBgLaunchAt ?? 0) + gap);
+                this._lastBgLaunchAt = nextSlot;
+                if (nextSlot > now) {
+                    sub.ui.status('错峰建立连接…');
+                    await sleep(nextSlot - now, ac.signal).catch(() => { });
+                    sub.ui.status(null);
+                }
+            }
+            ac.signal.throwIfAborted();
+            if (entry.assignment && !this.root.team?.currentAssignment(entry.assignment))
+                throw new Error('排队期间任务已变更，已取消旧分工');
+            const configured = this.o.subagentTimeoutMs;
+            const raw = req.timeoutMs !== undefined ? req.timeoutMs : typeof configured === 'function' ? configured() : configured;
+            const limit = raw !== undefined ? Number(raw) : onLocalEngine ? 0 : background ? SUBAGENT_BG_TIMEOUT_MS : SUBAGENT_FG_TIMEOUT_MS;
+            stopTimer = watchSubagent(entry, limit, !direct);
+            const outcome = direct ? await sub.loop(ac.signal) : await this.#delegatedLoop(entry, ac);
+            const awaiting = (direct ? req.refineOnly : entry.interactiveRefine) && !entry._hadExecUserTurn;
+            const winner = raceReg?.active && this.root.raceCoordinator.winnerIfLost(raceReg.group, id);
+            if (winner) entry.raceWinner = winner;
+            entry.status = entry.timedOut ? 'timeout' : winner ? 'race_cancelled' : ac.signal.aborted ? 'stopped'
+                : sub.blockedReport ? 'blocked' : outcome !== 'done' ? 'limited' : awaiting ? 'awaiting_user' : 'done';
+            if (raceReg?.active && entry.status === 'done' && !ac.signal.aborted) {
+                const finalTxt = lastAssistantText(sub.messages);
+                this.root.raceCoordinator.checkText(raceReg.group, id, finalTxt, { formats: this.root.o.flagFormats?.() });
+                if (req.winOn === 'first_done')
+                    this.root.raceCoordinator.noteCompleted(raceReg.group, id);
+            }
+            if (!direct && entry.status === 'awaiting_user')
+                this.ui.info?.(`子 Agent「${entry.description}」已整理好待细化问题，点击卡片「对话」可直接与它沟通确认需求`);
+        } catch (e) {
+            const winner = raceReg?.active && this.root.raceCoordinator.winnerIfLost(raceReg.group, id);
+            if (winner) entry.raceWinner = winner;
+            entry.status = winner ? 'race_cancelled' : entry.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : 'failed';
+            entry.error = formatFailureDetail(e, {
+                aborted: ac.signal.aborted,
+                timedOut: entry.timedOut,
+                defaultAbort: 'sub-agent stopped by user',
+            });
+            entry.errorMeta = {
+                status: Number(e?.status ?? e?.statusCode ?? 0) || undefined,
+                code: typeof e?.code === 'string' ? e.code : undefined,
+                category: typeof e?.category === 'string' ? e.category : undefined,
+            };
+        } finally {
+            stopTimer?.();
+            release?.();
+            try {
+                if (raceReg?.active) this.root.raceCoordinator.unregister(raceReg.group, id);
+                entry.abort = sub.abort = undefined;
+                entry.liveStatus = null;
+                sink.flush();
+                addUsage(this.usage, sub.usage);
+                entry.finished = Date.now();
+                entry.result = entry.status === 'race_cancelled' && entry.raceWinner
+                    ? formatRaceLostNote(entry.raceWinner, raceReg.group) : lastAssistantText(sub.messages);
+                this._ensureFinalAssistantLogged(entry, entry.result);
+                const notice = entry.status === 'failed' && entry.error
+                    ? { level: 'error', text: entry.error }
+                    : direct && entry.status === 'stopped' && { level: 'warn', text: '已停止本轮回复，上下文已保留，可继续对话。' };
+                const item = notice && appendSubChatEntry(entry, { kind: 'notice', ...notice });
+                const changes = sub.turnChanges;
+                if (direct) {
+                    entry.pendingSync = true;
+                    if (changes?.size) entry.salvagedFiles = [...new Set([...(entry.salvagedFiles ?? []), ...changes.keys()])].slice(0, 16);
+                    this.#mergeChildChanges(changes);
+                } else if (changes?.size && changes !== this.turnChanges) entry.salvagedFiles = [...changes.keys()].slice(0, 12);
+                entry.lastToolTail = latestSubagentToolTail(sub.messages);
+                this.syncTeamAssignment(entry);
+                this._recordSubArtifact(entry, sub);
+                if (!direct) this.#collectChildNotes(entry);
+                const patch = {};
+                if (direct) {
+                    patch.lastDirectMs = Math.max(1, entry.finished - started);
+                    if (entry.status === 'awaiting_user') patch.display = `待你细化 · 已对话 ${entry.userTurns} 轮`;
+                    if (entry.status === 'done') patch.display = `已细化 ${entry.userTurns} 轮 · ${String(entry.result ?? '').length} 字`;
+                }
+                this.#publishChild(entry, item, patch);
+            } finally {
+                settle();
+                if (direct) try { req.onSettled?.(entry); } catch {}
+            }
+        }
+    }
+
+    #collectChildNotes(entry) {
+        entry.closeout = '';
+        if (entry.status === 'done' && this.sentinelToolsOn) {
+            try {
+                entry.closeout = closeoutNote({ home: PATHS.home, startedAt: entry.started, type: entry.type, label: `${entry.type}「${entry.description}」` });
+            }
+            catch { entry.closeout = ''; }
+        }
+        const art = this.subArtifacts.get(entry.id);
+        if (art?.flags?.length)
+            entry.salvagedFlags = art.flags.slice(0, 8);
+        const rawSubNotes = this._subNotes.get(entry.id);
+        const subNoteItems = Array.isArray(rawSubNotes) ? rawSubNotes : (rawSubNotes?.added ?? []);
+        if (subNoteItems.length)
+            entry.salvagedNotes = subNoteItems.slice(-8).map(n => `[${n.kind}/${n.status}] ${n.text}${n.evidence ? ` (${n.evidence})` : ''}`);
+        const rawSubTrace = this._subTrace.get(entry.id);
+        const subTraceItems = (Array.isArray(rawSubTrace) ? rawSubTrace : (rawSubTrace?.added ?? [])).filter(t => t.status === 'live');
+        if (subTraceItems.length)
+            entry.salvagedTraces = subTraceItems.slice(-8).map(t => `[${t.id}] ${t.host} ${t.loc}${t.purpose ? ` (${t.purpose})` : ''}`);
+    }
+
     async runSubagent(req, signal, call) {
         if (!this.o.makeSubagent) throw new Error('Sub-agents are not available here');
         const resumeId = req.resume ? req.resume.trim() : '';
@@ -4439,18 +4653,8 @@ export class Agent {
             throw new Error(`No sub-agent with id "${req.resume}" (known: ${[...this.subagents.keys()].join(', ') || 'none'}). Start a new one without resume.`);
         }
         // 2.6.77：刚被停止、还在收尾的子 Agent（点停止后马上说「继续」）：等它停稳再续，最多 15 秒；这一轮又被停止就不等了
-        if (prev?.status === 'running' && prev.abort?.signal?.aborted && prev.settled) {
-            const giveUp = new AbortController();
-            const onStop = () => giveUp.abort();
-            signal?.addEventListener('abort', onStop, { once: true });
-            try {
-                await Promise.race([prev.settled, sleep(15_000, giveUp.signal).catch(() => { })]);
-            }
-            finally {
-                giveUp.abort();
-                signal?.removeEventListener('abort', onStop);
-            }
-        }
+        if (prev?.status === 'running' && prev.abort?.signal?.aborted && prev.settled)
+            await this.#awaitStopped(prev, 15_000, signal);
         if (prev?.status === 'running')
             throw new Error(`Sub-agent ${prev.id} is still running in the background. Wait for its notification instead of resuming it.`);
         if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
@@ -4559,11 +4763,7 @@ export class Agent {
             // 续用：接着它原来的对话（读过的文件、查到的东西都还在）
             this.restoreSubagent(sub, prev.agent, resumed);
         }
-        sub.parent = this;
-        sub.roleLabel = type ?? 'agent';
-        sub.sessionRules = this.sessionRules;
-        sub.mode = this.mode;
-        sub.web = this.web;
+        this.#linkChild(sub, entry);
         sub._triagedPaths = new Set();
         const triageNote = !prev
             ? autoTriageForTask({ prompt: req.prompt, cwd: this.cwd, agentType: type, isLocal: this.host.kind === 'local', seenPaths: sub._triagedPaths })
@@ -4611,7 +4811,6 @@ export class Agent {
         });
         sub.messages.push({ role: 'user', content: [{ type: 'text', text: effectivePrompt }] });
         const background = Boolean(req.background) && this.allowBackground;
-        sub.subId = id;
         // 2.6.60：为 CTF 专家子 Agent 自动绑定准确赛题 topic，并自动在共享笔记中登记该题 goal（看板立刻完整显示所有并发题）
         const challengeTopic = prev?.challengeTopic
             || (type && CTF_SUBAGENT_TYPES.has(String(type).toLowerCase()) ? extractChallengeTopic({ description: req.description, agentType: type }) : '');
@@ -4657,21 +4856,7 @@ export class Agent {
             ...(interactiveRefine ? { refineOnly: true } : {}),
         });
         // 2.6.77：run() 收尾完（状态、进度都记好）时兑现；续跑刚停下的子 Agent 时等它
-        let settle;
-        entry.settled = new Promise(r => { settle = r; });
-        this.subagents.delete(id);
-        this.subagents.set(id, entry);
-        this.pruneSubagents();
-        this.ui.toolPatch?.(call?.id, {
-            agentId: id,
-            subStatus: 'running',
-            ...(interactiveRefine ? { interactiveRefine: true } : {}),
-            ...(entry.userTurns ? { userTurns: entry.userTurns } : {}),
-            ...(entry.pendingSync ? { pendingSync: true } : {}),
-        });
-        if (delegateItem)
-            this._emitSubEvent({ kind: 'item', agentId: id, callId: call.id, item: delegateItem });
-        this._emitSubEvent({ kind: 'meta', agentId: id, callId: call.id, meta: this._subagentMeta(entry) });
+        const settle = this.#registerChild(entry, delegateItem);
         const deadEndBrief = !prev && (req.raceGroup || challengeTopic || this.isFlagFirstMode())
             ? this.root.deadEnds.formatSubagentBrief({ topic: challengeTopic || '' })
             : '';
@@ -4701,207 +4886,7 @@ export class Agent {
         sub._raceGroup = raceReg.group;
         if (raceReg.alreadyWon && raceReg.winner)
             entry.raceWinner = raceReg.winner;
-        // 跑在本机模型上的子 agent 另有一个更小的上限（默认 1）：本机引擎一次只算一个请求，
-        // 几个子 agent 交替发请求会冲掉 KV 前缀缓存，每一步都要整段重算，反而更慢
-        const onLocalEngine = isLocalRuntime(sub.provider?.r);
-        const run = async () => {
-            let release;
-            let warnTimer, urgentTimer, hardTimer;
-            try {
-                const permit = this.acquireSubagent(sub, onLocalEngine, ac.signal);
-                release = typeof permit === 'function' ? permit : await permit;
-                ac.signal.throwIfAborted();
-                if (permit !== release) sub.ui.status(null);
-                // 0.99.54：后台批量派发子 Agent（如一次派 10 个做题子 Agent）时错峰启动（间隔 260~380ms），消除同毫秒并发 TLS 握手冲击系统代理连接池
-                if (background && !onLocalEngine && !ac.signal.aborted) {
-                    const now = Date.now();
-                    const gap = 260 + Math.floor(Math.random() * 120);
-                    const nextSlot = Math.max(now, (this._lastBgLaunchAt ?? 0) + gap);
-                    this._lastBgLaunchAt = nextSlot;
-                    if (nextSlot > now) {
-                        sub.ui.status('错峰建立连接…');
-                        await sleep(nextSlot - now, ac.signal).catch(() => { });
-                        sub.ui.status(null);
-                    }
-                }
-                // 0.99.28：子 Agent 墙钟看门狗（从真正拿到并发槽位开始计时；75% 时发柔和收尾提醒，100% 仅中止该子 Agent，绝不拖死主会话与兄弟子 Agent）
-                const rawTimeout = req.timeoutMs !== undefined
-                    ? req.timeoutMs
-                    : (typeof this.o.subagentTimeoutMs === 'function' ? this.o.subagentTimeoutMs() : this.o.subagentTimeoutMs);
-                const timeoutMs = rawTimeout !== undefined
-                    ? Number(rawTimeout)
-                    : (onLocalEngine ? 0 : background ? SUBAGENT_BG_TIMEOUT_MS : SUBAGENT_FG_TIMEOUT_MS);
-                if (timeoutMs > 0) {
-                    // 2.6.13：时限只算“真正干活”的时间。以前限流 / 过载的退避重试、断网冷却（1.1.3）、等你点权限确认都算在里面——
-                    // 一次派 10 个子 Agent 撞上 GLM 并发限流时，不少子 Agent 的时限在等待里就耗光了（实际使用记录：一场比赛 7 次到时）。
-                    // 计时器到点先看扣掉等待后用了多久，不够就顺延；总墙钟最多到时限的 3 倍，避免无限拖
-                    const runStart = Date.now();
-                    const pausedOf = () => (typeof sub.pausedTotal === 'function' ? sub.pausedTotal() : Number(sub.pausedMs) || 0);
-                    const pausedBase = pausedOf();
-                    const activeMs = () => Date.now() - runStart - Math.max(0, pausedOf() - pausedBase);
-                    const ceiling = runStart + timeoutMs * 3;
-                    const armAt = (budget, fire, set) => {
-                        const t = setTimeout(() => {
-                            if (ac.signal.aborted) return;
-                            const left = budget - activeMs();
-                            if (left > 50 && Date.now() + left < ceiling)
-                                return armAt(budget, fire, set);
-                            fire();
-                        }, Math.max(20, budget - activeMs()));
-                        t.unref?.();
-                        set(t);
-                    };
-                    armAt(Math.max(80, Math.floor(timeoutMs * 0.75)), () => sub.pendingNotes.push(`[Time budget notice: you have used ~75% of your ${Math.round(timeoutMs / 1000)}s sub-task time budget. Synthesize your verified findings into a concise report now instead of starting new lengthy probes.]`), t => { warnTimer = t; });
-                    if (timeoutMs >= 2_000)
-                        armAt(Math.floor(timeoutMs * 0.9), () => sub.pendingNotes.push(`[URGENT time budget notice: ~90% of your ${Math.round(timeoutMs / 1000)}s sub-task time budget is gone (~${Math.max(1, Math.round((timeoutMs * 0.1) / 1000))}s left). Do NOT start new slow commands — record any key evidence in Notes and write your final report immediately.]`), t => { urgentTimer = t; });
-                    armAt(timeoutMs, () => {
-                        entry.timedOut = true;
-                        ac.abort();
-                    }, t => { hardTimer = t; });
-                }
-                if (ac.signal.aborted) throw new Error('aborted');
-                // 1.1.3：网络 / 服务端一时不通（代理抖动、TLS 断流、服务过载）导致子 Agent 自己的重连用完而失败时，
-                // 冷却一会儿（带随机错开，别让一批子 Agent 同时冲上去）从断点接着做，最多两次 —— 以前直接判失败，
-                // 一次一两分钟的网络抖动就让同时跑的一批子 Agent 全挂（用户截图 10 个挂 9 个），只能手动续跑
-                if (entry.assignment && !this.root.team?.currentAssignment(entry.assignment))
-                    throw new Error('排队期间任务已变更，已取消旧分工');
-                const loopResuming = async () => {
-                    for (let attempt = 0;; attempt++) {
-                        try {
-                            return await sub.loop(ac.signal);
-                        }
-                        catch (e) {
-                            if (ac.signal.aborted || attempt >= SUB_NET_RESUMES || !isTransientFailure(e))
-                                throw e;
-                            const wait = Math.round((this.o.subResumeBaseMs ?? SUB_RESUME_BASE_MS) * (attempt + 1) * (0.7 + 0.6 * Math.random()));
-                            const why = String(e?.message ?? e).split(/[：:\n]/)[0].slice(0, 60);
-                            this.ui.info(`子 Agent「${entry.description}」网络或服务暂时不通（${why}），${Math.round(wait / 1000)} 秒后从断点接着做（第 ${attempt + 1} 次）`);
-                            entry.resumes = attempt + 1;
-                            if (typeof sub.beginPause === 'function' && typeof sub.endPause === 'function') {
-                                sub.beginPause();
-                                try {
-                                    await sleep(wait, ac.signal);
-                                }
-                                finally {
-                                    sub.endPause();
-                                }
-                            }
-                            else {
-                                sub.pausedMs = (sub.pausedMs ?? 0) + wait;
-                                await sleep(wait, ac.signal);
-                            }
-                            sub.midRetries = sub.incompleteRetries = 0;
-                        }
-                    }
-                };
-                let outcome = await loopResuming();
-                // SubagentStop hook：退出码 2 时把原因交给子 agent，让它接着做（最多 3 次）
-                for (let n = 0; outcome === 'done' && n < 3 && this.hooks?.has('SubagentStop', entry.type) && !ac.signal.aborted; n++) {
-                    const r = await this.hooks.run('SubagentStop', { subagent_type: entry.type, description: entry.description, agent_id: id, report: lastAssistantText(sub.messages).slice(0, 20_000), stop_hook_active: n > 0 }, ac.signal);
-                    r.errors.forEach(e => this.ui.warn(e));
-                    if (!r.block || ac.signal.aborted) break;
-                    this.ui.info(`SubagentStop hook 要求子 Agent 继续：${r.block.slice(0, 200)}`);
-                    sub.messages.push({ role: 'user', kind: 'hook', content: [{ type: 'text', text: `[SubagentStop hook feedback: the task is not finished yet]\n${r.block}` }] });
-                    outcome = await sub.loop(ac.signal);
-                }
-                const raceWinner = raceReg.active ? this.root.raceCoordinator.winnerIfLost(raceReg.group, id) : null;
-                entry.status = entry.timedOut
-                    ? 'timeout'
-                    : raceWinner
-                        ? 'race_cancelled'
-                        : ac.signal.aborted
-                            ? 'stopped'
-                            : sub.blockedReport
-                                ? 'blocked'
-                                : outcome === 'done'
-                                    ? (interactiveRefine && !entry._hadExecUserTurn ? 'awaiting_user' : 'done')
-                                    : 'limited';
-                if (raceWinner)
-                    entry.raceWinner = raceWinner;
-                if (raceReg.active && entry.status === 'done' && !ac.signal.aborted) {
-                    const finalTxt = lastAssistantText(sub.messages);
-                    this.root.raceCoordinator.checkText(raceReg.group, id, finalTxt, { formats: this.root.o.flagFormats?.() });
-                    if (req.winOn === 'first_done')
-                        this.root.raceCoordinator.noteCompleted(raceReg.group, id);
-                }
-                if (entry.status === 'awaiting_user')
-                    this.ui.info?.(`子 Agent「${entry.description}」已整理好待细化问题，点击卡片「对话」可直接与它沟通确认需求`);
-            }
-            catch (e) {
-                const raceWinner = raceReg.active ? this.root.raceCoordinator.winnerIfLost(raceReg.group, id) : null;
-                if (raceWinner) {
-                    entry.status = 'race_cancelled';
-                    entry.raceWinner = raceWinner;
-                }
-                else {
-                    entry.status = entry.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : 'failed';
-                }
-                entry.error = formatFailureDetail(e, {
-                    aborted: ac.signal.aborted,
-                    timedOut: entry.timedOut,
-                    defaultAbort: 'sub-agent stopped by user',
-                });
-                entry.errorMeta = {
-                    status: Number(e?.status ?? e?.statusCode ?? 0) || undefined,
-                    code: typeof e?.code === 'string' ? e.code : undefined,
-                    category: typeof e?.category === 'string' ? e.category : undefined,
-                };
-            }
-            finally {
-                clearTimeout(warnTimer);
-                clearTimeout(urgentTimer);
-                clearTimeout(hardTimer);
-                release?.();
-                entry.abort = sub.abort = undefined;
-                entry.liveStatus = null;
-                subSink.flush();
-                addUsage(this.usage, sub.usage);
-                entry.finished = Date.now();
-                entry.result = entry.status === 'race_cancelled' && entry.raceWinner
-                    ? formatRaceLostNote(entry.raceWinner, raceReg.group)
-                    : lastAssistantText(sub.messages);
-                if (raceReg.active)
-                    this.root.raceCoordinator.unregister(raceReg.group, id);
-                this._ensureFinalAssistantLogged(entry, entry.result);
-                if (entry.status === 'failed' && entry.error) {
-                    const errItem = appendSubChatEntry(entry, { kind: 'notice', level: 'error', text: entry.error });
-                    if (errItem)
-                        this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: errItem });
-                }
-                // 只在它正常做完时做（停掉 / 超时 / 失败的收口路径一字不动）
-                entry.closeout = '';
-                if (entry.status === 'done' && this.sentinelToolsOn) {
-                    try {
-                        entry.closeout = closeoutNote({ home: PATHS.home, startedAt: entry.started, type: entry.type, label: `${entry.type}「${entry.description}」` });
-                    }
-                    catch { entry.closeout = ''; }
-                }
-                entry.lastToolTail = latestSubagentToolTail(sub.messages);
-                if (sub.turnChanges?.size && sub.turnChanges !== this.turnChanges)
-                    entry.salvagedFiles = [...sub.turnChanges.keys()].slice(0, 12);
-                this.syncTeamAssignment(entry);
-                this._recordSubArtifact(entry, sub);
-                const art = this.subArtifacts.get(entry.id);
-                if (art?.flags?.length)
-                    entry.salvagedFlags = art.flags.slice(0, 8);
-                const rawSubNotes = this._subNotes.get(entry.id);
-                const subNoteItems = Array.isArray(rawSubNotes) ? rawSubNotes : (rawSubNotes?.added ?? []);
-                if (subNoteItems.length)
-                    entry.salvagedNotes = subNoteItems.slice(-8).map(n => `[${n.kind}/${n.status}] ${n.text}${n.evidence ? ` (${n.evidence})` : ''}`);
-                const rawSubTrace = this._subTrace.get(entry.id);
-                const subTraceItems = (Array.isArray(rawSubTrace) ? rawSubTrace : (rawSubTrace?.added ?? [])).filter(t => t.status === 'live');
-                if (subTraceItems.length)
-                    entry.salvagedTraces = subTraceItems.slice(-8).map(t => `[${t.id}] ${t.host} ${t.loc}${t.purpose ? ` (${t.purpose})` : ''}`);
-                this.ui.toolPatch?.(entry.callId, {
-                    agentId: entry.id,
-                    subStatus: entry.status,
-                    userTurns: entry.userTurns || 0,
-                    pendingSync: Boolean(entry.pendingSync),
-                });
-                this._emitSubEvent({ kind: 'meta', agentId: entry.id, callId: entry.callId, meta: this._subagentMeta(entry) });
-                settle();
-            }
-        };
+        const run = () => this.#driveChild(entry, subSink, settle, req, { background, raceReg });
         if (!background) {
             sub.turnChanges = this.turnChanges; // 子 agent 改的文件也进本轮检查点
             const forward = () => ac.abort();
@@ -4957,17 +4942,7 @@ export class Agent {
     }
     /** 后台子 agent 结束：更新界面上那一步、记下改动、把报告排给模型 */
     backgroundFinished(e, call, changes) {
-        if (changes.size) {
-            if (this.turnChanges) {
-                for (const [p, before] of changes)
-                    if (!this.turnChanges.has(p))
-                        this.turnChanges.set(p, before);
-            }
-            else {
-                const cp = this.saveCheckpoint(changes);
-                void this.recordAfterState(cp, [...changes.keys()]).catch(() => { });
-            }
-        }
+        this.#mergeChildChanges(changes);
         const secs = Math.max(1, Math.round(((e.finished ?? Date.now()) - e.started) / 1000));
         // 2.7.0：interactive_refine 后台子 Agent 完成初步拆解后进入 awaiting_user，不判失败
         if (e.status === 'awaiting_user') {
@@ -5269,37 +5244,14 @@ export class Agent {
         const fallback = opts.fallback && typeof opts.fallback === 'object' ? opts.fallback : null;
         let { entry, artifact } = this.findSubagent(ref);
         // 刚点停止、正在收尾的子 Agent：最多等 10 秒停稳再直接续聊
-        if (entry?.status === 'running' && entry.abort?.signal?.aborted && entry.settled) {
-            const giveUp = new AbortController();
-            try {
-                await Promise.race([entry.settled, sleep(10_000, giveUp.signal).catch(() => { })]);
-            }
-            finally {
-                giveUp.abort();
-            }
-        }
+        if (entry?.status === 'running' && entry.abort?.signal?.aborted && entry.settled)
+            await this.#awaitStopped(entry, 10_000);
         // 分支 1：子 Agent 正在运行中 → 直接向该子 Agent 注入实时插话（steerQueue）
         if (entry?.status === 'running' && entry.agent) {
             const framed = formatDirectUserSubagentPrompt(clean, { refineOnly, isSteer: true });
             const steered = entry.agent.steer([{ type: 'text', text: framed }]);
             if (steered) {
-                if (!refineOnly)
-                    entry._hadExecUserTurn = true;
-                recordUserRefinement(entry, clean, { refineOnly, steered: true });
-                const userItem = appendSubChatEntry(entry, {
-                    kind: 'user',
-                    text: clean,
-                    steered: true,
-                    ...(refineOnly ? { refineOnly: true } : {}),
-                });
-                this.ui.toolPatch?.(entry.callId, {
-                    agentId: entry.id,
-                    userTurns: entry.userTurns,
-                    pendingSync: true,
-                });
-                if (userItem)
-                    this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...userItem } });
-                this._emitSubEvent({ kind: 'meta', agentId: entry.id, callId: entry.callId, meta: this._subagentMeta(entry) });
+                this.#publishChild(entry, this.#refinement(entry, clean, refineOnly, true));
                 return { ok: true, mode: 'steered', agentId: entry.id, callId: entry.callId, status: entry.status, userTurns: entry.userTurns };
             }
         }
@@ -5397,133 +5349,16 @@ export class Agent {
                 content: [{ type: 'text', text: 'Understood. I have the prior task context and findings ready for the user\'s follow-up.' }],
             });
         }
-        sub.parent = this;
-        sub.subId = id;
-        sub.roleLabel = type;
-        sub.sessionRules = this.sessionRules;
-        sub.mode = this.mode;
-        sub.web = this.web;
+        this.#linkChild(sub, target);
         sub.abort = ac;
         if (target.challengeTopic)
             sub.challengeTopic = target.challengeTopic;
         const framed = formatDirectUserSubagentPrompt(clean, { refineOnly, isSteer: false });
         sub.messages.push({ role: 'user', content: [{ type: 'text', text: framed }] });
         target.agent = sub;
-        let settle;
-        target.settled = new Promise(r => { settle = r; });
-        this.subagents.delete(id);
-        this.subagents.set(id, target);
-        this.pruneSubagents();
-        recordUserRefinement(target, clean, { refineOnly, steered: false });
-        const userItem = appendSubChatEntry(target, {
-            kind: 'user',
-            text: clean,
-            ...(refineOnly ? { refineOnly: true } : {}),
-        });
-        this.ui.toolPatch?.(callId, {
-            agentId: id,
-            subStatus: 'running',
-            userTurns: target.userTurns,
-            pendingSync: true,
-        });
-        if (userItem)
-            this._emitSubEvent({ kind: 'item', agentId: id, callId, item: { ...userItem } });
-        this._emitSubEvent({ kind: 'meta', agentId: id, callId, meta: this._subagentMeta(target) });
-        const changes = new Map();
-        sub.turnChanges = changes;
-        const onLocalEngine = isLocalRuntime(sub.provider?.r);
-        const turnStarted = Date.now();
-        const runDirect = async () => {
-            let release;
-            let hardTimer;
-            try {
-                const permit = this.acquireSubagent(sub, onLocalEngine, ac.signal);
-                release = typeof permit === 'function' ? permit : await permit;
-                ac.signal.throwIfAborted();
-                if (permit !== release) sub.ui.status(null);
-                const rawTimeout = opts.timeoutMs !== undefined
-                    ? opts.timeoutMs
-                    : (typeof this.o.subagentTimeoutMs === 'function' ? this.o.subagentTimeoutMs() : this.o.subagentTimeoutMs);
-                const timeoutMs = rawTimeout !== undefined ? Number(rawTimeout) : (onLocalEngine ? 0 : SUBAGENT_FG_TIMEOUT_MS);
-                if (timeoutMs > 0) {
-                    hardTimer = setTimeout(() => {
-                        target.timedOut = true;
-                        ac.abort();
-                    }, timeoutMs);
-                    hardTimer.unref?.();
-                }
-                if (target.assignment && !this.root.team?.currentAssignment(target.assignment))
-                    throw new Error('排队期间任务已变更，已取消旧分工');
-                const outcome = await sub.loop(ac.signal);
-                target.status = target.timedOut
-                    ? 'timeout'
-                    : ac.signal.aborted
-                        ? 'stopped'
-                        : sub.blockedReport
-                            ? 'blocked'
-                            : outcome === 'done'
-                                ? (refineOnly ? 'awaiting_user' : 'done')
-                                : 'limited';
-            }
-            catch (e) {
-                target.status = target.timedOut ? 'timeout' : ac.signal.aborted ? 'stopped' : 'failed';
-                target.error = formatFailureDetail(e, {
-                    aborted: ac.signal.aborted,
-                    timedOut: target.timedOut,
-                    defaultAbort: 'sub-agent stopped by user',
-                });
-            }
-            finally {
-                clearTimeout(hardTimer);
-                release?.();
-                target.abort = sub.abort = undefined;
-                target.liveStatus = null;
-                subSink.flush();
-                addUsage(this.usage, sub.usage);
-                target.finished = Date.now();
-                target.result = lastAssistantText(sub.messages);
-                this._ensureFinalAssistantLogged(target, target.result);
-                if (target.status === 'failed' && target.error) {
-                    const errItem = appendSubChatEntry(target, { kind: 'notice', level: 'error', text: target.error });
-                    if (errItem)
-                        this._emitSubEvent({ kind: 'item', agentId: id, callId, item: { ...errItem } });
-                }
-                else if (target.status === 'stopped') {
-                    const stopItem = appendSubChatEntry(target, { kind: 'notice', level: 'warn', text: '已停止本轮回复，上下文已保留，可继续对话。' });
-                    if (stopItem)
-                        this._emitSubEvent({ kind: 'item', agentId: id, callId, item: { ...stopItem } });
-                }
-                if (changes.size) {
-                    target.salvagedFiles = [...new Set([...(target.salvagedFiles ?? []), ...changes.keys()])].slice(0, 16);
-                    if (this.turnChanges) {
-                        for (const [p, before] of changes)
-                            if (!this.turnChanges.has(p))
-                                this.turnChanges.set(p, before);
-                    }
-                    else if (typeof this.saveCheckpoint === 'function') {
-                        const cp = this.saveCheckpoint(changes);
-                        void this.recordAfterState?.(cp, [...changes.keys()])?.catch?.(() => { });
-                    }
-                }
-                this.syncTeamAssignment(target);
-                target.lastToolTail = latestSubagentToolTail(sub.messages);
-                target.pendingSync = true;
-                this._recordSubArtifact(target, sub);
-                const elapsed = Math.max(1, target.finished - turnStarted);
-                this.ui.toolPatch?.(callId, {
-                    agentId: id,
-                    subStatus: target.status,
-                    userTurns: target.userTurns,
-                    pendingSync: true,
-                    ...(target.status === 'awaiting_user' ? { display: `待你细化 · 已对话 ${target.userTurns} 轮` } : target.status === 'done' ? { display: `已细化 ${target.userTurns} 轮 · ${String(target.result ?? '').length} 字` } : {}),
-                    lastDirectMs: elapsed,
-                });
-                this._emitSubEvent({ kind: 'meta', agentId: id, callId, meta: this._subagentMeta(target) });
-                settle();
-                try { opts.onSettled?.(target); } catch { }
-            }
-        };
-        const done = runDirect();
+        const settle = this.#registerChild(target, this.#refinement(target, clean, refineOnly));
+        sub.turnChanges = new Map();
+        const done = this.#driveChild(target, subSink, settle, opts, { direct: true });
         return { ok: true, mode: 'resumed', agentId: id, callId, status: 'running', userTurns: target.userTurns, done };
     }
     buildSubagentSyncBrief(ref, fallback = null) {
