@@ -7,7 +7,8 @@ import { call, onEvent } from './api.js';
 import { currentRunTool, recordVisibleUpdate, runObservation } from './run-observation.js';
 import { activeComputer, computerAction, computerStep } from './computer-status.js';
 import { S, currentLoc, currentView, emit, makeView, on } from './state.js';
-import { ago, clear, debounce, dismiss, enter, fmtElapsed, fmtTokens, h, icon, iconBtn, isRemote, locLabel, locName, modelLabel } from './dom.js';
+import { updateViewItem } from './task-index.js';
+import { clear, debounce, dismiss, enter, fmtElapsed, fmtTokens, h, icon, iconBtn, isRemote, locLabel, locName, modelLabel } from './dom.js';
 import { Transcript, TRANSCRIPT_FILTERS, draftVerb, renderDiff, toolName, toolVerb } from './transcript.js';
 import { Composer, MODES } from './composer.js';
 import { Sidebar } from './sidebar.js';
@@ -24,7 +25,7 @@ import { loadAgents, renderWorkflows, runDialog } from './workflows.js';
 import { workspaceMenu } from './remote.js';
 import { confirmDialog, copyText, errorToast, openDialog, promptDialog, showMenu, toast } from './ui.js';
 import { goalDialog, parseGoalArg, renderGoalBar } from './goal.js';
-import { WORKBENCH_DOMAINS, mergeDomainDraft } from './workbench-domains.js';
+import { mergeDomainDraft } from './workbench-domains.js';
 import { CHAT_HOME_CARDS, WORK_DOMAIN_MODES, normalizeWorkDomain, normalizeWorkspaceMode } from './workspace-mode.js';
 import { openHomeBrief } from './home-brief.js';
 import { createStartWorkspace } from './start-workspace.js';
@@ -773,15 +774,23 @@ function swapDraft(next) {
     persistDrafts(leaving);
     refreshDraftNotice?.();
 }
+const navigation = {
+    go: screen => go(screen),
+    settings: page => openSettings(page),
+    openAppearance: openStudioAppearance,
+    toggleTheme: () => void act(async () => {
+        const dark = document.documentElement.dataset.dark === '1';
+        S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' });
+    }),
+};
 const sidebar = new Sidebar({
+    ...navigation,
     afterRender: () => rail.render(),
     open: id => void openSession(id),
     newSession: loc => void newSession(loc),
     newWorktree: loc => void newWorktree(loc),
     pickProject: () => void pickProject(),
     search: () => openSearch(),
-    go: screen => go(screen),
-    settings: page => openSettings(page),
     rename: id => void rename(id),
     pin: id => void pin(id),
     fork: id => void fork(id),
@@ -795,11 +804,6 @@ const sidebar = new Sidebar({
         S.prefs = await call('project.forget', loc);
         renderAll();
     }),
-    toggleTheme: () => void act(async () => {
-        const dark = document.documentElement.dataset.dark === '1';
-        S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' });
-    }),
-    openAppearance: anchor => openStudioAppearance(anchor),
     hide: () => setSidebar(false),
     restart: () => void restartForUpdate(),
     setGroupBy: g => void act(async () => {
@@ -813,6 +817,7 @@ const sidebar = new Sidebar({
 // 侧栏的构造函数不调 render，所以 rail 放在它后面声明是安全的（afterRender 第一次触发时 rail 已经有了）
 // 0.99.12：最左边的常驻图标栏（全局入口），侧栏只放会话
 const rail = new Rail({
+    ...navigation,
     toolContext: () => ({
         area: currentWorkspaceMode() === 'chat' ? 'daily' : currentWorkDomain(),
         canConfigure: S.screen === 'home' || !!currentView(),
@@ -824,27 +829,20 @@ const rail = new Rail({
     newSession: () => void newSession(),
     toggleSidebar: () => setSidebar(!sidebarShown()),
     sidebarShown: () => sidebarShown(),
-    go: screen => go(screen),
-    settings: page => openSettings(page),
-    toggleTheme: () => void act(async () => {
-        const dark = document.documentElement.dataset.dark === '1';
-        S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' });
-    }),
-    setAppearance: patch => void act(async () => {
-        S.prefs = await call('prefs.set', patch);
-        applyAppearance(S.prefs);
-    }),
-    openAppearance: anchor => openStudioAppearance(anchor),
+    setAppearance: patch => saveAppearance(patch),
     meMenu: anchor => sidebar.meMenu(anchor, { beside: true }),
     toolSetup: showToolSetup,
 });
+function saveAppearance(patch) {
+    void act(async () => {
+        S.prefs = await call('prefs.set', patch);
+        applyAppearance(S.prefs);
+    });
+}
 function openStudioAppearance(anchor) {
     openStudioThemePopover(anchor || rail.btns.get('theme'), {
         getPrefs: () => S.prefs ?? {},
-        onApply: patch => void act(async () => {
-            S.prefs = await call('prefs.set', patch);
-            applyAppearance(S.prefs);
-        }),
+        onApply: saveAppearance,
         onOpenSettings: () => openSettings('appearance'),
     });
 }
@@ -1109,71 +1107,57 @@ function openTeamWorkbench(tab = 'board', extra = {}) {
         ...extra,
     });
 }
+function showPill(el, label, title, glyph) {
+    if (el.hidden) el.hidden = false;
+    if (el.title !== title) el.title = title;
+    if (el.lastElementChild?.textContent === label) return;
+    el.replaceChildren(h('span', el === subagentsPill ? { class: 'lbl' } : null, label));
+    if (glyph) el.prepend(glyph());
+}
 function syncTeamAndCachePills(v) {
-    const ts = v?.state?.teamSummary;
+    const { teamSummary: ts, cacheSavings: cs, flowState } = v?.state || {};
     if (ts && (ts.active || ts.total > 0 || ts.ralph)) {
-        teamPill.hidden = false;
-        const working = (ts.inProgress || 0) > 0 || ts.ralph?.status === 'active';
-        teamPill.classList.toggle('is-running', working);
-        const lbl = ts.active
-            ? `团队 ${ts.completed || 0}/${ts.total || 0}${ts.autoAdvance ? ' ⚡' : ''}${ts.fileConflicts ? ' ⚠' : ''}`
-            : ts.ralph
-                ? `Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}`
-                : `团队 ${ts.completed || 0}/${ts.total || 0}`;
-        teamPill.replaceChildren(icon('layers'), h('span', null, lbl));
-        teamPill.title = `${ts.name || '多智能体团队'} · 完成 ${ts.completed || 0}/${ts.total || 0}${ts.ready ? ` · ${ts.ready} 就绪` : ''}${ts.autoAdvance ? ' · 全自动波次' : ''}${ts.fileConflicts ? ` · ⚠ ${ts.fileConflicts} 处写冲突` : ''}${ts.ralph ? ` · Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}` : ''}（Alt+T）`;
-    }
-    else {
-        teamPill.hidden = true;
-    }
-    const cs = v?.state?.cacheSavings;
-    if (cs && cs.totalInputTokens > 0 && (cs.isDeepSeek || cs.hitPct >= 20)) {
-        cachePill.hidden = false;
+        teamPill.classList.toggle('is-running', ts.inProgress > 0 || ts.ralph?.status === 'active');
+        const count = `${ts.completed || 0}/${ts.total || 0}`;
+        const ralph = ts.ralph && `Ralph ${ts.ralph.round}/${ts.ralph.maxRounds}`;
+        const label = !ts.active && ralph || `团队 ${count}${ts.active && ts.autoAdvance ? ' ⚡' : ''}${ts.active && ts.fileConflicts ? ' ⚠' : ''}`;
+        const title = [ts.name || '多智能体团队', '完成 ' + count, ts.ready && `${ts.ready} 就绪`,
+            ts.active && ts.review && `${ts.review} 项待复核`, ts.autoAdvance && '全自动波次',
+            ts.fileConflicts && `⚠ ${ts.fileConflicts} 处写冲突`, ralph].filter(Boolean).join(' · ');
+        showPill(teamPill, label, title + '（Alt+T）', () => icon('layers'));
+    } else if (!teamPill.hidden) teamPill.hidden = true;
+    if (cs?.totalInputTokens > 0 && (cs.isDeepSeek || cs.hitPct >= 20)) {
         cachePill.classList.toggle('is-hot', cs.hitPct >= 60);
-        cachePill.replaceChildren(h('span', null, `⚡ 缓存 ${cs.hitPct}%`));
-        cachePill.title = `${cs.isDeepSeek ? 'DeepSeek Prefix Cache' : '前缀缓存'} 命中 ${cs.hitPct}%（${(cs.cacheReadTokens || 0).toLocaleString()} tokens${cs.savedUsd > 0 ? ` · 约省 $${cs.savedUsd.toFixed(4)}` : ''}）— 点击查看轨迹时间线（Alt+J）`;
-    }
-    else {
-        cachePill.hidden = true;
-    }
-    flowStepper.update(v?.state?.flowState, { running: Boolean(v && busy(v)) });
-    dock.classList.toggle('is-agent-running', Boolean(v && busy(v)));
+        const saved = cs.savedUsd > 0 ? ` · 约省 $${cs.savedUsd.toFixed(4)}` : '';
+        const title = `${cs.isDeepSeek ? 'DeepSeek Prefix Cache' : '前缀缓存'} 命中 ${cs.hitPct}%（${(cs.cacheReadTokens || 0).toLocaleString()} tokens${saved}）`;
+        showPill(cachePill, `⚡ 缓存 ${cs.hitPct}%`, title + ' — 点击查看轨迹时间线（Alt+J）');
+    } else if (!cachePill.hidden) cachePill.hidden = true;
+    const running = Boolean(v && busy(v));
+    flowStepper.update(flowState, { running });
+    dock.classList.toggle('is-agent-running', running);
     studioStatusBar.update({
         view: v || null,
-        running: Boolean(v && busy(v)),
-        waiting: Boolean(v?.asks?.size),
+        running, waiting: Boolean(v?.asks?.size),
         loc: currentLoc(),
         version: S.boot?.version || '',
     });
 }
 function syncSubagentsPill(v) {
     const sum = v?.state?.subagentsSummary;
-    const taskCount = v ? v.items.filter(i => i.kind === 'tool' && i.name === 'Task').length : 0;
-    const total = Math.max(sum?.total ?? 0, taskCount);
+    const total = Math.max(sum?.total ?? 0, v?.taskItems.size ?? 0);
     if (!total) {
-        subagentsPill.hidden = true;
+        if (!subagentsPill.hidden) subagentsPill.hidden = true;
         return;
     }
-    const awaiting = sum?.awaitingUser ?? 0;
-    const running = sum?.running ?? 0;
-    const pendingSync = sum?.pendingSync ?? 0;
-    subagentsPill.hidden = false;
-    subagentsPill.classList.toggle('is-wait', awaiting > 0);
-    subagentsPill.classList.toggle('is-sync', awaiting === 0 && pendingSync > 0);
-    const label = awaiting > 0
-        ? `${awaiting} 个待细化`
-        : running > 0
-            ? `子 Agent (${running} 运行)`
-            : pendingSync > 0
-                ? `子 Agent · 待同步`
-                : `子 Agent (${total})`;
-    subagentsPill.replaceChildren(
-        awaiting > 0 ? h('i', { class: 'sc-top-dot' }) : running > 0 ? h('span', { class: 'spinner' }) : icon('message'),
-        h('span', { class: 'lbl' }, label),
-    );
-    subagentsPill.title = awaiting > 0
-        ? `${awaiting} 个子 Agent 正在等你直接对话细化需求，点击立即沟通`
+    const { awaitingUser: waiting = 0, running = 0, pendingSync = 0 } = sum || {};
+    subagentsPill.classList.toggle('is-wait', waiting > 0);
+    subagentsPill.classList.toggle('is-sync', !waiting && pendingSync > 0);
+    const label = waiting ? `${waiting} 个待细化` : running ? `子 Agent (${running} 运行)`
+        : pendingSync ? '子 Agent · 待同步' : `子 Agent (${total})`;
+    const title = waiting ? `${waiting} 个子 Agent 正在等你直接对话细化需求，点击立即沟通`
         : `共 ${total} 个子 Agent${running ? `（${running} 个运行中）` : ''}${pendingSync ? `，${pendingSync} 个有未同步细化结果` : ''} — 点击直接对话`;
+    showPill(subagentsPill, label, title, () => waiting ? h('i', { class: 'sc-top-dot' })
+        : running ? h('span', { class: 'spinner' }) : icon('message'));
 }
 panel = new Panel(() => togglePanel(undefined, false), { mention: p => composer.mention(p), reveal: id => transcript.reveal(id), revealStep: i => transcript.revealStep(i), toggle: tab => togglePanel(tab), openSession: sid => openSession(sid), openChallengeHub: tab => openChallengeHub(challengeHubHooks, tab), exportWp: (topic, quick) => openOrQuickExportWp(topic, quick), chatAgent: taskItem => openSubagentChat(taskItem), openTeam: tab => openTeamWorkbench(tab), openContext: () => openContextHud(), openArch: () => openArchStudio(), openInsights: tab => openInsightsModal(tab), sendCommand: text => void send(text, []), launcher: () => panel.railButton(S.panelTab) ?? panelBtn, onBadgeChange: syncPanelBadge, onResize: (w, save, reason) => workspace?.resize('panel', w, save, reason), onResizing: active => layout.classList.toggle('resizing', Boolean(active)) });
 const challengeHubHooks = {
@@ -2374,7 +2358,7 @@ function renderSession(v) {
     }
     renderTop(v);
     chatFlagTicker.update(v, true);
-    transcript.reset(v.items, !busy(v) && !v.perms.length && !v.questions.length && !v.connecting);
+    transcript.reset(v, !busy(v) && !v.perms.length && !v.questions.length && !v.connecting);
     turnNav.update(v, true);
     turnMarks.paintVisible(transcript.el, turnNav);
     syncStatus(v);
@@ -3866,6 +3850,7 @@ function paletteCommands() {
         { label: '赛题投放 / CTF 平台自动爬题…', icon: 'target', hint: '/ctf · 加新题 / 自动登录做题', run: () => openChallengeHub(challengeHubHooks) },
         ...(v ? [
             { label: '多智能体协作团队工作台（共享 DAG · CAS · 邮箱）…', icon: 'layers', keys: 'Alt+T', hint: '/team · 预设组建 / 派发就绪任务', run: () => openTeamWorkbench('board') },
+            { label: '交接复核 · 验证记录与下游依赖…', icon: 'shield-check', hint: '/team review · 通过或退回', run: () => openTeamWorkbench('deliveries') },
             { label: 'DeepSeek Harness 执行轨迹 · Ralph · 插件内核…', icon: 'pulse', keys: 'Alt+J', hint: '/trajectory · /ralph · 轮次分叉与导出', run: () => openTeamWorkbench('trajectory') },
             { label: 'JANUS Architecture Studio（9 节点运行时拓扑指挥台）…', icon: 'flow', keys: 'Alt+G', hint: '/arch · 实时拓扑 / 规范预言机 / 风险雷达', run: () => openArchStudio() },
             { label: '打开子 Agent 直接对话抽屉（需求细化）…', icon: 'message', keys: 'Alt+A', hint: '/agents · 运行中插话 / 多轮细化', run: () => openSubagentChat() },
@@ -3888,7 +3873,7 @@ function paletteCommands() {
         { label: 'Sapper 离线攻防知识库…', icon: 'book', hint: '/kb · 70+ 条实战卡与现成命令', run: () => openSapperModal('kb') },
         { label: '盲点审计与跨题情报复用…', icon: 'shield', hint: '/blindspot · 零 Token 体检', run: () => openSapperModal('blindspot') },
         { label: '推理验证与多视角调度台…', icon: 'target', hint: '/verify · 能力依赖与独立复核', run: () => openSapperModal('reasoning') },
-        { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: () => void act(async () => (S.prefs = await call('prefs.set', { theme: dark ? 'light' : 'dark' }))) },
+        { label: dark ? '切换到浅色主题' : '切换到深色主题', icon: dark ? 'sun' : 'moon', run: navigation.toggleTheme },
         { label: 'Studio 外观工作室（材质 / 强调色 / 排版 / 密度）…', icon: 'palette', keys: 'Alt+P', hint: '实时浮层调色盘：Studio · Aurora · 纯黑 · 书房', run: () => openStudioAppearance(rail.btns.get('theme')) },
         ...(S.screen === 'session' ? [{ label: focusMode ? '退出专注模式' : '进入专注模式', icon: 'eye', keys: 'F9', run: () => setFocusMode(!focusMode) }] : []),
         { label: '显示/隐藏侧边栏', icon: 'sidebar', keys: 'Ctrl+B', run: () => setSidebar(!sidebarShown()) },
@@ -4241,47 +4226,30 @@ function applyEvent(ev) {
     const isCur = ev.sid === S.current && S.screen === 'session';
     switch (ev.type) {
         case 'item': {
-            const existing = v.byId.get(ev.item.id);
-            if (existing) {
-                Object.assign(existing, ev.item);
-                if (isCur) {
-                    transcript.patch(ev.item.id, ev.item);
-                    if (typeof chatFlagTicker !== 'undefined')
-                        chatFlagTicker.update(v, true);
-                    if (ev.item.kind === 'user' && typeof turnNav !== 'undefined') {
-                        turnNav.update(v, true);
-                        if (turnMarks.count(v.sid)) turnMarks.paintVisible(transcript.el, turnNav);
-                    }
-                    if (ev.item.kind === 'tool' && ev.item.name === 'Task')
-                        syncSubagentsPill(v);
-                }
+            const { item } = ev;
+            const existing = v.byId.get(item.id);
+            const wasTask = v.taskItems.has(item.id);
+            updateViewItem(v, item, existing);
+            if (!isCur) break;
+            if (existing) transcript.patch(item.id, item);
+            else transcript.add(item);
+            chatFlagTicker.update(v, true);
+            if (item.kind === 'user') {
+                turnNav.update(v, true);
+                if (turnMarks.count(v.sid)) turnMarks.paintVisible(transcript.el, turnNav);
             }
-            else {
-                v.items.push(ev.item);
-                v.byId.set(ev.item.id, ev.item);
-                if (isCur) {
-                    transcript.add(ev.item);
-                    if (typeof chatFlagTicker !== 'undefined')
-                        chatFlagTicker.update(v, true);
-                    if (ev.item.kind === 'user' && typeof turnNav !== 'undefined') {
-                        turnNav.update(v, true);
-                        if (turnMarks.count(v.sid)) turnMarks.paintVisible(transcript.el, turnNav);
-                    }
-                    if (ev.item.kind === 'tool' && ev.item.name === 'Task')
-                        syncSubagentsPill(v);
-                }
-            }
+            if (wasTask || v.taskItems.has(item.id)) syncSubagentsPill(v);
             break;
         }
         case 'patch': {
             const it = v.byId.get(ev.id);
-            if (it)
-                Object.assign(it, ev.patch);
+            const wasTask = v.taskItems.has(ev.id);
+            if (it) updateViewItem(v, ev.patch, it);
             if (isCur) {
                 transcript.patch(ev.id, ev.patch);
                 if (typeof chatFlagTicker !== 'undefined')
                     chatFlagTicker.update(v, true);
-                if (it?.name === 'Task' && ('subStatus' in (ev.patch ?? {}) || 'userTurns' in (ev.patch ?? {}) || 'pendingSync' in (ev.patch ?? {}))) {
+                if (wasTask !== v.taskItems.has(ev.id) || (wasTask && ('subStatus' in ev.patch || 'userTurns' in ev.patch || 'pendingSync' in ev.patch))) {
                     syncSubagentsPill(v);
                     panel.update();
                 }

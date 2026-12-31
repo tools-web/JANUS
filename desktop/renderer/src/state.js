@@ -1,3 +1,5 @@
+import { indexConversation } from './task-index.js';
+
 export const S = {
     boot: null,
     prefs: null,
@@ -17,7 +19,7 @@ export const S = {
     agents: [],
 };
 export function makeView(sid, state, items, perms = [], questions = []) {
-    return { sid, state, items, byId: new Map(items.map(i => [i.id, i])), perms, questions, queue: [] };
+    return { sid, state, ...indexConversation(items), perms, questions, queue: [] };
 }
 export const currentView = () => (S.screen === 'session' && S.current ? S.views.get(S.current) ?? null : null);
 /** 当前的工作位置：打开的会话的项目，否则首屏选中的项目 */

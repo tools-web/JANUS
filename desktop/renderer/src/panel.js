@@ -15,7 +15,6 @@ import { confirmDialog, errorToast, openDialog, promptDialog, showMenu, toast } 
 import { highlight, markdown } from './markdown.js';
 import { agentInfo } from './workflows.js';
 import { openSettings } from './settings-gateway.js';
-import { indexChildrenByParent } from './task-index.js';
 import { OcrReviewSection } from './ocr-review.js';
 import { domainForWorkflow, orderActivityTabs } from './workbench-domains.js';
 import { autoFollowTarget, workbenchNavigation } from './workbench-tabs.js';
@@ -813,8 +812,6 @@ const ST_TEXT = { starting: '启动中', running: '运行中', resumed: '断点�
 function statusPill(s, text) {
     return h('span', { class: `stp s-${s}` }, h('i'), text ?? ST_TEXT[s] ?? s);
 }
-/** 被拦下 / 带可疑内容的步数（记录页的角标） */
-const blockedCount = (v) => (v ? v.items.filter(i => i.kind === 'tool' && (i.approval?.denied || i.flag)).length : 0);
 export function calcPanelDragWidth({ clientX, rightEdge, viewportWidth, minWidth = 300, maxWidth = 880, minMainWidth = 340 } = {}) {
     const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1280;
     const edge = Number.isFinite(rightEdge) && rightEdge > 0 ? rightEdge : vw;
@@ -2309,12 +2306,11 @@ export class Panel {
                 this.hooks?.openTeam ? h('button', { class: 'btn sm ghost', onclick: () => this.hooks.openTeam('trajectory') }, icon('pulse'), '轨迹 / Ralph') : null,
             ),
         );
-        const tasks = v.items.filter(i => i.kind === 'tool' && i.name === 'Task');
+        const tasks = [...v.taskItems.values()];
         if (!tasks.length) {
             this.body.replaceChildren(sub, teamDock, h('div', { class: 'empty' }, '这条会话还没有派出子 Agent。', h('br'), h('br'), '大范围调研、独立的小任务、代码审查时，JANUS 会把事情交给子 Agent（可以几个并行），也可点上方「组建团队」编排共享任务 DAG。'));
             return;
         }
-        const childrenByParent = indexChildrenByParent(v.items);
         const running = tasks.filter(t => t.status === 'running').length;
         const failedTasks = tasks.filter(t => t.status === 'error' || t.status === 'stopped' || t.isError);
         const extractResumeId = out => String(out ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || '';
@@ -2358,7 +2354,7 @@ export class Panel {
         this.body.replaceChildren(sub, teamDock, head, ...[...tasks].reverse().map(t => {
             const input = (t.input ?? {});
             const a = agentInfo(input.subagent_type || 'explore');
-            const kids = [...(childrenByParent.get(t.id)?.values() ?? [])];
+            const kids = [...(v.childrenByParent.get(t.id)?.values() ?? [])];
             const open = this.openAgents.has(t.id);
             const isFailed = t.status === 'error' || t.status === 'stopped' || Boolean(t.isError);
             const resumeId = extractResumeId(t.output);

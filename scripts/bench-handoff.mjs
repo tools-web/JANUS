@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { Agent } from '../src/agent.js';
+import { makeView } from '../desktop/renderer/src/state.js';
+import * as index from '../desktop/renderer/src/task-index.js';
 import { makeAgentTeamTool } from '../src/tools/agent-team.js';
 
 function toolBytes({ name, description, schema }) {
@@ -40,6 +42,30 @@ function setup(home) {
         deliverables: [id + '.json'], resultSummary: id + ' ' + '接口说明 '.repeat(96) });
     assert.equal(team.snapshot().stats.ready, 33);
     return { parent, team, count: () => calls, worker: () => workerTool };
+}
+
+// One session, 100 Task cards with twelve child tools each. Include the initial index build.
+function historyLookup(timings) {
+    const items = Array.from({ length: 10000 }, (_, id) => {
+        const pos = id % 100;
+        if (!pos) return { id: 'p' + id, kind: 'tool', name: 'Task' };
+        if (pos <= 12) return { id, kind: 'tool', name: 'Read', parentId: 'p' + (id - pos) };
+        return { id, kind: 'assistant' };
+    });
+    const open = () => {
+        const view = makeView('fixture', {}, items);
+        const children = view.childrenByParent ?? index.indexChildrenByParent(items);
+        assert.equal(children.size, 100);
+        return view;
+    };
+    const view = open();
+    const refresh = () => {
+        const cards = view.taskItems ? [...view.taskItems.values()] : items.filter(t => t.kind === 'tool' && t.name === 'Task');
+        const children = view.childrenByParent ?? index.indexChildrenByParent(items);
+        assert.equal(cards.length, 100);
+        assert.equal(cards.reduce((n, card) => n + children.get(card.id).size, 0), 1200);
+    };
+    return { unit: 'ms / index lookup without DOM', open: timings(open, 2), refresh: timings(refresh, 20) };
 }
 
 function fanOut(home) {
@@ -87,5 +113,5 @@ export async function measureHandoff(home, timings) {
     }
     samples.sort((a, b) => a - b);
     return { unit: 'ms / 32 workers', workers: 32, concurrency: 4, samples: samples.length, errors: 0,
-        down400: fanOut(home), up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
+        history: historyLookup(timings), down400: fanOut(home), up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
 }

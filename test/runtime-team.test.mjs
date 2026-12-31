@@ -596,3 +596,27 @@ test('large fan-out stays discoverable with bounded notices, status pages and wa
     assert.doesNotMatch(tm.renderBoardPrompt(), /\[D0 v1\] \(READY/);
     assert.equal(tm.buildWaveDispatchPrompt().dispatchIds[0], rows[wave.dispatchIds.length].id);
 });
+
+test('a session indexes task cards and child tools once, including replays and reparenting', async () => {
+    const { makeView } = await import('../desktop/renderer/src/state.js');
+    const { updateViewItem } = await import('../desktop/renderer/src/task-index.js');
+    const card = { id: 'a', kind: 'tool', name: 'Task' };
+    const child = { id: 'x', kind: 'tool', name: 'Read', parentId: 'a' };
+    const v = makeView('one', {}, [card, child, { kind: 'user', id: 'u' }]);
+    const other = makeView('two', {}, []);
+    assert.equal(v.taskItems.size, 1);
+    assert.equal(v.childrenByParent.get('a').get('x'), child);
+    updateViewItem(v, { ...card, status: 'done' });
+    assert.equal(v.items.length, 3);
+    assert.equal(v.taskItems.get('a'), card);
+    assert.equal(card.status, 'done');
+    updateViewItem(v, { id: 'b', kind: 'tool', name: 'Task' });
+    updateViewItem(v, { parentId: 'b', name: 'Task' }, child);
+    assert.equal(v.childrenByParent.has('a'), false);
+    assert.equal(v.childrenByParent.get('b').get('x'), v.byId.get('x'));
+    assert.equal(v.taskItems.size, 3);
+    updateViewItem(v, { name: 'Read', parentId: null }, child);
+    assert.equal(v.childrenByParent.size, 0);
+    assert.deepEqual([...v.taskItems.keys()], ['a', 'b']);
+    assert.equal(other.taskItems.size + other.childrenByParent.size, 0);
+});

@@ -3,7 +3,6 @@ import { markdown } from './markdown.js';
 import { settleReply, streamReply } from './transcript-stream.js';
 import { copyText, viewImage } from './ui.js';
 import { agentChip, agentInfo, workflowCard } from './workflows.js';
-import { addChildToIndex, indexChildrenByParent } from './task-index.js';
 import { attachmentLabel } from './attachment-display.js';
 import { appendRoutineNotice, replaceNoticeNode, routineNotice } from './notice-bundle.js';
 import { computerAction, computerStep, computerStepDetail } from './computer-status.js';
@@ -265,12 +264,12 @@ export class Transcript {
             }
         });
     }
-    reset(items, restoreReceipt = !this.a.isRunning()) {
+    reset({ items, childrenByParent }, restoreReceipt = !this.a.isRunning()) {
         this.el.textContent = '';
         this.els.clear();
         this.items.clear();
         this.itemList = items.slice();
-        this.childrenByParent = indexChildrenByParent(items);
+        this.childrenByParent = childrenByParent;
         this.groups.clear();
         this.groupList = [];
         this.dirtyGroups.clear();
@@ -678,7 +677,6 @@ export class Transcript {
         if (!this.items.has(it.id))
             this.itemList.push(it);
         this.items.set(it.id, it);
-        addChildToIndex(this.childrenByParent, it);
         if (it.kind === 'changes')
             this.changeTs.push(it.ts);
         if (it.kind === 'assistant' || it.kind === 'user' || (it.kind === 'notice' && it.level === 'error'))

@@ -195,7 +195,7 @@ async function check() {
             await p.waitForTimeout(360);
         };
         if (deliveries) {
-            await require('./smoke-deliveries.cjs').check({ p, action, resize, capture: captures ? capture : async () => {} });
+            await require('./smoke-deliveries.cjs').check({ app, p, action, resize, capture: captures ? capture : async () => {} });
             assert.deepEqual(errors, []);
             return;
         }

@@ -34,12 +34,19 @@ exports.seed = async home => {
     team.failTask('T8', { reason: '缺少高对比度主题样例。' });
 };
 
-exports.check = async ({ p, action, resize, capture }) => {
+exports.check = async ({ app, p, action, resize, capture }) => {
     await resize(1440, 880);
     await p.locator('.start-row[data-session]').first().click();
     await p.locator('.ops-cockpit').waitFor();
     await p.locator('.oc-review').click({ timeout: 4000 });
     await p.locator('.tw-delivery').waitFor();
+    await p.keyboard.press('Escape');
+    await p.locator('.tw-delivery').waitFor({ state: 'detached' });
+    await p.keyboard.press('Control+k');
+    const search = p.locator('.cc-window input');
+    await search.fill('交接复核');
+    await p.locator('.cc-window [role=option]').filter({ hasText: '交接复核' }).first().click({ timeout: 3800 });
+    await p.locator('.tw-delivery').waitFor({ timeout: 3800 });
     await p.keyboard.press('Escape');
     await p.locator('.tw-delivery').waitFor({ state: 'detached' });
     await p.keyboard.press('Alt+t');
@@ -112,5 +119,40 @@ exports.check = async ({ p, action, resize, capture }) => {
     assert.equal(await btn('定位任务').count(), 0);
     await p.keyboard.press('Escape');
     await root.waitFor({ state: 'detached' });
-    console.log('OK: review queue, proof, keyboard, scoped drafts, dependency navigation, approval and return at 540/1400');
+    await checkHeader(app, p);
+    console.log('OK: live header, review queue, proof, keyboard, scoped drafts, dependency navigation, approval and return at 540/1400');
 };
+
+async function checkHeader(app, p) {
+    const data = await p.evaluate(async () => {
+        const { sid, state } = (await import('./src/state.js')).currentView();
+        return { sid, state: { ...state, teamSummary: { active: true, completed: 3, total: 8, review: 2 },
+            cacheSavings: { isDeepSeek: true, totalInputTokens: 1000, hitPct: 70 },
+            subagentsSummary: { total: 2, running: 1 } } };
+    });
+    const send = async seq => {
+        await app.evaluate(({ BrowserWindow }, event) => {
+            BrowserWindow.getAllWindows()[0].webContents.send('solo:event', event);
+        }, { type: 'state', sid: data.sid, state: { ...data.state, fixtureSequence: seq } });
+        await p.waitForFunction(async n => (await import('./src/state.js')).currentView().state.fixtureSequence === n,
+            seq, { timeout: 3000 });
+    };
+    await send(1);
+    const read = init => p.evaluate(init => {
+        const nodes = ['.team-pill', '.cache-pill', '.sc-top-pill'].map(s => document.querySelector(s));
+        if (init) window.headerLabels = nodes.map(n => n.lastElementChild);
+        return { retained: nodes.every((n, i) => n.lastElementChild === window.headerLabels[i]),
+            text: nodes.map(n => n.textContent), title: nodes[0].title };
+    }, init);
+    const first = await read(true);
+    assert.match(first.text[2], /1 运行/);
+    await send(2);
+    assert.ok((await read(false)).retained, 'repeated states should keep the same visible labels');
+    assert.match(first.title, /2 项待复核/);
+    data.state.teamSummary.review = 1;
+    data.state.subagentsSummary = { total: 2, awaitingUser: 1 };
+    await send(3);
+    const next = await read(false);
+    assert.match(next.title, /1 项待复核/);
+    assert.match(next.text[2], /1 个待细化/);
+}
