@@ -8,7 +8,7 @@
   <a href="https://github.com/tools-web/JANUS/releases/latest"><img src="https://img.shields.io/badge/Windows%20x64-JANUS--Setup.exe-2563eb?style=flat-square" alt="Windows Installer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial-f59e0b?style=flat-square" alt="Non-Commercial License"></a>
 </p>
-<p align="center">Windows x64 · v2.55.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
+<p align="center">Windows x64 · v2.56.0 源码版 · 作者 <a href="https://github.com/tools-web">tools-web</a></p>
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -20,6 +20,8 @@
 [下载与在线更新](#下载安装与在线自动更新) · [核心亮点](#核心能力与近期重点更新) · [界面与功能](#界面与功能) · [模型工具调用体检](docs/model-tool-check.md) · [从源码运行](#从源码运行) · [第一次使用](#第一次使用) · [常见问题](#常见问题) · [更新日志](CHANGELOG.md)
 
 ![JANUS 桌面工作台，左侧可查看待处理会话，首页提供项目工作流与任务收件箱](docs/images/workbench.png)
+
+**v2.56.0**　**动作风险爆炸半径治理 · 显著性上下文提纯 · Studio UI v8 全局 AI Pulse 状态栏与流程图重塑**：新增 **`ActionRiskEngine`（`src/action-risk.js`）**在工具执行前完成 T0–T3 确定性动作风险与爆炸半径分级（自动拦截预警破坏性 Shell 与越出工作区写入，接入 `trajectory-doctor` 与风险护盾）；新增 **`pruneToolOutputBySalience`（`src/salience-pruner.js`）**结合首尾 Attention Sinks 保留高信噪比报错、栈帧、Diff hunk 与符号签名，替代盲目中段截断；同步推出 **Studio UI v8**——新增主列常驻 **29px 全局底部 AI Pulse 遥测状态栏（`studio-statusbar.js`）**（呼吸状态点 / 内联 PEVR 预算条 / KV 命中 / 风险护盾 / 一键团队·遥测·外观），并全面升级思考手风琴卡、工具 IO 载荷卡与带点阵画布的发光执行流程图节点。
 
 **v2.55.0**　**跨会话情景记忆 · LATS 假设树规划路由 · Studio UI v7 实时遥测指挥台（Agent Operations Console）**：新增 **`EpisodicMemoryStore`（`src/episodic-memory.js`）**实现按项目隔离、强制密钥/私密路径脱敏的跨会话情景与程序化验证配方记忆（词项+文件名+时间衰减检索，零前缀缓存失效动态注入）；新增 **`HypothesisTreePlanner` 与 `classifyTaskComplexity()`（`src/branch-search.js`）**提供 LATS 有界假设树死路剪枝回溯、动态复杂度路由（`fast` / `balanced` / `deep_reasoning` / `tree_search`）与 GAN 式生成/评估分离守卫；同步推出 **Studio UI v7 · 2026 Agent Operations Console**——右栏工作台新增带**双 SVG 发光环形表盘**（PEVR 预算余量 + KV 缓存命中）、5 阶段迷你流水线、2×2 架构遥测卡与热点 Span 瀑布微条的实时驾驶舱（`ops-cockpit.js`），首屏重塑为带能力徽章带与 4 格驾驶舱控制卡的旗舰英雄舞台，并为左/右活动栏与侧栏会话注入发光指示体系。
 

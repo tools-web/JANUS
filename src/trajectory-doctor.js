@@ -53,6 +53,8 @@ export function analyzeSessionTrajectory({
     budget = null,
     episodicMemory = null,
     branchSearch = null,
+    actionRisk = null,
+    salience = null,
     now = Date.now(),
 } = {}) {
     const allMessages = [...(Array.isArray(archived) ? archived : []), ...(Array.isArray(messages) ? messages : [])];
@@ -354,6 +356,15 @@ export function analyzeSessionTrajectory({
             });
         }
     }
+    if (actionRisk && typeof actionRisk === 'object' && (actionRisk.highRiskCount || 0) > 0) {
+        const lastHi = actionRisk.recentHighRisk?.[actionRisk.recentHighRisk.length - 1];
+        prescriptions.push({
+            level: 'high',
+            code: 'HIGH_BLAST_RADIUS_ACTION',
+            title: `检测到 ${actionRisk.highRiskCount} 次高爆炸半径操作（风险等级 ${actionRisk.grade}）`,
+            action: lastHi ? `最近高危动作：${lastHi.tool}（${lastHi.reason}）；建议优先采用可逆受限方案或在改动前确认检查点。` : '建议复核破坏性或越界写入动作，必要时使用消息检查点回滚。',
+        });
+    }
     if (!prescriptions.length) {
         prescriptions.push({
             level: 'ok',
@@ -394,6 +405,8 @@ export function analyzeSessionTrajectory({
         ...(budget ? { budget } : {}),
         ...(episodicMemory ? { episodicMemory } : {}),
         ...(branchSearch ? { branchSearch } : {}),
+        ...(actionRisk ? { actionRisk } : {}),
+        ...(salience ? { salience } : {}),
         tools: {
             totalCalls: toolCallsTotal,
             totalErrors: toolErrorsTotal,

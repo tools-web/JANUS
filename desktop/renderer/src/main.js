@@ -18,6 +18,7 @@ import { closeSettings, openSettings, settingsOpen, setArchiveActions, setDraftE
 import { applyAppearance } from './appearance.js';
 import { openStudioThemePopover } from './studio-theme-popover.js';
 import { createFlowStepper } from './flow-stepper.js';
+import { createStudioStatusBar } from './studio-statusbar.js';
 import { editInstructions, renderProjects, renderTasks } from './pages.js';
 import { loadAgents, renderWorkflows, runDialog } from './workflows.js';
 import { workspaceMenu } from './remote.js';
@@ -310,6 +311,13 @@ const offlineEl = h('div', { class: 'offline-bar', hidden: true });
 const toBottomBtn = h('button', { type: 'button', class: 'to-bottom no-drag', title: '回到最新消息', tabIndex: -1 },
     icon('arrow-down'), h('span', { class: 'latest-label' }, '回到最新'), h('span', { class: 'fresh-label' }, '有新消息'));
 const flowStepper = createFlowStepper({ onInspect: () => openTeamWorkbench('trajectory') });
+const studioStatusBar = createStudioStatusBar({
+    onContext: () => openContextHud(),
+    onTeam: () => openTeamWorkbench('board'),
+    onTrajectory: () => openTeamWorkbench('trajectory'),
+    onOps: () => togglePanel('tasks'),
+    onAppearance: anchor => openStudioAppearance(anchor),
+});
 const dockInner = h('div', { class: 'dock-inner' }, toBottomBtn);
 const dock = h('div', { class: 'dock' }, dockInner);
 const turnMarks = createTurnMarks({
@@ -1109,6 +1117,13 @@ function syncTeamAndCachePills(v) {
     }
     flowStepper.update(v?.state?.flowState, { running: Boolean(v && busy(v)) });
     dock.classList.toggle('is-agent-running', Boolean(v && busy(v)));
+    studioStatusBar.update({
+        view: v || null,
+        running: Boolean(v && busy(v)),
+        waiting: Boolean(v?.asks?.size),
+        loc: currentLoc(),
+        version: S.boot?.version || '',
+    });
 }
 function syncSubagentsPill(v) {
     const sum = v?.state?.subagentsSummary;
@@ -1199,6 +1214,7 @@ const turnNav = new TurnNavigator({
     },
 });
 const main = h('div', { class: 'main' }, topbar, chatFlagTicker.el, scroller, turnNav.el, dock, terminal.el);
+main.append(studioStatusBar.el);
 async function act(fn) {
     try {
         await fn();
@@ -1441,6 +1457,7 @@ function renderHome() {
     if (panel.isOpen)
         void panel.render();
     shown('home');
+    studioStatusBar.update({ view: null, loc, version: S.boot?.version || '' });
     composer.sync();
     syncComposerModePlaceholder();
     syncWsOpenSplit(loc, isRemote(loc), false);
@@ -1927,6 +1944,7 @@ function renderDock(v) {
         paintRun(v);
         flowStepper.update(v.state?.flowState, { running: busy(v) });
         dock.classList.toggle('is-agent-running', Boolean(busy(v)));
+        studioStatusBar.update({ view: v, running: busy(v), waiting: Boolean(v.asks?.size), loc: v.state?.cwd || currentLoc(), version: S.boot?.version || '' });
     }
     // 待确认的权限、模型的提问（同一张卡片原地保留：后台子 Agent 刷新状态时，你打到一半的字和焦点不会被冲掉）
     syncAsks(v);

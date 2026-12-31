@@ -101,6 +101,8 @@ export function createOpsCockpit({ onContext, onTeam, onTrajectory } = {}) {
         const ts = ops?.toolSurface || {};
         const mem = ops?.episodicMemory || null;
         const bs = ops?.branchSearch || {};
+        const rk = ops?.actionRisk || null;
+        const sal = ops?.salience || null;
         const comp = bs.complexity || { score: 20, tier: 'fast' };
         const tierInfo = TIER_META[comp.tier] || TIER_META.balanced;
         const gateInfo = GATE_META[flow?.verificationGate || 'none'] || GATE_META.none;
@@ -119,6 +121,8 @@ export function createOpsCockpit({ onContext, onTeam, onTrajectory } = {}) {
             rx.lessonCount, rx.rollbackAdvisories,
             sp.totalSpans, sp.p95Ms, sp.alertCount, (sp.slowest || []).map(x => `${x.name}:${x.durationMs}`),
             ts.totalTools, ts.schemaPct, ts.status,
+            rk?.grade, rk?.highRiskCount, rk?.totalAssessed,
+            sal?.prunedCalls, sal?.savedTokensEst,
         ]);
         if (sig === lastSig && !el.hidden)
             return;
@@ -214,10 +218,16 @@ export function createOpsCockpit({ onContext, onTeam, onTrajectory } = {}) {
         const tsVal = ts.totalTools ? `${ts.totalTools} 工具` : '就绪';
         const tsSub = ts.totalTools ? `Schema ~${ts.schemaPct || 0}% · MCP ${ts.mcpCount || 0}` : '按需路由';
 
+        const rkGrade = rk?.grade || 'A_SAFE';
+        const rkTone = rkGrade === 'D_HIGH_BLAST' ? 'bad' : rkGrade === 'C_ELEVATED' ? 'warn' : rkGrade === 'B_MODERATE' ? 'info' : 'ok';
+        const rkVal = rk?.totalAssessed ? `${rkGrade.split('_')[0]} 级 · 评估 ${rk.totalAssessed}` : 'A 级安全';
+        const rkSub = rk?.highRiskCount ? `高影响 ${rk.highRiskCount} 次 · 峰值 ${rk.maxScore}` : (sal?.savedTokensEst ? `显著性提纯省 ~${fmtTokens(sal.savedTokensEst)}` : '零高危越界操作');
+
         const grid = h('div', { class: 'oc-grid' },
             tile('LATS 假设树', bsVal, bsSub, bsTone),
             tile('跨会话情景记忆', memVal, memSub, memTone),
             tile('反思 & Span', spVal, spSub, spTone),
+            tile('风险门禁 & 提纯', rkVal, rkSub, rkTone),
             tile('工具面健康度', tsVal, tsSub, tsTone));
 
         // 最慢 Span 瀑布微条（仅当有耗时记录时渲染）

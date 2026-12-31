@@ -223,7 +223,9 @@ export function openContextHudModal(sid, hooks = {}) {
         const bg = audit?.budget;
         const em = audit?.episodicMemory;
         const bs = audit?.branchSearch;
-        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans || bg?.usedTokens || em?.totalEpisodes || bs?.totalBranches) {
+        const rk = audit?.actionRisk;
+        const sal = audit?.salience;
+        if (fl?.totalSteps || rxm?.critiquesIssued || rxm?.lessonCount || tsf?.totalTools || sp?.totalSpans || bg?.usedTokens || em?.totalEpisodes || bs?.totalBranches || rk?.totalAssessed || sal?.prunedCalls) {
             const archRows = [];
             if (fl?.totalSteps) {
                 const gateTxt = fl.verificationGate === 'passed' ? '已验通过' : fl.verificationGate === 'failed' ? '验收未过' : fl.verificationGate === 'unverified' ? '待验收' : '无代码改动';
@@ -247,6 +249,16 @@ export function openContextHudModal(sid, hooks = {}) {
                 archRows.push(h('div', { class: `chud-rx ${em.recallHits > 0 ? 'ok' : 'info'}` },
                     h('b', null, `跨会话项目情景记忆：累计 ${em.totalEpisodes || 0} 条（已验配方 ${em.verifiedRecipes || 0} 条）· 本会话召回 ${em.recallHits || 0} 次 · 新增 ${em.storedThisSession || 0} 条`),
                     em.recent?.length ? h('p', null, `最近沉淀：${em.recent.slice(-2).map(e => `[${e.kind}] ${e.verifyCmd || e.summary}`).join('；')}`) : null));
+            }
+            if (rk && rk.totalAssessed > 0) {
+                const rkTone = rk.grade === 'D_HIGH_BLAST' ? 'bad' : rk.grade === 'C_ELEVATED' ? 'warn' : 'ok';
+                archRows.push(h('div', { class: `chud-rx ${rkTone}` },
+                    h('b', null, `动作风险分级与爆炸半径：${rk.grade} · 已评估 ${rk.totalAssessed} 次（高影响 ${rk.highRiskCount || 0} 次 · 外呼/命令 ${rk.externalOpsCount || 0} 次 · 峰值 ${rk.maxScore || 0}）`),
+                    rk.recentHighRisk?.length ? h('p', null, `最近高危：${rk.recentHighRisk.slice(-2).map(x => `${x.tool} (${x.reason})`).join('；')}`) : null));
+            }
+            if (sal && sal.prunedCalls > 0) {
+                archRows.push(h('div', { class: 'chud-rx ok' },
+                    h('b', null, `显著性上下文提纯（Attention Sinks）：已提纯 ${sal.prunedCalls} 次超大输出 · 剔除 ${sal.omittedLines || 0} 行噪声 · 约省 ~${fmtTokens(sal.savedTokensEst || 0)} tokens`)));
             }
             if (rxm && (rxm.critiquesIssued > 0 || rxm.lessonCount > 0 || rxm.rollbackAdvisories > 0)) {
                 const rxTone = rxm.rollbackAdvisories > 0 ? 'bad' : rxm.lessonCount > 0 ? 'ok' : 'info';

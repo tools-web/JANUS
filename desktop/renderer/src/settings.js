@@ -2320,7 +2320,13 @@ async function aboutPage(el) {
         versionInfo,
         updaterCard,
         draftExportControls(),
-        ...section('本版更新 · 2.55.0（2026-12-31）'),
+        ...section('本版更新 · 2.56.0（2026-12-31）'),
+        group(
+            row('动作风险分级与爆炸半径治理引擎（ActionRiskEngine）', '新增 src/action-risk.js：在工具调用前按副作用确定性评定 T0–T3 风险等级（自动识别 rm -rf / git reset --hard / git push --force / DROP TABLE / curl|sh / 越出工作区写入等 T3 高影响动作），发出 [Action Risk · T3_HIGH_BLAST] 事前护栏提醒并直连 trajectory-doctor、/context 控制室与底部状态栏。'),
+            row('显著性上下文提纯与 Attention Sinks（Salience Context Pruner）', '新增 src/salience-pruner.js：面对超大工具输出不再盲目掐头去尾丢失中间报错，而是逐行计算 Error/FAIL/Assertion/栈帧/Diff hunk/函数签名显著性，同时保留首尾 Attention Sinks 与高信号行簇并统计节省 Token。'),
+            row('Studio UI v8 · Linear × Cursor × Windsurf 旗舰视觉与全局 AI Pulse 状态栏', '主列底部新增常驻 29px 全局 AI Pulse 遥测状态栏（studio-statusbar.js），实时呈现呼吸运行状态、5 阶段阶段徽章、内联 PEVR 预算进度条、KV 缓存命中、动作风险护盾与一键团队/遥测/外观入口；同步精修思考手风琴卡、工具 IO 载荷卡与带点阵画布的发光执行流程图节点。'),
+        ),
+        ...section('2.55.0（2026-12-31）'),
         group(
             row('跨会话项目情景与程序化记忆库（EpisodicMemoryStore）', '新增 src/episodic-memory.js：按项目工作区隔离持久化经脱敏清理的验证配方与故障恢复经验（自动剔除 API Key/JWT/私有路径），跨会话按词项、文件名与时间衰减召回并动态注入 <episodic-memory> 块，零前缀缓存击穿。'),
             row('LATS 有界假设树规划器与动态复杂度路由（HypothesisTreePlanner）', '新增 src/branch-search.js：确定性评估任务复杂度（Fast / Balanced / Deep / LATS Tree Search）并维护有界假设树，活跃分支连续失败自动剪枝死路并回溯切换新分支；内置 GAN 式生成/评估分离守卫，连续自改代码 ≥3 次自动提醒独立验证或评审。'),

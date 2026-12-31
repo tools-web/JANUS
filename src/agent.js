@@ -24,6 +24,8 @@ import { ExecutionSpanTree, createStandardMiddlewarePipeline } from './middlewar
 import { AgentBudgetGovernor } from './plan-contract.js';
 import { EpisodicMemoryStore } from './episodic-memory.js';
 import { HypothesisTreePlanner } from './branch-search.js';
+import { ActionRiskEngine } from './action-risk.js';
+import { SaliencePrunerStats, pruneToolOutputBySalience } from './salience-pruner.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
@@ -563,6 +565,9 @@ export class Agent {
         // 2.55.0：跨会话项目级情景/程序化记忆库 + LATS 有界假设树规划与复杂度路由
         this.episodicMemory = o.episodicMemory ?? (o.isSubagent ? null : new EpisodicMemoryStore({ cwd: this.cwd, persist: o.persistMemory !== false }));
         this.branchSearch = new HypothesisTreePlanner();
+        // 2.56.0：动作风险分级/爆炸半径治理引擎 + 显著性上下文提纯统计
+        this.actionRisk = new ActionRiskEngine({ cwd: this.cwd });
+        this.salienceStats = new SaliencePrunerStats();
         // 2.13.0：会话预算 80% 软收尾提醒一次性闸门（仅追加尾部 system-reminder，零前缀缓存失效）
         this.budgetWindDownWarned = false;
         // 2.38.0：DeepSeek Harness 核心运行时（只追加 JSONL 事件轨迹 + 可逆插件微内核 + 多智能体协作团队引擎）
@@ -2425,7 +2430,13 @@ export class Agent {
     branchReport() {
         return this.branchSearch.snapshot();
     }
-    /** 2.55.0：供桌面右栏实时 Agent Operations Console 消费的轻量遥测快照（零敏感原文） */
+    riskReport() {
+        return this.actionRisk.summary();
+    }
+    salienceReport() {
+        return this.root.salienceStats.summary();
+    }
+    /** 2.55.0 / 2.56.0：供桌面右栏实时 Agent Operations Console 与底部遥测状态栏消费的轻量快照（零敏感原文） */
     agentOpsSnapshot() {
         const bg = this.budgetReport();
         const rx = this.reflexionReport();
@@ -2433,6 +2444,8 @@ export class Agent {
         const ts = this.toolSurfaceReport();
         const mem = this.memoryReport();
         const bs = this.branchReport();
+        const rk = this.riskReport();
+        const sal = this.salienceReport();
         return {
             budget: {
                 remainingPct: bg.remainingPct,
@@ -2478,6 +2491,18 @@ export class Agent {
                 verifiedBranches: bs.verifiedBranches,
                 evaluatorRecommended: bs.evaluatorRecommended,
                 branches: bs.branches,
+            },
+            actionRisk: {
+                grade: rk.grade,
+                highRiskCount: rk.highRiskCount,
+                externalOpsCount: rk.externalOpsCount,
+                maxScore: rk.maxScore,
+                totalAssessed: rk.totalAssessed,
+            },
+            salience: {
+                prunedCalls: sal.prunedCalls,
+                omittedLines: sal.omittedLines,
+                savedTokensEst: sal.savedTokensEst,
             },
         };
     }
@@ -3538,6 +3563,11 @@ export class Agent {
             const preAdvisories = !this.o.phasePolicy
                 ? this.middleware.runBefore({ toolName: tool.name, input })
                 : [];
+            if (!this.o.phasePolicy) {
+                const riskEval = this.actionRisk.evaluate({ toolName: tool.name, input });
+                if (riskEval.advisory)
+                    preAdvisories.push(riskEval.advisory);
+            }
             try {
                 out = await this.raceWithAbort(
                     Promise.resolve().then(() => tool.run(input, ctx)),
@@ -3740,8 +3770,11 @@ export class Agent {
                     const hint = `Search it with Grep or read parts of it with Read (offset/limit) instead of re-running the command${this.o.makeSubagent ? '; for a large analysis, hand the file to an explore sub-agent' : ''}.`;
                     content = (await spillOutput(this.host, content, tool.name, hint, { flagFormats: this.root.o.flagFormats?.() })) ?? truncateMiddle(content, resultCap);
                 }
-                else if (content.length > resultCap)
-                    content = truncateMiddle(content, resultCap);
+                else if (content.length > resultCap) {
+                    const pruned = pruneToolOutputBySalience(content, { maxChars: resultCap });
+                    this.root.salienceStats.record(pruned);
+                    content = pruned.text || truncateMiddle(content, resultCap);
+                }
                 if (deadEndHint)
                     content = content ? `${content}\n${deadEndHint}` : deadEndHint;
                 if (flowNudge)

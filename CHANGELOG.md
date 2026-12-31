@@ -1,5 +1,19 @@
 # 版本说明
 
+## 2.56.0 · 2026-12-31 · 动作风险爆炸半径治理 · 显著性上下文提纯 · Studio UI v8 全局 AI Pulse 状态栏与流程图重塑
+
+落地 2026 生产级 Agent 运行时安全治理与信噪比上下文工程，并补齐 Linear × Cursor × Windsurf 级全局底部遥测状态栏与对话/流程图精装视觉：
+
+- **确定性动作风险分级与爆炸半径治理引擎**（`src/action-risk.js`、`src/agent.js`、`src/trajectory-doctor.js`、`desktop/main/main.js`）：
+  - 新增 `ActionRiskEngine` 与 `assessActionRisk()`，在工具调用前零开销评定 `T0_READ` / `T1_SCOPED_WRITE` / `T2_EXTERNAL_OR_EXEC` / `T3_HIGH_BLAST` 四级风险分值；
+  - 自动识别破坏性 Shell（`rm -rf`、`git reset --hard`、`git push --force`、`DROP TABLE`、`curl | sh`、`sudo`、系统权限/注册表变更）与越出当前工作区边界的写入操作，发出 `[Action Risk · T3_HIGH_BLAST]` 事前护栏提醒，并接入 `trajectory-doctor`（`HIGH_BLAST_RADIUS_ACTION`）、`/context` 控制室与实时遥测面板。
+- **显著性上下文提纯与 Attention Sinks**（`src/salience-pruner.js`、`src/agent.js`）：
+  - 新增 `pruneToolOutputBySalience()` 与 `SaliencePrunerStats`，对超大工具输出逐行计算 Error/FAIL/Assertion/栈帧/Diff hunk/函数签名显著性，同时保留首尾 Attention Sink 锚点与高信号行簇（±1 上下文行），折叠低信噪比重复行并实时统计节省 Token。
+- **Studio UI v8 · 全局底部 AI Pulse 状态栏与对话/流程图精装视觉**（`desktop/renderer/src/studio-statusbar.js`、`desktop/renderer/src/main.js`、`desktop/renderer/src/ops-cockpit.js`、`desktop/renderer/src/context-hud-modal.js`、`desktop/renderer/janus-studio-ui.css`）：
+  - 新增主列常驻 **29px 全局底部 AI Pulse 遥测状态栏**，首页与会话均实时呈现呼吸运行状态、5 阶段流水线徽章、动态复杂度档位、内联 PEVR 预算余量进度条、KV 缓存命中、动作风险护盾、记忆/提纯节省及一键直达团队（`Alt+T`）/ 遥测台（`Ctrl+J`）/ 外观（`Alt+P`）；
+  - 右栏 `Agent Operations Console` 新增「风险门禁 & 提纯」Bento 卡；精修思考手风琴卡（渐变左轨 + 磨砂内衬）、工具 IO 载荷卡以及带点阵画布与发光状态边框的执行流程图节点（`.flow-wrap` / `.fn`）。
+- **测试**：新增 `test/janus-2560.test.mjs`，端到端验证 `ActionRiskEngine` T0–T3 与越界写入、`pruneToolOutputBySalience` 保留中间关键报错与 Attention Sinks、`Agent` 实时集成（`riskReport`/`salienceReport`/`agentOpsSnapshot`）、`trajectory-doctor` 处方与 Studio UI v8 状态栏/样式接线。
+
 ## 2.55.0 · 2026-12-31 · 跨会话情景记忆 · LATS 假设树规划路由 · Studio UI v7 实时遥测指挥台（Agent Operations Console）
 
 融合 2026 最新 Agentic 工程范式（跨会话三层情景/程序化记忆、LATS 有界假设树回溯与动态复杂度路由、GAN 式生成/评估分离），并推出 **Studio UI v7 旗舰 Agent Operations Console** 工作台重塑：

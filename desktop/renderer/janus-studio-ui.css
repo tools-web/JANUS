@@ -1,8 +1,8 @@
 /* ============================================================================
-   JANUS v2.55.0 · Studio UI v7 · 2026 Agent Operations Console 旗舰工作台设计系统
-   - 首屏 Agentic Command Center 英雄舞台 + 能力徽章带 + 4 格驾驶舱控制卡 + 语义 Bento 任务卡
-   - 右栏实时 Agent Operations Console（双 SVG 环形遥测表盘 / 5 阶段迷你流水线 / LATS 假设树 / 跨会话记忆 / Span 瀑布条）
-   - 彻底接管旧版扁平化 !important 规则，全站统一液态玻璃 Bento 与左/右活动栏发光指示体系
+   JANUS v2.56.0 · Studio UI v8 · Linear × Cursor × Windsurf 旗舰 AI 工作台设计系统
+   - 全局常驻底部 AI Pulse 遥测状态栏（呼吸状态点 / 内联 PEVR 进度条 / KV 命中 / 动作风险护盾 / 一键工作台控制）
+   - 旗舰思考手风琴卡、精装工具调用卡与线性点阵执行流程图节点（.flow-wrap / .fn）
+   - 首屏 960px 液态玻璃舞台 + 右栏双 SVG 环形表盘 Agent Operations Console
    ============================================================================ */
 
 /* ---------- 1. 四套表面材质令牌（studio / aurora / obsidian / paper） ---------- */
@@ -2489,6 +2489,227 @@
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
   color: var(--ink);
 }
+/* 5 张卡时最后一张横跨两列形成平衡 Bento 底部通栏 */
+.oc-grid > .oc-tile:nth-child(5):last-child {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* ---------- 10.6. Studio UI v8：全局底部 AI Pulse 状态栏 + 思考手风琴 + 工具卡 + 流程图画布 ---------- */
+.studio-statusbar {
+  flex: none;
+  height: 29px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--raised) 76%, transparent), color-mix(in srgb, var(--side) 92%, transparent));
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  font-size: 11px;
+  color: var(--muted);
+  user-select: none;
+  z-index: 6;
+}
+.ssb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ssb-mid {
+  flex: 1;
+  justify-content: center;
+  overflow: hidden;
+}
+.ssb-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.ssb-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 2.5px rgba(16, 185, 129, 0.22), 0 0 7px rgba(16, 185, 129, 0.60);
+  flex: none;
+}
+.ssb-status.is-running .ssb-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 26%, transparent), 0 0 9px var(--accent);
+  animation: jfs-pulse 1.4s ease-in-out infinite;
+}
+.ssb-status.is-waiting .ssb-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 2.5px rgba(245, 158, 11, 0.25), 0 0 8px rgba(245, 158, 11, 0.65);
+}
+.ssb-chip, .ssb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 10.8px;
+  font-weight: 540;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.ssb-chip .i, .ssb-btn .i, .ssb-muted .i { width: 11.5px; height: 11.5px; flex: none; }
+.ssb-chip {
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  border-color: var(--line-soft);
+}
+.ssb-chip:hover, .ssb-btn:hover {
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  color: var(--ink);
+}
+.ssb-chip.is-ok { color: #34d399; border-color: rgba(16, 185, 129, 0.30); background: rgba(16, 185, 129, 0.10); }
+.ssb-chip.is-info { color: #38bdf8; border-color: rgba(56, 189, 248, 0.30); background: rgba(56, 189, 248, 0.10); }
+.ssb-chip.is-warn { color: #fbbf24; border-color: rgba(245, 158, 11, 0.34); background: rgba(245, 158, 11, 0.11); }
+.ssb-chip.is-bad { color: #fb7185; border-color: rgba(244, 63, 94, 0.38); background: rgba(244, 63, 94, 0.12); }
+:root[data-dark="0"] .ssb-chip.is-ok { color: #047857; }
+:root[data-dark="0"] .ssb-chip.is-info { color: #0369a1; }
+:root[data-dark="0"] .ssb-chip.is-warn { color: #b45309; }
+:root[data-dark="0"] .ssb-chip.is-bad { color: #be123c; }
+.ssb-meter {
+  width: 44px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  overflow: hidden;
+  display: inline-block;
+}
+.ssb-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, var(--accent));
+  transition: width 260ms ease;
+}
+.ssb-chip.is-warn .ssb-meter > i { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.ssb-chip.is-bad .ssb-meter > i { background: linear-gradient(90deg, #f43f5e, #fb7185); }
+.ssb-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font: 600 10px/1 var(--mono);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--muted);
+}
+.ssb-tag.is-accent { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 36%, transparent); background: var(--accent-soft); }
+.ssb-tag.is-warn { color: #fbbf24; border-color: rgba(245, 158, 11, 0.36); background: rgba(245, 158, 11, 0.12); }
+.ssb-muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+@media (max-width: 960px) { .ssb-hide-md { display: none; } }
+@media (max-width: 720px) { .ssb-hide-sm { display: none; } }
+
+/* Linear × Cursor 级推理思考手风琴卡（.think / .thinking） */
+.think, .thinking {
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-left: 2.5px solid color-mix(in srgb, var(--accent) 72%, #22d3ee);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--surface) 84%, transparent), color-mix(in srgb, var(--sunken) 70%, transparent));
+  box-shadow: var(--studio-card-edge);
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.think:hover, .thinking:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line-strong));
+  border-left-color: var(--accent);
+}
+.think > .think-h, .thinking > .think-h {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.think .md, .thinking .md {
+  font-size: 12.6px;
+  color: var(--ink-2);
+  opacity: 0.92;
+}
+
+/* 精装工具调用 IO 载荷与 Diff 边框精修 */
+.io {
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--code-bg) 88%, transparent);
+  overflow: hidden;
+}
+.io .io-h {
+  padding: 5px 10px;
+  font: 600 10.6px/1.3 var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--raised) 65%, transparent);
+  border-bottom: 1px solid var(--line-soft);
+}
+.io pre {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 11.8px;
+  line-height: 1.5;
+}
+
+/* 执行流程图（.flow-wrap / .fn）：Linear 点阵画布 + 发光玻璃节点 */
+.flow-wrap {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background:
+    var(--studio-dot-grid, radial-gradient(circle, rgba(148, 163, 184, 0.14) 1px, transparent 1px)),
+    color-mix(in srgb, var(--sunken) 78%, transparent);
+  background-size: 18px 18px, auto;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.fn {
+  border-radius: 11px !important;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--raised) 92%, transparent), color-mix(in srgb, var(--surface) 96%, transparent));
+  box-shadow: var(--studio-elev), var(--studio-card-edge);
+  transition: transform 140ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+.fn:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line-strong));
+}
+.fn.s-running {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent), 0 6px 20px -4px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.fn.s-done {
+  border-color: rgba(16, 185, 129, 0.42);
+}
+.fn.s-failed {
+  border-color: rgba(244, 63, 94, 0.55);
+}
 
 /* ---------- 11. 高密专业模式（data-density="compact"） ---------- */
 :root[data-density="compact"] .srow { height: 26px; }
@@ -2539,6 +2760,7 @@
   }
   .jfs-node.is-active .jfs-dot,
   .ops-cockpit.is-running .oc-pulse,
+  .ssb-status.is-running .ssb-dot,
   .act-row.tool-draft::after {
     animation: none !important;
   }
