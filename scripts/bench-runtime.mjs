@@ -153,8 +153,46 @@ async function general() {
         home: homeTimings(start, inbox), team: teamTimings(AgentTeam), trajectory: trajectoryTimings(TrajectoryStore) }, null, 2));
 }
 
+// Include the same status refresh used by the desktop. Check the disk copy after every batch.
+async function durable() {
+    const { AgentTeam } = await import('../src/agent-team.js');
+    const tasks = Array.from({ length: 512 }, (_, i) => ({
+        id: 'D' + i, title: 'Document component ' + i, files: ['docs/' + i + '.md'],
+        blockedBy: i < 32 ? [] : ['D' + (i - 32)],
+    }));
+    const samples = [], reloads = [];
+    for (let round = -2; round < 11; round++) {
+        const team = new AgentTeam('disk', { home, preload: false });
+        team.createTeam({ tasks });
+        let events = 0;
+        team.subscribe(() => { team.summary(); events++; }, { withSnapshot: false });
+        const start = performance.now();
+        for (let i = 0; i < 32; i += 4) {
+            const leases = tasks.slice(i, i + 4).map(t =>
+                team.beginAssignment(team.getTask(t.id), 1, 'builder-a', false));
+            for (const lease of leases)
+                team.finishAssignment(lease, { status: 'done', result: 'Documented ' + lease.task.id });
+        }
+        const end = performance.now();
+        const loaded = AgentTeam.load('disk', { home });
+        const read = performance.now() - end;
+        assert.equal(events, 64);
+        assert.deepEqual(loaded.snapshot(), team.snapshot());
+        assert.equal(loaded.summary().completed, 32);
+        assert.deepEqual(loaded.getReadyTasks().map(t => t.id), tasks.slice(32, 64).map(t => t.id));
+        if (round >= 0) {
+            samples.push(+(end - start).toFixed(3));
+            reloads.push(+read.toFixed(3));
+        }
+    }
+    const median = values => values.toSorted((a, b) => a - b)[5];
+    console.log(JSON.stringify({ revision, node: process.version, unit: 'ms', tasks: 512, events: 64,
+        p50: median(samples), loadP50: median(reloads), samples, reloads }));
+}
+
 try {
-    if (process.argv.includes('--handoff')) {
+    if (process.argv.includes('--durable')) await durable();
+    else if (process.argv.includes('--handoff')) {
         const { measureHandoff } = await import('./bench-handoff.mjs');
         console.log(JSON.stringify({ revision, node: process.version, ...await measureHandoff(home, timings) }, null, 2));
     } else await general();

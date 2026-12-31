@@ -12,8 +12,8 @@ import { currentDag, indexTasks, readyTasks, planDispatch, PRIORITY_RANK, runnin
 import { PATHS } from './config.js';
 import { redactSecrets } from './redact.js';
 import { advanceRalphState, buildRalphHandover, buildRalphRoundPrompt, createRalphState } from './deepseek-harness.js';
+import { atomicWriteJson, checkpoint, MAX_MESSAGES, readBoard } from './team-store.js';
 
-const MAX_MESSAGES = 300;
 const CHECK_NAMES = { test: '测试', types: '类型检查', lint: '代码规范', build: '构建', check: '检查' };
 const checkNames = checks => checks.map(check => CHECK_NAMES[check] || '检查').join('、');
 const VALID_MSG_KINDS = new Set(['info', 'handoff', 'review_request', 'blocker', 'finding']);
@@ -64,19 +64,6 @@ function normalizeTargetFiles(files) {
         if (out.length >= 20) break;
     }
     return out;
-}
-
-function atomicWriteJson(filePath, obj) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    try {
-        fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
-        fs.renameSync(tmp, filePath);
-    }
-    catch (err) {
-        try { fs.unlinkSync(tmp); } catch { }
-        throw err;
-    }
 }
 
 export const TEAM_PRESETS = [
@@ -290,6 +277,8 @@ export class AgentTeam {
     state;
     listeners = new Map();
     assignments = new WeakMap();
+    #append;
+    #unsaved = false;
     #counts;
     #index;
     #revision;
@@ -307,7 +296,7 @@ export class AgentTeam {
     _load() {
         try {
             if (!fs.existsSync(this.filePath)) return;
-            const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+            const parsed = readBoard(this.filePath, () => { this.#unsaved = true; });
             if (parsed && typeof parsed === 'object') {
                 this.state = {
                     ...emptyTeamState(this.sid),
@@ -320,17 +309,21 @@ export class AgentTeam {
                 };
             }
         }
-        catch { }
+        catch { this.#unsaved = true; }
     }
 
-    _save() {
+    _save(task, message) {
         this.#revision = this.#counts = undefined;
         this.state.updatedAt = Date.now();
         if (!this.persist) return;
         try {
-            atomicWriteJson(this.filePath, this.state);
-        }
-        catch { }
+            if (this.#append?.(task, message)) return;
+        } catch { /* Full snapshot below also recovers partial writes. */ }
+        this.#append = undefined;
+        try {
+            this.#append = checkpoint(this.filePath, this.state);
+            this.#unsaved = false;
+        } catch { this.#unsaved = true; }
     }
 
     subscribe(fn, { withSnapshot = true } = {}) {
@@ -388,7 +381,8 @@ export class AgentTeam {
         const plan = indexTasks(draft.tasks);
         if (plan.structure.unresolvedIds.length)
             throw new Error(`任务存在依赖环，受影响的任务有 ${plan.structure.unresolvedIds.slice(0, 8).join(', ')}`);
-        if (this.persist) atomicWriteJson(this.filePath, draft);
+        if (this.persist) this.#append = checkpoint(this.filePath, draft);
+        this.#unsaved = false;
         for (const t of this.state.tasks) this._invalidateAssignment(t);
         this.state = draft;
         this.#index = plan;
@@ -788,8 +782,10 @@ export class AgentTeam {
             task.agentType = String(patch.agentType).trim();
         if (Object.hasOwn(PRIORITY_RANK, patch.priority))
             task.priority = patch.priority;
-        if (patch.files !== undefined || patch.targetFiles !== undefined)
+        if (patch.files !== undefined || patch.targetFiles !== undefined) {
             task.files = normalizeTargetFiles(patch.targetFiles ?? patch.files);
+            this.#index = undefined;
+        }
         this._transition(task, task.status === 'in_progress' ? 'pending' : task.status);
         this._save();
         this._emit('team.task.updated', `更新任务 [${task.id}] → ${task.status} (v${task.version})`, { taskId: task.id, status: task.status, version: task.version });
@@ -826,7 +822,7 @@ export class AgentTeam {
             member.currentTaskId = task.id;
             member.lastActiveAt = now;
         }
-        this._save();
+        this._save(task);
         this._emit('team.task.claimed', `${cleanOwner} 原子认领 [${task.id}] ${task.title} (v${task.version})`, {
             taskId: task.id,
             owner: cleanOwner,
@@ -874,7 +870,7 @@ export class AgentTeam {
             kind: 'review_request',
             taskId: task.id,
             content: `任务 [${task.id}] ${task.title} 已提交复核：${task.resultSummary}`,
-        });
+        }, task);
         this._emit('team.task.review', `[${task.id}] 已提交给 ${revMember?.id || task.reviewer} 交叉复核`, {
             taskId: task.id,
             reviewer: revMember?.id || task.reviewer,
@@ -905,7 +901,7 @@ export class AgentTeam {
         const ownerMember = memberFor(this.state.members, task.owner);
         if (ownerMember) ownerMember.completedCount = (ownerMember.completedCount || 0) + 1;
         const newlyUnblocked = readyTasks(this.#graph, this.#graph.nodes.get(task.id).children);
-        this._save();
+        this._save(task);
         this._emit('team.task.completed', `完成任务 [${task.id}] ${task.title}${newlyUnblocked.length ? ` · 解锁下游 ${newlyUnblocked.map(t => t.id).join(', ')}` : ''}`, {
             taskId: task.id,
             owner: task.owner,
@@ -927,7 +923,7 @@ export class AgentTeam {
             kind: 'handoff',
             taskId: task.id,
             content: `任务 [${task.id}] 复核退回：${task.reviewNote}`,
-        });
+        }, task);
         this._emit('team.task.rejected', `复核退回 [${task.id}]：${task.reviewNote}`, {
             taskId: task.id,
             reviewer,
@@ -947,7 +943,7 @@ export class AgentTeam {
             kind: 'blocker',
             taskId: task.id,
             content: `任务 [${task.id}] 失败/阻塞：${task.resultSummary}`,
-        });
+        }, task);
         this._emit('team.task.failed', `任务 [${task.id}] 失败：${task.resultSummary}`, { taskId: task.id, reason: task.resultSummary }, who, 'error');
         return task;
     }
@@ -958,7 +954,7 @@ export class AgentTeam {
         if (task.status === 'completed') throw new Error(`任务 "${task.id}" 已完成，无需重试`);
         if (reason) task.reviewNote = clip(reason, 300);
         this._transition(task, 'pending');
-        this._save();
+        this._save(task);
         this._emit('team.task.retried', `重置任务 [${task.id}] 为待就绪（v${task.version}）`, { taskId: task.id, version: task.version });
         return task;
     }
@@ -1087,7 +1083,7 @@ export class AgentTeam {
         };
     }
 
-    sendMessage({ from = 'captain', to = 'all', kind = 'info', content = '', taskId = '' } = {}) {
+    sendMessage({ from = 'captain', to = 'all', kind = 'info', content = '', taskId = '' } = {}, changedTask) {
         const clean = redactSecrets(String(content ?? '').trim()).text;
         if (!clean) throw new Error('邮箱消息内容不能为空');
         const msg = {
@@ -1103,7 +1099,7 @@ export class AgentTeam {
         this.state.messages.push(msg);
         if (this.state.messages.length > MAX_MESSAGES)
             this.state.messages = this.state.messages.slice(-MAX_MESSAGES);
-        this._save();
+        this._save(changedTask, msg);
         this._emit('team.message', `[${msg.kind}] ${msg.from} → ${msg.to}：${clip(msg.content, 120)}`, {
             messageId: msg.id,
             from: msg.from,
@@ -1191,36 +1187,43 @@ export class AgentTeam {
         const { teamId, active, members, messages, tasks } = this.state;
         if (tab === 'roster') {
             const stats = { review: tasks.filter(t => t.status === 'review').length };
-            return { team: { teamId, active, members, messages, stats } };
+            return { team: { teamId, active, unsaved: this.#unsaved, members, messages, stats } };
         }
         const revision = this.#revision ??= randomUUID();
         return previous === revision ? { revision } : { revision, team: this.snapshot({ compact: true }) };
     }
 
-    snapshot({ compact = false } = {}) {
+    #plan(compact) {
+        const { tasks } = this.state;
         const dag = currentDag(this.#graph, !compact), ready = this.getReadyTasks();
         const stats = {
             total: this.state.tasks.length, ready: ready.length, waitingDeps: 0, inProgress: 0, review: 0,
             completed: 0, failed: 0, progressPct: 0, unreadForCaptain: 0,
         };
-        const tasks = this.state.tasks.map(task => {
-            const unmetDeps = this.getBlockedReasons(task);
-            switch (task.status) {
-                case 'pending': if (unmetDeps.length) stats.waitingDeps++; break;
-                case 'in_progress': stats.inProgress++; break;
-                case 'review': stats.review++; break;
-                case 'completed': stats.completed++; break;
-                case 'failed': case 'blocked': stats.failed++; break;
-            }
-            return { ...task, assigned: this.assignments.has(task), ready: task.status === 'pending' && !unmetDeps.length, unmetDeps };
-        });
+        for (const task of tasks) switch (task.status) {
+            case 'pending': stats.waitingDeps++; break;
+            case 'in_progress': stats.inProgress++; break;
+            case 'review': stats.review++; break;
+            case 'completed': stats.completed++; break;
+            case 'failed': case 'blocked': stats.failed++; break;
+        }
+        stats.waitingDeps -= ready.length;
         if (stats.total) stats.progressPct = Math.round(stats.completed / stats.total * 100);
         for (const m of this.state.messages)
             if (mailFor(m, 'captain') && !m.readBy.includes('captain')) stats.unreadForCaptain++;
         const dispatch = { ...planDispatch(tasks, ready), waveSize: WAVE_SIZE };
         this.#counts = { ...stats, fileConflicts: dag.fileConflicts.length,
             parallel: dispatch.safeBatchIds.length, sequential: dispatch.sequentialIds.length };
-        const view = { ...this.state, tasks, stats, dag, readyTaskIds: ready.map(t => t.id), dispatch };
+        return { stats, dag, ready, dispatch };
+    }
+
+    snapshot({ compact = false } = {}) {
+        const { stats, dag, ready, dispatch } = this.#plan(compact);
+        const tasks = this.state.tasks.map(task => {
+            const unmetDeps = this.getBlockedReasons(task);
+            return { ...task, assigned: this.assignments.has(task), ready: task.status === 'pending' && !unmetDeps.length, unmetDeps };
+        });
+        const view = { ...this.state, unsaved: this.#unsaved, tasks, stats, dag, readyTaskIds: ready.map(t => t.id), dispatch };
         if (compact) { delete view.messages; delete view.ralph; }
         return view;
     }
@@ -1229,10 +1232,10 @@ export class AgentTeam {
     summary(isLocal = false) {
         const { active, name, preset, members, tasks, autoAdvance, autoWaveCount, maxAutoWaves, ralph } = this.state;
         if (!active && !tasks.length && !ralph) return;
-        if (!this.#counts) this.snapshot();
+        if (!this.#counts) this.#plan(true);
         const { parallel, sequential, ...counts } = this.#counts;
         return {
-            active, name, preset, memberCount: members.length, autoAdvance, autoWaveCount, maxAutoWaves, ...counts,
+            active, name, preset, unsaved: this.#unsaved, memberCount: members.length, autoAdvance, autoWaveCount, maxAutoWaves, ...counts,
             dispatchable: active ? Math.min(WAVE_SIZE, isLocal ? sequential : parallel) : 0,
             ralph: ralph && { id: ralph.id, goal: ralph.goal, round: ralph.round, maxRounds: ralph.maxRounds, status: ralph.status },
         };

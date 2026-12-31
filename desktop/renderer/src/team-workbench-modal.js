@@ -129,6 +129,9 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         });
         const focus = bodyEl.contains(active) && (active.name || active.dataset.focus);
         const start = active.selectionStart, end = active.selectionEnd;
+        if (cachedTeamData?.team?.unsaved && activeTab !== 'trajectory')
+            nodes.unshift(h('div', { class: 'notice warn', role: 'alert' }, icon('alert'),
+                '团队进度未完整保存。请先导出任务报告并检查存储空间，下次写入将重试。'));
         bodyEl.replaceChildren(...nodes.filter(Boolean));
         for (const el of bodyEl.querySelectorAll('[name]'))
             if (drafts.has(el.name)) el.value = drafts.get(el.name);

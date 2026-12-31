@@ -648,3 +648,99 @@ test('shared notes preserve compaction, authors and later edits without diffing 
     assert.deepEqual(child.notesState().items.map(n => n.text), ['reviewed', 'contrast']);
     assert.equal(root.notesState(undefined, 'reviewer').items[0].text, 'current');
 });
+
+test('durable assignments, review requests and rejections survive an interrupted final write', () => {
+    const sid = 'shared-disk';
+    const team = new AgentTeam(sid);
+    const tasks = Array.from({ length: 128 }, (_, i) => task('D' + i));
+    team.createTeam({ tasks });
+    const read = () => AgentTeam.load(sid);
+    const compare = () => assert.deepEqual(read().snapshot(), team.snapshot());
+    const lease = team.beginAssignment(team.getTask('D0'), 1, 'builder-a', true);
+    const recovered = read();
+    assert.equal(recovered.getTask('D0').status, 'in_progress');
+    assert.equal(recovered.snapshot().tasks[0].assigned, false);
+    team.finishAssignment(lease, { status: 'done', result: 'Updated docs' });
+    compare();
+    team.rejectTask('D0', { reviewer: 'reviewer', reason: 'Need a screenshot' });
+    compare();
+    const changes = team.filePath + '.changes';
+    const saved = readFileSync(changes);
+    writeFileSync(changes, Buffer.concat([saved, Buffer.from('{"unfinished":')]));
+    const next = read();
+    assert.deepEqual(next.snapshot(), team.snapshot());
+    next.claimTask('D0', 'builder-b');
+    next.completeTask('D0');
+    assert.deepEqual(read().snapshot(), next.snapshot());
+    next.createTeam({ name: 'New iteration', tasks });
+    // A crash after publishing the next checkpoint can leave the old journal behind.
+    writeFileSync(changes, saved);
+    assert.deepEqual(read().snapshot(), next.snapshot());
+    assert.equal(read().getTask('D0').version, 1);
+});
+
+test('long-running boards checkpoint changes, including mailbox, members and new dependencies', () => {
+    const team = new AgentTeam('many-edits');
+    team.createTeam({ tasks: Array.from({ length: 128 }, (_, i) => task('D' + i)) });
+    for (let i = 0; i < 98; i++) {
+        const id = 'D' + i;
+        team.claimTask(id, 'builder-a');
+        if (i % 5) team.completeTask(id);
+        else team.failTask(id, { reason: 'needs docs' });
+        if (i === 40) team.addTask(task('Final', ['D97']));
+        if (i === 54) team.readMailbox('captain', { markAsRead: true });
+        if (i % 13 === 1) assert.deepEqual(AgentTeam.load(team.sid).snapshot(), team.snapshot());
+    }
+    assert.deepEqual(AgentTeam.load(team.sid).snapshot(), team.snapshot());
+    assert.equal(AgentTeam.load(team.sid).isTaskReady(team.getTask('Final')), true);
+    const changes = team.filePath + '.changes';
+    assert.ok(readFileSync(changes).length < 256 * 1024);
+});
+
+test('a disk error surfaces unsaved changes and the next write repairs the complete board', () => {
+    const team = new AgentTeam('full-disk');
+    team.createTeam({ tasks: [task('A'), task('B')] });
+    const original = team.filePath;
+    team.filePath = home;
+    team.claimTask('A', 'builder-a');
+    assert.equal(team.snapshot().unsaved, true);
+    assert.equal(team.summary().unsaved, true);
+    team.filePath = original;
+    team.completeTask('A');
+    assert.ok(!team.snapshot().unsaved);
+    assert.deepEqual(AgentTeam.load(team.sid).snapshot(), team.snapshot());
+});
+
+test('status counts track file moves, finished owners, changed dependencies and deleted tasks', () => {
+    const tm = board();
+    tm.createTeam({ tasks: [task('A', [], ['File.js']), task('B'), task('C', ['B'], ['file.js']), task('Other', ['x'])] });
+    const expected = (conflicts, ready, dependencies) => {
+        const status = tm.summary(), snap = tm.snapshot();
+        assert.equal(status.fileConflicts, conflicts);
+        assert.equal(snap.dag.fileConflicts.length, conflicts);
+        assert.equal(status.ready, ready);
+        assert.equal(status.waitingDeps, dependencies);
+        for (const [key, value] of Object.entries(snap.stats)) assert.equal(status[key], value);
+    };
+    expected(0, 2, 2);
+    tm.updateTask('B', { files: ['file.js'] });
+    expected(1, 2, 2);
+    tm.completeTask('A');
+    expected(0, 1, 2);
+    tm.updateTask('C', { blockedBy: [] });
+    expected(1, 2, 1);
+    tm.deleteTask('B');
+    expected(0, 1, 1);
+    tm.addTask(task('x'));
+    tm.completeTask('x');
+    expected(0, 2, 0);
+});
+
+test('a missing journal is repaired from the live board before the next transition', () => {
+    const team = new AgentTeam('recover-missing');
+    team.createTeam({ tasks: Array.from({ length: 64 }, (_, i) => task('R' + i)) });
+    team.completeTask('R0');
+    rmSync(team.filePath + '.changes');
+    team.completeTask('R1');
+    assert.deepEqual(AgentTeam.load(team.sid).snapshot(), team.snapshot());
+});

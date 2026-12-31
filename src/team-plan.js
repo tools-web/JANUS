@@ -37,7 +37,20 @@ export function indexTasks(tasks) {
     }
     const structure = { waves: Object.freeze(waves), criticalPathDepth: waves.length,
         criticalPathIds: Object.freeze(criticalPathIds), unresolvedIds: Object.freeze(unresolvedIds) };
-    return { nodes, levels, structure, edgeCount };
+    // Only paths with two or more owners can yield a same-wave conflict.
+    const shared = [];
+    for (const level of levels) {
+        if (level.length < 2) continue;
+        const files = new Map();
+        for (const { task, wave } of level) for (const file of task.files || []) {
+            const key = file.toLowerCase();
+            let group = files.get(key);
+            if (!group) files.set(key, group = { wave, owners: [] });
+            group.owners.push({ task, file });
+            if (group.owners.length === 2) shared.push(group);
+        }
+    }
+    return { nodes, shared, structure, edgeCount };
 }
 
 // Only direct successors can become ready on a completion. Unknown IDs still block.
@@ -53,27 +66,17 @@ export function readyTasks({ nodes }, candidates = nodes.values()) {
     return ready.map(node => node.task);
 }
 
-export function currentDag({ nodes, levels, structure, edgeCount }, includeEdges = true) {
+export function currentDag({ nodes, shared, structure, edgeCount }, includeEdges = true) {
     const edges = [], fileConflicts = [];
     if (includeEdges) for (const { task } of nodes.values())
         for (const from of task.blockedBy) {
             const parent = nodes.get(from);
             if (parent) edges.push({ from, to: task.id, satisfied: parent.task.status === 'completed' });
         }
-    for (const level of levels) {
-        const files = new Map();
-        for (const { task, wave } of level) {
-            if (task.status === 'completed' || !task.files?.length) continue;
-            for (const file of task.files) {
-                const key = file.toLowerCase();
-                const first = files.get(key);
-                if (!first) files.set(key, { wave, file, taskIds: [task.id] });
-                else {
-                    if (first.taskIds.length === 1) fileConflicts.push(first);
-                    first.taskIds.push(task.id);
-                }
-            }
-        }
+    for (const { wave, owners } of shared) {
+        const active = owners.filter(({ task }) => task.status !== 'completed');
+        if (active.length > 1)
+            fileConflicts.push({ wave, file: active[0].file, taskIds: active.map(({ task }) => task.id) });
     }
     return { ...structure, ...(includeEdges ? { edges } : { edgeCount }), fileConflicts };
 }
