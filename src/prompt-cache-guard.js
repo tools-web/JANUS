@@ -30,7 +30,7 @@ export function anthropicCacheControl(ttl, droppedTtl = false) {
 }
 
 function shortHash(value) {
-    return crypto.createHash('sha256').update(String(value ?? '')).digest('hex').slice(0, 12);
+    return crypto.hash('sha256', String(value ?? '')).slice(0, 12);
 }
 
 function fingerprintTools(tools = []) {
@@ -77,40 +77,32 @@ function diffToolMaps(prevMap, nextMap) {
     return { added, removed, changed, reordered, text: parts.join(' ') };
 }
 
-function fingerprintMessageItem(m) {
-    const h = crypto.createHash('sha256');
-    h.update(`${m?.role ?? ''}:${m?.kind ?? ''}:`);
-    const c = m?.content;
-    if (typeof c === 'string') {
-        h.update(`s:${c.length}:${c.slice(0, 128)}:${c.slice(-64)}\n`);
+// Compare one vector of per-message digests. Large strings (images, long
+// observations) are immutable. Reuse a digest only while the original owner
+// and value match. Keep references weakly keyed for one pass, never in a
+// snapshot, event, or persistent store. In-place nested edits remain visible.
+function fingerprintMessages(messages, previous, next) {
+    function field(key, value) {
+        if (typeof value !== 'string') return value;
+        if (value.length < 4096) return value.startsWith('\0') ? '\0' + value : value;
+        const cached = previous.get(this);
+        const entry = cached?.value === value ? cached : { value, hash: shortHash(value) };
+        next.set(this, entry);
+        return `\0${value.length}:${entry.hash}`;
     }
-    else if (Array.isArray(c)) {
-        h.update(`a:${c.length}:`);
-        for (const b of c) {
-            const body = typeof b?.text === 'string'
-                ? `${b.text.length}:${b.text.slice(0, 96)}:${b.text.slice(-48)}`
-                : typeof b?.content === 'string'
-                    ? `${b.content.length}:${b.content.slice(0, 96)}:${b.content.slice(-48)}`
-                    : Array.isArray(b?.content)
-                        ? `arr:${b.content.length}`
-                        : b?.input !== undefined
-                            ? `${b.name ?? ''}:${JSON.stringify(b.input).length}`
-                            : '';
-            h.update(`${b?.type ?? ''}[${b?.id ?? b?.tool_use_id ?? ''}:${body}];`);
-        }
-        h.update('\n');
+    // Keep JSON's fast path for ordinary messages. Large strings and the
+    // reserved marker take the replacer path even in nested tool results.
+    function special(v) {
+        if (typeof v === 'string') return v.length >= 4096 || v.startsWith('\0');
+        if (Array.isArray(v)) return v.some(special);
+        if (v && typeof v === 'object') for (const k in v) if (special(v[k])) return true;
+        return false;
     }
-    return h.digest('hex').slice(0, 12);
-}
-
-function fingerprintMessagesPrefix(messages, count) {
-    const n = Math.max(0, Math.min(count, Array.isArray(messages) ? messages.length : 0));
-    const h = crypto.createHash('sha256');
-    h.update(`n=${n}\n`);
-    for (let i = 0; i < n; i++) {
-        h.update(`${fingerprintMessageItem(messages[i])}\n`);
-    }
-    return h.digest('hex').slice(0, 12);
+    return messages.map(m => {
+        const content = m?.content;
+        const payload = [m?.role, m?.kind, typeof content === 'string' ? field.call(m, '', content) : content];
+        return shortHash(JSON.stringify(payload, typeof content === 'object' && special(content) ? field : undefined));
+    });
 }
 
 const CAUSE_LABELS = {
@@ -131,6 +123,7 @@ export function describeCacheCauses(causes = [], details = []) {
 }
 
 export class PromptCacheTracker {
+    #largeFields = new WeakMap();
     prev = null;
     lastResponseAt = 0;
     lastCacheRead = 0;
@@ -166,7 +159,9 @@ export class PromptCacheTracker {
         const ttl = ttlMs !== undefined ? parseCacheTtlMs(ttlMs) : this.ttlMs;
         this.ttlMs = ttl;
         const msgArr = Array.isArray(messages) ? messages : [];
-        const msgHashes = msgArr.map(fingerprintMessageItem);
+        const next = new WeakMap();
+        const msgHashes = fingerprintMessages(msgArr, this.#largeFields, next);
+        this.#largeFields = next;
         const tf = fingerprintTools(tools);
         const snap = {
             model: String(model || ''),
@@ -177,7 +172,6 @@ export class PromptCacheTracker {
             toolMap: tf.map,
             msgCount: msgArr.length,
             msgHashes,
-            fullHeadHash: fingerprintMessagesPrefix(msgArr, msgArr.length),
             isLocal: Boolean(isLocal),
             at: now,
         };
@@ -219,38 +213,13 @@ export class PromptCacheTracker {
             }
             if (snap.suffixHash !== this.prev.suffixHash)
                 changed.push('dynamic_suffix_changed');
-            if (snap.msgCount < this.prev.msgCount) {
+            const previous = this.prev.msgHashes;
+            let i = 0;
+            while (i < previous.length && i < msgHashes.length && previous[i] === msgHashes[i]) i++;
+            if (i < previous.length) {
+                firstDivergedIndex = i;
                 changed.push('history_rewritten');
-                details.push(`消息数 ${this.prev.msgCount} → ${snap.msgCount}`);
-                firstDivergedIndex = 0;
-                const prevHashes = this.prev.msgHashes ?? [];
-                for (let i = 0; i < snap.msgCount; i++) {
-                    if (msgHashes[i] !== prevHashes[i]) {
-                        firstDivergedIndex = i;
-                        break;
-                    }
-                    firstDivergedIndex = snap.msgCount;
-                }
-            }
-            else if (this.prev.msgCount > 0) {
-                const prevHashes = this.prev.msgHashes ?? [];
-                let diffIdx = -1;
-                for (let i = 0; i < this.prev.msgCount; i++) {
-                    if (msgHashes[i] !== prevHashes[i]) {
-                        diffIdx = i;
-                        break;
-                    }
-                }
-                if (diffIdx >= 0) {
-                    changed.push('history_rewritten');
-                    firstDivergedIndex = diffIdx;
-                    details.push(`最早变动消息 #${diffIdx}/${this.prev.msgCount}`);
-                }
-                else {
-                    const overlapHash = fingerprintMessagesPrefix(msgArr, this.prev.msgCount);
-                    if (overlapHash !== this.prev.fullHeadHash)
-                        changed.push('history_rewritten');
-                }
+                details.push(`最早变动消息 #${i}/${previous.length}（现 ${msgHashes.length} 条）`);
             }
         }
         const shouldIdleMicrocompact = Boolean(!isLocal && ttlExpired && clearableCount > 0);

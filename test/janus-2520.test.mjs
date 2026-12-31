@@ -125,7 +125,7 @@ test('2.52.0 Agent.runTools attaches <reflexion-critique> on failing verify & di
     assert.match(startSrc, /start-missions/);
     assert.match(startSrc, /start-hero-sub/);
     const css = fs.readFileSync(path.join(ROOT, 'desktop/renderer/janus-studio-ui.css'), 'utf8');
-    assert.match(css, /\.start-mission\s*\{/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'desktop/renderer/start-workspace.css'), 'utf8'), /\.start-mission\s*\{/);
     assert.match(css, /\.msg\.ai::before\s*\{/);
     assert.match(css, /\.sidebar \.nav-new\s*\{[\s\S]*?!important/);
     assert.match(css, /\.ask\s*\{[\s\S]*?!important/);

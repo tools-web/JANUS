@@ -322,5 +322,5 @@ test('2.38.0 Agent wires trajectory, subagent_fork & Desktop UI/IPC surfaces cle
         assert.ok(rendMain.includes(token), `desktop/renderer/src/main.js missing ${token}`);
     const settingsJs = fs.readFileSync(path.join(ROOT, 'desktop', 'renderer', 'src', 'settings.js'), 'utf8');
     assert.match(settingsJs, /DeepSeek Harness 深度适配快捷配置/);
-    assert.match(settingsJs, /2\.38\.0/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'), /^## 2\.38\.0\b/m);
 });

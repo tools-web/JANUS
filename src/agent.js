@@ -17,9 +17,10 @@ import { DEFAULT_READ_CONCURRENCY, ToolSchedulerStats, buildDedupedToolResult, p
 import { RaceCoordinator, formatRaceLostNote } from './race-coordinator.js';
 import { PromptCacheTracker } from './prompt-cache-guard.js';
 import { DeadEndBuffer } from './dead-end-memory.js';
-import { AgentFlowMachine } from './execution-flow.js';
+import { AgentFlowMachine, classifyFlowTool } from './execution-flow.js';
 import { ReflexionEngine } from './reflexion-engine.js';
-import { analyzeToolSurface } from './tool-router.js';
+import { analyzeToolSurface, usedToolNames } from './tool-router.js';
+import { runtimeReports } from './runtime-reports.js';
 import { ExecutionSpanTree, createStandardMiddlewarePipeline } from './middleware-pipeline.js';
 import { AgentBudgetGovernor } from './plan-contract.js';
 import { EpisodicMemoryStore } from './episodic-memory.js';
@@ -417,7 +418,7 @@ export class Agent {
     errRecent = [];
     errNotes = 0;
     editedCode = new Set();
-    lastVerifyFailure = null;
+    get lastVerifyFailure() { return this.specOracle.lastFailure; }
     verifyNudged = false;
     flagNudged = false;
     traceNudged = false;
@@ -650,20 +651,12 @@ export class Agent {
         const seed = String(this.root.o.sessionId || this.root.o.memoryDir || this.root.cwd || 'solo');
         return `solo:${crypto.createHash('sha1').update(seed).digest('hex').slice(0, 16)}`;
     }
-    /** 只读探测项目验证命令（package.json scripts，本地会话仅探测一次并缓存） */
+    // Only suggest commands from a consistent lockfile/manager snapshot. The
+    // manifest may have changed since the last turn, so read it on demand.
     async projectCheckHints() {
-        if (this._projectChecksCache !== undefined)
-            return this._projectChecksCache;
-        if (this.host.kind !== 'local' || !this.cwd)
-            return (this._projectChecksCache = []);
-        try {
-            const d = await discoverProjectChecks(this.cwd);
-            this._projectChecksCache = Array.isArray(d?.checks) ? d.checks.map(c => c.command).filter(Boolean).slice(0, 4) : [];
-        }
-        catch {
-            this._projectChecksCache = [];
-        }
-        return this._projectChecksCache;
+        if (this.host.kind !== 'local' || !this.cwd) return [];
+        const d = await discoverProjectChecks(this.cwd);
+        return d.status === 'ready' ? d.checks.slice(0, 4).map(c => c.commands[d.manager]) : [];
     }
     /**
      * 现在按需加载（不放完整定义）的 MCP 工具：模式是 on，或者 auto 且定义太大（云端超 1 万 token / 本地超 2 千 token / 窗口的 5%）；
@@ -671,7 +664,9 @@ export class Agent {
      */
     deferredTools() {
         const byName = new Map();
-        for (const t of [...this.mcpDeferred(), ...this.domainDeferred(), ...this.localDeferred()])
+        let names;
+        const history = () => names ??= usedToolNames(this.messages);
+        for (const t of [...this.mcpDeferred(history), ...this.domainDeferred(), ...this.localDeferred(history)])
             byName.set(t.name, t);
         return [...byName.values()];
     }
@@ -679,23 +674,11 @@ export class Agent {
      * 0.99.14：本地模型（上下文紧、每个 token 都要本机算）只列这些大而少用的工具的名字，用到时 ToolSearch 一次加载
      * （直接按名字调用也照样能跑）。实测本地请求的工具定义 9.3K token 里它们占 ~2.6K。用过一次就一直带着，不来回切。
      */
-    localDeferred() {
+    localDeferred(history = () => usedToolNames(this.messages)) {
         if (this.parent || this.o.isSubagent || this.o.phasePolicy || (this.o.toolSearch?.() ?? 'off') === 'off' || !isLocalRuntime(this.provider.r))
             return [];
-        const used = new Set();
-        for (const m of this.messages)
-            if (m.role === 'assistant')
-                for (const b of m.content)
-                    if (b.type === 'tool_use' && LOCAL_DEFER_NAMES.has(b.name))
-                        used.add(b.name);
-        // 2.6.22：领域会话里本机窗口放不下（见 localSlim），没用过的领域工具也只列名字，用到时 ToolSearch 加载（按名字直接调也能跑）
+        const used = history();
         const slimDomain = this.domainActive() && this.localSlim();
-        if (slimDomain)
-            for (const m of this.messages)
-                if (m.role === 'assistant')
-                    for (const b of m.content)
-                        if (b.type === 'tool_use' && isDomainTool(b.name))
-                            used.add(b.name);
         return this.tools.filter(t => (LOCAL_DEFER_NAMES.has(t.name) || (slimDomain && isDomainTool(t.name))) && !this.loadedTools.has(t.name) && !used.has(t.name));
     }
     /**
@@ -860,7 +843,7 @@ export class Agent {
             return [];
         }
     }
-    mcpDeferred() {
+    mcpDeferred(history = () => usedToolNames(this.messages)) {
         const mode = this.o.toolSearch?.() ?? 'off';
         if (mode === 'off')
             return [];
@@ -876,20 +859,13 @@ export class Agent {
             if (this.mcpSize.tokens < Math.min(cap, this.provider.r.contextWindow * 0.05) && this.tools.length <= TOOL_COUNT_SOFT_CAP)
                 return [];
         }
-        const used = new Set();
-        for (const m of this.messages) {
-            if (m.role !== 'assistant')
-                continue;
-            for (const b of m.content)
-                if (b.type === 'tool_use' && b.name.startsWith('mcp__')) {
-                    used.add(b.name);
-                    if (!this.loadedTools.has(b.name)) {
-                        this.loadedTools.add(b.name);
-                        this.loadedToolOrder.push(b.name);
-                    }
-                }
+        for (const name of history()) {
+            if (name.startsWith('mcp__') && !this.loadedTools.has(name)) {
+                this.loadedTools.add(name);
+                this.loadedToolOrder.push(name);
+            }
         }
-        return mcp.filter(t => !this.loadedTools.has(t.name) && !used.has(t.name));
+        return mcp.filter(t => !this.loadedTools.has(t.name));
     }
     /** 正在后台运行的子 agent */
     get backgroundAgents() {
@@ -1312,6 +1288,7 @@ export class Agent {
     }
     /** 本轮实际发给模型的工具（联网关闭时不含 WebFetch / WebSearch；MCP 工具太多时只给 ToolSearch 和已加载的） */
     toolDefs() {
+        this.#schemaSizes = undefined;
         // 0.91：本地模型下不开子 Agent（本机一次只跑一个模型请求），Task 工具不给模型
         const noTask = this.o.subagentsOff?.() === true;
         if (this.o.phasePolicy) {
@@ -1386,6 +1363,17 @@ export class Agent {
             return this.toolSearchTool;
         return this.tools.find(t => t.name === name);
     }
+    // Automatic continuations share the original turn's edits and evidence.
+    // Only their retry budgets and one-shot reminders start afresh.
+    beginRound() {
+        this.loopGuard.reset();
+        this.flow.beginTurn();
+        this.middleware.beginTurn();
+        this.turnTools = this.turnExplore = 0;
+        this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
+        this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
+    }
+
     /** kind = 'task' 是系统发起的一轮。instant 仅由本机输入链传入，历史消息不能触发。 */
     async send(content, meta, kind, instant) {
         if (this.abort)
@@ -1448,25 +1436,17 @@ export class Agent {
         this.stepTally = newStepTally();
         this.stopHookRuns = 0;
         this.steerQueue = [];
-        this.loopGuard.reset();
-        this.flow.beginTurn();
-        this.middleware.beginTurn();
+        this.beginRound();
         this.turnStartedAt = ts;
         this.sentinelCloseNudged = false;
         this.sentinelSupervisor?.resetTurn();
-        this.turnTools = this.todoNagAt = this.todoNagCount = this.focusNagAt = 0;
+        this.todoNagAt = this.todoNagCount = this.focusNagAt = 0;
         this.todoSuggested = false;
-        this.turnExplore = 0;
         this.turnDelegated = this.delegateNudged = false;
         this.turnEdited = new Set();
-        this.turnReviewed = this.reviewNudged = false;
-        this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
+        this.turnReviewed = false;
         this.errRecent = [];
         this.editedCode = new Set();
-        this.verifyNudged = false;
-        this.flagNudged = false;
-        this.traceNudged = false;
-        this.yoloConfirmNudged = false;
         this.turnCampaignPivots = 0;
         this.blockedReport = null;
         this.blockedNudged = false;
@@ -1939,12 +1919,7 @@ export class Agent {
                 return;
             }
             // 进入下一轮前重置单轮保护计数，并对过长旧结果做零成本微压缩，保持新一轮上下文清爽
-            this.loopGuard.reset();
-        this.flow.beginTurn();
-        this.middleware.beginTurn();
-            this.turnTools = this.turnExplore = 0;
-            this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
-            this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
+            this.beginRound();
             await this.runMicrocompact?.({ force: true }).catch(() => { });
             this.ui.info(`Ralph 第 ${adv.ralph.round}/${adv.ralph.maxRounds} 轮未通过验收，自动携带交接简报进入第 ${adv.ralph.round + 1}/${adv.ralph.maxRounds} 轮纠错…`);
             this.messages.push({ role: 'user', kind: 'ralph', ts: Date.now(), content: [{ type: 'text', text: adv.nextPrompt }] });
@@ -2023,12 +1998,7 @@ export class Agent {
                 taskIds: nextWave.ready.map(t => t.id),
             });
             // 进入下一波次前重置单轮保护计数，保持长程多波次不误触单轮限制
-            this.loopGuard.reset();
-        this.flow.beginTurn();
-        this.middleware.beginTurn();
-            this.turnTools = this.turnExplore = 0;
-            this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
-            this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
+            this.beginRound();
             this.ui.info(`多智能体团队自动推进第 ${tm.state.autoWaveCount}/${limit} 波（就绪：${nextWave.ready.map(t => t.id).join(', ')}）…`);
             this.messages.push({ role: 'user', kind: 'team', ts: Date.now(), content: [{ type: 'text', text: nextWave.prompt }] });
             const nextEnd = await this.loop(signal);
@@ -2105,12 +2075,7 @@ export class Agent {
             g.rounds++;
             this.onGoalChange?.();
             // 新一轮目标续做重置单轮保护计数，避免长程数十轮做题把单轮重试/重复调用配额耗尽而中断
-            this.loopGuard.reset();
-        this.flow.beginTurn();
-        this.middleware.beginTurn();
-            this.turnTools = this.turnExplore = 0;
-            this.errStreak = this.errNotes = this.autoContinues = this.midRetries = this.incompleteRetries = this.emptyNudges = this.rejectNudges = 0;
-            this.verifyNudged = this.flagNudged = this.reviewNudged = this.yoloConfirmNudged = this.traceNudged = false;
+            this.beginRound();
             this.turnCampaignPivots = 0;
             this.ui.info(`目标还没达成，接着做（第 ${g.rounds}${g.maxRounds ? `/${g.maxRounds}` : ''} 轮）：${v.summary}`);
             const vWithPivot = stallNote ? { ...v, detail: `${v.detail ?? v.summary}${stallNote}` } : v;
@@ -2449,105 +2414,18 @@ export class Agent {
             ...opts,
         });
     }
-    /** 2.55.0 / 2.56.0 / 2.57.0：供桌面右栏实时 Agent Operations Console、底部状态栏与架构工作室消费的轻量快照（零敏感原文） */
     agentOpsSnapshot() {
-        const bg = this.budgetReport();
-        const rx = this.reflexionReport();
-        const sp = this.spanReport();
-        const ts = this.toolSurfaceReport();
-        const mem = this.memoryReport();
-        const bs = this.branchReport();
-        const rk = this.riskReport();
-        const sal = this.salienceReport();
-        const spec = this.specReport();
-        return {
-            budget: {
-                remainingPct: bg.remainingPct,
-                usedTokens: bg.usedTokens,
-                contextWindow: bg.contextWindow,
-                avgBurnPerTurn: bg.avgBurnPerTurn,
-                estimatedTurnsRemaining: bg.estimatedTurnsRemaining,
-                reserveStatus: bg.reserveStatus,
-                burnSpikes: bg.burnSpikes,
-            },
-            reflexion: {
-                critiquesIssued: rx.critiquesIssued || 0,
-                lessonCount: rx.lessonCount || 0,
-                rollbackAdvisories: rx.rollbackAdvisories || 0,
-            },
-            spans: {
-                totalSpans: sp.totalSpans || 0,
-                errorSpans: sp.errorSpans || 0,
-                p50Ms: sp.p50Ms || 0,
-                p95Ms: sp.p95Ms || 0,
-                alertCount: sp.middleware?.alertCount || 0,
-                slowest: (sp.slowest || []).slice(0, 3),
-            },
-            toolSurface: {
-                totalTools: ts.totalTools || 0,
-                mcpCount: ts.mcpCount || 0,
-                unusedMcpCount: ts.unusedMcpCount || 0,
-                schemaPct: ts.schemaPct || 0,
-                status: ts.status || 'healthy',
-            },
-            episodicMemory: mem ? {
-                totalEpisodes: mem.totalEpisodes || 0,
-                verifiedRecipes: mem.verifiedRecipes || 0,
-                recallHits: mem.recallHits || 0,
-                storedThisSession: mem.storedThisSession || 0,
-                recent: mem.recent || [],
-            } : null,
-            branchSearch: {
-                complexity: bs.complexity,
-                activeBranch: bs.activeBranch,
-                totalBranches: bs.totalBranches,
-                prunedCount: bs.prunedCount,
-                backtracks: bs.backtracks,
-                verifiedBranches: bs.verifiedBranches,
-                evaluatorRecommended: bs.evaluatorRecommended,
-                branches: bs.branches,
-            },
-            actionRisk: {
-                grade: rk.grade,
-                highRiskCount: rk.highRiskCount,
-                externalOpsCount: rk.externalOpsCount,
-                maxScore: rk.maxScore,
-                totalAssessed: rk.totalAssessed,
-                tierCounts: rk.tierCounts,
-            },
-            salience: {
-                prunedCalls: sal.prunedCalls,
-                omittedLines: sal.omittedLines,
-                savedTokensEst: sal.savedTokensEst,
-            },
-            specOracle: {
-                status: spec.status,
-                specId: spec.specId,
-                touchedFilesCount: spec.touchedFilesCount,
-                scopeDriftCount: spec.scopeDriftCount,
-                oracleTotal: spec.oracleTotal,
-                oraclePassed: spec.oraclePassed,
-                oracleFailed: spec.oracleFailed,
-                repairMultiplier: spec.repairMultiplier,
-                exhausted: spec.exhausted,
-                handoffCount: spec.handoffCount,
-                provenanceHash: spec.provenanceHash,
-            },
-        };
+        return runtimeReports(this, { compact: true });
     }
-    toolSurfaceReport() {
-        const used = new Set();
-        for (const m of this.messages ?? []) {
-            if (m?.role !== 'assistant' || !Array.isArray(m.content))
-                continue;
-            for (const b of m.content) {
-                if (b?.type === 'tool_use' && b.name)
-                    used.add(b.name);
-            }
-        }
+    #schemaSizes;
+    toolSurfaceReport(compact = false) {
+        // Only the live meter reuses schema lengths between model requests.
+        // Replacing schemas, requesting a full report, or building defs refreshes it.
+        if (!compact) this.#schemaSizes = undefined;
         return analyzeToolSurface(this.tools, {
             contextWindow: this.provider?.r?.contextWindow || 128_000,
-            usedTools: used,
+            usedTools: this.tools.some(t => t.name?.startsWith('mcp__')) ? usedToolNames(this.messages) : [],
+            schemaSizes: compact ? this.#schemaSizes ??= new WeakMap() : undefined,
         });
     }
     async runMicrocompact({ force = false, idleExpired = false } = {}) {
@@ -3232,38 +3110,36 @@ export class Agent {
         const names = task?.schema?.properties?.subagent_type?.enum;
         return Boolean(task) && (!Array.isArray(names) || names.includes(name));
     }
-    /** 记下工具调用的结果：连续失败计数；改了代码文件 / 运行了命令（算验证过，失败则记住失败原因） */
-    trackOutcome(tool, input, out, signal) {
-        if (signal.aborted || out.pending)
-            return;
+    // Classify each completed call once. A shell probe, an independent review
+    // and a background launch are distinct from a completed verification run.
+    trackOutcome(tool, input, out, signal, text) {
+        if (signal.aborted || out.pending) return;
+        const step = classifyFlowTool(tool.name, input, out);
+        const command = tool.shell ? String(input.command ?? '') : '';
         if (out.isError) {
-            const text = typeof out.content === 'string' ? out.content : out.content.filter(b => b.type === 'text').map(b => b.text).join(' ');
-            const shellCmd = tool.shell ? String(input?.command ?? '') : '';
-            const benignProbe = Boolean(shellCmd && isBenignShellProbeExit1(shellCmd, text));
-            if (!benignProbe && countsAsFailure(text, shellCmd)) {
+            text ??= typeof out.content === 'string' ? out.content : (out.content ?? []).map(b => b.text).join(' ');
+            if (!isBenignShellProbeExit1(command, text) && countsAsFailure(text, command)) {
                 this.errStreak++;
                 this.errRecent = [...this.errRecent, { name: tool.name, text }].slice(-6);
             }
-            if (tool.shell && !input.run_in_background && !benignProbe) {
-                this.lastVerifyFailure = {
-                    command: shellCmd.replace(/\s+/g, ' ').trim().slice(0, 160),
-                    excerpt: text.replace(/\s+/g, ' ').trim().slice(0, 220),
-                };
-            }
-            return;
-        }
-        this.errStreak = 0;
-        if (tool.shell && !input.run_in_background) {
-            this.editedCode.clear();
-            this.lastVerifyFailure = null;
-        }
-        else if (['Edit', 'Write', 'LocalEdit', 'LocalWrite', 'NotebookEdit'].includes(tool.name)) {
-            const p = String(input.file_path ?? input.path ?? '');
-            if (isCodePath(p)) {
-                this.editedCode.add(p.split(/[\\/]/).slice(-2).join('/'));
-                this.turnEdited.add(p);
+        } else {
+            this.errStreak = 0;
+            if (step.isEdit) step.advisory = this.specOracle.checkFileScope(step.filePath).advisory;
+            if (step.isEdit && isCodePath(step.filePath)) {
+                this.editedCode.add(step.filePath.split(/[\\/]/).slice(-2).join('/'));
+                this.turnEdited.add(step.filePath);
             }
         }
+        if (step.kind === 'shell_verify') {
+            if (!tool.shell || (out.exitCode === undefined && !out.isError))
+                return { ...step, phase: 'execute', kind: 'shell_exec', isVerify: false };
+            const result = this.specOracle.recordOracleRun({
+                command, check: step.check, passed: !out.isError && out.exitCode === 0, summary: text ?? out.content,
+            });
+            step.advisory = result.advisory;
+            if (this.specOracle.checkGate === 'passed') this.editedCode.clear();
+        }
+        return step;
     }
     isReadOnly(tool, input) {
         if (!tool)
@@ -3430,8 +3306,7 @@ export class Agent {
         }
         catch { }
         const base = this.ui;
-        let started = false;
-        let ended = false;
+        let started = false, ended = false, activeSpan;
         let t0 = Date.now();
         const isMcpTool = tool.name.startsWith('mcp__');
         const audit = (outcome, guard, summary, durationMs = 0) => {
@@ -3586,7 +3461,7 @@ export class Agent {
             const spanTarget = typeof input?.command === 'string'
                 ? input.command.trim().replace(/\s+/g, ' ').slice(0, 80)
                 : String(input?.file_path ?? input?.path ?? input?.url ?? '').trim().slice(-80);
-            const activeSpan = !this.o.phasePolicy
+            activeSpan = !this.o.phasePolicy
                 ? this.spanTree.startSpan({ name: tool.name, kind: tool.shell ? 'shell' : 'tool', parentId: this.parent ? this.subId : '', phase: this.flow.phase, turn: this.flow.turnIndex, target: spanTarget })
                 : null;
             const preAdvisories = !this.o.phasePolicy
@@ -3619,6 +3494,9 @@ export class Agent {
                 out = { content: out == null ? '' : String(out) };
             else if (out.content == null && !out.pending)
                 out = { ...out, content: '' };
+            if (tool.shell && !out.isError && !out.pending && !out.background &&
+                (out.timedOut || out.aborted || out.lost || out.signal || (Object.hasOwn(out, 'exitCode') && out.exitCode !== 0)))
+                out = { ...out, isError: true };
             // A tool can return an error during abort cleanup instead of throwing.
             if (tool.name === 'Computer' && out.isError && (signal.aborted || out.display === '已中断'))
                 out = { ...out, display: '已中断', ...computerFeedbackFields(tool.name, out, true) };
@@ -3647,7 +3525,7 @@ export class Agent {
                     out = { ...out, flag: `防使绊子拦截：${ctfTraps.join('、')}` };
                 }
             }
-            this.trackOutcome(tool, input, out, signal);
+            const step = this.trackOutcome(tool, input, out, signal, fullToolText);
             // 2.11.0：同题并发竞速轨道在工具输出率先出现真实非占位符 Flag 时，立刻中止同组其余冗余轨道（不等本轮文字收尾）
             if (this._raceGroup && this.parent && !out.isError && !out.pending && rawToolText && tool.name !== 'TodoWrite' && tool.name !== 'Skill') {
                 this.root.raceCoordinator.checkText(this._raceGroup, this.subId, rawToolText, { formats: this.root.o.flagFormats?.() });
@@ -3657,14 +3535,11 @@ export class Agent {
             let flowNudge = '';
             let reflexionCritique = '';
             let branchAdvisory = '';
-            if (!out.pending && !signal.aborted && !this.o.phasePolicy) {
-                const mutatedFile = input?.file_path ?? input?.path ?? '';
-                if (!out.isError && (tool.name === 'Edit' || tool.name === 'Write')) {
+            if (step && !this.o.phasePolicy) {
+                const mutatedFile = step.filePath;
+                if (!out.isError && step.isEdit) {
                     this.root.deadEnds.noteCodeMutation(mutatedFile);
                     this.reflexion.noteFileModified(mutatedFile);
-                    const sc = this.specOracle.checkFileScope(mutatedFile);
-                    if (sc.advisory)
-                        preAdvisories.push(sc.advisory);
                 }
                 const de = this.root.deadEnds.observe({
                     toolName: tool.name,
@@ -3680,11 +3555,11 @@ export class Agent {
                     toolName: tool.name,
                     input,
                     isError: Boolean(out.isError),
-                    domain: activeDomFlow,
+                    domain: activeDomFlow, step, checkGate: this.specOracle.checkGate,
                 });
                 flowNudge = fl.nudge;
-                const isVerifyStep = fl.kind === 'verify' || fl.kind === 'shell_verify' || fl.kind === 'subagent_verify';
-                const isWriteStep = !out.isError && (tool.name === 'Edit' || tool.name === 'Write' || tool.name === 'MultiEdit');
+                const isVerifyStep = step.kind === 'shell_verify' && Boolean(tool.shell);
+                const isWriteStep = !out.isError && step.isEdit;
                 const isReviewStep = tool.name === 'Task' && /review|verif|audit|check/i.test(String(input?.subagent_type || input?.description || ''));
                 const rx = this.reflexion.observe({
                     toolName: tool.name,
@@ -3694,7 +3569,7 @@ export class Agent {
                     isVerify: isVerifyStep,
                     checkpointCount: this.checkpoints?.length ?? 0,
                 });
-                if (isVerifyStep && !out.isError) {
+                if (isVerifyStep && this.specOracle.checkGate === 'passed') {
                     const lastCp = this.checkpoints?.at?.(-1);
                     this.reflexion.noteSafeCheckpoint({
                         checkpointId: lastCp?.id || '',
@@ -3710,16 +3585,7 @@ export class Agent {
                     isReview: isReviewStep,
                     summary: out.isError ? fullToolText.slice(0, 140) : (mutatedFile || String(input?.command || '').slice(0, 100)),
                 });
-                branchAdvisory = bs.advisory;
-                if (isVerifyStep) {
-                    const or = this.specOracle.recordOracleRun({
-                        command: String(input?.command || tool.name),
-                        passed: !out.isError,
-                        summary: fullToolText.slice(0, 120),
-                    });
-                    if (or.advisory)
-                        branchAdvisory = branchAdvisory ? `${branchAdvisory}\n${or.advisory}` : or.advisory;
-                }
+                branchAdvisory = [bs.advisory, step.advisory].filter(Boolean).join('\n');
                 if (tool.name === 'Task' && !out.isError) {
                     this.specOracle.recordHandoff({
                         sessionId: this.o.sessionId || '',
@@ -3732,7 +3598,7 @@ export class Agent {
                     });
                 }
                 if (this.episodicMemory && !out.isError) {
-                    if (isVerifyStep && tool.shell && input?.command) {
+                    if (isVerifyStep && this.specOracle.checkGate === 'passed') {
                         this.episodicMemory.recordEpisode({
                             kind: 'verify_recipe',
                             category: 'verification',
@@ -3758,9 +3624,9 @@ export class Agent {
                 ? this.middleware.runAfter({ toolName: tool.name, input, isError: Boolean(out.isError), durationMs: Date.now() - t0 })
                 : [];
             const mwAdvisories = [...preAdvisories, ...postAdvisories];
-            if (activeSpan && !out.pending) {
+            if (activeSpan) {
                 this.spanTree.finishSpan(activeSpan.id, {
-                    status: signal.aborted ? 'aborted' : out.isError ? 'error' : 'ok',
+                    status: signal.aborted ? 'aborted' : out.isError ? 'error' : out.pending || out.background ? 'dispatched' : 'ok',
                     advisories: mwAdvisories,
                 });
             }
@@ -3962,6 +3828,8 @@ export class Agent {
         }
         catch (e) {
             const msg = signal.aborted ? 'Interrupted by user.' : `Error: ${e?.message ?? e}`;
+            // A middleware or normalization error may bypass the normal finish.
+            if (activeSpan) this.spanTree.finishSpan(activeSpan.id, { status: signal.aborted ? 'aborted' : 'error' });
             if (started && !ended) {
                 ended = true;
                 base.toolEnd(tool.name, { content: msg, isError: true, display: signal.aborted ? '已中断' : '出错',

@@ -28,7 +28,23 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'LocalEdit', 'LocalWri
 const VERIFY_TOOLS = new Set(['RalphCheck', 'GoalCheck', 'PortableCheck']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'LocalBash', 'LocalPowerShell']);
 
-const VERIFY_SHELL_RE = /\b(?:pytest|vitest|jest|mocha|unittest|cargo\s+(?:test|check|clippy|build)|go\s+(?:test|vet|build)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|lint|typecheck|check|build)|node\s+--test|node\s+--check|tsc\b|eslint\b|biome\b|oxlint\b|ruff\b|mypy\b|flake8\b|pylint\b|mvn\s+test|gradle\s+test|dotnet\s+(?:test|build)|ctest\b|make\s+test|build-public-installer)\b/i;
+// Recognize a direct check invocation, never a mention in an echo, search,
+// shell pipeline or detached job. Unknown commands provide no pass evidence.
+const CHECK_COMMAND = /^(?:(?:npm|pnpm|yarn|bun)(?:\.cmd)?\s+(?:run\s+)?(?:test|lint|typecheck|check|build)(?::[\w:-]+)?|(?:npx\s+|pnpm\s+exec\s+|bunx\s+)?(?:vitest|jest|mocha|tsc|eslint|oxlint|biome\s+(?:check|lint))|(?:uv\s+run\s+)?(?:(?:python(?:3(?:\.\d+)?)?|py(?:\s+-3(?:\.\d+)?)?)\s+-m\s+)?(?:pytest|unittest|mypy|ruff\s+check|flake8|pylint|py_compile|compileall)|cargo\s+(?:test|check|clippy|build)|go\s+(?:test|vet|build)|node\s+--(?:test|check)|mvn\s+test|(?:\.\/)?gradlew?\s+test|dotnet\s+(?:test|build)|ctest|make\s+test)(?=\s|$)/i;
+function checkType(cmd) {
+    const check = CHECK_COMMAND.exec(cmd)?.[0].split(':')[0].toLowerCase();
+    if (!check || /[;&|\r\n`<>]|\$\(|(?:^|\s)--(?:help|version|if-present|dry-run|dryRun|no-run|listTests|showConfig|collect-only|watch|watchAll)\b|(?:^|\s)-h\b/i.test(cmd)) return '';
+    if (/test|jest|mocha/.test(check)) return 'test';
+    if (/build/.test(check)) return 'build';
+    if (/tsc|typecheck|mypy/.test(check)) return 'types';
+    if (/lint|ruff|flake8|clippy|vet/.test(check)) return 'lint';
+    return 'check';
+}
+
+export function isCheckCommand(command) {
+    return Boolean(checkType(String(command ?? '').trim()));
+}
+
 const READONLY_SHELL_RE = /^\s*(?:git\s+(?:status|log|diff|show|branch|rev-parse)|ls\b|dir\b|pwd\b|cat\b|head\b|tail\b|wc\b|find\b|rg\b|grep\b|which\b|where\b|Get-ChildItem|Select-String|Get-Content)\b/i;
 const VERIFIER_SUBAGENT_RE = /^(?:verifier|reviewer|tester|qa|audit)$/i;
 const EXPLORE_SUBAGENT_RE = /^(?:explore|plan|research|architect)$/i;
@@ -38,7 +54,7 @@ export const EXPLORE_STALL_THRESHOLD = 14;
 export const INDEPENDENT_REVIEW_FILE_THRESHOLD = 3;
 
 /** 确定性判定一次工具调用对应的执行状态机阶段 */
-export function classifyFlowTool(toolName, input = {}) {
+export function classifyFlowTool(toolName, input = {}, result = {}) {
     const name = String(toolName ?? '').trim();
     if (!name)
         return { phase: 'explore', kind: 'other', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '' };
@@ -67,8 +83,9 @@ export function classifyFlowTool(toolName, input = {}) {
     }
     if (SHELL_TOOLS.has(name)) {
         const cmd = String(input?.command ?? '').trim();
-        if (VERIFY_SHELL_RE.test(cmd)) {
-            return { phase: 'verify', kind: 'shell_verify', isVerify: true, isEdit: false, isIndependentVerifier: false, filePath: '', command: cmd.slice(0, 140) };
+        const check = !input.run_in_background && !result.background && !result.pending && checkType(cmd);
+        if (check) {
+            return { phase: 'verify', kind: 'shell_verify', check, isVerify: true, isEdit: false, isIndependentVerifier: false, filePath: '', command: cmd.slice(0, 140) };
         }
         if (READONLY_SHELL_RE.test(cmd)) {
             return { phase: 'explore', kind: 'shell_read', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '', command: cmd.slice(0, 140) };
@@ -125,8 +142,8 @@ export class AgentFlowMachine {
     /**
      * 观察一次工具调用的结果，驱动确定性状态跃迁并在触发背压护栏时返回单行尾部提醒（零前缀缓存击穿）。
      */
-    observeTool({ toolName, input = {}, isError = false, domain = 'auto', now = Date.now() } = {}) {
-        const cls = classifyFlowTool(toolName, input);
+    observeTool({ toolName, input = {}, isError = false, domain = 'auto', now = Date.now(),
+        step: cls = classifyFlowTool(toolName, input), checkGate } = {}) {
         this.totalSteps++;
         this.lastUpdatedAt = now;
         let nextPhase = cls.phase;
@@ -136,17 +153,13 @@ export class AgentFlowMachine {
             this.consecutiveExplores = 0;
             this.exploreStallWarned = false;
             if (!isError) {
-                if (cls.filePath) {
-                    this.modifiedFiles.add(cls.filePath);
-                    if (isCodePath(cls.filePath)) {
-                        this.codeFilesEdited.add(cls.filePath);
-                        this.verificationGate = 'unverified';
-                        this.independentReviewDone = false;
-                        this.editStreakWithoutVerify++;
-                    }
-                }
-                else {
-                    this.verificationGate = 'unverified';
+                if (cls.filePath) this.modifiedFiles.add(cls.filePath);
+                const code = isCodePath(cls.filePath);
+                if (code) this.codeFilesEdited.add(cls.filePath);
+                // Every successful edit invalidates a previous green badge.
+                this.verificationGate = checkGate ?? 'unverified';
+                if (code || !cls.filePath) {
+                    this.independentReviewDone = false;
                     this.editStreakWithoutVerify++;
                 }
             }
@@ -154,7 +167,13 @@ export class AgentFlowMachine {
                 nextPhase = 'recovery';
             }
         }
-        else if (cls.isVerify) {
+        else if (cls.isVerify && cls.kind !== 'shell_verify') {
+            // Reviews can satisfy the independent review requirement, never a test.
+            this.consecutiveExplores = 0;
+            if (cls.isIndependentVerifier && !isError) this.independentReviewDone = true;
+            if (isError) nextPhase = 'recovery';
+        }
+        else if (cls.kind === 'shell_verify') {
             this.consecutiveExplores = 0;
             this.exploreStallWarned = false;
             this.editStreakWithoutVerify = 0;
@@ -164,17 +183,8 @@ export class AgentFlowMachine {
                 this.lastVerifyCommand = cls.command;
             else if (toolName)
                 this.lastVerifyCommand = String(toolName);
-            if (cls.isIndependentVerifier && !isError) {
-                this.independentReviewDone = true;
-            }
-            if (isError) {
-                this.verificationGate = 'failed';
-                nextPhase = 'recovery';
-            }
-            else {
-                this.verificationGate = 'passed';
-                nextPhase = 'verify';
-            }
+            this.verificationGate = checkGate ?? (isError ? 'failed' : 'passed');
+            nextPhase = this.verificationGate === 'passed' ? 'verify' : 'recovery';
         }
         else if (cls.phase === 'explore') {
             this.consecutiveExplores++;
@@ -208,6 +218,10 @@ export class AgentFlowMachine {
 
     markComplete({ now = Date.now() } = {}) {
         this.lastUpdatedAt = now;
+        if (this.verificationGate === 'failed' || this.verificationGate === 'unverified') {
+            this._transition(this.verificationGate === 'failed' ? 'recovery' : 'verify', 'turn_unverified', now);
+            return;
+        }
         this._transition('complete', 'turn_done', now);
         this.countsByPhase.complete = (this.countsByPhase.complete || 0) + 1;
     }

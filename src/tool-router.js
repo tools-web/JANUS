@@ -22,6 +22,18 @@ const INTENT_SIGNALS = [
     { group: 'code_intel', re: /\b(?:architecture|refactor|map|outline|symbol|call graph|overview|structure)\b|架构|重构|代码地图|目录结构|调用链/i },
 ];
 
+// Shared within a single selection pass. A rewind or in-place history edit is
+// visible on the next pass without revision heuristics or a retained transcript.
+export function usedToolNames(messages = []) {
+    const names = new Set();
+    for (const m of messages) {
+        if (m?.role !== 'assistant' || !Array.isArray(m.content)) continue;
+        for (const b of m.content)
+            if (b?.type === 'tool_use' && typeof b.name === 'string' && b.name) names.add(b.name);
+    }
+    return names;
+}
+
 export function classifyToolGroup(toolName) {
     const name = String(toolName ?? '').trim();
     if (name.startsWith('mcp__'))
@@ -33,12 +45,16 @@ export function classifyToolGroup(toolName) {
     return 'other';
 }
 
-function estimateToolSchemaChars(tool) {
+function estimateToolSchemaChars(tool, cache) {
     const nameLen = String(tool?.name ?? '').length;
     const descLen = String(tool?.description ?? '').length;
     let schemaLen = 0;
     try {
-        schemaLen = tool?.schema ? JSON.stringify(tool.schema).length : 0;
+        const schema = tool?.schema;
+        if (schema) {
+            schemaLen = cache?.get(schema) ?? JSON.stringify(schema).length;
+            if (typeof schema === 'object') cache?.set(schema, schemaLen);
+        }
     }
     catch { schemaLen = 200; }
     return nameLen + descLen + schemaLen + 32;
@@ -117,7 +133,7 @@ export function routeToolsForIntent(query = '', tools = [], { recentTools = [], 
 }
 
 /** 诊断当前会话挂载的工具面体积、MCP 占比与过载风险（零 LLM 消耗） */
-export function analyzeToolSurface(tools = [], { contextWindow = 128_000, usedTools = [] } = {}) {
+export function analyzeToolSurface(tools = [], { contextWindow = 128_000, usedTools = [], schemaSizes } = {}) {
     const list = Array.isArray(tools) ? tools : [];
     const usedSet = usedTools instanceof Set ? usedTools : new Set(usedTools ?? []);
     const byGroup = {};
@@ -129,7 +145,7 @@ export function analyzeToolSurface(tools = [], { contextWindow = 128_000, usedTo
         const name = String(t?.name ?? '');
         const group = classifyToolGroup(name);
         byGroup[group] = (byGroup[group] || 0) + 1;
-        totalChars += estimateToolSchemaChars(t);
+        totalChars += estimateToolSchemaChars(t, schemaSizes);
         if (group === 'mcp_ext') {
             mcpCount++;
             if (!usedSet.has(name))

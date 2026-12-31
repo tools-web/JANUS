@@ -27,10 +27,9 @@ import { goalDialog, parseGoalArg, renderGoalBar } from './goal.js';
 import { WORKBENCH_DOMAINS, mergeDomainDraft } from './workbench-domains.js';
 import { CHAT_HOME_CARDS, WORK_DOMAIN_MODES, normalizeWorkDomain, normalizeWorkspaceMode } from './workspace-mode.js';
 import { openHomeBrief } from './home-brief.js';
-import { openCommandCenter } from './command-center.js';
 import { createStartWorkspace } from './start-workspace.js';
 import { appendStarter } from './start-model.js';
-import { inboxEntries, inboxResults, liveActivity } from './inbox-model.js';
+import { inboxEntries, inboxSnapshot, liveActivity } from './inbox-model.js';
 import { openInbox, paintReminder } from './inbox.js';
 import { forgetWatch } from './inbox-board-ui.js';
 import { createTurnMarks } from './turn-marks-ui.js';
@@ -40,13 +39,11 @@ import { mountDraftNotice } from './draft-notice.js';
 import { isLocalProfile, subagentsStayLocal } from './workflow-mode.js';
 import { writingTemplateInfo, loadPinnedWorkflows, sortWorkflowsWithPins } from './workflow-catalog.js';
 import { ExplorationPanel } from './exploration-panel.js';
-import { openToolSetupWizard } from './tool-setup-wizard.js';
 import { Rail } from './rail.js';
 import { createTypingTracker, focusedPermAnswer, permKeyAllowed } from './perm-keys.js';
 import { createSentinelHubView } from './sentinel-panel.js';
 import { ChatFlagTicker } from './chat-flag-ticker.js';
 import { TurnNavigator } from './turn-navigator.js';
-import { openRunSetup } from './run-setup.js';
 import { queueTransition } from './run-policy.js';
 import { chatInstant, INSTANT_BUSY } from './freefall-instant.js';
 import { createInputQueue } from './input-queue.js';
@@ -55,19 +52,29 @@ import { openHeldDialog } from './held-dialog.js';
 import { effectiveHomeOptions, mergeHomeOptions, pendingSessionOptions } from './home-options.js';
 import { getChallengeHubStatus, onChallengeHubStatus, openChallengeHub } from './challenge-hub.js';
 import { openChallengeWriteupModal, quickExportChallengeWp } from './challenge-writeup-modal.js';
-import { openContextHudModal, openSkillDoctorModal } from './context-hud-modal.js';
-import { openArchStudioModal } from './arch-studio-modal.js';
 import { openSapperKbModal } from './sapper-kb-modal.js';
 import { openShortcutsModal } from './shortcuts-modal.js';
-import { SubagentChatDrawer, fallbackFromTaskItem } from './subagent-chat.js';
-import { openRuntimeInsightsModal } from './runtime-insights-modal.js';
-import { notifyTeamWorkbenchEvent, openTeamWorkbenchModal } from './team-workbench-modal.js';
 import { parseSlashRalphCommand, parseSlashTeamCommand } from './slash-team-parse.js';
 import { openDefenseLabModal } from './defense-lab-modal.js';
 import { openJavaAuditModal } from './java-audit-modal.js';
 import { openEnvCockpitModal } from './env-cockpit-modal.js';
 import { openCodecModal } from './codec-modal.js';
 import { installMotionPause } from './motion-pause.js';
+import { deferredDialogs } from './deferred-dialogs.js';
+
+const dialogs = deferredDialogs(() => JSON.stringify([openSeq, S.screen, S.current, S.homeCwd]), errorToast);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') dialogs.cancel(); }, true);
+document.addEventListener('pointerdown', dialogs.cancel, true);
+let teamView;
+const openCommandCenter = dialogs.bind(() => import('./command-center.js'), 'openCommandCenter');
+const openToolSetupWizard = dialogs.bind(() => import('./tool-setup-wizard.js'), 'openToolSetupWizard');
+const openRunSetup = dialogs.bind(() => import('./run-setup.js'), 'openRunSetup');
+const openContextHudModal = dialogs.bind(() => import('./context-hud-modal.js'), 'openContextHudModal');
+const openSkillDoctorModal = dialogs.bind(() => import('./context-hud-modal.js'), 'openSkillDoctorModal');
+const openArchStudioModal = dialogs.bind(() => import('./arch-studio-modal.js'), 'openArchStudioModal');
+const openRuntimeInsightsModal = dialogs.bind(() => import('./runtime-insights-modal.js'), 'openRuntimeInsightsModal');
+const openTeamWorkbenchModal = dialogs.bind(async () => teamView ??= await import('./team-workbench-modal.js'), 'openTeamWorkbenchModal');
+
 function openCtfPersonaModal() {
     void call('ctfPersona.preview').then(info => {
         let enabled = info.enabled !== false;
@@ -289,6 +296,13 @@ const { el: topbar, anchor: toolbarAnchor } = createSessionToolbar({
     teamPill, cachePill, subagentsPill, stepsPill, challengeBtn, kbBtn, wpBtn, viewBtn,
     focusBtn, topSep, wsOpenSplit, wsOpenMain, wsOpenDrop, topDock, shareBtn, termBtn,
 });
+const homeLabel = h('span');
+const homeTrail = h('div', { class: 'home-trail' }, h('b', null, 'JANUS'), icon('right'), homeLabel);
+const homeSearch = h('button', { type: 'button', class: 'home-search no-drag', title: '搜索会话、命令、工作流（Ctrl+K）',
+    'aria-label': '搜索会话、命令、工作流', onclick: openSearch },
+    icon('search'), h('span', null, '搜索会话、命令、工作流'), h('kbd', null, 'Ctrl K'));
+topbar.querySelector('.grow').before(homeTrail);
+wsOpenSplit.before(homeSearch);
 const scroller = h('div', { class: 'scroller' });
 const asksEl = h('div', { class: 'ask-list' });
 const queueEl = h('div', { class: 'queue', hidden: true });
@@ -313,6 +327,7 @@ const toBottomBtn = h('button', { type: 'button', class: 'to-bottom no-drag', ti
     icon('arrow-down'), h('span', { class: 'latest-label' }, '回到最新'), h('span', { class: 'fresh-label' }, '有新消息'));
 const flowStepper = createFlowStepper({ onInspect: () => openTeamWorkbench('trajectory') });
 const studioStatusBar = createStudioStatusBar({
+    sendKey: () => S.prefs?.sendKey,
     onContext: () => openContextHud(),
     onArch: () => openArchStudio(),
     onTeam: () => openTeamWorkbench('board'),
@@ -1002,10 +1017,19 @@ function setFocusMode(enabled) {
     workspace?.apply();
     rail.render();
 }
-const subagentChat = new SubagentChatDrawer({
-    locateTask: id => transcript.reveal(id),
-    showChanges: file => togglePanel('changes', true, file),
-});
+let subagentChat;
+const showAgentChat = dialogs.bind(async () => {
+    const { SubagentChatDrawer, fallbackFromTaskItem } = await import('./subagent-chat.js');
+    return { open(sid, ref) {
+        subagentChat ??= new SubagentChatDrawer({
+            locateTask: id => transcript.reveal(id),
+            showChanges: file => togglePanel('changes', true, file),
+        });
+        if (!ref || typeof ref !== 'object') return subagentChat.open(sid, typeof ref === 'string' ? ref : '');
+        const fallback = fallbackFromTaskItem(ref);
+        return subagentChat.open(sid, fallback?.agentId || ref.id || '', fallback);
+    } };
+}, 'open');
 function openInsightsModal(tab = 'deliverables') {
     openRuntimeInsightsModal(tab, {
         sid: S.current || '',
@@ -1022,17 +1046,17 @@ function openDefenseModal(tab = 'deception') {
 const dismissedRecoveryIds = new Set();
 let inbox = null;
 let recovered = [], recoveryRevision = 0;
-function taskEntries() {
+function inboxExtras() {
     const queued = new Map();
     for (const [sid, view] of S.views) if (view.queue?.length) queued.set(sid, view.queue.length);
     for (const [sid, items] of detachedQueues) if (items.length) queued.set(sid, items.length);
-    return inboxEntries(S.sessions, { interrupted: recovered, unread: S.unread, queued, held: heldMessages.counts() });
+    return { interrupted: recovered, unread: S.unread, queued, held: heldMessages.counts() };
 }
 function refreshInbox() {
-    const entries = taskEntries();
-    const { counts } = inboxResults(entries);
+    const home = startPage?.el.isConnected;
+    const { entries, counts } = inboxSnapshot(S.sessions, inboxExtras(), inbox ? 'all' : home ? 'home' : 'rail');
     rail.setInbox(counts.waiting);
-    if (startPage?.el.isConnected) {
+    if (home) {
         startPage.activity(counts);
         paintReminder(startPage.recovery, entries, dismissedRecoveryIds, showInbox);
     }
@@ -1047,7 +1071,7 @@ async function refreshRecovery() {
 }
 function showInbox(initial = 'all') {
     if (inbox) return inbox.focus();
-    inbox = openInbox({ project: currentLoc(), read: taskEntries, initial, marks: turnMarks,
+    inbox = openInbox({ project: currentLoc(), read: () => inboxEntries(S.sessions, inboxExtras()), initial, marks: turnMarks,
         closed: () => { inbox = null; },
         refresh: async (withRecovery = true) => {
             if (withRecovery) await Promise.all([refreshRecovery(), heldMessages.refresh()]);
@@ -1075,12 +1099,7 @@ function openSubagentChat(taskOrRef = null) {
     const sid = S.current;
     if (!sid)
         return toast('请先进入一个会话');
-    if (taskOrRef && typeof taskOrRef === 'object') {
-        const fb = fallbackFromTaskItem(taskOrRef);
-        const ref = fb?.agentId || taskOrRef.id || '';
-        return void subagentChat.open(sid, ref, fb);
-    }
-    return void subagentChat.open(sid, typeof taskOrRef === 'string' ? taskOrRef : '');
+    return void showAgentChat(sid, taskOrRef);
 }
 function openTeamWorkbench(tab = 'board', extra = {}) {
     const v = currentView();
@@ -1372,6 +1391,7 @@ function renderHome() {
     const wdom = currentWorkDomain();
     const wdomMeta = WORK_DOMAIN_MODES.find(m => m.id === wdom) ?? WORK_DOMAIN_MODES[0];
     const isChat = wmode === 'chat';
+    homeLabel.textContent = isChat ? '对话' : '工作台';
     const key = JSON.stringify([loc, wmode, wdom, S.prefs?.securityScope]);
     // Changing a theme, zoom or sidebar preference must not remount the editor
     // or reset focus/filter state. A new project creates a new page owner.
@@ -1433,10 +1453,10 @@ function renderHome() {
             brief: () => openHomeBrief({ workspaceMode: wmode, workDomain: wdom,
                 getInput: () => S.screen === 'home' && draftKey === 'home' ? composer.ta : null }),
             tools: showToolSetup,
-            appearance: anchor => openStudioAppearance(anchor),
-            archStudio: () => openArchStudio(),
             team: () => openTeamWorkbench('board'),
             trajectory: () => openTeamWorkbench('trajectory'),
+            archStudio: openArchStudio,
+            appearance: anchor => openStudioAppearance(anchor),
             challenge: () => openChallengeHub(challengeHubHooks),
             search: openSearch,
             workflows: () => go('workflows', isChat ? 'chat' : wdom === 'auto' ? 'work' : wdom),
@@ -1494,7 +1514,7 @@ function renderTopForPage(title) {
     titleBtn.onclick = null;
     wsBtn.hidden = true;
     crumbSep.hidden = true;
-    subagentChat.onSessionSwitch(null);
+    subagentChat?.onSessionSwitch(null);
     for (const el of [domainPill, teamPill, cachePill, subagentsPill, challengeBtn, kbBtn, wpBtn, stepsPill, viewBtn, shareBtn, runPill, topSep, wsOpenSplit, termBtn, panelBtn, topDock])
         el.hidden = true;
     if (panel.isOpen) {
@@ -2339,7 +2359,7 @@ function renderSession(v) {
     toBottomBtn.classList.remove('fresh');
     S.screen = 'session';
     focusBtn.hidden = false;
-    subagentChat.onSessionSwitch(v.sid);
+    subagentChat?.onSessionSwitch(v.sid);
     const dockWasHidden = dock.hidden;
     dock.hidden = false;
     swapDraft(v.sid);
@@ -4168,9 +4188,9 @@ function applyEvent(ev) {
     if (ev.type === 'terminal')
         return terminal.onEvent(ev.tid, ev.chunk, ev.exit);
     if (ev.type === 'subagent')
-        return subagentChat.onEvent(ev);
+        return subagentChat?.onEvent(ev);
     if (ev.type === 'team' || ev.type === 'trajectory')
-        return notifyTeamWorkbenchEvent(ev.sid, ev.type);
+        return teamView?.notifyTeamWorkbenchEvent(ev.sid, ev.type);
     if (ev.type === 'computer.takeover') {
         if (!ev.sid || typeof ev.sid !== 'string' || !['escape', 'pointer'].includes(ev.reason)) return;
         // The main process has already requested the stop. Only pause the
@@ -4513,16 +4533,16 @@ document.addEventListener('keydown', e => {
     }
     else if (e.altKey && !mod && e.key.toLowerCase() === 'a' && S.screen === 'session') {
         e.preventDefault();
-        if (subagentChat.isOpen)
+        if (subagentChat?.isOpen)
             subagentChat.close();
         else
             openSubagentChat();
     }
-    else if (e.altKey && !mod && e.key.toLowerCase() === 't' && S.screen === 'session') {
+    else if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 't' && ['session', 'home'].includes(S.screen)) {
         e.preventDefault();
         openTeamWorkbench('board');
     }
-    else if (e.altKey && !mod && e.key.toLowerCase() === 'j' && S.screen === 'session') {
+    else if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'j' && ['session', 'home'].includes(S.screen)) {
         e.preventDefault();
         openTeamWorkbench('trajectory');
     }

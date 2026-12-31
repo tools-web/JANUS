@@ -110,6 +110,8 @@ test('v2.47.0 Agent.runTools coalesces duplicate parallel Read calls and records
     assert.ok(uiEvents.some(e => e[0] === 'end' && e[2] === 'u2' && e[3] === '批次内去重复用'));
 
     const report = agent.schedulerReport();
+    const { runtimeReports } = await import('../src/runtime-reports.js');
+    assert.deepEqual(runtimeReports(agent).toolScheduler, report);
     assert.equal(report.parallelBatches, 1);
     assert.equal(report.maxBatchSize, 3);
     assert.equal(report.dedupedCalls, 1);
@@ -198,6 +200,6 @@ test('v2.47.0 errorHint covers 6 new engineering & multi-agent diagnostics + con
 
     const mainMain = fs.readFileSync(path.join(ROOT, 'desktop/main/main.js'), 'utf8');
     const hud = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/context-hud-modal.js'), 'utf8');
-    assert.ok(mainMain.includes('a.schedulerReport') && mainMain.includes('toolScheduler:'));
+    assert.match(mainMain, /const reports = runtimeReports\(a\);[\s\S]*?\.\.\.reports,/);
     assert.ok(hud.includes('audit?.toolScheduler'));
 });

@@ -155,5 +155,5 @@ test('2.55.0 Agent integrates episodicMemory, branchSearch & agentOpsSnapshot, a
     const css = fs.readFileSync(path.join(ROOT, 'desktop/renderer/janus-studio-ui.css'), 'utf8');
     assert.match(css, /\.ops-cockpit\s*\{/);
     assert.match(css, /\.oc-ring-arc\s*\{/);
-    assert.match(css, /\.start-hero-shell\s*\{/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'desktop/renderer/start-workspace.css'), 'utf8'), /\.start-hero-shell\s*\{/);
 });

@@ -7,16 +7,25 @@ import { projectKey, isActiveSession, needsAttention } from './inbox-model.js';
  */
 
 /** @param {SessionRow[]} sessions @param {string} loc @param {SessionFilter} filter */
-export function sessionSummary(sessions, loc, filter) {
-    const entries = sessions.filter(s => s.id && !s.archivedAt);
-    const running = entries.filter(s => isActiveSession(s) && !needsAttention(s)).length;
-    const waiting = entries.filter(needsAttention).length;
-    const key = projectKey(loc);
-    const rows = entries.filter(s => filter === 'active' ? isActiveSession(s) :
-        filter === 'all' || projectKey(s.cwd || '') === key);
-    rows.sort((a, b) => (filter === 'active' ? Number(needsAttention(b)) - Number(needsAttention(a)) : 0)
-        || (b.updated || 0) - (a.updated || 0));
-    return { rows, running, waiting };
+export function recentSessions(sessions, loc, filter) {
+    // Only four rows are visible. An older candidate cannot displace them,
+    // so defer even path normalization until the candidate is competitive.
+    const key = projectKey(loc), active = filter === 'active';
+    /** @type {SessionRow[]} */
+    const rows = [];
+    /** @param {SessionRow} a @param {SessionRow} b */
+    const compare = (a, b) => (active ? Number(needsAttention(b)) - Number(needsAttention(a)) : 0)
+        || (b.updated || 0) - (a.updated || 0);
+    for (const item of sessions) {
+        if (!item.id || item.archivedAt || (active && !isActiveSession(item))) continue;
+        if (rows.length === 4 && compare(item, rows[3]) >= 0) continue;
+        if (filter === 'project' && item.cwd !== loc && projectKey(item.cwd || '') !== key) continue;
+        let i = rows.length;
+        while (i && compare(item, rows[i - 1]) < 0) i--;
+        rows.splice(i, 0, item);
+        if (rows.length > 4) rows.pop();
+    }
+    return rows;
 }
 
 /** @param {string} draft @param {string} prompt */

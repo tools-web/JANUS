@@ -14,6 +14,7 @@ const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'LocalEdit', 'LocalWr
 export const WRITE_STORM_THRESHOLD = 8;
 
 export class ExecutionSpanTree {
+    #stats;
     spans = [];
     active = new Map();
     maxSpans;
@@ -55,6 +56,7 @@ export class ExecutionSpanTree {
             span.advisories = advisories.slice(0, 4);
         }
         this.spans.push(span);
+        this.#stats = null;
         if (this.spans.length > this.maxSpans) {
             this.spans.splice(0, this.spans.length - this.maxSpans);
         }
@@ -81,33 +83,28 @@ export class ExecutionSpanTree {
         return out.slice(-limit);
     }
 
+    // A stream of UI ticks can arrive between two completed tools. Sort
+    // once per completion and keep the in-flight count live on every read.
     summary() {
-        const done = this.spans;
-        const totalSpans = done.length;
-        const durations = done.map(s => s.durationMs).sort((a, b) => a - b);
-        const p50Ms = totalSpans ? durations[Math.floor((totalSpans - 1) * 0.5)] : 0;
-        const p95Ms = totalSpans ? durations[Math.floor((totalSpans - 1) * 0.95)] : 0;
-        const errorSpans = done.filter(s => s.status === 'error' || s.status === 'blocked').length;
-        const slowest = [...done].sort((a, b) => b.durationMs - a.durationMs).slice(0, 3).map(s => ({
-            id: s.id,
-            name: s.name,
-            durationMs: s.durationMs,
-            status: s.status,
-            target: s.target,
-        }));
-        const advisoryCount = done.reduce((acc, s) => acc + (s.advisories?.length || 0), 0);
-        return {
-            totalSpans,
-            activeSpans: this.active.size,
-            errorSpans,
-            advisoryCount,
-            p50Ms,
-            p95Ms,
-            slowest,
-            causalErrors: this.errorCausalChain(4),
-        };
+        if (!this.#stats) {
+            const sorted = [...this.spans].sort((a, b) => b.durationMs - a.durationMs);
+            const n = sorted.length - 1;
+            const percentile = p => sorted[n - Math.floor(n * p)]?.durationMs ?? 0;
+            this.#stats = {
+                totalSpans: sorted.length,
+                errorSpans: sorted.filter(s => s.status === 'error' || s.status === 'blocked').length,
+                advisoryCount: sorted.reduce((sum, s) => sum + s.advisories.length, 0),
+                p50Ms: percentile(.5), p95Ms: percentile(.95),
+                slowest: sorted.slice(0, 3).map(({ id, name, durationMs, status, target }) => ({ id, name, durationMs, status, target })),
+                causalErrors: this.errorCausalChain(4),
+            };
+        }
+        const { slowest, causalErrors, ...stats } = this.#stats;
+        return { ...stats, activeSpans: this.active.size, slowest: slowest.map(copy), causalErrors: causalErrors.map(copy) };
     }
 }
+
+const copy = item => ({ ...item });
 
 export class AgentMiddlewarePipeline {
     middlewares = [];
@@ -146,32 +143,16 @@ export class AgentMiddlewarePipeline {
             this.alerts.splice(0, this.alerts.length - this.maxAlerts);
     }
 
-    runBefore(ctx) {
+    runBefore(ctx) { return this.#run('beforeTool', ctx); }
+    runAfter(ctx) { return this.#run('afterTool', ctx); }
+    #run(stage, ctx) {
         const advisories = [];
         for (const mw of this.middlewares) {
-            if (typeof mw.beforeTool !== 'function')
-                continue;
+            if (typeof mw[stage] !== 'function') continue;
             try {
-                const res = mw.beforeTool(ctx, this);
-                if (typeof res === 'string' && res.trim())
-                    advisories.push(res.trim());
-            }
-            catch { }
-        }
-        return advisories;
-    }
-
-    runAfter(ctx) {
-        const advisories = [];
-        for (const mw of this.middlewares) {
-            if (typeof mw.afterTool !== 'function')
-                continue;
-            try {
-                const res = mw.afterTool(ctx, this);
-                if (typeof res === 'string' && res.trim())
-                    advisories.push(res.trim());
-            }
-            catch { }
+                const res = mw[stage](ctx, this);
+                if (typeof res === 'string' && res.trim()) advisories.push(res.trim());
+            } catch { /* A faulty observer cannot interrupt a tool. */ }
         }
         return advisories;
     }

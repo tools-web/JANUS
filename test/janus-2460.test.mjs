@@ -166,7 +166,7 @@ test('v2.46.0 Studio UI v2 CSS tokens, Aurora material, Editorial layout & Alt+P
     const css = fs.readFileSync(path.join(ROOT, 'desktop/renderer/janus-studio-ui.css'), 'utf8');
     const mainRenderer = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/main.js'), 'utf8');
     const rail = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/rail.js'), 'utf8');
-    const startWs = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/start-workspace.js'), 'utf8');
+    const footer = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/studio-statusbar.js'), 'utf8');
     const sidebar = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/sidebar.js'), 'utf8');
     const settings = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/settings.js'), 'utf8');
     const shortcuts = fs.readFileSync(path.join(ROOT, 'desktop/renderer/src/shortcuts-modal.js'), 'utf8');
@@ -194,10 +194,11 @@ test('v2.46.0 Studio UI v2 CSS tokens, Aurora material, Editorial layout & Alt+P
     assert.ok(mainRenderer.includes("e.key.toLowerCase() === 'p'"));
     assert.ok(mainRenderer.includes("keys: 'Alt+P'"));
     assert.ok(rail.includes('this.hk.openAppearance'));
-    assert.ok(startWs.includes('hooks.appearance'));
+    assert.ok(footer.includes('onAppearance(e.currentTarget)'));
+    assert.ok(mainRenderer.includes('onAppearance: anchor => openStudioAppearance(anchor)'));
     assert.ok(sidebar.includes('Studio 外观工作室'));
     assert.ok(settings.includes('STUDIO_SURFACES'));
     assert.ok(settings.includes('STUDIO_CHAT_STYLES'));
-    assert.ok(settings.includes('2.46.0（2026-12-30）'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('## 2.46.0 · 2026-12-30'));
     assert.ok(shortcuts.includes("action: 'appearanceStudio'"));
 });

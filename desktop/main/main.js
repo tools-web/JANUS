@@ -79,6 +79,8 @@ import { createSentinelApi } from './sentinel-ipc.js';
 import { analyzeContextBudget } from '../../src/context-budget.js';
 import { DECEPTION_PRESETS, createDeceptionProxyServer, exportNginxDeceptionSnippet, generateOfflineDeceptionDraft, parseDeceptionConfig, scanWorkspaceRoutes, serializeDeceptionYaml, simulateDeception } from '../../src/deception-proxy.js';
 import { ADAPTIVE_BENCHMARK_DATASET, advanceAdaptiveRound, buildAdaptiveRuleRefinementPrompt, createAdaptiveDefenseLoop, evaluateWafRuleset, exportModSecurityRules, loadAdaptiveLoop, recordCrossValidation, runShadowValidation, saveAdaptiveLoop, synthesizeWafRuleFromSample } from '../../src/adaptive-waf.js';
+import { runtimeReports } from '../../src/runtime-reports.js';
+import { measureWorkspace, workspaceRoot } from '../../src/workspace-size.js';
 import { analyzeSessionTrajectory } from '../../src/trajectory-doctor.js';
 import { auditSkills, scanSkillEntries } from '../../src/skill-doctor.js';
 import { JAVA_AUDIT_CATEGORIES, discoverJdks, queryJavaCallTrace } from '../../src/java-audit-index.js';
@@ -96,7 +98,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.57.0';
+const VERSION = '2.58.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -194,6 +196,16 @@ const sentinelApi = createSentinelApi({ testProfile });
 const here = path.dirname(fileURLToPath(import.meta.url)); // <app>/desktop/main
 const appRoot = path.resolve(here, '..', '..');
 const rendererDir = path.join(appRoot, 'desktop', 'renderer');
+const installation = workspaceRoot(appRoot);
+let storageScan;
+async function releaseNotes() {
+    const file = path.join(appRoot, 'CHANGELOG.md');
+    try { return await fs.promises.readFile(file, 'utf8'); }
+    catch (error) {
+        if (error.code !== 'ENOENT' || installation === appRoot) throw error;
+        return fs.promises.readFile(path.join(installation, '更新日志.md'), 'utf8');
+    }
+}
 const iconPath = path.join(appRoot, 'desktop', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 // ── 日志：主进程错误写到 ~/.solo/logs/desktop.log ──
 const logDir = path.join(PATHS.home, 'logs');
@@ -871,6 +883,8 @@ async function start() {
             if (sid !== null && (typeof sid !== 'string' || !sid || sid.length > 1024)) throw new Error('无效会话位置');
             win._visibleSession = sid;
         },
+        'app.releaseNotes': releaseNotes,
+        'app.storage': () => storageScan ??= measureWorkspace(installation).finally(() => { storageScan = null; }),
         'app.bootstrap': async () => {
             const owner = win, crash = owner?._rendererRecovery;
             const recovery = await consumeRecovery({saved:prefs.resume, crash, files:draftFiles, clear:record => {
@@ -2207,18 +2221,7 @@ async function start() {
             const live = manager.live.get(targetId);
             if (live?.agent) {
                 const a = live.agent;
-                const foldRpt = typeof a.foldReport === 'function' ? a.foldReport() : null;
-                const schedRpt = typeof a.schedulerReport === 'function' ? a.schedulerReport() : null;
-                const flowRpt = typeof a.flowReport === 'function' ? a.flowReport() : null;
-                const reflexRpt = typeof a.reflexionReport === 'function' ? a.reflexionReport() : null;
-                const toolSurfRpt = typeof a.toolSurfaceReport === 'function' ? a.toolSurfaceReport() : null;
-                const spanRpt = typeof a.spanReport === 'function' ? a.spanReport() : null;
-                const budgetRpt = typeof a.budgetReport === 'function' ? a.budgetReport() : null;
-                const memRpt = typeof a.memoryReport === 'function' ? a.memoryReport() : null;
-                const branchRpt = typeof a.branchReport === 'function' ? a.branchReport() : null;
-                const riskRpt = typeof a.riskReport === 'function' ? a.riskReport() : null;
-                const salRpt = typeof a.salienceReport === 'function' ? a.salienceReport() : null;
-                const specRpt = typeof a.specReport === 'function' ? a.specReport() : null;
+                const reports = runtimeReports(a);
                 const teamSnap = a.team?.active ? a.team.snapshot() : null;
                 return {
                     ...analyzeSessionTrajectory({
@@ -2230,34 +2233,12 @@ async function start() {
                         usage: a.usage || {},
                         contextWindow: a.provider?.r?.contextWindow || defaultWin,
                         team: teamSnap,
-                        toolScheduler: schedRpt,
-                        outputFold: foldRpt,
-                        flow: flowRpt,
-                        reflexion: reflexRpt,
-                        toolSurface: toolSurfRpt,
-                        spans: spanRpt,
-                        budget: budgetRpt,
-                        episodicMemory: memRpt,
-                        branchSearch: branchRpt,
-                        actionRisk: riskRpt,
-                        salience: salRpt,
-                        specOracle: specRpt,
+                        ...reports,
                     }),
                     cacheDiagnostics: typeof a.cacheReport === 'function' ? a.cacheReport() : null,
                     deadEnds: typeof a.deadEndReport === 'function' ? a.deadEndReport() : null,
                     races: typeof a.raceReport === 'function' ? a.raceReport() : null,
-                    outputFold: foldRpt,
-                    toolScheduler: schedRpt,
-                    flow: flowRpt,
-                    reflexion: reflexRpt,
-                    toolSurface: toolSurfRpt,
-                    spans: spanRpt,
-                    budget: budgetRpt,
-                    episodicMemory: memRpt,
-                    branchSearch: branchRpt,
-                    actionRisk: riskRpt,
-                    salience: salRpt,
-                    specOracle: specRpt,
+                    ...reports,
                 };
             }
             const disk = loadSession(targetId);
@@ -2597,7 +2578,7 @@ async function start() {
         const localCheck = method === 'config.localCheck' || method === 'config.localCheck.cancel' || method === 'config.localToolProbe';
         const sentinelCall = typeof method === 'string' && method.startsWith('sentinel.');
         const updatePrefs = method === 'prefs.set' && ['updateSource', 'autoCheckUpdate'].some(k => Object.hasOwn(args[0] ?? {}, k));
-        if (String(method).startsWith('skills.') || method === 'session.markPreview' || method === 'session.visible' || method === 'session.remove' || method === 'app.bootstrap' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || String(method).startsWith('forms.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
+        if (String(method).startsWith('skills.') || method === 'session.markPreview' || method === 'session.visible' || method === 'session.remove' || method === 'app.bootstrap' || method === 'app.releaseNotes' || method === 'app.storage' || method === 'app.restart' || updatePrefs || String(method).startsWith('update.') || String(method).startsWith('drafts.') || String(method).startsWith('forms.') || method === 'textChat.open' || localCheck || sentinelCall || (typeof method === 'string' && method.startsWith('audit.'))) {
             let localDocument = false;
             try { const u = new URL(_e.senderFrame?.url); localDocument = u.protocol === 'app:' && u.host === 'solo' && u.pathname === '/index.html'; } catch { }
             if (_e.sender !== win?.webContents || _e.senderFrame !== _e.sender.mainFrame || !localDocument)

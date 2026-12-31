@@ -30,3 +30,6 @@ config.local.json
 sessions/
 audit/
 chromium/
+/output/
+/test-local/
+/replay/

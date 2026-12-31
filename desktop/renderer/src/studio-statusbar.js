@@ -1,8 +1,5 @@
-// 2.56.0：全局底部 AI Pulse 遥测状态栏（Linear × Cursor × Windsurf 级 IDE 底部控制条）
-// 常驻于主列底部，零额外 IPC 轮询，直接消费当前会话实时状态：
-// 1. 左侧：呼吸脉动状态点（就绪 / 执行中 / 待确认）+ 5 阶段流水线阶段徽章 + 动态复杂度档位；
-// 2. 中部：内联 PEVR 上下文余量进度条（点击直开 /context 控制室）+ KV 前缀缓存命中率 + 动作风险护盾 + 情景记忆/显著性提纯节省；
-// 3. 右侧：一键直达多智能体团队（Alt+T）、右栏 Agent Ops 遥测台（Ctrl+J）与 Studio 外观工作室（Alt+P）。
+// One status bar shared by the start page and the session editor.
+import { TIER_META } from './flow-stepper.js';
 import { fmtTokens, h, icon, locName } from './dom.js';
 
 const PHASE_LABEL = {
@@ -22,14 +19,7 @@ const RISK_META = {
     D_HIGH_BLAST: { label: '风险 D · 高影响', tone: 'bad' },
 };
 
-const TIER_SHORT = {
-    fast: 'Fast',
-    balanced: 'Balanced',
-    deep_reasoning: 'Deep',
-    tree_search: 'LATS',
-};
-
-export function createStudioStatusBar({ onContext, onArch, onTeam, onTrajectory, onOps, onAppearance } = {}) {
+export function createStudioStatusBar({ sendKey, onContext, onArch, onTeam, onTrajectory, onOps, onAppearance } = {}) {
     let lastSig = '';
     const el = h('footer', { class: 'studio-statusbar no-drag', role: 'status', 'aria-label': 'JANUS 实时遥测状态栏' });
 
@@ -47,19 +37,21 @@ export function createStudioStatusBar({ onContext, onArch, onTeam, onTrajectory,
         const mode = view ? (waiting ? 'waiting' : running ? 'running' : 'ready') : 'home';
         const phase = flow?.totalSteps ? String(flow.phase || 'explore') : '';
         const remPct = bg?.remainingPct != null ? Math.max(0, Math.min(100, Math.round(bg.remainingPct))) : null;
-        const usedPct = remPct != null ? 100 - remPct : null;
         const cachePct = cache?.hitPct != null ? Math.round(cache.hitPct) : null;
         const riskGrade = rk?.grade || 'A_SAFE';
         const model = String(st?.model || '').split('/').pop() || '';
         const proj = loc ? locName(loc) : (st?.cwd ? locName(st.cwd) : '');
 
-        const sig = JSON.stringify([
-            mode, phase, comp?.tier, remPct, bg?.reserveStatus, cachePct, riskGrade, rk?.highRiskCount,
-            mem?.totalEpisodes, mem?.recallHits, sal?.savedTokensEst, model, proj, version,
+        const ctrlEnter = !view && sendKey?.() === 'ctrl-enter';
+        const sig = JSON.stringify([ctrlEnter,
+            mode, phase, comp?.tier, comp?.score, remPct, bg?.usedTokens, bg?.reserveStatus, cachePct, riskGrade,
+            rk?.totalAssessed, rk?.highRiskCount, sal?.prunedCalls, st?.model,
+            mem?.totalEpisodes, mem?.recallHits, sal?.savedTokensEst, proj, version,
         ]);
         if (sig === lastSig && el.childNodes.length)
             return;
         lastSig = sig;
+        const focused = el.contains(document.activeElement) && document.activeElement.dataset.action;
         el.dataset.state = mode;
 
         const left = h('div', { class: 'ssb-group ssb-left' });
@@ -78,13 +70,13 @@ export function createStudioStatusBar({ onContext, onArch, onTeam, onTrajectory,
         if (phase) {
             left.append(h('button', {
                 type: 'button',
-                class: `ssb-chip is-phase${phase === 'recovery' ? ' is-warn' : phase === 'complete' ? ' is-ok' : ''}`,
-                title: '当前显式执行状态机阶段 · 点击打开 Agent Ops 遥测台（Ctrl+J）',
+                'data-action': 'phase', class: `ssb-chip is-phase${phase === 'recovery' ? ' is-warn' : phase === 'complete' ? ' is-ok' : ''}`,
+                title: '当前阶段 · 查看运行详情（Ctrl+J）',
                 onclick: () => onOps?.(),
             }, icon('pulse'), h('span', null, PHASE_LABEL[phase] || phase)));
         }
         if (comp?.tier && view) {
-            left.append(h('span', { class: `ssb-tag is-${comp.tier === 'tree_search' ? 'warn' : comp.tier === 'deep_reasoning' ? 'accent' : 'muted'}`, title: `动态复杂度路由：${comp.score ?? 20}/100` }, TIER_SHORT[comp.tier] || comp.tier));
+            left.append(h('span', { class: `ssb-tag is-${comp.tier === 'tree_search' ? 'warn' : comp.tier === 'deep_reasoning' ? 'accent' : 'muted'}`, title: `动态复杂度路由：${comp.score ?? 20}/100` }, TIER_META[comp.tier]?.label || comp.tier));
         }
         if (proj) {
             left.append(h('span', { class: 'ssb-muted ssb-hide-sm', title: proj }, icon('folder'), h('span', null, proj)));
@@ -96,27 +88,27 @@ export function createStudioStatusBar({ onContext, onArch, onTeam, onTrajectory,
                 const bgTone = bg.reserveStatus === 'reserve_low' ? 'bad' : bg.reserveStatus === 'caution' ? 'warn' : 'ok';
                 mid.append(h('button', {
                     type: 'button',
-                    class: `ssb-chip ssb-meter-btn is-${bgTone}`,
-                    title: `PEVR 上下文预算余量 ${remPct}%（已用 ${fmtTokens(bg.usedTokens || 0)}）· 点击打开 /context 控制室`,
+                    'data-action': 'budget', class: `ssb-chip ssb-meter-btn is-${bgTone}`,
+                    title: `上下文剩余 ${remPct}%（已用 ${fmtTokens(bg.usedTokens || 0)}）· 点击打开 /context 控制室`,
                     onclick: () => onContext?.(),
                 },
                     h('span', { class: 'ssb-meter', 'aria-hidden': 'true' },
-                        h('i', { style: `width:${Math.max(4, usedPct)}%` })),
+                        h('i', { style: `width:${remPct}%` })),
                     h('span', { class: 'mono' }, `余 ${remPct}%`)));
             }
             if (cachePct != null) {
                 mid.append(h('button', {
                     type: 'button',
-                    class: `ssb-chip${cachePct >= 60 ? ' is-ok' : ''}`,
-                    title: `Prefix Cache 命中 ${cachePct}% · 点击打开轨迹诊断（Alt+J）`,
+                    'data-action': 'cache', class: `ssb-chip${cachePct >= 60 ? ' is-ok' : ''}`,
+                    title: `上下文缓存命中 ${cachePct}% · 点击打开轨迹诊断（Alt+J）`,
                     onclick: () => onTrajectory?.(),
-                }, h('span', { class: 'mono' }, `⚡ KV ${cachePct}%`)));
+                }, h('span', { class: 'mono' }, `缓存 ${cachePct}%`)));
             }
             if (rk && rk.totalAssessed > 0) {
                 const rm = RISK_META[riskGrade] || RISK_META.A_SAFE;
                 mid.append(h('button', {
                     type: 'button',
-                    class: `ssb-chip is-${rm.tone}`,
+                    'data-action': 'risk', 'aria-label': rm.label, class: `ssb-chip ssb-risk is-${rm.tone}`,
                     title: `动作风险护盾：已评估 ${rk.totalAssessed} 次工具调用 · 高影响 ${rk.highRiskCount || 0} 次`,
                     onclick: () => onContext?.(),
                 }, icon('shield'), h('span', null, rm.label)));
@@ -131,27 +123,27 @@ export function createStudioStatusBar({ onContext, onArch, onTeam, onTrajectory,
             }
         }
         else {
-            mid.append(h('span', { class: 'ssb-muted ssb-hide-sm' }, '状态机 · PEVR 预算 · LATS 假设树 · 情景记忆 · 风险门禁'));
+            mid.append(h('span', { class: 'ssb-muted ssb-hide-sm' },
+                ctrlEnter ? 'Ctrl + Enter 发送 · Enter 换行' : 'Enter 发送 · Shift + Enter 换行'));
         }
 
         const right = h('div', { class: 'ssb-group ssb-right' });
         if (model) {
             right.append(h('span', { class: 'ssb-muted mono ssb-hide-md', title: `当前模型：${st?.model || model}` }, model));
         }
-        if (onArch) {
-            right.append(h('button', { type: 'button', class: 'ssb-btn is-arch', title: '打开 JANUS Architecture Studio 拓扑指挥台（Alt+G）', onclick: () => onArch() }, icon('flow'), h('span', null, '架构图')));
+        const actions = [
+            [onArch, 'flow', '架构图', 'Alt+G'], [onTeam, 'layers', '团队', 'Alt+T'],
+            [view && onOps, 'panel', '遥测', 'Ctrl+J'], [onAppearance, 'palette', '外观', 'Alt+P'],
+        ];
+        for (const [run, glyph, label, key] of actions) {
+            if (run) right.append(h('button', {
+                type: 'button', class: glyph === 'flow' ? 'ssb-btn is-arch' : 'ssb-btn',
+                'aria-label': label, 'data-action': glyph, title: `${label}（${key}）`,
+                onclick: glyph === 'palette' ? e => onAppearance(e.currentTarget) : () => run(),
+            }, icon(glyph), h('span', null, label)));
         }
-        if (onTeam) {
-            right.append(h('button', { type: 'button', class: 'ssb-btn', title: '多智能体协作团队（Alt+T）', onclick: () => onTeam() }, icon('layers'), h('span', null, '团队')));
-        }
-        if (onOps && view) {
-            right.append(h('button', { type: 'button', class: 'ssb-btn', title: '切换右栏 Agent Ops 遥测台（Ctrl+J）', onclick: () => onOps() }, icon('panel'), h('span', null, '遥测')));
-        }
-        if (onAppearance) {
-            right.append(h('button', { type: 'button', class: 'ssb-btn', title: 'Studio 外观工作室（Alt+P）', onclick: e => onAppearance(e.currentTarget) }, icon('palette'), h('span', null, '外观')));
-        }
-
         el.replaceChildren(left, mid, right);
+        if (focused) el.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
     }
 
     return { el, update };

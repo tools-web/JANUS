@@ -232,6 +232,7 @@ export function makeShellTool(host, cwd, { localUtilities = true } = {}) {
                     : autoKind === 'long' ? 'This command usually takes several minutes (an installer, password cracking, or another long job), so it was started in the background automatically instead of risking a 120s timeout. You will be notified when it finishes — keep working.\n'
                         : '';
                 return {
+                    background: true,
                     content: `${why}Started in background (pid ${info.pid}${remote ? ` on ${host.label}` : ''}).\nLog file: ${info.log}\nOutput so far:\n${head || '(none yet)'}\n\nYou will be notified automatically when it exits (with its exit code and last output) — no need to poll; keep working on other things. If your next step needs its result and there is nothing else to do, call WaitBackground${auto ? '' : ` with pid ${info.pid}`}. Read the log file to check progress in the meantime. Stop it with: ${stop}${remote ? '' : '\n(Background processes are stopped when solo exits.)'}`,
                     display: `后台 pid ${info.pid}${auto ? '（自动转后台）' : ''}` + (bound.note ? ' · ' + bound.note : ''),
                 };
@@ -337,6 +338,7 @@ export function makeShellTool(host, cwd, { localUtilities = true } = {}) {
             return {
                 content,
                 isError: failed,
+                exitCode: code ?? null,
                 display: (wake ? `${display} · ${wake.display}` : display) + (bound.note ? ' · ' + bound.note : ''),
             };
         },

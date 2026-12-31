@@ -117,7 +117,7 @@ test('v2.45.0 Studio UI visual system, appearance gallery, rail quick-switcher, 
     assert.ok(settings.includes('studio-accent-row'));
     assert.ok(settings.includes("surfaceStyle: s.id"));
     assert.ok(settings.includes("density: v"));
-    assert.ok(settings.includes('2.45.0（2026-12-30）'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('## 2.45.0 · 2026-12-30'));
 
     assert.ok(rail.includes('appearanceMenu('));
     assert.ok(rail.includes("addEventListener('contextmenu'"));

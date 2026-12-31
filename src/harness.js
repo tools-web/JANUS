@@ -301,10 +301,10 @@ export function verifyReminder(files, opts = {}) {
         parts.push(`Before you finish: the latest verification command FAILED (\`${opts.failedCmd}\`${opts.failedExcerpt ? ` — ${opts.failedExcerpt}` : ''})${list ? ` after changing ${list}` : ''}. Fix the root cause and re-run until it passes, or explain clearly why it remains failing.`);
     }
     else {
-        parts.push(`Before you finish: you changed code (${list}) but haven't run anything since the last change. If there is a quick way to check it actually works — run the script or the relevant test, build or type-check, run the exploit/solver against the target — do that now and fix what fails. If it can't be verified here (needs hardware, credentials, a long job, or the user said not to run it), don't run anything; just say in your final reply what was not verified.`);
+        parts.push(`Before you finish: code changed (${list}). No passing project check was recorded for this revision. Run a relevant test or static check if permitted. Otherwise report the evidence you have and what remains unverified.`);
     }
     if (Array.isArray(opts.suggestedChecks) && opts.suggestedChecks.length) {
-        parts.push(`Discovered project check command(s): ${opts.suggestedChecks.slice(0, 3).map(c => `\`${c}\``).join(', ')}.`);
+        parts.push(`Discovered project check command(s) (review scripts and hooks before use): ${opts.suggestedChecks.slice(0, 3).map(c => `\`${c}\``).join(', ')}.`);
     }
     if (opts.canDelegateVerifier && set.size >= 4) {
         parts.push('Because this change touches multiple files, consider spawning the independent `verifier` or `reviewer` sub-agent in a fresh context to avoid self-evaluation bias.');

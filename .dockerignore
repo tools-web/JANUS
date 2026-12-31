@@ -25,3 +25,8 @@ Microsoft
 *.crt
 harness/*.tar
 harness/*.tar.gz
+output
+test-local
+replay
+scripts/*
+!scripts/model-probe

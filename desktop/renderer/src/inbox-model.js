@@ -65,8 +65,21 @@ export function isActiveSession(session) {
     return !!(session.running || session.activity?.outcome === 'active' || session.activity?.background || needsAttention(session));
 }
 
+const emptyActivity = runActivity(undefined);
+const emptyCounts = () => ({ all: 0, waiting: 0, running: 0, recover: 0, finished: 0 });
+
 /** @param {Meta[]} sessions @param {Extras} [extras] */
-export function inboxEntries(sessions, extras = {}) {
+export function inboxEntries(sessions, extras) {
+    return inboxSnapshot(sessions, extras).entries;
+}
+
+/**
+ * All views share a single precedence order. Only the open inbox needs full
+ * rows for running and finished tasks. The rail needs no strings or sorting.
+ * @param {Meta[]} sessions @param {Extras} [extras] @param {'all'|'home'|'rail'} [scope]
+ */
+export function inboxSnapshot(sessions, extras = {}, scope = 'all') {
+    const counts = emptyCounts();
     const now = extras.now ?? Date.now();
     const recovery = new Map((extras.interrupted ?? []).map(row => [row.id, row]));
     const seen = new Set();
@@ -75,7 +88,7 @@ export function inboxEntries(sessions, extras = {}) {
     for (const s of sessions) {
         if (!s?.id || s.archivedAt || seen.has(s.id)) continue;
         seen.add(s.id);
-        const a = s.activity ?? runActivity(undefined);
+        const a = s.activity ?? emptyActivity;
         const updated = count(s.updated);
         const history = recovery.get(s.id);
         const interrupted = history && count(history.updated) >= updated && now - count(history.updated) <= recent
@@ -83,10 +96,7 @@ export function inboxEntries(sessions, extras = {}) {
         const queued = count(extras.queued?.get(s.id));
         const held = count(extras.held?.get(s.id));
         const unread = !!extras.unread?.has(s.id);
-        const workflow = s.workflow || '';
-        const total = count(a.total);
-        const position = count(a.step) <= total ? count(a.step) : 0;
-        const step = position ? '第 ' + position + '/' + total + ' 步' : '';
+        if (!s.activity && !s.running && !s.waiting && !interrupted && !queued && !held && !unread) continue;
         const permissions = count(a.permissions), questions = count(a.questions);
         const waiting = permissions + questions;
         const background = count(a.background);
@@ -94,12 +104,17 @@ export function inboxEntries(sessions, extras = {}) {
         const outcome = ['paused', 'stopped', 'failed', 'done', 'cancelled', 'active'].includes(a.outcome) ? a.outcome : '';
         const busy = !!(s.running || background || outcome === 'active');
         const refine = count(a.refine) || (!busy ? count(interrupted?.awaitingSubagents) : 0);
-        const pending = queued > 0 ? `${queued} 条排队` : '';
-        const saved = held > 0 ? `${held} 条暂存` : '';
         /** @param {Bucket} bucket @param {string} type @param {string} label @param {string} icon @param {number} rank @param {string} [detail] */
         function add(bucket, type, label, icon, rank, detail = '') {
-            const details = [detail, step, pending, saved].filter(Boolean).join(' · ');
-            entries.push({ id: s.id, title: s.title || '新会话', cwd: s.cwd || '', workflow,
+            counts[bucket]++;
+            counts.all++;
+            if (scope === 'rail' || (scope === 'home' && bucket !== 'waiting' &&
+                !(bucket === 'recover' && now - updated <= recent))) return;
+            const total = count(a.total);
+            const position = count(a.step) <= total ? count(a.step) : 0;
+            const step = position ? '第 ' + position + '/' + total + ' 步' : '';
+            const details = [detail, step, queued && `${queued} 条排队`, held && `${held} 条暂存`].filter(Boolean).join(' · ');
+            entries.push({ id: s.id, title: s.title || '新会话', cwd: s.cwd || '', workflow: s.workflow || '',
                 updated, type, bucket, label, detail: details, step: position, total, icon, rank, unread, managed: a.managed,
                 stamp: JSON.stringify([s.id, s.cwd, type, updated, outcome, position, total, permissions, questions, refine, queued, held, background, pendingTools]) });
         }
@@ -130,14 +145,15 @@ export function inboxEntries(sessions, extras = {}) {
                 unread ? 'message' : ended ? 'stop' : 'check', unread ? 7 : 8);
         }
     }
-    return entries.sort((x, y) => x.rank - y.rank || y.updated - x.updated || x.id.localeCompare(y.id));
+    entries.sort((x, y) => x.rank - y.rank || y.updated - x.updated || x.id.localeCompare(y.id));
+    return { counts, entries };
 }
 
 /** @param {Entry[]} entries @param {{project?:string, query?:string, filter?:Bucket|'all'}} [options] */
 export function inboxResults(entries, { project = '', query = '', filter = 'all' } = {}) {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const key = projectKey(project);
-    const counts = { all: 0, waiting: 0, running: 0, recover: 0, finished: 0 };
+    const counts = emptyCounts();
     const rows = entries.filter(row => {
         if (key && projectKey(row.cwd) !== key) return false;
         if (words.length) {

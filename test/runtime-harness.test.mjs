@@ -1,0 +1,290 @@
+import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const home = mkdtempSync(join(tmpdir(), 'janus-eval-'));
+process.env.SOLO_HOME = home;
+process.env.SOLO_NO_AUDIT = '1';
+test.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+const { Agent } = await import('../src/agent.js');
+const { isCheckCommand } = await import('../src/execution-flow.js');
+const { PromptCacheTracker } = await import('../src/prompt-cache-guard.js');
+const { runtimeReports } = await import('../src/runtime-reports.js');
+const { workDomainGuide } = await import('../src/work-modes.js');
+
+function fixture(overrides = {}) {
+    return new Agent({
+        cwd: mkdtempSync(join(home, 'project-')), system: 'Offline test', mode: 'ask', persistMemory: false,
+        ui: new Proxy({}, { get: () => () => {} }),
+        provider: { r: { name: 'mock', type: 'openai', model: 'fixture', contextWindow: 128000 } },
+        tools: [], workDomain: () => 'coding', ...overrides,
+    });
+}
+
+test('only direct foreground checks provide evidence', () => {
+    for (const cmd of ['npm test', 'pnpm run test:ui', 'yarn lint', 'python -m pytest -q', 'py -3.12 -m unittest',
+        'node --test test/foo.mjs', 'go test ./...', 'cargo check', 'dotnet build', 'npx tsc --noEmit'])
+        assert.ok(isCheckCommand(cmd), cmd);
+    for (const cmd of ['git status', 'echo npm test', 'cat test.js', 'npm test || true', 'npm test; echo ok',
+        'npm test &', 'npm run test --if-present', 'pytest --collect-only', 'node --test --help', 'npm run testing', 'cargo test --no-run', 'jest --showConfig'])
+        assert.equal(isCheckCommand(cmd), false, cmd);
+});
+
+test('the local shell carries actual Node syntax failures and passes into the verification gate', async () => {
+    const { LocalHost } = await import('../src/host.js');
+    const { makeShellTool } = await import('../src/tools/bash.js');
+    const a = fixture();
+    const host = new LocalHost(process.platform === 'win32' ? 'powershell' : 'bash');
+    const tool = makeShellTool(host, a.cwd, { localUtilities: false });
+    const input = { command: 'node --check sample.mjs', timeout: 8000 };
+    const signal = AbortSignal.timeout(20000);
+    for (const [code, expected] of [['export const x = ;', 'failed'], ['export const x = 1;', 'passed']]) {
+        writeFileSync(join(a.cwd, 'sample.mjs'), code);
+        a.specOracle.checkFileScope('sample.mjs');
+        const result = await tool.run(input, { cwd: a.cwd, signal, ui: a.ui });
+        assert.equal(result.exitCode, expected === 'passed' ? 0 : 1);
+        const step = a.trackOutcome(tool, input, result, signal);
+        assert.equal(step.kind, 'shell_verify');
+        assert.equal(a.specReport().checkGate, expected);
+    }
+});
+
+test('real Agent.runTools distinguishes edits, reviews, dispatches, failures, and fresh checks', async () => {
+    let outcome;
+    // No shell, persistence or model is involved. Every observed result comes from this script.
+    const tools = ['Edit', 'Bash', 'Task'].map(name => ({
+        name, readOnly: true, shell: name === 'Bash', schema: { type: 'object', properties: {} }, run: async () => outcome,
+    }));
+    const a = fixture({ tools });
+    const signal = new AbortController().signal;
+    let turn = 0;
+    async function use(name, input, result = {}) {
+        outcome = { content: 'ok', isError: false, ...result };
+        await a.runTools([{ id: 'call-' + ++turn, name, input }], signal);
+    }
+    const edit = () => use('Edit', { file_path: 'src/list.js', old_string: 'a', new_string: 'b' });
+    const check = (command, result) => use('Bash', { command }, result);
+    await edit();
+    await check('git status');
+    await check('npm test'); // a success-sounding string without an exit code proves nothing
+    await check('echo npm test');
+    await use('Task', { subagent_type: 'reviewer', description: 'review', prompt: 'review' });
+    await use('Bash', { command: 'npm test', run_in_background: true });
+    await check('npm test', { background: true });
+    assert.equal(a.editedCode.size, 1);
+    assert.equal(a.specReport().oracleTotal, 0);
+    assert.equal(a.flowReport().verificationGate, 'unverified');
+    a.flow.markComplete();
+    assert.notEqual(a.flowReport().phase, 'complete');
+    const beforeChecks = a.specReport().provenanceHash;
+    await check('npm test', { exitCode: 1, content: 'failing assertion' });
+    assert.notEqual(a.specReport().provenanceHash, beforeChecks);
+    await check('npm run lint', { exitCode: 0 });
+    assert.equal(a.lastVerifyFailure?.command, 'npm test');
+    const recent = a.agentOpsSnapshot().specOracle.recentChecks;
+    assert.deepEqual(recent.map(c => [c.check, c.passed, c.revision]), [['lint', true, 1], ['test', false, 1]]);
+    assert.doesNotMatch(JSON.stringify(recent), /npm|failing assertion/);
+    recent[0].passed = false;
+    assert.ok(a.specReport().recentChecks[0].passed);
+    assert.equal(a.specReport().pendingChecks, 1);
+    assert.equal(a.flowReport().verificationGate, 'failed');
+    assert.equal(a.editedCode.size, 1);
+    await check('npm run test', { exitCode: 0 });
+    assert.equal(a.specReport().status, 'verified');
+    assert.equal(a.flowReport().verificationGate, 'passed');
+    assert.equal(a.lastVerifyFailure, null);
+    assert.equal(a.editedCode.size, 0);
+    await edit();
+    assert.equal(a.specReport().checkGate, 'unverified');
+    assert.equal(a.agentOpsSnapshot().specOracle.revision, 2);
+    await check('npm test', { exitCode: 0 });
+    a.flow.markComplete();
+    assert.equal(a.flowReport().phase, 'complete');
+    assert.equal(a.specReport().oracleTotal, 4);
+    await use('Edit', { file_path: 'README.md', old_string: 'a', new_string: 'b' });
+    assert.equal(a.flowReport().verificationGate, 'unverified');
+    assert.equal(a.specReport().checkGate, a.flowReport().verificationGate);
+});
+
+test('cancellation and middleware exceptions close spans without forging a check result', async () => {
+    const started = Promise.withResolvers();
+    const tool = {
+        name: 'Bash', shell: true, readOnly: true, schema: { type: 'object' },
+        run() { started.resolve(); return new Promise(() => {}); },
+    };
+    const a = fixture({ tools: [tool] });
+    const run = id => a.runTools([{ id, name: 'Bash', input: { command: 'npm test' } }], a.abort.signal);
+    a.abort = new AbortController();
+    const pending = run('interrupted');
+    await started.promise;
+    assert.equal(a.spanReport().activeSpans, 1);
+    a.interrupt({ force: true });
+    await pending;
+    assert.equal(a.spanReport().activeSpans, 0);
+    assert.equal(a.specReport().oracleTotal, 0);
+    a.abort = new AbortController();
+    a.stopRequested = false;
+    a.middleware.runBefore = () => { throw Error('fixture pre-hook'); };
+    const result = await run('thrown');
+    assert.match(JSON.stringify(result), /fixture pre-hook/);
+    assert.equal(a.spanReport().activeSpans, 0);
+    assert.equal(a.spanReport().errorSpans, 1);
+    assert.equal(a.specReport().oracleTotal, 0);
+});
+
+test('project discovery returns actual manager-specific suggestions and never executes them', async () => {
+    const a = fixture();
+    const put = (name, contents) => writeFileSync(join(a.cwd, name), JSON.stringify(contents));
+    put('package.json', { scripts: { test: 'ignored', 'lint:ui': 'ignored', start: 'ignored' } });
+    assert.deepEqual(await a.projectCheckHints(), []);
+    put('pnpm-lock.yaml', {});
+    assert.deepEqual(await a.projectCheckHints(), ['pnpm run test', 'pnpm run lint:ui']);
+    put('package-lock.json', {});
+    assert.deepEqual(await a.projectCheckHints(), []);
+    assert.match(workDomainGuide('coding'), /验收标准/);
+});
+
+test('cache diagnosis sees edits in the middle, same-size arguments, nested arrays and rewinds', () => {
+    const cache = new PromptCacheTracker();
+    const s = 'z'.repeat(5000);
+    const messages = [
+        { role: 'user', content: [{ type: 'text', text: s + 'A' + s }] },
+        { role: 'assistant', content: [{ type: 'tool_use', name: 'Read', input: { path: 'a.js' } }] },
+        { role: 'user', content: [{ type: 'tool_result', content: [{ type: 'text', text: 'before' }] }] },
+    ];
+    function check(expected) {
+        const p = cache.beforeRequest({ messages });
+        assert.equal(p.firstDivergedIndex, expected);
+        assert.equal(p.changed.includes('history_rewritten'), expected >= 0);
+        assert.ok(!JSON.stringify(p).includes('zzzzz'));
+        cache.afterResponse({ cacheRead: 5000 }, p);
+    }
+    check(-1);
+    messages[0].ts = 123;
+    check(-1);
+    messages[0].content[0].text = s + 'B' + s;
+    check(0);
+    messages[1].content[0].input.path = 'b.js';
+    check(1);
+    messages[2].content[0].content[0].text = 'edited';
+    check(2);
+    messages.push({ role: 'user', content: 'next' });
+    check(-1);
+    messages.length = 2;
+    check(2);
+    messages.length = 0;
+    check(0);
+});
+
+test('cache compares against committed responses and keeps large raw strings out of diagnostics', () => {
+    const cache = new PromptCacheTracker();
+    const m = { role: 'user', content: 'private-note'.repeat(1024) };
+    const request = () => cache.beforeRequest({ messages: [m] });
+    const start = request();
+    cache.afterResponse({ cacheRead: 5000 }, start);
+    const text = m.content;
+    m.content = text.slice(0, -1) + '!';
+    const aborted = request();
+    assert.equal(aborted.firstDivergedIndex, 0);
+    m.content = text;
+    assert.deepEqual(request().changed, []);
+    const digest = hash('sha256', text).slice(0, 12);
+    m.content = '\0' + text.length + ':' + digest;
+    assert.equal(request().firstDivergedIndex, 0);
+    assert.doesNotMatch(JSON.stringify([start, aborted, cache]), /private-note/);
+});
+
+test('only an explicit diagnostic request includes command targets', () => {
+    const a = fixture();
+    const { id } = a.spanTree.startSpan({ name: 'Read', target: 'private-filename.txt' });
+    a.spanTree.finishSpan(id);
+    assert.ok(!JSON.stringify(a.agentOpsSnapshot()).includes('private-filename.txt'));
+    assert.equal(runtimeReports(a).spans.slowest[0].target, 'private-filename.txt');
+});
+
+test('a scripted coding turn challenges an unsupported pass claim and requires a matching rerun', async () => {
+    const commands = [], observed = [];
+    let attempt = 0;
+    const edit = { file_path: 'src/list.js', old_string: 'slow()', new_string: 'fast()' };
+    const tool = (name, input) => ({ type: 'tool_use', id: 'use_' + attempt, name, input });
+    const replies = [
+        () => tool('Edit', edit),
+        () => tool('Bash', { command: 'npm test' }),
+        () => tool('Bash', { command: 'npm run lint' }),
+        () => ({ type: 'text', text: '测试已通过。' }),
+        () => tool('Bash', { command: 'npm run test' }),
+        () => ({ type: 'text', text: '回归检查退出码为 0。' }),
+    ];
+    const a = fixture({
+        provider: {
+            r: { name: 'mock', type: 'openai', model: 'offline', contextWindow: 128000 },
+            async call({ messages }) {
+                observed.push(messages.at(-1));
+                const block = replies[attempt++]?.() ?? { type: 'text', text: 'No more fixtures.' };
+                return { content: [block], stopReason: block.type === 'tool_use' ? 'tool_use' : 'end_turn',
+                    usage: { input: 160, output: 32 } };
+            },
+        },
+        tools: ['Edit', 'Bash'].map(name => ({
+            name, readOnly: true, shell: name === 'Bash', schema: { type: 'object', properties: {} },
+            async run({ command }) {
+                if (!command) return { content: 'Saved' };
+                commands.push(command);
+                return command === 'npm test' ? { content: 'List regression', exitCode: 1 }
+                    : { content: 'ok', exitCode: 0 };
+            },
+        })),
+    });
+    await a.send('优化列表并验证。');
+    assert.equal(observed[4]?.kind, 'nudge');
+    assert.match(observed[4].content[0].text, /npm test/);
+    assert.deepEqual(commands, ['npm test', 'npm run lint', 'npm run test']);
+    assert.equal(attempt, replies.length);
+    assert.equal(a.flowReport().verificationGate, 'passed');
+    assert.equal(a.flowReport().phase, 'complete');
+    assert.equal(a.spanReport().activeSpans, 0);
+});
+
+test('pending failures survive log rotation and a new contract starts without previous evidence', () => {
+    const spec = fixture().specOracle;
+    spec.checkFileScope('a.js');
+    for (let i = 0; i < 25; i++) spec.recordOracleRun({ command: 'npm run test:' + i });
+    for (let i = 1; i < 25; i++) spec.recordOracleRun({ command: 'npm run test:' + i, passed: true });
+    assert.equal(spec.summary().pendingChecks, 1);
+    assert.equal(spec.summary().recentChecks.length, 4);
+    assert.equal(spec.lastFailure.command, 'npm run test:0');
+    assert.equal(spec.checkGate, 'failed');
+    spec.setSpec({ objective: 'change b.js' });
+    assert.equal(spec.summary().pendingChecks, 0);
+    assert.equal(spec.checkGate, 'none');
+});
+
+test('live gauges refresh on completion, edits and schema replacement without sharing mutable records', () => {
+    const tool = { name: 'mcp__notes__list', schema: { type: 'object' } };
+    const a = fixture({ tools: [tool] });
+    const spans = a.spanTree;
+    for (const n of [20, 5, 30, 1]) spans.finishSpan(spans.startSpan({ now: 0 }).id, { now: n });
+    const first = a.spanReport();
+    assert.deepEqual([first.p50Ms, first.p95Ms], [5, 20]);
+    first.slowest[0].durationMs = -1;
+    const { id } = spans.startSpan({ now: 0 });
+    assert.equal(a.spanReport().slowest[0].durationMs, 30);
+    assert.equal(a.spanReport().activeSpans, 1);
+    spans.finishSpan(id, { now: 50, status: 'error' });
+    assert.equal(a.spanReport().errorSpans, 1);
+    const live = () => a.agentOpsSnapshot().toolSurface;
+    const pct = live().schemaPct;
+    assert.equal(live().unusedMcpCount, 1);
+    a.messages.push({ role: 'assistant', content: [{ type: 'tool_use', name: tool.name }] });
+    assert.equal(live().unusedMcpCount, 0);
+    a.messages.length = 0;
+    tool.schema = { description: 'field'.repeat(2000) };
+    assert.ok(live().schemaPct > pct);
+    tool.schema.description = '';
+    a.toolDefs();
+    assert.equal(live().schemaPct, a.toolSurfaceReport().schemaPct);
+    assert.equal(live().unusedMcpCount, 1);
+});

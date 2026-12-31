@@ -118,6 +118,18 @@ export class SpecContractEngine {
     touchedFiles = new Set();
     scopeDrifts = [];
     oracleRuns = [];
+    revision = 0;
+    #failedChecks = new Map();
+    #provenance;
+
+    get lastFailure() {
+        return Array.from(this.#failedChecks.values()).at(-1) ?? null;
+    }
+    get checkGate() {
+        if (this.oracleRuns.at(-1)?.revision !== this.revision)
+            return this.revision ? 'unverified' : 'none';
+        return this.#failedChecks.size ? 'failed' : 'passed';
+    }
     repairRounds = 0;
     handoffs = [];
 
@@ -135,6 +147,11 @@ export class SpecContractEngine {
         maxRepairRounds = 4,
     } = {}) {
         const cleanObj = String(objective || '').trim().slice(0, 220);
+        // A new contract must earn its own verification evidence.
+        this.#provenance = null;
+        this.#failedChecks.clear();
+        this.touchedFiles.clear();
+        this.scopeDrifts.length = this.oracleRuns.length = this.repairRounds = this.revision = 0;
         this.spec = {
             specId: String(specId || `spec_${createHash('sha1').update(cleanObj || 'default').digest('hex').slice(0, 8)}`),
             objective: cleanObj,
@@ -148,6 +165,8 @@ export class SpecContractEngine {
 
     /** 文件边界检查（Scope Boundary Lock） */
     checkFileScope(filePath) {
+        this.#provenance = null;
+        this.revision++; // Editing the same path again also invalidates the previous pass.
         const rel = normRelPath(filePath, this.cwd);
         if (!rel)
             return { ok: true, drift: false, advisory: '' };
@@ -175,9 +194,14 @@ export class SpecContractEngine {
     }
 
     /** 记录确定性 Verification Oracle（测试/构建/静态检查）结果并追踪修复乘数 φ */
-    recordOracleRun({ command = '', passed = false, summary = '', now = Date.now() } = {}) {
+    recordOracleRun({ command = '', check, passed = false, summary = '', now = Date.now() } = {}) {
+        this.#provenance = null;
+        const cmd = String(command || '').trim();
+        const key = createHash('sha256').update(cmd.replace(/^(npm|pnpm|yarn|bun)(?:\.cmd)?\s+(?:run\s+)?(?=(?:test|build|lint|check|typecheck)(?=[:\s]|$))/, '$1 ')).digest('hex');
         const run = {
-            command: String(command || '').trim().slice(0, 120),
+            revision: this.revision,
+            check: ['test', 'build', 'types', 'lint'].includes(check) ? check : 'check',
+            command: cmd.slice(0, 120),
             passed: Boolean(passed),
             summary: String(summary || '').trim().slice(0, 140),
             at: now,
@@ -187,7 +211,11 @@ export class SpecContractEngine {
             this.oracleRuns.splice(0, this.oracleRuns.length - 20);
 
         let advisory = '';
+        this.#failedChecks.delete(key);
         if (!run.passed) {
+            // The twenty-entry display window is not an evidence boundary.
+            // Keep one clipped command per unresolved check until its own rerun.
+            this.#failedChecks.set(key, { command: run.command, excerpt: run.summary });
             this.repairRounds++;
             const cap = this.spec?.maxRepairRounds ?? 4;
             if (this.repairRounds >= cap) {
@@ -223,25 +251,20 @@ export class SpecContractEngine {
         const totalRuns = this.oracleRuns.length;
         const passRuns = this.oracleRuns.filter(r => r.passed).length;
         const failRuns = totalRuns - passRuns;
-        const lastRun = this.oracleRuns[totalRuns - 1] || null;
+        const gate = this.checkGate;
         const repairMultiplier = passRuns > 0 ? Number((totalRuns / passRuns).toFixed(2)) : (failRuns > 0 ? failRuns : 1);
         const cap = this.spec?.maxRepairRounds ?? 4;
         const exhausted = this.repairRounds >= cap;
-        const status = !totalRuns && !this.spec
-            ? 'idle'
-            : exhausted
-                ? 'exhausted'
-                : this.scopeDrifts.length > 0
-                    ? 'scope_drift'
-                    : lastRun?.passed
-                        ? 'verified'
-                        : failRuns > 0
-                            ? 'repairing'
-                            : 'active';
+        const status = exhausted ? 'exhausted'
+            : this.scopeDrifts.length ? 'scope_drift'
+            : gate === 'passed' ? 'verified'
+            : gate === 'failed' ? 'repairing'
+            : gate === 'unverified' || this.spec ? 'active' : 'idle';
 
-        const provenanceHash = createHash('sha256')
+        const provenanceHash = this.#provenance ??= createHash('sha256')
             .update(JSON.stringify({
                 specId: this.spec?.specId || 'implicit',
+                revision: this.revision, gate,
                 files: [...this.touchedFiles].sort().slice(0, 32),
                 passRuns,
                 failRuns,
@@ -258,6 +281,12 @@ export class SpecContractEngine {
             touchedFilesCount: this.touchedFiles.size,
             scopeDriftCount: this.scopeDrifts.length,
             recentDrifts: this.scopeDrifts.slice(-3),
+            revision: this.revision,
+            checkGate: gate,
+            pendingChecks: this.#failedChecks.size,
+            // The live desktop only needs outcomes, never the command or output.
+            recentChecks: this.oracleRuns.slice(-4).reverse().map(({ at, check, revision, passed }) =>
+                ({ at, check, revision, passed })),
             oracleTotal: totalRuns,
             oraclePassed: passRuns,
             oracleFailed: failRuns,

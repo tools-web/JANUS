@@ -202,7 +202,10 @@ export class Sidebar {
         this.groupBtn = h('button', { class: 'side-group-btn', type: 'button',
             onclick: () => this.hk.setGroupBy(this.byProject ? 'date' : 'project') });
         this.secBar.append(filters, h('span', { class: 'grow' }), this.groupBtn);
-        this.empty = h('div', { class: 'empty-side' }, '还没有会话。新建一个会话，或者先打开一个项目文件夹。');
+        this.empty = h('div', { class: 'empty-side side-welcome' },
+            icon('folder'), h('strong', null, '从项目开始'),
+            h('span', null, '打开文件夹后，这里的会话可以按项目归类。'),
+            h('button', { type: 'button', onclick: () => this.hk.pickProject() }, icon('plus'), '打开文件夹'));
         this.noHitLabel = h('p');
         this.noHit = h('div', { class: 'empty-side side-no-hit' }, this.noHitLabel,
             h('button', { type: 'button', class: 'btn sm ghost', onclick: () => this.clearSearch() }, '清除筛选'));

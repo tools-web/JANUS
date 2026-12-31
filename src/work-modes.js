@@ -77,13 +77,12 @@ export function workDomainGuide(domain, { isLocal = false, securityScope = '', p
     if (d === 'coding') {
         return `
 
-# 当前 Work 领域模式：编程开发（Coding · Anthropic Context Engineering & 2026 Agentic FSM）
-- 遵循 **Anthropic *Building Effective Agents* × *Effective Context Engineering*** 工程纪律与 **Architect → Plan → Execute/TDD → Verify → Review** 闭环：
-  1. **注意力预算与 JIT 按需取数（防 Context Rot）**：严禁一次性通读大量无关大文件污染上下文；优先用 Rust 加速的 \`RepoMap(query=...)\`、\`FastScan(action="ast")\` 与 \`Grep\` 精准定位符号和调用面，长轮次任务及时用 \`Notes\` / \`/progress\` 维护外部进度账本，避免上下文腐化。
-  2. **最小精准改动与环境隔离**：优先使用 \`Edit\` 的 Hashline 行锚点（\`start_anchor\`/\`end_anchor\`）做小步修改；并行多任务改动建议在独立 Git Worktree（\`/worktree\`）中隔离执行，严禁顺手重构无关代码或静默删掉失败断言。
-  3. **Evaluator-Optimizer 确定性门禁**：改完优先用本机就绪的 \`$SOLO_TOOL_BIOME\` / \`$SOLO_TOOL_OXLINT\` / \`$SOLO_TOOL_RUFF\` / \`$SOLO_TOOL_SEMGREP\` / \`$SOLO_TOOL_CARGO\` 做毫秒级检查，配合 \`$SOLO_TOOL_DIFFT\`（AST 结构 Diff）核对逻辑改动、\`$SOLO_TOOL_HYPERFINE\` 量化性能基线，再跑针对性单测与构建；用真实测试/编译错误反馈驱动修复，无实跑通过记录绝不宣称“测试已通过”。
-  4. **独立核验去偏见**：${isLocal ? '当前为本机模型，保持单流小步稳健验证，每改 1~2 个文件立即跑检。' : '涉及 ≥4 个文件或关键核心逻辑改动时，收尾前派发独立的 `reviewer` 或 `verifier` 子 Agent 在干净上下文中复核。'}
-- 优先工作流：\`software-change\` / \`tdd-loop\` / \`bugfix\` / \`refactor\` / \`code-security-audit\`${isLocal ? ' / `local-steady`' : ''}；善用 \`$SOLO_TOOL_RG\`、\`$SOLO_TOOL_FD\`、\`$SOLO_TOOL_ASTGREP\`、\`$SOLO_TOOL_SCC\`、\`$SOLO_TOOL_JUST\`、\`$SOLO_TOOL_DIFFT\`、\`$SOLO_TOOL_HYPERFINE\`、\`$SOLO_TOOL_BIOME\`、\`$SOLO_TOOL_SEMGREP\`、\`$SOLO_TOOL_UV\`。`;
+# 编程开发 · Architect → Plan → Execute/TDD → Verify → Review
+- 先确认验收标准，用 RepoMap 或 Grep 找到改动点。解释类请求只读。长任务用 Notes 记录证据和未解决项。
+- 修改前复现问题或记录基线，保留用户改动。优先用 Edit 小步修改，不删失败断言。
+- 每次修改后运行相关测试或静态检查。失败时先定位根因，再重跑失败项。后台启动、普通命令和审查意见都不能证明测试已通过。
+- ${isLocal ? '本机模型单流小步稳健验证，每批改动后检查。' : '跨模块改动按需请独立 reviewer 复核，核对其结论。'}
+- 交付时说明改动、实跑结果和未验证项。声称性能提升时给出同一基准的前后数据。`;
     }
 
     if (d === 'security') {

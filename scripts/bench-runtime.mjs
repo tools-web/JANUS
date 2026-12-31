@@ -1,0 +1,115 @@
+// Offline CPU benchmark. No model calls, user profiles or host tools.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { registerHooks } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { performance } from 'node:perf_hooks';
+
+// Optional, explicit comparison with a trusted commit. Keep the benchmark
+// driver, fixtures and installed dependencies identical. No checkout or writes.
+function selectRevision(hash) {
+    if (!hash) return 'working-tree';
+    if (!/^[a-f0-9]{7,40}$/i.test(hash)) throw Error('Pass a trusted local commit hash to --from.');
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const git = (...args) => execFileSync('git', args, {
+        cwd: root, encoding: 'utf8', timeout: 10000, maxBuffer: 4_000_000, windowsHide: true,
+    });
+    const id = git('rev-parse', '--verify', hash + '^{commit}').trim();
+    const diff = git('diff', '--no-renames', '--name-only', id, '--', 'src', 'desktop/renderer/src');
+    const changed = new Set(diff.split('\n').filter(f => f.endsWith('.js')));
+    registerHooks({ load(url, context, next) {
+        if (url.startsWith('file:')) {
+            const file = relative(root, fileURLToPath(url)).replaceAll('\\', '/');
+            if (changed.has(file)) return { format: 'module', source: git('show', id + ':' + file), shortCircuit: true };
+        }
+        return next(url, context);
+    } });
+    return id;
+}
+
+const revision = selectRevision(process.argv[2] === '--from' ? process.argv[3] ?? '-' : '');
+const home = mkdtempSync(join(tmpdir(), 'janus-bench-'));
+process.env.SOLO_HOME = home;
+process.env.SOLO_NO_AUDIT = '1';
+
+function timings(fn, repeat) {
+    for (let i = 0; i < 8; i++) fn();
+    const samples = [];
+    for (let i = 0; i < 31; i++) {
+        const start = performance.now();
+        for (let j = 0; j < repeat; j++) fn();
+        samples.push((performance.now() - start) / repeat);
+    }
+    samples.sort((a, b) => a - b);
+    return { p50: +samples[15].toFixed(4), p95: +samples[29].toFixed(4) };
+}
+
+function fixture(messageCount, toolCount) {
+    const tools = Array.from({ length: toolCount }, (_, i) => ({
+        name: 'mcp__workspace__item_' + i, description: 'Read a project note ' + i,
+        schema: { type: 'object', properties: Object.fromEntries(Array.from({ length: 8 }, (_, j) =>
+            ['field' + j, { type: 'string', description: 'Document filter, optional.' }])) },
+    }));
+    const messages = Array.from({ length: messageCount }, (_, i) => i % 2 === 0
+        ? { role: 'assistant', content: [{ type: 'tool_use', id: 'call' + i,
+            name: tools[i % toolCount].name, input: { path: 'notes/' + i + '.md' } }] }
+        : { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call' + (i - 1),
+            content: 'Result ' + i + ' 项目记录 '.repeat(35) }] });
+    return { systemBase: 'You are a project assistant.', tools, messages };
+}
+
+function homeTimings(start, inbox) {
+    const history = Array.from({ length: 20000 }, (_, i) => ({
+        id: String(i), updated: i * 7919 % 20000, cwd: 'D:/Projects/' + i % 6,
+        archivedAt: i % 19 === 0 ? i : 0, running: i % 8 === 0, waiting: i % 31 === 0,
+    }));
+    const recent = start.recentSessions ?? ((...args) => start.sessionSummary(...args).rows.slice(0, 4));
+    const filters = ['all', 'project', 'active'].map(filter => {
+        const run = () => recent(history, 'D:/Projects/2', filter);
+        assert.equal(run().length, 4);
+        return { filter, rows: history.length, ...timings(run, 3) };
+    });
+    const extras = { now: 50000 };
+    const expected = inbox.inboxResults(inbox.inboxEntries(history, extras)).counts;
+    for (const scope of ['home', 'rail', 'all']) {
+        const run = inbox.inboxSnapshot
+            ? () => inbox.inboxSnapshot(history, extras, scope)
+            : () => inbox.inboxResults(inbox.inboxEntries(history, extras));
+        assert.deepEqual(run().counts, expected);
+        filters.push({ filter: 'inbox-' + scope, rows: history.length, ...timings(run, 1) });
+    }
+    return filters;
+}
+
+try {
+    const { Agent } = await import('../src/agent.js');
+    const start = await import('../desktop/renderer/src/start-model.js');
+    const results = [];
+    for (const [messages, tools, repeat] of [[32, 12, 40], [1024, 64, 3], [8192, 192, 1]]) {
+        const data = fixture(messages, tools);
+        const agent = new Agent({ provider: { r: { contextWindow: 128000, model: 'offline' } },
+            tools: data.tools, system: data.systemBase, cwd: home, persistMemory: false, mode: 'plan' });
+        agent.messages = data.messages;
+        for (let i = 0; i < 120; i++) {
+            const span = agent.spanTree.startSpan({ name: 'Read', now: i });
+            agent.spanTree.finishSpan(span.id, { now: i * 2 });
+        }
+        const cache = agent.cacheTracker;
+        const pending = cache.beforeRequest(data);
+        cache.afterResponse({ cacheRead: 5000 }, pending);
+        assert.deepEqual(cache.beforeRequest(data).changed, []);
+        assert.equal(agent.agentOpsSnapshot().toolSurface.unusedMcpCount, tools / 2);
+        const preflight = timings(() => cache.beforeRequest(data), repeat);
+        const snapshot = timings(() => agent.agentOpsSnapshot(), repeat * 8);
+        results.push({ messages, tools, preflight, snapshot });
+    }
+    // Allow the same benchmark to run on the previous version.
+    const inbox = await import('../desktop/renderer/src/inbox-model.js');
+    console.log(JSON.stringify({ revision, node: process.version, unit: 'ms/op', samples: 31, results,
+        home: homeTimings(start, inbox) }, null, 2));
+} finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+}

@@ -1,6 +1,6 @@
 import { h, icon, ago, locLabel, locName, greeting, isRemote, logo } from './dom.js';
 import { loadPinnedWorkflows } from './workflow-catalog.js';
-import { sessionSummary } from './start-model.js';
+import { recentSessions } from './start-model.js';
 import { isActiveSession, needsAttention } from './inbox-model.js';
 
 const COLLAPSED = 'janus.start.compact.v1';
@@ -44,7 +44,10 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
             return node;
         }));
     const list = h('div', { class: 'start-list' });
-    const starters = h('div', { class: 'start-list' });
+    const starters = h('div', { class: 'start-list start-missions', id: 'start-missions' });
+    let showAll = false;
+    const more = action('choice', '展开推荐工作流', () => { showAll = !showAll; paintStarters(); });
+    more.setAttribute('aria-controls', starters.id);
     const filters = choices('选择会话范围', [...(loc ? [['project', '本项目']] : []), ['all', '全部'], ['active', '活跃']], value => {
         filter = value;
         paintSessions();
@@ -54,14 +57,18 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
         preference(FAVORITES, favorites);
         paintStarters();
     });
-    const active = action('activity', '任务收件箱（F7）', () => hooks.inbox(),
-        icon('inbox'), h('span', null, '任务收件箱'), h('kbd', null, 'F7'));
-    function activity({ waiting, running }) {
-        active.classList.toggle('waiting', !!waiting);
-        const label = [waiting && waiting + ' 待处理', running && running + ' 运行中'].filter(Boolean).join(' · ');
-        const text = label ? '收件箱 · ' + label : '任务收件箱';
-        if (active.querySelector('span').textContent !== text) active.querySelector('span').textContent = text;
-        active.setAttribute('aria-label', ['任务收件箱（F7）', label].filter(Boolean).join(' · '));
+    const buckets = [['waiting', '待处理'], ['running', '运行中'], ['recover', '可恢复']];
+    const stats = buckets.map(([key, label]) => action('metric', label, () => hooks.inbox(key),
+        h('b', null, '0'), h('span', null, label)));
+    function activity(counts) {
+        stats.forEach((button, i) => {
+            const [key, label] = buckets[i];
+            const n = String(counts[key] ?? 0);
+            if (button.dataset.count === n) return;
+            button.dataset.count = button.firstElementChild.textContent = n;
+            button.title = '查看' + label + '任务';
+            button.setAttribute('aria-label', `${label} ${n} 项，打开收件箱`);
+        });
     }
     const mcpState = h('span', { class: 'start-mcp' });
     function setMcpPaused(on, excluded = 0) {
@@ -70,76 +77,31 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     }
     setMcpPaused(mcpPaused, mcpExcluded);
     const expand = action('expand', '显示或收起下方列表', toggleOverview);
-    const missions = h('section', { class: 'start-missions', 'aria-label': '快速启动任务' },
-        ...(cards || []).slice(0, 4).map(card => {
-            const tone = card.tone || (chat ? 'chat' : domain?.id || 'coding');
-            return h('button', {
-                type: 'button',
-                class: `start-mission tone-${tone}`,
-                'data-tone': tone,
-                title: [card.label, card.sub].filter(Boolean).join(' · '),
-                onclick: () => hooks.start(card),
-            },
-                h('span', { class: 'sm-top' },
-                    h('span', { class: 'sm-ic' }, icon(card.icon || 'flow')),
-                    h('span', { class: 'sm-go' }, icon(card.prompt ? 'plus' : 'right'))),
-                h('b', { class: 'sm-title' }, card.label),
-                h('small', { class: 'sm-sub' }, card.sub || ''));
-        }));
-    const heroSub = h('div', { class: 'start-hero-sub' },
-        h('span', { class: 'start-hero-copy' },
-            h('span', { class: 'sh-live-dot', 'aria-hidden': 'true' }),
-            h('span', null, chat ? '轻量专注对话 · 写作、研读与效率工作台' : (domain?.subtitle || '显式执行状态机 · Reflexion 反思回滚 · 多智能体并行协作'))),
-        h('div', { class: 'start-hero-links' },
-            !chat && hooks.team && action('hero-chip', '多智能体协作团队工作台（Alt+T）', () => hooks.team(), icon('layers'), h('span', null, '多智能体团队'), h('kbd', null, 'Alt T')),
-            hooks.trajectory && action('hero-chip', '执行轨迹、缓存与工具体检（Alt+J）', () => hooks.trajectory(), icon('pulse'), h('span', null, '轨迹体检'), h('kbd', null, 'Alt J'))));
-    const archRibbon = h('div', { class: 'start-arch-ribbon', 'aria-label': 'Agent 运行时引擎特性' },
-        h('span', { class: 'sar-pill is-accent' }, icon('pulse'), '6 阶段状态机'),
-        h('span', { class: 'sar-pill is-ok' }, icon('shield-check'), 'PEVR + 风险门禁'),
-        h('span', { class: 'sar-pill is-cyan' }, icon('flow'), 'LATS + 规范预言机'),
-        h('span', { class: 'sar-pill is-violet' }, icon('book'), '跨会话记忆 + A2A'),
-        hooks.archStudio && h('button', {
-            type: 'button',
-            class: 'sar-pill is-cta',
-            title: '打开 JANUS Architecture Studio 9 节点实时拓扑指挥台（Alt+G）',
-            onclick: () => hooks.archStudio(),
-        }, icon('spark'), '架构拓扑图', h('kbd', null, 'Alt G')));
-    const cockpitTiles = [
-        !chat && hooks.team && {
-            tone: 'indigo', ic: 'layers', title: '多智能体团队', sub: 'DAG 并行派发 · 写冲突检测', kbd: 'Alt T', run: () => hooks.team(),
-        },
-        {
-            tone: 'cyan', ic: 'sliders', title: '运行方案与模型', sub: '权限护栏 · MCP · 推理档位', kbd: 'F8', run: () => hooks.runSetup?.(),
-        },
-        hooks.trajectory && {
-            tone: 'emerald', ic: 'pulse', title: '架构遥测与体检', sub: '缓存命中 · 燃速 · 反思诊断', kbd: 'Alt J', run: () => hooks.trajectory(),
-        },
-        hooks.appearance && {
-            tone: 'amber', ic: 'palette', title: 'Studio 外观工作室', sub: '4 材质 × 6 强调色 · 即时预览', kbd: 'Alt P', run: (e) => hooks.appearance(e.currentTarget),
-        },
-    ].filter(Boolean);
-    const cockpitBar = h('section', { class: 'start-cockpit-bar', 'aria-label': 'Agent 驾驶舱快捷控制' },
-        ...cockpitTiles.map(t => h('button', {
-            type: 'button',
-            class: `start-cockpit-tile tone-${t.tone}`,
-            title: `${t.title} · ${t.sub}`,
-            onclick: t.run,
-        },
-            h('span', { class: 'sct-ic' }, icon(t.ic)),
-            h('span', { class: 'sct-copy' }, h('b', null, t.title), h('small', null, t.sub)),
-            t.kbd ? h('kbd', { class: 'sct-kbd' }, t.kbd) : null)));
-    const heroShell = h('div', { class: 'start-hero-shell' },
-        h('header', { class: 'start-head' },
-            h('h1', null, logo(), greeting() + (user ? '，' + user : '')), active),
-        heroSub,
-        archRibbon);
+    const date = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+    const shortcuts = [
+        [hooks.archStudio, 'flow', '架构图', 'Alt G'],
+        [!chat && hooks.team, 'layers', '团队看板', 'Alt T'],
+        [hooks.trajectory, 'pulse', '运行记录', 'Alt J'],
+    ];
+    const heroShell = h('header', { class: 'start-hero-shell' },
+        h('div', { class: 'start-head' }, logo(),
+            h('div', null, h('h1', null, greeting() + (user ? '，' + user : '')),
+                h('p', { class: 'start-hero-sub' }, date, h('span', null, chat ? '日常对话' : domain.label + '工作台')))),
+        h('div', { class: 'start-cockpit-bar' }, shortcuts.map(([run, glyph, label, key]) =>
+            run && action('shortcut', label + '（' + key + '）', run, icon(glyph), label, h('kbd', null, key)))),
+        h('section', { class: 'start-task-summary', 'aria-label': '全部项目任务' },
+            action('activity', '任务收件箱（F7）', () => hooks.inbox(),
+                icon('inbox'), h('b', null, '任务收件箱'), h('kbd', null, 'F7'), icon('right')),
+            h('div', { class: 'start-metrics' }, stats)));
     const overview = h('div', { class: 'start-overview', id: 'start-overview' },
         h('section', { class: 'start-group', 'aria-label': '最近会话' },
             h('div', { class: 'start-group-head' }, h('h2', null, '最近会话'), filters.el),
-            list, action('more', '搜索会话与命令', hooks.search, icon('search'), '查找会话', h('kbd', null, 'Ctrl K'))),
+            list, h('div', { class: 'start-footer' },
+                action('more', '搜索会话与命令', hooks.search, icon('search'), '查找会话', h('kbd', null, 'Ctrl K')))),
         h('section', { class: 'start-group', 'aria-label': '工作流' },
             h('div', { class: 'start-group-head' }, h('h2', null, '工作流'), sources.el),
-            starters, action('more', '在工作流库管理收藏和模板', hooks.workflows, icon('flow'), '浏览工作流', icon('right'))));
+            starters, h('div', { class: 'start-footer' },
+                action('more', '在工作流库管理收藏和模板', hooks.workflows, icon('flow'), '工作流库', icon('right')), more)));
     expand.setAttribute('aria-controls', overview.id);
     const el = h('div', { class: 'start-workspace' },
         h('div', { class: 'start-inner' },
@@ -151,10 +113,10 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
                     action('action', '选择运行方案（F8）', hooks.runSetup, icon('sliders'), '运行方案', h('kbd', null, 'F8'), mcpState),
                     action('action', '填写目标、材料和验收标准，追加到草稿', hooks.brief, icon('edit'), '任务简报'),
                     action('action', '管理本机程序、MCP 和技能', hooks.tools, icon('layers'), '工具管理'),
-                    hooks.appearance && action('action', 'Studio 外观工作室（Alt+P）：实时切换材质、强调色、排版与密度', e => hooks.appearance(e.currentTarget), icon('palette'), '外观风格', h('kbd', null, 'Alt P')),
+                    hooks.appearance && action('action', '调整外观（Alt+P）', e => hooks.appearance(e.currentTarget), icon('palette'), '外观'),
                     !chat && domain.id === 'security' && action('action', '打开赛题中心', hooks.challenge, icon('target'), '赛题中心'),
                     expand)),
-            recovery, missions, cockpitBar, overview));
+            recovery, overview));
 
     function toggleOverview() {
         compact = !compact;
@@ -163,19 +125,19 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     }
     function syncOverview() {
         overview.hidden = compact;
-        missions.hidden = compact || !cards?.length;
-        cockpitBar.hidden = compact;
         expand.setAttribute('aria-expanded', String(!compact));
         const label = compact ? '展开列表' : '收起列表';
         expand.title = label;
         expand.setAttribute('aria-label', label);
         expand.replaceChildren(h('span', null, label), icon('down'));
-        if (!compact) paintStarters();
+        if (!compact) {
+            paintSessions();
+            paintStarters();
+        }
     }
     function paintSessions() {
         filters.sync(filter);
-        const summary = sessionSummary(sessions, loc, filter);
-        const rows = summary.rows.slice(0, 4);
+        const rows = recentSessions(sessions, loc, filter);
         const signature = JSON.stringify([filter, rows.map(x => [x.id, x.title, x.cwd, x.updated, x.running, x.waiting, x.workflow, x.pinned, x.activity])]);
         if (lastRows === signature) return;
         lastRows = signature;
@@ -193,12 +155,20 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
             node.dataset.session = row.id;
             return node;
         });
-        list.replaceChildren(...(content.length ? content : [h('p', { class: 'start-empty' },
-            filter === 'active' ? '目前没有进行中的会话' : filter === 'project' ? '这个项目还没有会话' : '发送第一条消息后，会话会出现在这里')]));
+        if (!content.length) {
+            const noActive = filter === 'active';
+            const acrossProjects = filter === 'project' && sessions.some(s => s.id && !s.archivedAt);
+            const showAll = () => { filter = 'all'; paintSessions(); filters.el.querySelector('[aria-pressed=true]')?.focus(); };
+            list.replaceChildren(h('div', { class: 'start-empty' },
+                icon(noActive ? 'check' : 'message'), h('b', null, noActive ? '没有进行中的会话' : filter === 'project' ? '此项目暂无会话' : '暂无会话'),
+                h('span', null, noActive || acrossProjects ? '也可以继续之前的工作。' : '写下目标和验收条件，稍后可以从这里继续。'),
+                noActive || acrossProjects ? action('resume', '查看全部会话', showAll, icon('history'), '查看全部会话')
+                    : action('resume', '填写简报并加入草稿', hooks.brief, icon('edit'), '起草第一项任务')));
+        } else list.replaceChildren(...content);
         if (focusId) (content.find(b => b.dataset.session === focusId) || filters.el.querySelector('[aria-pressed=true]'))?.focus({ preventScroll: true });
     }
     function cardRow(card) {
-        return action('row', [card.label, card.sub].filter(Boolean).join(' · '), () => hooks.start(card),
+        return action('row start-mission', [card.label, card.sub].filter(Boolean).join(' · '), () => hooks.start(card),
             h('span', { class: 'start-symbol' }, icon(card.icon || 'flow')),
             h('span', { class: 'start-copy' }, h('b', null, card.label), h('small', null, card.sub || '')),
             icon(card.prompt ? 'plus' : 'right', 'start-tail'));
@@ -206,8 +176,13 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     function paintStarters() {
         sources.sync(favorites ? 'favorites' : 'suggested');
         if (compact) return;
+        more.hidden = favorites || cards.length <= 4;
         if (!favorites) {
-            starters.replaceChildren(...cards.map(cardRow));
+            const label = showAll ? '收起' : `显示全部 ${cards.length} 项`;
+            more.title = more.textContent = label;
+            more.setAttribute('aria-label', label);
+            more.setAttribute('aria-expanded', String(showAll));
+            starters.replaceChildren(...(showAll ? cards : cards.slice(0, 4)).map(cardRow));
             return;
         }
         const pins = loadPinnedWorkflows();
@@ -250,8 +225,9 @@ export function createStartWorkspace({ loc, user, chat, domain, modes, cards, gu
     syncOverview();
     return { el, activity, recovery, setMcpPaused, update(next) {
         sessions = next;
+        if (compact) return;
         paintSessions();
-        if (favorites && !compact && pinKey !== JSON.stringify(loadPinnedWorkflows())) {
+        if (favorites && pinKey !== JSON.stringify(loadPinnedWorkflows())) {
             pinnedList = null;
             paintStarters();
         }
