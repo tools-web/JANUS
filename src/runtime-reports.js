@@ -11,7 +11,7 @@ const fields = {
     actionRisk: ['grade', 'highRiskCount', 'externalOpsCount', 'maxScore', 'totalAssessed', 'tierCounts'],
     salience: ['prunedCalls', 'omittedLines', 'savedTokensEst'],
     specOracle: ['status', 'specId', 'touchedFilesCount', 'scopeDriftCount', 'oracleTotal', 'oraclePassed', 'oracleFailed',
-        'repairMultiplier', 'exhausted', 'handoffCount', 'provenanceHash', 'revision', 'checkGate', 'pendingChecks', 'recentChecks'],
+        'repairMultiplier', 'exhausted', 'handoffCount', 'provenanceHash', 'revision', 'checkGate', 'pendingChecks', 'recentChecks', 'passedChecks', 'staleChecks'],
 };
 
 export function runtimeReports(agent, { compact = false } = {}) {

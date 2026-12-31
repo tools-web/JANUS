@@ -288,3 +288,79 @@ test('live gauges refresh on completion, edits and schema replacement without sh
     assert.equal(live().schemaPct, a.toolSurfaceReport().schemaPct);
     assert.equal(live().unusedMcpCount, 1);
 });
+
+test('a check that began before a new edit cannot certify the newer revision', async () => {
+    const signal = AbortSignal.timeout(5000);
+    const shell = { name: 'Bash', shell: true, readOnly: true, schema: { type: 'object', properties: {} },
+        async run() {
+            edit();
+            return { content: 'old copy passed', exitCode: 0 };
+        } };
+    const a = fixture({ tools: [shell] });
+    const edit = () => a.trackOutcome({ name: 'Edit' }, { file_path: 'list.js' }, { content: 'saved' }, signal);
+    edit();
+    const input = { command: 'npm test' };
+    await a.runTools([{ id: 'old-result', name: 'Bash', input }], signal);
+    assert.equal(a.specReport().checkGate, 'unverified');
+    assert.equal(a.editedCode.size, 1);
+    assert.equal(a.specReport().oraclePassed, 0);
+    a.trackOutcome(shell, input, { content: 'new copy passed', exitCode: 0 }, signal);
+    assert.equal(a.specReport().checkGate, 'passed');
+});
+
+test('a lint success cannot support a test claim, even in a mixed Chinese summary', async () => {
+    const history = [], commands = [];
+    const calls = [
+        ['Edit', { file_path: 'view.js', old_string: 'x', new_string: 'y' }],
+        ['Bash', { command: 'npm run lint' }], '测试已通过。构建未运行。',
+        ['Bash', { command: 'npm test' }], '测试已通过。构建未运行。',
+    ];
+    const a = fixture({
+        provider: { r: { name: 'mock', type: 'openai', model: 'offline', contextWindow: 128000 },
+            async call({ messages }) {
+                history.push(messages.at(-1));
+                const next = calls.shift();
+                assert.ok(next);
+                const block = typeof next === 'string' ? { type: 'text', text: next }
+                    : { type: 'tool_use', name: next[0], input: next[1], id: 'run_' + history.length };
+                return { content: [block], stopReason: block.type === 'text' ? 'end_turn' : 'tool_use', usage: { input: 40, output: 8 } };
+            } },
+        tools: ['Edit', 'Bash'].map(name => ({ name, shell: name === 'Bash', readOnly: true, schema: { type: 'object', properties: {} },
+            async run({ command }) {
+                if (command) commands.push(command);
+                return { content: 'done', exitCode: 0 };
+            } })),
+    });
+    await a.send('调整列表并检查。');
+    assert.deepEqual(commands, ['npm run lint', 'npm test']);
+    assert.equal(history[3].kind, 'nudge');
+    assert.match(history[3].content[0].text, /test/);
+    assert.equal(history.length, 5);
+});
+
+test('verification categories outlive the display window but expire on edits and new specs', () => {
+    const spec = fixture().specOracle;
+    const missing = text => spec.missingChecks(text);
+    const pass = (check, command) => spec.recordOracleRun({ command, check, passed: true });
+    assert.deepEqual(missing('Build passed, tests failed. 仅有示例 `测试通过`。'), ['build']);
+    assert.deepEqual(missing('Tests passed. Type checks passed. lint passed.'), ['test', 'types', 'lint']);
+    assert.deepEqual(missing('如果测试通过即可提交。没有验证通过的证据。```\nBuild passed\n```'), []);
+    pass('test', 'npm test');
+    spec.recordOracleRun({ check: 'test', command: 'npm run test:ui' });
+    assert.deepEqual(missing('Tests passed.'), ['test']);
+    pass('test', 'npm test:ui');
+    for (let i = 0; i < 25; i++) pass('lint', 'npm run lint');
+    assert.deepEqual(missing('测试全部通过，构建已通过。'), ['build']);
+    const epoch = spec.checkEpoch;
+    spec.checkFileScope('view.js');
+    assert.deepEqual(missing('测试通过，lint 通过'), ['test','lint']);
+    pass('build', 'npm run build');
+    spec.recordOracleRun({ epoch, command: 'npm test', passed: false });
+    assert.equal(spec.checkGate, 'passed');
+    assert.equal(spec.lastFailure, null);
+    const old = spec.checkEpoch;
+    spec.setSpec({ objective: 'New workspace' });
+    spec.recordOracleRun({ epoch: old, command: 'npm run build', check: 'build', passed: true });
+    assert.equal(spec.checkGate, 'none');
+    assert.deepEqual(missing('Build passed'), ['build']);
+});

@@ -1,4 +1,4 @@
-import { CONTINUE_NOTE, ERROR_STREAK_AT, ERROR_STREAK_MAX_NOTES, MAX_AUTO_CONTINUE, countsAsFailure, detectUnverifiedClaim, errorHint, flagReminder, isBenignShellProbeExit1, isCodePath, streakReminder, verifyReminder } from './harness.js';
+import { CONTINUE_NOTE, ERROR_STREAK_AT, ERROR_STREAK_MAX_NOTES, MAX_AUTO_CONTINUE, countsAsFailure, errorHint, flagReminder, isBenignShellProbeExit1, isCodePath, streakReminder, verifyReminder } from './harness.js';
 import crypto from 'node:crypto';
 import nodePath from 'node:path';
 import os from 'node:os';
@@ -2864,9 +2864,11 @@ export class Agent {
                 // 2.10.0：攻防极速夺旗模式（Flag-First）跳过收尾核验、Flag 二次确认、Trace 清理与哨兵收口催促，拿到 Flag 立刻结束
                 const flagFast = this.isFlagFirstMode();
                 const finalReplyText = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-                const claimedPass = detectUnverifiedClaim(finalReplyText);
+                const missing = this.specOracle.missingChecks(finalReplyText);
+                const claimedPass = missing.length > 0;
                 const waitingOnBgRun = !claimedPass && this.hasPendingBackgroundWork();
-                const needsVerify = (!waitingOnBgRun && this.editedCode.size > 0) || Boolean(this.lastVerifyFailure && claimedPass);
+                const needsVerify = (!waitingOnBgRun && this.editedCode.size > 0)
+                    || (claimedPass && (this.turnEdited.size > 0 || this.lastVerifyFailure || this.flow.lastVerifyAt >= this.turnStartedAt));
                 if (!flagFast && needsVerify && !this.verifyNudged && this.mode !== 'plan' && this.behavior('verifyNudge') && this.tools.some(t => t.shell)) {
                     this.verifyNudged = true;
                     const suggestedChecks = await this.projectCheckHints();
@@ -2875,7 +2877,7 @@ export class Agent {
                         failedCmd: this.lastVerifyFailure?.command,
                         failedExcerpt: this.lastVerifyFailure?.excerpt,
                         suggestedChecks,
-                        claimedPass,
+                        claimedPass, missing,
                         canDelegateVerifier,
                     });
                     this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `<system-reminder>\n${reminder}\n</system-reminder>` }] });
@@ -3116,7 +3118,7 @@ export class Agent {
     }
     // Classify each completed call once. A shell probe, an independent review
     // and a background launch are distinct from a completed verification run.
-    trackOutcome(tool, input, out, signal, text) {
+    trackOutcome(tool, input, out, signal, text, epoch) {
         if (signal.aborted || out.pending) return;
         const step = classifyFlowTool(tool.name, input, out);
         const command = tool.shell ? String(input.command ?? '') : '';
@@ -3138,8 +3140,9 @@ export class Agent {
             if (!tool.shell || (out.exitCode === undefined && !out.isError))
                 return { ...step, phase: 'execute', kind: 'shell_exec', isVerify: false };
             const result = this.specOracle.recordOracleRun({
-                command, check: step.check, passed: !out.isError && out.exitCode === 0, summary: text ?? out.content,
+                command, epoch, check: step.check, passed: !out.isError && out.exitCode === 0, summary: text ?? out.content,
             });
+            if (result.stale) return { ...step, phase: 'execute', kind: 'shell_exec', isVerify: false, advisory: result.advisory };
             step.advisory = result.advisory;
             if (this.specOracle.checkGate === 'passed') this.editedCode.clear();
         }
@@ -3462,6 +3465,7 @@ export class Agent {
                 },
             };
             let out;
+            const checkEpoch = this.specOracle.checkEpoch;
             const spanTarget = typeof input?.command === 'string'
                 ? input.command.trim().replace(/\s+/g, ' ').slice(0, 80)
                 : String(input?.file_path ?? input?.path ?? input?.url ?? '').trim().slice(-80);
@@ -3529,7 +3533,7 @@ export class Agent {
                     out = { ...out, flag: `防使绊子拦截：${ctfTraps.join('、')}` };
                 }
             }
-            const step = this.trackOutcome(tool, input, out, signal, fullToolText);
+            const step = this.trackOutcome(tool, input, out, signal, fullToolText, checkEpoch);
             // 2.11.0：同题并发竞速轨道在工具输出率先出现真实非占位符 Flag 时，立刻中止同组其余冗余轨道（不等本轮文字收尾）
             if (this._raceGroup && this.parent && !out.isError && !out.pending && rawToolText && tool.name !== 'TodoWrite' && tool.name !== 'Skill') {
                 this.root.raceCoordinator.checkText(this._raceGroup, this.subId, rawToolText, { formats: this.root.o.flagFormats?.() });

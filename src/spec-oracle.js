@@ -6,6 +6,7 @@
 // 3. A2A Handoff Protocol：生成符合 2026 A2A 隐蔽执行范式的结构化任务状态交接信封（含权限租约 Scope Lease 与产物 SHA-256 摘要，防多跳提权）。
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { claimedChecks } from './harness.js';
 
 export const A2A_PROTOCOL_VERSION = 'janus-a2a/1.0';
 const VALID_A2A_STATES = new Set(['submitted', 'working', 'input_required', 'completed', 'failed']);
@@ -121,9 +122,25 @@ export class SpecContractEngine {
     revision = 0;
     #failedChecks = new Map();
     #provenance;
+    #passed = new Set();
+    checkEpoch = 0;
+    staleChecks = 0;
+
+    // Historic rows may fall out of the display window. Only live evidence can justify a claim.
+    get passedChecks() {
+        const current = new Set(this.#passed);
+        for (const { check } of this.#failedChecks.values()) current.delete(check);
+        return [...current];
+    }
+    missingChecks(text) {
+        const claims = claimedChecks(text);
+        if (!claims.length) return [];
+        const passed = this.passedChecks;
+        return claims.filter(check => check === 'check' ? !passed.length : !passed.includes(check));
+    }
 
     get lastFailure() {
-        return Array.from(this.#failedChecks.values()).at(-1) ?? null;
+        return this.#failedChecks.size ? Array.from(this.#failedChecks.values()).at(-1) : null;
     }
     get checkGate() {
         if (this.oracleRuns.at(-1)?.revision !== this.revision)
@@ -150,6 +167,9 @@ export class SpecContractEngine {
         // A new contract must earn its own verification evidence.
         this.#provenance = null;
         this.#failedChecks.clear();
+        this.#passed.clear();
+        this.checkEpoch++;
+        this.staleChecks = 0;
         this.touchedFiles.clear();
         this.scopeDrifts.length = this.oracleRuns.length = this.repairRounds = this.revision = 0;
         this.spec = {
@@ -166,6 +186,8 @@ export class SpecContractEngine {
     /** 文件边界检查（Scope Boundary Lock） */
     checkFileScope(filePath) {
         this.#provenance = null;
+        this.#passed.clear();
+        this.checkEpoch++;
         this.revision++; // Editing the same path again also invalidates the previous pass.
         const rel = normRelPath(filePath, this.cwd);
         if (!rel)
@@ -194,7 +216,11 @@ export class SpecContractEngine {
     }
 
     /** 记录确定性 Verification Oracle（测试/构建/静态检查）结果并追踪修复乘数 φ */
-    recordOracleRun({ command = '', check, passed = false, summary = '', now = Date.now() } = {}) {
+    recordOracleRun({ command = '', check, passed = false, summary = '', now = Date.now(), epoch = this.checkEpoch } = {}) {
+        if (epoch !== this.checkEpoch) {
+            this.staleChecks++;
+            return { stale: true, advisory: 'The workspace changed during this check. Rerun it on the current revision before claiming success.' };
+        }
         this.#provenance = null;
         const cmd = String(command || '').trim();
         const key = createHash('sha256').update(cmd.replace(/^(npm|pnpm|yarn|bun)(?:\.cmd)?\s+(?:run\s+)?(?=(?:test|build|lint|check|typecheck)(?=[:\s]|$))/, '$1 ')).digest('hex');
@@ -215,7 +241,7 @@ export class SpecContractEngine {
         if (!run.passed) {
             // The twenty-entry display window is not an evidence boundary.
             // Keep one clipped command per unresolved check until its own rerun.
-            this.#failedChecks.set(key, { command: run.command, excerpt: run.summary });
+            this.#failedChecks.set(key, { command: run.command, excerpt: run.summary, check: run.check });
             this.repairRounds++;
             const cap = this.spec?.maxRepairRounds ?? 4;
             if (this.repairRounds >= cap) {
@@ -223,6 +249,7 @@ export class SpecContractEngine {
             }
         }
         else {
+            this.#passed.add(run.check);
             this.repairRounds = 0;
         }
         return { run, repairRounds: this.repairRounds, advisory };
@@ -284,6 +311,8 @@ export class SpecContractEngine {
             revision: this.revision,
             checkGate: gate,
             pendingChecks: this.#failedChecks.size,
+            passedChecks: this.passedChecks,
+            staleChecks: this.staleChecks,
             // The live desktop only needs outcomes, never the command or output.
             recentChecks: this.oracleRuns.slice(-4).reverse().map(({ at, check, revision, passed }) =>
                 ({ at, check, revision, passed })),
