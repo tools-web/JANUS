@@ -25,7 +25,7 @@ import { openWorkLink, pauseWorkLink, finishWorkLink, resolveWorkLinkRef, resume
 import { securityScopeGuard } from './work-modes.js';
 import { advanceRalphState, buildRalphRoundPrompt, createRalphState, parseRalphHandoverFields } from './deepseek-harness.js';
 import { checkpointPlan, workflowDefinition } from '../desktop/renderer/src/workflow-target.js';
-import { destinationResolver, workflowEdges } from '../desktop/renderer/src/workflow-graph.js';
+import { destinationResolver, workflowEdges, workflowProblems } from '../desktop/renderer/src/workflow-graph.js';
 // ───────────────────────── 模板变量 ─────────────────────────
 // Reserved, readonly receipt namespace: user input cannot provide these values.
 // A private snapshot is attached only by stepVars; ordinary fill callers get
@@ -999,42 +999,9 @@ ${outputOf(r).slice(-6000)}
 }
 // ───────────────────────── 流程图：连线、静态检查、运行记录 ─────────────────────────
 /** 每一步出去的连线：{ from, to（-1 = 结束）, label（分支的路线名） }；指向不存在的步骤按“下一步”算 */
-export function edgesOf(wf) {
-    return workflowEdges(wf);
-}
-/** 内部实现说明 */
-export function checkGraph(wf) {
-    const edges = edgesOf(wf);
-    const reach = new Set([0]);
-    const stack = [0];
-    while (stack.length) {
-        const i = stack.pop();
-        for (const e of edges)
-            if (e.from === i && e.to >= 0 && !reach.has(e.to)) {
-                reach.add(e.to);
-                stack.push(e.to);
-            }
-    }
-    const canEnd = new Set();
-    for (let changed = true; changed;) {
-        changed = false;
-        for (const e of edges)
-            if (!canEnd.has(e.from) && (e.to === -1 || canEnd.has(e.to))) {
-                canEnd.add(e.from);
-                changed = true;
-            }
-    }
-    const problems = [];
-    wf.steps.forEach((st, i) => {
-        if (!reach.has(i))
-            problems.push(`「${st.title}」从开头永远走不到`);
-        else if (!canEnd.has(i))
-            problems.push(`「${st.title}」之后再也走不到结束（会一直循环）`);
-        if (st.kind === 'route' && new Set(edges.filter(e => e.from === i).map(e => e.to)).size < 2)
-            problems.push(`分支「${st.title}」的所有路线都去同一个地方，没必要分支`);
-    });
-    return problems;
-}
+export const edgesOf = wf => workflowEdges(wf);
+export const checkGraph = wf => workflowProblems(wf);
+
 const RUNS_DIR = () => path.join(PATHS.home, 'workflow-runs');
 const runFile = id => {
     if (typeof id !== 'string' || !/^[\w.-]+$/.test(id) || id === '.' || id === '..') throw new Error('工作流 id 无效');

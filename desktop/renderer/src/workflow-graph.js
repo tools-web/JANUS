@@ -1,9 +1,9 @@
 // @ts-check
 /**
  * @typedef {{label:string, to?:string}} Route
- * @typedef {{id:string, kind?:string, next?:string, routes?:Route[]}} WorkflowNode
+ * @typedef {{id:string, title?:string, kind?:string, next?:string, routes?:Route[], branch?:Route & {color?:string}}} WorkflowNode
  * @typedef {{steps:WorkflowNode[]}} Workflow
- * @typedef {{from:number, to:number, label?:string}} WorkflowEdge
+ * @typedef {{from:number, to:number, label?:string, side?:boolean, color?:string}} WorkflowEdge
  * @typedef {{index:number, visit:number, stop:boolean, choice?:number, choiceAt?:number, next?:number}} Visit
  */
 
@@ -24,7 +24,7 @@ export function destinationResolver(steps) {
 
 /** The graph and stored edges use -1 for completion.
  * @param {Workflow} workflow @returns {WorkflowEdge[]} */
-export function workflowEdges({ steps }) {
+export function workflowEdges({ steps }, preview = false) {
     const resolve = destinationResolver(steps);
     /** @param {string|undefined} target @param {number} from */
     const at = (target, from) => {
@@ -34,12 +34,55 @@ export function workflowEdges({ steps }) {
     /** @type {WorkflowEdge[]} */
     const edges = [];
     steps.forEach((step, from) => {
-        if (step.kind === 'route') {
-            for (const route of step.routes ?? [])
-                edges.push({ from, to: at(route.to, from), label: route.label });
+        if (step.kind === 'route' && (!preview || step.routes?.length)) {
+            step.routes?.forEach((route, i) => edges.push({ from, to: at(route.to, from),
+                label: preview && !route.label ? `路线 ${i + 1}` : route.label }));
         } else edges.push({ from, to: at(step.next, from) });
+        // Panel-only subagent branches never change the executable workflow.
+        if (preview && step.branch) {
+            const { to, label, color } = step.branch;
+            edges.push({ from, to: at(to, from), label, side: true, color });
+        }
     });
     return edges;
+}
+
+/** @param {Workflow} wf */
+export function successors(wf, preview = false) {
+    const end = wf.steps.length;
+    /** @type {number[][]} */
+    const out = Array.from({ length: end + 1 }, () => []);
+    for (const { from, to } of workflowEdges(wf, preview)) out[from].push(to < 0 ? end : to);
+    return out;
+}
+
+/** @param {number[][]} paths */
+export function reachable(paths, start = 0, stop = -1) {
+    const seen = new Set([start]);
+    for (const i of seen) if (i !== stop) for (const next of paths[i]) seen.add(next);
+    return seen;
+}
+
+/** One forward and one reverse walk, including chains that end in a cycle.
+ * @param {Workflow} wf */
+export function workflowProblems(wf, preview = false) {
+    const out = successors(wf, preview);
+    /** @type {number[][]} */
+    const back = out.map(() => []);
+    out.forEach((destinations, from) => {
+        for (const to of destinations) back[to].push(from);
+    });
+    const reach = reachable(out), canEnd = reachable(back, wf.steps.length);
+    /** @type {string[]} */
+    const problems = [];
+    wf.steps.forEach((step, i) => {
+        const name = preview && !step.title ? `第 ${i + 1} 步` : step.title;
+        if (!reach.has(i)) problems.push(`「${name}」从开头永远走不到`);
+        else if (!canEnd.has(i)) problems.push(`「${name}」之后再也走不到结束（会一直循环）`);
+        if (step.kind === 'route' && new Set(out[i]).size < 2)
+            problems.push(`分支「${name}」的所有路线都去同一个地方` + (preview ? '' : '，没必要分支'));
+    });
+    return problems;
 }
 
 /**

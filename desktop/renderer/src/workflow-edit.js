@@ -1,5 +1,5 @@
 import { workflowFields, workflowRuntimeName, workflowVariables } from './workflow-preflight.js';
-import { workflowEdges } from './workflow-graph.js';
+import { reachable, successors } from './workflow-graph.js';
 
 const compact = s => s.replace(/\s+/g, '');
 function resultReference(raw) {
@@ -103,8 +103,7 @@ export function reorderWorkflow(wf, index, action, copyId) {
  * Stop traversing each path at the producer. This handles joins, cycles,
  * backwards edges and repeated visits without making a model decision. */
 export function referenceWarnings(wf) {
-    const edges = wf.steps.map(() => []);
-    for (const { from, to } of workflowEdges(wf)) if (to >= 0) edges[from].push(to);
+    const edges = successors(wf);
     const inputs = new Set(wf.inputs.map(input => input.name));
     const readers = new Map(), warnings = new Map();
     const warn = (i, text) => {
@@ -129,11 +128,9 @@ export function referenceWarnings(wf) {
         }
     }
     for (const [source, targets] of readers) {
-        const reachable = new Set([0]);
-        for (const i of reachable) {
+        for (const i of reachable(edges, 0, source)) {
             if (targets.has(i)) warn(i, source === i ? '首次运行时还没有这一步的结果。'
                 : '某条路线可能在第 ' + (source + 1) + ' 步产生结果前就到达此处，请核对引用。');
-            if (i !== source) for (const to of edges[i]) reachable.add(to);
         }
     }
     return warnings;

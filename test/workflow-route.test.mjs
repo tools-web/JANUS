@@ -119,3 +119,23 @@ test('preview order and checkpoints agree with an offline run for the same branc
     assert.deepEqual(run.path.map(e=>[e.from,e.to]),preview.path.map(v=>[v.index,v.next]));
     assert.equal(decisions.length,0);
 });
+
+test('the editor and runner share graph validation while keeping display branches local', async () => {
+    const { flowEdges, flowProblems } = await import('../desktop/renderer/src/flow.js');
+    const steps = [item('A', 'missing'), { ...item('B'), kind: 'route', routes: [
+        { to: 'A', label: 'back' }, { to: 'end', label: 'finish' },
+    ] }, item('no-route')];
+    assert.deepEqual(flowEdges(steps), edgesOf({ steps }));
+    assert.deepEqual(flowProblems(steps), checkGraph({ steps }));
+    assert.deepEqual(flowProblems(steps), ['「no-route」从开头永远走不到']);
+    steps[0].branch = { to: 'no-route', label: 'worker', color: 'teal' };
+    assert.deepEqual(flowEdges(steps)[1], { from: 0, to: 2, side: true, label: 'worker', color: 'teal' });
+    assert.deepEqual(flowProblems(steps), []);
+    assert.equal(checkGraph({ steps }).length, 1);
+    const cycle = [item('A', 'A'), item('B', 'end')];
+    assert.deepEqual(checkGraph({ steps: cycle }), flowProblems(cycle));
+    assert.match(flowProblems(cycle)[0], /循环/);
+    const chain = Array.from({ length: 12000 }, (_, i) => item(String(i), String(i + 1)));
+    assert.deepEqual(flowProblems(chain), []);
+    assert.deepEqual(checkGraph({ steps: chain }), []);
+});

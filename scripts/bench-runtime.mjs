@@ -190,8 +190,21 @@ async function durable() {
         p50: median(samples), loadP50: median(reloads), samples, reloads }));
 }
 
+async function graph() {
+    const { checkGraph } = await import('../src/workflow.js');
+    const { flowProblems } = await import('../desktop/renderer/src/flow.js');
+    const measure = size => {
+        const steps = Array.from({ length: size }, (_, i) => ({ id: 'T' + i, kind: 'agent', title: 'Step ' + i,
+            next: i === size - 1 ? 'end' : 'T' + (i + 1) }));
+        const validate = () => { assert.deepEqual(flowProblems(steps), []); assert.deepEqual(checkGraph({ steps }), []); };
+        return { size, ...timings(validate, size < 100 ? 100 : 1) };
+    };
+    console.log(JSON.stringify({ revision, node: process.version, unit: 'ms', validations: [measure(32), measure(1024)] }));
+}
+
 try {
-    if (process.argv.includes('--durable')) await durable();
+    if (process.argv.includes('--graph')) await graph();
+    else if (process.argv.includes('--durable')) await durable();
     else if (process.argv.includes('--handoff')) {
         const { measureHandoff } = await import('./bench-handoff.mjs');
         console.log(JSON.stringify({ revision, node: process.version, ...await measureHandoff(home, timings) }, null, 2));

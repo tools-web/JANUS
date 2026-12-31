@@ -1,6 +1,7 @@
 // 内部实现说明
 // 运行时只更新状态（节点、连线的样式类），DOM 常驻、交给 CSS 过渡，所以不闪、动画不重来。
-import { h, icon } from './dom.js';
+import { h, icon, svg } from './dom.js';
+import { workflowEdges, workflowProblems } from './workflow-graph.js';
 export const FLOW_KIND = {
     agent: ['spark', 'AI 步骤'],
     parallel: ['layers', '并行子 Agent'],
@@ -15,76 +16,10 @@ export const FLOW_KIND = {
 const NH = 54, PW = 84, PH = 30, PAD = 26;
 /** 节点宽度和间距：面板只有 380px 宽，用更紧凑的尺寸，缩放后字不会太小 */
 const DIMS = { normal: { NW: 196, HG: 30, VG: 56 }, compact: { NW: 166, HG: 20, VG: 46 } };
-const NS = 'http://www.w3.org/2000/svg';
 let uid = 0;
-const svg = (tag, attrs = {}) => {
-    const e = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs))
-        e.setAttribute(k, String(v));
-    return e;
-};
 const reduced = () => document.documentElement.dataset.motion === 'reduced' || (document.documentElement.dataset.motion === 'system' && matchMedia('(prefers-reduced-motion: reduce)').matches);
-/** 每一步出去的连线（和 src/workflow.js 的 edgesOf 一致）：to 是步骤序号，-1 = 结束 */
-export function flowEdges(steps) {
-    const n = steps.length;
-    const at = (to, i) => {
-        if (to === 'end')
-            return -1;
-        if (to && to !== 'next') {
-            const j = steps.findIndex(x => x.id === to);
-            if (j >= 0)
-                return j;
-        }
-        return i + 1 < n ? i + 1 : -1;
-    };
-    const out = [];
-    steps.forEach((st, i) => {
-        if (st.kind === 'route' && st.routes?.length)
-            st.routes.forEach((r, k) => out.push({ from: i, to: at(r.to, i), label: r.label || `路线 ${k + 1}` }));
-        else
-            out.push({ from: i, to: at(st.next, i) });
-        // 0.33 侧枝：任意节点可以多分出一条边（活动图里子 Agent 的步骤），不影响主干
-        if (st.branch)
-            out.push({ from: i, to: at(st.branch.to, i), label: st.branch.label, side: true, color: st.branch.color });
-    });
-    return out;
-}
-/** 静态检查（和 src/workflow.js 的 checkGraph 一致），编辑器里实时提示 */
-export function flowProblems(steps) {
-    if (!steps.length)
-        return [];
-    const edges = flowEdges(steps);
-    const reach = new Set([0]);
-    const stack = [0];
-    while (stack.length) {
-        const i = stack.pop();
-        for (const e of edges)
-            if (e.from === i && e.to >= 0 && !reach.has(e.to)) {
-                reach.add(e.to);
-                stack.push(e.to);
-            }
-    }
-    const canEnd = new Set();
-    for (let changed = true; changed;) {
-        changed = false;
-        for (const e of edges)
-            if (!canEnd.has(e.from) && (e.to === -1 || canEnd.has(e.to))) {
-                canEnd.add(e.from);
-                changed = true;
-            }
-    }
-    const out = [];
-    steps.forEach((st, i) => {
-        const name = st.title || `第 ${i + 1} 步`;
-        if (!reach.has(i))
-            out.push(`「${name}」从开头永远走不到`);
-        else if (!canEnd.has(i))
-            out.push(`「${name}」之后再也走不到结束（会一直循环）`);
-        if (st.kind === 'route' && new Set(edges.filter(e => e.from === i).map(e => e.to)).size < 2)
-            out.push(`分支「${name}」的所有路线都去同一个地方`);
-    });
-    return out;
-}
+export const flowEdges = steps => workflowEdges({ steps }, true);
+export const flowProblems = steps => workflowProblems({ steps }, true);
 /** 分层布局：开始在最上、结束在最下；回环的连线（指回已经走过的节点）画在右侧 */
 export function flowLayout(steps, dims = DIMS.normal) {
     const { NW, HG, VG } = dims;
