@@ -6,13 +6,14 @@ export function indexTasks(tasks) {
     for (const task of tasks)
         nodes.set(task.id, { task, children: [], degree: 0, wave: -1, depth: 0 });
     const levels = [], waves = [], criticalPathIds = [], unresolvedIds = [];
-    let frontier = [];
+    let frontier = [], edgeCount = 0;
     for (const node of nodes.values()) {
         for (const id of node.task.blockedBy) {
             const parent = nodes.get(id);
             if (!parent) continue;
             parent.children.push(node);
             node.degree++;
+            edgeCount++;
         }
         if (!node.degree) frontier.push(node);
     }
@@ -36,7 +37,7 @@ export function indexTasks(tasks) {
     }
     const structure = { waves: Object.freeze(waves), criticalPathDepth: waves.length,
         criticalPathIds: Object.freeze(criticalPathIds), unresolvedIds: Object.freeze(unresolvedIds) };
-    return { nodes, levels, structure };
+    return { nodes, levels, structure, edgeCount };
 }
 
 // Only direct successors can become ready on a completion. Unknown IDs still block.
@@ -52,9 +53,9 @@ export function readyTasks({ nodes }, candidates = nodes.values()) {
     return ready.map(node => node.task);
 }
 
-export function currentDag({ nodes, levels, structure }) {
+export function currentDag({ nodes, levels, structure, edgeCount }, includeEdges = true) {
     const edges = [], fileConflicts = [];
-    for (const { task } of nodes.values())
+    if (includeEdges) for (const { task } of nodes.values())
         for (const from of task.blockedBy) {
             const parent = nodes.get(from);
             if (parent) edges.push({ from, to: task.id, satisfied: parent.task.status === 'completed' });
@@ -74,7 +75,7 @@ export function currentDag({ nodes, levels, structure }) {
             }
         }
     }
-    return { ...structure, edges, fileConflicts };
+    return { ...structure, ...(includeEdges ? { edges } : { edgeCount }), fileConflicts };
 }
 
 function occupiedFiles(tasks) {

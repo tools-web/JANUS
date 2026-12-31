@@ -1557,7 +1557,7 @@ async function start() {
         'team.templates': () => manager.listTeamTemplates(),
         'team.saveTemplate': (id, opts) => manager.saveTeamTemplate(id, opts),
         'team.deleteTemplate': tplId => manager.deleteTeamTemplate(tplId),
-        'team.get': id => manager.getTeam(id),
+        'team.get': (id, tab, revision) => manager.getTeam(id, tab, revision),
         'team.create': (id, opts) => manager.createTeam(id, opts),
         'team.addTask': (id, task) => manager.addTeamTask(id, task),
         'team.updateTask': (id, taskId, patch, expectedVersion) => manager.updateTeamTask(id, taskId, patch, expectedVersion),

@@ -1,98 +1,64 @@
-// AgentTeam 原生工具：让主 Agent（队长）与所有子 Agent（队员）协同操作共享任务 DAG、CAS 原子认领、队员邮箱与 Ralph 迭代循环
 import { TEAM_PRESETS } from '../agent-team.js';
 
-const PRESET_LIST = TEAM_PRESETS.map(p => `${p.id} (${p.name})`).join(', ');
+const text = description => ({ type: 'string', description });
+const option = (...values) => ({ type: 'string', enum: values });
+const list = items => ({ type: 'array', items });
+const fields = (...names) => Object.fromEntries(names.map(name => [name, { type: 'string' }]));
+const paths = list({ type: 'string' });
+const priority = option('high', 'normal', 'low');
+const taskFields = {
+    ...fields('title', 'description', 'role', 'agent_type'), priority,
+    blocked_by: paths, target_files: paths,
+};
+const coordination = {
+    task_id: text('Task to inspect or change'),
+    expected_version: { type: 'integer', description: 'Current version for changes and paged reads' },
+    offset: { type: 'integer', minimum: 0, description: 'Use next_offset from status' },
+    to: text('Recipient ID, captain or all'),
+    kind: option('info', 'handoff', 'review_request', 'blocker', 'finding'),
+    content: text('Message body'),
+    unread_only: { type: 'boolean' },
+    mark_read: { type: 'boolean', description: 'Defaults to true' },
+};
+const workerActions = ['status', 'read_mailbox', 'send_message', 'submit_review'];
+const schema = properties => ({ type: 'object', properties, required: ['action'] });
+const worker = {
+    description: 'The runtime owns this assignment. Use status (optional task_id) for requirements and upstream files, read_mailbox or send_message for coordination. Request submit_review for your own task if needed. Report actual checks and deliverables when done.',
+    schema: schema({ action: option(...workerActions), ...coordination }),
+};
+const captain = {
+    description: `Manage a shared task DAG. create_team takes a preset (${TEAM_PRESETS.map(p => p.id + ' ' + p.name).join(', ')}) or members, and tasks. Declare blocked_by IDs and target_files to avoid concurrent edits.
+Use status for readiness, status with task_id for details. Claim READY work with expected_version. Task(team_task_id) automatically claims and settles delegated tasks. Manual workers submit_review or complete_task. Another reviewer completes with reason if evidence is missing, or uses reject_task. fail_task reports blockers. retry_task resets, reap_stale releases abandoned work. Auto advance schedules subsequent waves. Ralph tracks repeated checks.`,
+    schema: schema({
+        action: option(...workerActions, 'create_team', 'add_member', 'add_task', 'update_task', 'retry_task',
+            'delete_task', 'reap_stale', 'claim_task', 'complete_task', 'reject_task', 'fail_task', 'export_report',
+            'set_auto_advance', 'ralph_init', 'ralph_advance', 'dissolve_team'),
+        preset: option(...TEAM_PRESETS.map(p => p.id)), ...fields('name', 'goal'),
+        members: list({ type: 'object', properties: fields('id', 'name', 'role', 'agentType', 'model', 'effort') }),
+        tasks: list({ type: 'object', properties: { ...fields('id'), ...taskFields }, required: ['title'] }),
+        ...taskFields, ...coordination, ...fields('member_id', 'member_name', 'owner', 'summary', 'reviewer'),
+        model: text('fast, inherit or model ID'), effort: option('off', 'low', 'medium', 'high', 'xhigh', 'max'),
+        deliverables: paths, reason: text('Review evidence, revision request or failure reason'), from: text('Sender ID'),
+        auto_advance: { type: 'boolean' }, max_waves: { type: 'integer', description: '1..30, default 10' },
+        stale_minutes: { type: 'number', description: 'Default 20' },
+        ...fields('check_command', 'criteria', 'check_output', 'dead_end', 'progress'),
+        max_rounds: { type: 'integer', description: '1..15, default 5' },
+        passed: { type: 'boolean' }, files: paths,
+    }),
+};
+
+function taskSpec(t) {
+    return { id: t.task_id || t.id, title: t.title, description: t.description, role: t.role,
+        agentType: t.agent_type || t.agentType, blockedBy: t.blocked_by || t.blockedBy,
+        files: t.target_files ?? t.files, priority: t.priority };
+}
+
+const reply = (content, display) => ({ content, display });
 
 export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
     return {
-        name: 'AgentTeam',
-        description: `Manage the shared task DAG, mailbox and Ralph loop. create_team accepts a preset (${PRESET_LIST}) or members and tasks. Add dependencies via blocked_by, declare target_files to avoid conflicting edits.
-Use status for readiness, or status with task_id for details. claim_task only READY work using expected_version. Manual workers submit_review or complete_task with deliverables. Another person accepts with complete_task or returns with reject_task. Report blockers with fail_task. retry_task releases a claim, reap_stale returns abandoned work.
-For Task(team_task_id) the runtime claims and settles the task. Assigned workers use status, send_message and read_mailbox. To require review, request submit_review and report your final result. Never duplicate the assignment.
-set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track repeated checks. export_report includes deliverables, messages and history.`,
-        schema: {
-            type: 'object',
-            properties: {
-                action: {
-                    type: 'string',
-                    enum: ['create_team', 'status', 'add_member', 'add_task', 'update_task', 'retry_task', 'delete_task', 'reap_stale', 'claim_task', 'submit_review', 'complete_task', 'reject_task', 'fail_task', 'send_message', 'read_mailbox', 'export_report', 'set_auto_advance', 'ralph_init', 'ralph_advance', 'dissolve_team'],
-                    description: 'Team coordination action to execute',
-                },
-                preset: { type: 'string', enum: TEAM_PRESETS.map(p => p.id), description: 'Team preset topology for create_team' },
-                name: { type: 'string', description: 'Team display name for create_team' },
-                goal: { type: 'string', description: 'Shared team goal or Ralph fixed convergence goal' },
-                members: {
-                    type: 'array',
-                    description: 'Optional custom roster override for create_team',
-                    items: {
-                        type: 'object',
-                        properties: {
-                            id: { type: 'string' },
-                            name: { type: 'string' },
-                            role: { type: 'string' },
-                            agentType: { type: 'string' },
-                            model: { type: 'string' },
-                            effort: { type: 'string' },
-                        },
-                    },
-                },
-                tasks: {
-                    type: 'array',
-                    description: 'Optional initial DAG tasks for create_team',
-                    items: {
-                        type: 'object',
-                        properties: {
-                            id: { type: 'string' },
-                            title: { type: 'string' },
-                            description: { type: 'string' },
-                            role: { type: 'string' },
-                            agent_type: { type: 'string' },
-                            blocked_by: { type: 'array', items: { type: 'string' } },
-                            target_files: { type: 'array', items: { type: 'string' } },
-                            priority: { type: 'string', enum: ['high', 'normal', 'low'] },
-                        },
-                        required: ['title'],
-                    },
-                },
-                task_id: { type: 'string', description: 'Task ID. On status, read its full requirements, dependency IDs, evidence and artifacts.' },
-                offset: { type: 'integer', minimum: 0, description: 'For a long status(task_id), use next_offset and expected_version.' },
-                title: { type: 'string', description: 'Task title for add_task / update_task' },
-                description: { type: 'string', description: 'Detailed task requirements and acceptance criteria' },
-                role: { type: 'string', description: 'Target teammate role ID (e.g. architect, builder-a, reviewer)' },
-                agent_type: { type: 'string', description: 'Sub-agent type (plan, worker, explore, tester, reviewer, verifier, recon, solver, forensics, ir)' },
-                blocked_by: { type: 'array', items: { type: 'string' }, description: 'Prerequisite task IDs that must complete before this task becomes READY' },
-                target_files: { type: 'array', items: { type: 'string' }, description: 'Target file paths this task will edit (used to detect parallel write conflicts within the same DAG wave)' },
-                member_id: { type: 'string', description: 'Optional teammate ID for add_member' },
-                member_name: { type: 'string', description: 'Teammate display name for add_member' },
-                model: { type: 'string', description: 'Teammate model tier ("fast" | "inherit" | explicit model ID) for add_member' },
-                effort: { type: 'string', enum: ['off', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning effort level for add_member' },
-                priority: { type: 'string', enum: ['high', 'normal', 'low'] },
-                owner: { type: 'string', description: 'Claimant member ID or sub-agent role' },
-                expected_version: { type: 'integer', description: 'Current task version for a change, claim, review, completion or deletion' },
-                summary: { type: 'string', description: 'Outcome summary or handover notes' },
-                deliverables: { type: 'array', items: { type: 'string' }, description: 'List of produced file paths or verified artifacts' },
-                reviewer: { type: 'string', description: 'Target reviewer member ID for submit_review' },
-                reason: { type: 'string', description: 'Reason for reject_task / fail_task / dissolve_team' },
-                to: { type: 'string', description: 'Mailbox recipient member ID, "captain", or "all"' },
-                from: { type: 'string', description: 'Sender ID (defaults to current agent role)' },
-                kind: { type: 'string', enum: ['info', 'handoff', 'review_request', 'blocker', 'finding'], description: 'Mailbox message kind' },
-                content: { type: 'string', description: 'Mailbox message body' },
-                unread_only: { type: 'boolean', description: 'Only return unread messages in read_mailbox' },
-                mark_read: { type: 'boolean', description: 'Mark returned messages as read (default true)' },
-                check_command: { type: 'string', description: 'Deterministic verification command for ralph_init' },
-                auto_advance: { type: 'boolean', description: 'Enable autonomous multi-wave DAG progression in create_team / set_auto_advance' },
-                max_waves: { type: 'integer', description: 'Maximum autonomous waves (1..30, default 10) for set_auto_advance / create_team' },
-                stale_minutes: { type: 'number', description: 'Staleness threshold in minutes for reap_stale (default 20)' },
-                max_rounds: { type: 'integer', description: 'Maximum Ralph convergence rounds (1..15, default 5)' },
-                criteria: { type: 'string', description: 'Acceptance criteria for ralph_init' },
-                passed: { type: 'boolean', description: 'Whether the deterministic check passed in ralph_advance' },
-                check_output: { type: 'string', description: 'Truncated verification command output for ralph_advance' },
-                dead_end: { type: 'string', description: 'Failed approach to rule out in future Ralph rounds' },
-                progress: { type: 'string', description: 'Confirmed progress item to preserve in Ralph handover' },
-                files: { type: 'array', items: { type: 'string' }, description: 'Modified files in this Ralph round' },
-            },
-            required: ['action'],
-        },
+        name: 'AgentTeam', ...captain,
+        forAssignment() { return { ...this, ...worker }; },
         readOnly: true,
         label: i => {
             const act = String(i.action || 'status');
@@ -120,11 +86,12 @@ set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track r
             const bound = ctx?.teamAssignment;
             if (bound) {
                 if (!team.currentAssignment(bound)) throw new Error('任务已改派，旧队员不能再写回');
-                if (input.action === 'submit_review' && input.task_id === bound.task.id) {
+                if (input.action === 'submit_review') {
+                    if (input.task_id && bound.task.id !== input.task_id) throw new Error('只能请求复核自己的任务');
                     bound.requireReview = true;
                     return { content: 'Review requested. Finish your work and report deliverables. The runtime submits the result.' };
                 }
-                if (!['status', 'read_mailbox', 'send_message', 'export_report'].includes(input.action))
+                if (!workerActions.includes(input.action))
                     throw new Error('受派队员只负责当前任务，任务状态由交付时的检查结果更新');
             }
             const actor = bound?.owner || String(input.from || input.owner || ctx?.actorRole || 'captain').trim();
@@ -132,45 +99,30 @@ set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track r
                 ? '\n[Local Single-Slot Guardrail] Current model runs on a local single-slot engine: execute READY DAG tasks sequentially yourself without spawning concurrent Task sub-agents.'
                 : '';
 
+            const { task_id: id, expected_version: expectedVersion, summary, deliverables, reason } = input;
             switch (input.action) {
                 case 'create_team': {
-                    const initTasks = Array.isArray(input.tasks)
-                        ? input.tasks.map(t => ({
-                            id: t.id,
-                            title: t.title,
-                            description: t.description,
-                            role: t.role,
-                            agentType: t.agent_type || t.agentType,
-                            blockedBy: t.blocked_by || t.blockedBy,
-                            files: t.target_files || t.files,
-                            priority: t.priority,
-                        }))
-                        : [];
                     const snap = team.createTeam({
                         name: input.name,
                         preset: input.preset || 'fullstack-dev',
                         goal: input.goal || '',
                         members: input.members,
-                        tasks: initTasks,
+                        tasks: Array.isArray(input.tasks) ? input.tasks.map(taskSpec) : [],
                         captainModel: ctx?.model || '',
                         autoAdvance: input.auto_advance === true,
                         maxAutoWaves: input.max_waves || 10,
                     });
                     const brief = team.renderBoardPrompt({ memberId: actor, snapshot: snap });
-                    return {
-                        content: `Team "${snap.name}" (${snap.teamId}) created with ${snap.members.length} members and ${snap.tasks.length} tasks (${snap.stats.ready} ready).\n\n${brief}${localNote}`,
-                        display: `${snap.name} · ${snap.members.length} 人 / ${snap.tasks.length} 任务`,
-                    };
+                    return reply(`Team "${snap.name}" (${snap.teamId}) created with ${snap.members.length} members and ${snap.tasks.length} tasks (${snap.stats.ready} ready).\n\n${brief}${localNote}`,
+                        `${snap.name} · ${snap.members.length} 人 / ${snap.tasks.length} 任务`);
                 }
                 case 'status': {
-                    if (input.task_id) return { content: team.taskPage(input.task_id, input.expected_version, input.offset),
-                        display: `交付详情 · ${input.task_id}` };
+                    const taskId = id || bound?.task.id;
+                    if (taskId) return reply(team.taskPage(taskId, expectedVersion, input.offset), `交付详情 · ${taskId}`);
                     const snap = team.snapshot();
                     const brief = team.renderBoardPrompt({ memberId: actor, snapshot: snap }) || 'No active collaboration team in this session yet. Call AgentTeam(action="create_team", ...) to create one.';
-                    return {
-                        content: `${brief}${localNote}`,
-                        display: snap.active ? `${snap.stats.completed}/${snap.stats.total} 完成 · ${snap.stats.ready} 就绪` : '未组建团队',
-                    };
+                    return reply(`${brief}${localNote}`,
+                        snap.active ? `${snap.stats.completed}/${snap.stats.total} 完成 · ${snap.stats.ready} 就绪` : '未组建团队');
                 }
                 case 'add_member': {
                     const m = team.addMember({
@@ -181,128 +133,81 @@ set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track r
                         model: input.model || 'fast',
                         effort: input.effort || 'medium',
                     });
-                    return {
-                        content: `Added teammate "${m.name}" (id=${m.id}, agentType=${m.agentType}, model=${m.model}, effort=${m.effort}) to team roster.`,
-                        display: `已新增队员 ${m.name}`,
-                    };
+                    return reply(`Added teammate "${m.name}" (id=${m.id}, agentType=${m.agentType}, model=${m.model}, effort=${m.effort}) to team roster.`,
+                        `已新增队员 ${m.name}`);
                 }
                 case 'add_task': {
-                    const task = team.addTask({
-                        id: input.task_id,
-                        title: input.title,
-                        description: input.description,
-                        role: input.role,
-                        agentType: input.agent_type,
-                        blockedBy: input.blocked_by,
-                        files: input.target_files,
-                        priority: input.priority,
-                    });
+                    const task = team.addTask(taskSpec(input));
                     const ready = team.isTaskReady(task);
                     const conflicts = (team.computeDagWaves().fileConflicts || []).filter(c => c.taskIds.includes(task.id));
                     const conflictNote = conflicts.length
                         ? `\n[Parallel File Conflict Warning] ${conflicts.map(c => `Wave ${c.wave + 1} file "${c.file}" overlaps across ${c.taskIds.join(', ')} — consider adding blocked_by to serialize edits.`).join(' ')}`
                         : '';
-                    return {
-                        content: `Added task [${task.id} v${task.version}] "${task.title}" (role=${task.role}/${task.agentType}, ready=${ready}${task.blockedBy.length ? `, blockedBy=${task.blockedBy.join(',')}` : ''}${task.files?.length ? `, targetFiles=${task.files.join(',')}` : ''}).${conflictNote}`,
-                        display: `已添加 ${task.id}${ready ? ' · 就绪' : ' · 待依赖'}${conflicts.length ? ' · ⚠写冲突' : ''}`,
-                    };
+                    return reply(`Added task [${task.id} v${task.version}] "${task.title}" (role=${task.role}/${task.agentType}, ready=${ready}${task.blockedBy.length ? `, blockedBy=${task.blockedBy.join(',')}` : ''}${task.files?.length ? `, targetFiles=${task.files.join(',')}` : ''}).${conflictNote}`,
+                        `已添加 ${task.id}${ready ? ' · 就绪' : ' · 待依赖'}${conflicts.length ? ' · ⚠写冲突' : ''}`);
                 }
                 case 'update_task': {
-                    const task = team.updateTask(input.task_id, {
-                        title: input.title,
-                        description: input.description,
-                        role: input.role,
-                        agentType: input.agent_type,
-                        blockedBy: input.blocked_by,
-                        ...(input.target_files !== undefined ? { files: input.target_files } : {}),
-                        priority: input.priority,
-                    }, { expectedVersion: input.expected_version });
-                    return {
-                        content: `Updated task [${task.id} v${task.version}] "${task.title}" (status=${task.status}).`,
-                        display: `已更新 ${task.id} (v${task.version})`,
-                    };
+                    const task = team.updateTask(id, taskSpec(input), { expectedVersion });
+                    return reply(`Updated task [${task.id} v${task.version}] "${task.title}" (status=${task.status}).`,
+                        `已更新 ${task.id} (v${task.version})`);
                 }
                 case 'retry_task': {
-                    const task = team.retryTask(input.task_id, { expectedVersion: input.expected_version, reason: input.reason || input.summary || '' });
-                    return {
-                        content: `Reset task [${task.id} v${task.version}] "${task.title}" to pending (ready=${team.isTaskReady(task)}).`,
-                        display: `已重置 ${task.id} 为待就绪`,
-                    };
+                    const task = team.retryTask(id, { expectedVersion, reason: reason || summary || '' });
+                    return reply(`Reset task [${task.id} v${task.version}] "${task.title}" to pending (ready=${team.isTaskReady(task)}).`,
+                        `已重置 ${task.id} 为待就绪`);
                 }
                 case 'delete_task': {
-                    const removed = team.deleteTask(input.task_id, input.expected_version);
-                    return {
-                        content: `Deleted task [${removed.id}] "${removed.title}" and cleaned any dangling downstream blocked_by references.`,
-                        display: `已删除节点 ${removed.id}`,
-                    };
+                    const removed = team.deleteTask(id, expectedVersion);
+                    return reply(`Deleted task [${removed.id}] "${removed.title}" and cleaned any dangling downstream blocked_by references.`,
+                        `已删除节点 ${removed.id}`);
                 }
                 case 'export_report': {
-                    const md = team.exportReportMarkdown();
-                    return {
-                        content: md,
-                        display: '已生成团队战报',
-                    };
+                    return reply(team.exportReportMarkdown(), '已生成团队战报');
                 }
                 case 'set_auto_advance': {
                     const snap = team.setAutoAdvance(input.auto_advance !== false, { maxWaves: input.max_waves });
-                    return {
-                        content: `Autonomous multi-wave DAG progression is now ${snap.autoAdvance ? 'ENABLED' : 'DISABLED'} (maxAutoWaves=${snap.maxAutoWaves}).`,
-                        display: snap.autoAdvance ? '全自动波次已开启' : '全自动波次已关闭',
-                    };
+                    return reply(`Autonomous multi-wave DAG progression is now ${snap.autoAdvance ? 'ENABLED' : 'DISABLED'} (maxAutoWaves=${snap.maxAutoWaves}).`,
+                        snap.autoAdvance ? '全自动波次已开启' : '全自动波次已关闭');
                 }
                 case 'claim_task': {
-                    const task = team.claimTask(input.task_id, input.owner || actor, input.expected_version);
-                    return {
-                        content: `Claimed [${task.id} v${task.version}] "${task.title}" for ${task.owner}. Status is now in_progress.`,
-                        display: `${task.owner} 已认领 ${task.id}`,
-                    };
+                    const task = team.claimTask(id, input.owner || actor, expectedVersion);
+                    return reply(`Claimed [${task.id} v${task.version}] "${task.title}" for ${task.owner}. Status is now in_progress.`,
+                        `${task.owner} 已认领 ${task.id}`);
                 }
                 case 'submit_review': {
-                    const task = team.submitForReview(input.task_id, { expectedVersion: input.expected_version,
-                        actor,
-                        summary: input.summary,
-                        deliverables: input.deliverables,
+                    const task = team.submitForReview(id, { expectedVersion,
+                        actor, summary, deliverables,
                         reviewer: input.reviewer || 'reviewer',
                     });
-                    return {
-                        content: `Submitted [${task.id} v${task.version}] for review by ${task.reviewer}. A review_request message was posted to the team mailbox.`,
-                        display: `${task.id} 已提交复核`,
-                    };
+                    return reply(`Submitted [${task.id} v${task.version}] for review by ${task.reviewer}. A review_request message was posted to the team mailbox.`,
+                        `${task.id} 已提交复核`);
                 }
                 case 'complete_task': {
-                    const { task, newlyUnblocked } = team.completeTask(input.task_id, { expectedVersion: input.expected_version,
-                        actor,
-                        summary: input.summary,
-                        deliverables: input.deliverables,
-                        reviewNote: input.reason,
+                    const { task, newlyUnblocked } = team.completeTask(id, { expectedVersion,
+                        actor, summary, deliverables,
+                        reviewNote: reason,
                     });
                     const unlockNote = newlyUnblocked.length
                         ? `\nNewly unblocked READY tasks:\n${newlyUnblocked.map(t => `- [${t.id} v${t.version}] (${t.role}/${t.agentType}) ${t.title}`).join('\n')}`
                         : '';
-                    return {
-                        content: `Completed [${task.id} v${task.version}] "${task.title}".${unlockNote}`,
-                        display: `${task.id} 已完成${newlyUnblocked.length ? ` · 解锁 ${newlyUnblocked.length} 项` : ''}`,
-                    };
+                    return reply(`Completed [${task.id} v${task.version}] "${task.title}".${unlockNote}`,
+                        `${task.id} 已完成${newlyUnblocked.length ? ` · 解锁 ${newlyUnblocked.length} 项` : ''}`);
                 }
                 case 'reject_task': {
-                    const task = team.rejectTask(input.task_id, { expectedVersion: input.expected_version,
+                    const task = team.rejectTask(id, { expectedVersion,
                         reviewer: actor,
-                        reason: input.reason || input.summary || '需要按复核意见修改',
+                        reason: reason || summary || '需要按复核意见修改',
                     });
-                    return {
-                        content: `Returned [${task.id} v${task.version}] to pending with revision note: ${task.reviewNote}`,
-                        display: `${task.id} 已退回修改`,
-                    };
+                    return reply(`Returned [${task.id} v${task.version}] to pending with revision note: ${task.reviewNote}`,
+                        `${task.id} 已退回修改`);
                 }
                 case 'fail_task': {
-                    const task = team.failTask(input.task_id, { expectedVersion: input.expected_version,
+                    const task = team.failTask(id, { expectedVersion,
                         actor,
-                        reason: input.reason || input.summary || '执行失败',
+                        reason: reason || summary || '执行失败',
                     });
-                    return {
-                        content: `Marked [${task.id} v${task.version}] as failed and sent a blocker message to captain: ${task.resultSummary}`,
-                        display: `${task.id} 标记阻塞/失败`,
-                    };
+                    return reply(`Marked [${task.id} v${task.version}] as failed and sent a blocker message to captain: ${task.resultSummary}`,
+                        `${task.id} 标记阻塞/失败`);
                 }
                 case 'send_message': {
                     const msg = team.sendMessage({
@@ -310,12 +215,10 @@ set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track r
                         to: input.to || 'all',
                         kind: input.kind || 'info',
                         content: input.content || input.summary || '',
-                        taskId: input.task_id || bound?.task.id || '',
+                        taskId: bound?.task.id || input.task_id || '',
                     });
-                    return {
-                        content: `Sent [${msg.kind}] message ${msg.id} from ${msg.from} to ${msg.to}.`,
-                        display: `${msg.from} → ${msg.to} (${msg.kind})`,
-                    };
+                    return reply(`Sent [${msg.kind}] message ${msg.id} from ${msg.from} to ${msg.to}.`,
+                        `${msg.from} → ${msg.to} (${msg.kind})`);
                 }
                 case 'read_mailbox': {
                     const recipient = bound ? actor : input.to || actor;
@@ -327,10 +230,8 @@ set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track r
                     if (!msgs.length)
                         return { content: `Mailbox for ${recipient} is empty.`, display: '暂无新消息' };
                     const body = msgs.map(m => `- [${m.id} · ${m.kind}] ${m.from} → ${m.to}${m.taskId ? ` (${m.taskId})` : ''}: ${m.content}`).join('\n');
-                    return {
-                        content: `Mailbox (${msgs.length} messages for ${recipient}):\n${body}`,
-                        display: `${msgs.length} 条邮箱消息`,
-                    };
+                    return reply(`Mailbox (${msgs.length} messages for ${recipient}):\n${body}`,
+                        `${msgs.length} 条邮箱消息`);
                 }
                 case 'ralph_init': {
                     const { ralph, nextPrompt } = team.initRalph({
@@ -339,10 +240,8 @@ set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track r
                         maxRounds: input.max_rounds || 5,
                         criteria: input.criteria || '',
                     });
-                    return {
-                        content: `Ralph iterative convergence loop initialized (${ralph.id}, max ${ralph.maxRounds} rounds).\n\n${nextPrompt}`,
-                        display: `Ralph 启动 (0/${ralph.maxRounds})`,
-                    };
+                    return reply(`Ralph iterative convergence loop initialized (${ralph.id}, max ${ralph.maxRounds} rounds).\n\n${nextPrompt}`,
+                        `Ralph 启动 (0/${ralph.maxRounds})`);
                 }
                 case 'ralph_advance': {
                     const { ralph, handover, nextPrompt } = team.advanceRalph({
@@ -353,17 +252,13 @@ set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track r
                         progress: input.progress || '',
                         files: input.files || [],
                     });
-                    return {
-                        content: `Ralph round ${ralph.round}/${ralph.maxRounds} recorded (status=${ralph.status}).\n\n${nextPrompt || handover}`,
-                        display: ralph.status === 'converged' ? `Ralph 已收敛 (${ralph.round}/${ralph.maxRounds})` : `Ralph 第 ${ralph.round}/${ralph.maxRounds} 轮`,
-                    };
+                    return reply(`Ralph round ${ralph.round}/${ralph.maxRounds} recorded (status=${ralph.status}).\n\n${nextPrompt || handover}`,
+                        ralph.status === 'converged' ? `Ralph 已收敛 (${ralph.round}/${ralph.maxRounds})` : `Ralph 第 ${ralph.round}/${ralph.maxRounds} 轮`);
                 }
                 case 'dissolve_team': {
                     const snap = team.dissolveTeam(input.reason || '');
-                    return {
-                        content: `Team "${snap.name}" dissolved (${snap.stats.completed}/${snap.stats.total} tasks completed).`,
-                        display: '团队已解散',
-                    };
+                    return reply(`Team "${snap.name}" dissolved (${snap.stats.completed}/${snap.stats.total} tasks completed).`,
+                        '团队已解散');
                 }
                 case 'reap_stale': {
                     const mins = Number(input.stale_minutes) > 0 ? Number(input.stale_minutes) : 20;

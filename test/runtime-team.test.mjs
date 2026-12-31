@@ -99,8 +99,8 @@ test('a single permit wakes one eligible waiter and cancellation leaves no queue
     assert.equal(slots.running + slots.cloud.size + slots.local.size, 0);
 });
 
-function captain(run) {
-    const options = { cwd: home, system: 'Offline', tools: [], persistMemory: false, workDomain: () => 'coding',
+function captain(run, tools = []) {
+    const options = { cwd: home, system: 'Offline', tools, persistMemory: false, workDomain: () => 'coding',
         ui: new Proxy({}, { get: () => () => {} }),
         provider: { r: { name: 'fixture', model: 'fixture', contextWindow: 128000 } } };
     return new Agent({ ...options, maxParallelAgents: 1, makeSubagent: request => {
@@ -330,6 +330,7 @@ test('handoff carries current check types to the next worker without commands or
     assert.deepEqual(item.evidence.passed, ['lint']);
     assert.deepEqual(item.evidence.missing, ['test']);
     assert.equal(item.evidence.revision, 1);
+    assert.throws(() => team.completeTask('A', { actor: 'Sam' }), { code: 'REVIEW_NOTE_REQUIRED' });
     assert.equal(team.getReadyTasks().length, 0);
     team.completeTask('A', { actor: item.reviewer, reviewNote: 'Checked layout manually' });
     await launch(parent, 'B');
@@ -470,4 +471,87 @@ test('unlocking direct successors keeps priority and depth across structural rev
     assert.equal(team.isTaskReady(team.getTask('leaf')), true);
     team.addTask(task('other', ['leaf']));
     assert.deepEqual(team.completeTask('leaf').newlyUnblocked.map(t => t.id), ['other']);
+});
+
+test('review decisions must refer to the same team, task incarnation and displayed version', () => {
+    const team = board();
+    const submit = () => {
+        team.addTask(task('A'));
+        team.claimTask('A', 'builder-a');
+        const t = team.submitForReview('A', { actor: 'builder-a', summary: 'ready' });
+        return { teamId: team.state.teamId, reviewId: t.reviewId, version: t.version };
+    };
+    team.createTeam();
+    const first = submit();
+    team.deleteTask('A');
+    const second = submit();
+    assert.equal(first.version, second.version);
+    assert.notEqual(first.reviewId, second.reviewId);
+    assert.throws(() => team.completeTask('A', { expectedVersion: first }), { code: 'CAS_CONFLICT' });
+    team.createTeam();
+    const current = submit();
+    assert.throws(() => team.rejectTask('A', { expectedVersion: { ...current, teamId: second.teamId } }), { code: 'CAS_CONFLICT' });
+    team.completeTask('A', { expectedVersion: current, actor: 'Sam', reviewNote: 'checked' });
+    assert.equal(team.getTask('A').approvedBy, 'Sam');
+});
+
+test('workbench reads are conditional, exclude unused mail and never reuse stale claims or another team', async () => {
+    const tm = board();
+    const { parseSlashTeamCommand } = await import('../src/deepseek-harness.js');
+    assert.deepEqual(parseSlashTeamCommand('review'), { action: 'open', tab: 'deliveries' });
+    tm.createTeam({ tasks: [task('A'), task('B', ['A'])] });
+    tm.sendMessage({ to: 'builder-a', content: 'only in roster' });
+    const first = tm.readWorkbench('board');
+    assert.ok(first.revision);
+    assert.equal(first.team.messages, undefined);
+    assert.equal(first.team.dag.edges, undefined);
+    assert.equal(first.team.dag.edgeCount, 1);
+    assert.equal(tm.snapshot().dag.edges.length, 1);
+    assert.deepEqual(tm.readWorkbench('deliveries', first.revision), { revision: first.revision });
+    const roster = tm.readWorkbench('roster', first.revision);
+    assert.equal(roster.team.messages[0].content, 'only in roster');
+    assert.equal(roster.team.tasks, undefined);
+    tm.claimTask('A', 'builder-a', 1);
+    const claim = tm.readWorkbench('board', first.revision);
+    assert.equal(claim.team.tasks[0].assigned, false);
+    const lease = tm.beginAssignment(tm.getTask('A'), 2, 'builder-a', true);
+    const running = tm.readWorkbench('board', claim.revision);
+    assert.equal(running.team.tasks[0].assigned, true);
+    tm.finishAssignment(lease, { result: 'ready', status: 'done', agent: {} });
+    const review = tm.readWorkbench('deliveries', running.revision);
+    assert.ok(review.team.tasks[0].reviewId);
+    assert.equal(tm.readWorkbench('roster').team.stats.review, 1);
+    tm.completeTask('A', { actor: '用户' });
+    const done = tm.readWorkbench('board', review.revision);
+    assert.deepEqual(done.team.readyTaskIds, ['B']);
+    tm.createTeam({ tasks: [task('C')] });
+    assert.equal(tm.readWorkbench('board', done.revision).team.tasks[0].id, 'C');
+    tm.dissolveTeam();
+    assert.equal(tm.readWorkbench('board', done.revision).team.active, false);
+});
+
+test('a bound worker receives only its four coordination actions without changing the captain or another session', async () => {
+    const { makeAgentTeamTool } = await import('../src/tools/agent-team.js');
+    const tool = makeAgentTeamTool(() => parent.team);
+    const actions = t => t.schema.properties.action.enum;
+    const cost = t => Buffer.byteLength(JSON.stringify([t.name, t.description, t.schema]));
+    let worker, observed;
+    const parent = captain(async (_req, _prompt, _signal, child) => {
+        worker = child.tools.find(t => t.name === 'AgentTeam');
+        const ctx = { teamAssignment: child.teamAssignment };
+        observed = await worker.run({ action: 'status' }, ctx);
+        await worker.run({ action: 'send_message', task_id: 'B', to: 'captain', content: 'ready' }, ctx);
+        await worker.run({ action: 'submit_review', task_id: 'A' }, ctx);
+        return 'Prepared changelog';
+    }, [tool]);
+    parent.team.createTeam({ tasks: [task('A'), task('B')] });
+    await launch(parent, 'A');
+    assert.deepEqual(actions(worker).slice().sort(), ['read_mailbox', 'send_message', 'status', 'submit_review']);
+    assert.ok(actions(parent.tools[0]).includes('create_team'));
+    assert.ok(cost(worker) < cost(tool) / 3);
+    assert.ok(!Object.hasOwn(worker.schema.properties, 'from'));
+    assert.doesNotMatch(observed.content, /Build B/);
+    assert.match(observed.content, /Build A/);
+    assert.equal(parent.team.getTask('A').status, 'review');
+    assert.equal(parent.team.readMailbox('captain').find(m => m.content === 'ready').taskId, 'A');
 });

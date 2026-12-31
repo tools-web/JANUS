@@ -4557,11 +4557,14 @@ export class Agent {
             this.ui.status(null);
         }
     }
-    // ───────────────────────── 子 agent ─────────────────────────
-    /**
-     * 派出（或续用）一个子 agent。前台：等它做完、返回报告；后台：立刻返回，做完后把报告作为通知交给模型
-     * （主 agent 在运行就在下一步带上，空闲就由 onBackgroundDone 开始新的一轮）。
-     */
+    bindTeamTask(sub, assignment) {
+        if (sub.teamAssignment === assignment) return;
+        sub.teamAssignment = assignment;
+        // Tools may share their array and definitions with the captain. Replace only this worker's view.
+        const index = sub.tools?.findIndex(t => t.name === 'AgentTeam' && typeof t.forAssignment === 'function') ?? -1;
+        if (index !== -1) sub.tools = sub.tools.with(index, sub.tools[index].forAssignment());
+    }
+
     restoreSubagent(sub, previous, assignment) {
         sub.messages = previous.messages;
         sub.archived = previous.archived ?? [];
@@ -4569,7 +4572,7 @@ export class Agent {
         sub.readHashes = previous.readHashes;
         sub.readCache = previous.readCache;
         if (assignment) {
-            sub.teamAssignment = assignment;
+            this.bindTeamTask(sub, assignment);
             sub.specOracle = previous.specOracle;
             sub.editedCode = previous.editedCode;
         }
@@ -4735,7 +4738,7 @@ export class Agent {
         if (boundTeamTask) {
             const claimant = boundTeamTask.owner || boundTeamMember?.id || boundTeamTask.role || type || id;
             entry.assignment = resumed || team.beginAssignment(boundTeamTask, teamVersion, claimant, req.teamRequireReview === true);
-            sub.teamAssignment = entry.assignment;
+            this.bindTeamTask(sub, entry.assignment);
             teamAssignmentBlock = team.renderTaskAssignmentBrief(teamTaskId, claimant);
         }
         // 内部实现说明

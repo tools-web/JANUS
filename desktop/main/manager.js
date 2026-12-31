@@ -2480,15 +2480,11 @@ export class Manager {
         return formatSubagentChatMarkdown(hist.meta, hist.items);
     }
     /** 2.38.0：多智能体协作团队（AgentTeam）与 DeepSeek Harness 执行轨迹 / Ralph 迭代管理 */
-    async getTeam(id) {
-        const l = await this.ensure(id);
-        return {
-            team: l.agent.team.snapshot(),
-            presets: TEAM_PRESETS,
-            templates: listTeamTemplates(),
-            isLocal: isLocalRuntime(l.agent.provider.r),
-            model: l.agent.provider.r.model,
-        };
+    async getTeam(id, tab, revision) {
+        const { agent: { team, provider } } = await this.ensure(id);
+        const data = team.readWorkbench(tab, revision);
+        if (!tab || !team.active) Object.assign(data, { presets: TEAM_PRESETS, templates: listTeamTemplates() });
+        return { ...data, isLocal: isLocalRuntime(provider.r), model: provider.r.model };
     }
     listTeamTemplates() {
         return listTeamTemplates();

@@ -102,7 +102,7 @@ export function deepseekGuide(role = 'main') {
 
 # DeepSeek 协同守则
 - 思考简洁聚焦后立刻发起工具调用，不要只输出口头计划；独立的只读查询合并在同一次 \`tool_calls\` 中并发发出（单步可并发最多 10 个只读调用）。
-- 若主会话启用了 \`AgentTeam\` 共享任务板：先用 \`AgentTeam(action="read_mailbox")\` 查看交接，用 \`claim_task\`（携带 \`expected_version\`）原子认领就绪任务，完成后用 \`submit_review\` 或 \`complete_task\` 回写并通知下游。
+- 收到 team-task-assignment 时任务已认领，按交接要求工作并报告交付物与实际检查结果，运行时自动写回。用 AgentTeam 读信或报告阻塞。需要独立复核时调用 submit_review。仅当队长明确要求自行认领时，才对就绪任务用 claim_task 并带上 expected_version。
 - 所有工具参数保持严格合法 JSON；汇报只给已验证的结论、文件路径与命令证据。`;
     return `
 

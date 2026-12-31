@@ -6,6 +6,7 @@
 // - 交叉复核质量闸门（in_progress → review → completed / reject）
 // - 内置 Ralph 持久化迭代纠错状态托管 + 原子 JSON 持久化（~/.solo/teams/<sid>.json）
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { currentDag, indexTasks, readyTasks, planDispatch, PRIORITY_RANK, runningBlocker } from './team-plan.js';
 import { PATHS } from './config.js';
@@ -289,6 +290,7 @@ export class AgentTeam {
     assignments = new WeakMap();
     #counts;
     #index;
+    #revision;
     get #graph() { return this.#index ??= indexTasks(this.state.tasks); }
 
     constructor(sid, { home = PATHS.home, persist = true, preload = true } = {}) {
@@ -321,7 +323,7 @@ export class AgentTeam {
     }
 
     _save() {
-        this.#counts = undefined;
+        this.#revision = this.#counts = undefined;
         this.state.updatedAt = Date.now();
         if (!this.persist)
             return;
@@ -391,6 +393,7 @@ export class AgentTeam {
         for (const t of this.state.tasks) this._invalidateAssignment(t);
         this.state = draft;
         this.#index = plan;
+        this.#revision = undefined;
         const snapshot = this.snapshot();
         this._emit('team.created', `组建协作团队「${draft.name}」（${normalizedMembers.length} 名队员，${draft.tasks.length} 项任务）`, {
             teamId, preset: draft.preset, memberCount: normalizedMembers.length, taskCount: draft.tasks.length,
@@ -579,6 +582,7 @@ export class AgentTeam {
             task.resultSummary = '';
             task.deliverables = [];
             delete task.reviewFrom;
+            delete task.reviewId;
             delete task.approvedBy;
             delete task.verification;
             delete task.evidence;
@@ -607,6 +611,7 @@ export class AgentTeam {
             throw Object.assign(new Error(`任务 ${task.id} 已有执行者或不可派发`), { code: 'TASK_NOT_CLAIMABLE' });
         const lease = { task, version: task.version, owner: task.owner, requireReview };
         this.assignments.set(task, lease);
+        this.#revision = undefined;
         return lease;
     }
 
@@ -648,6 +653,7 @@ export class AgentTeam {
             : missing.length ? `缺少${checkNames(missing)}通过记录`
             : outside ? `${outside} 个交付文件不在任务声明中`
             : !text ? '缺少交付说明' : '';
+        lease.task.evidence.needsNote = Boolean(reason);
         const summary = clip(text.replace(/\s+/g, ' '), 500);
         const report = { actor, summary: reason ? `${reason}。${summary}` : summary, deliverables };
         lease.task.verification = reason || (passed.length ? `${checkNames(passed)}已通过` : '');
@@ -756,6 +762,12 @@ export class AgentTeam {
     _checkedTask(taskId, expectedVersion) {
         const task = this.getTask(taskId);
         if (!task) throw new Error(`找不到任务 "${taskId}"`);
+        if (expectedVersion && typeof expectedVersion === 'object') {
+            const { teamId, version, reviewId } = expectedVersion;
+            if (teamId !== this.state.teamId || reviewId !== task.reviewId || !Number.isInteger(version))
+                throw Object.assign(new Error('团队或交付内容已更换，请刷新后再复核'), { code: 'CAS_CONFLICT' });
+            expectedVersion = version;
+        }
         if (expectedVersion != null && task.version !== Number(expectedVersion)) {
             const err = new Error(`CAS 版本冲突，任务 ${task.id} 已更新至 v${task.version}，当前操作基于 v${expectedVersion}。请刷新后重试。`);
             throw Object.assign(err, { code: 'CAS_CONFLICT', currentVersion: task.version });
@@ -848,6 +860,7 @@ export class AgentTeam {
         const task = this._checkedTask(taskId, expectedVersion);
         this._assertDeliverable(task);
         if (task.status !== 'in_progress') throw new Error('请先认领任务再提交复核');
+        task.reviewId = randomUUID();
         const who = task.reviewFrom = task.owner || String(actor || 'captain').trim();
         const now = Date.now();
         this._recordResult(task, summary || task.resultSummary || '已提交待复核', deliverables);
@@ -888,6 +901,8 @@ export class AgentTeam {
             const memberId = name => memberFor(this.state.members, name)?.id ?? name;
             if (memberId(who) === memberId(task.reviewFrom || task.owner))
                 throw Object.assign(new Error('请由另一位队员或用户复核'), { code: 'SELF_REVIEW' });
+            if (task.evidence?.needsNote && (typeof reviewNote !== 'string' || !reviewNote.trim()))
+                throw Object.assign(new Error('交付记录仍需核对，请填写人工复核依据'), { code: 'REVIEW_NOTE_REQUIRED' });
             task.approvedBy = who;
         }
         const now = Date.now();
@@ -1035,7 +1050,7 @@ export class AgentTeam {
             '| --- | --- | --- | --- | --- | --- | --- |',
             ...snap.tasks.map(t => {
                 const deliv = t.deliverables?.length ? ` (${t.deliverables.join(', ')})` : '';
-                const sum = `${t.resultSummary || '—'}${deliv}${t.verification && !t.resultSummary.includes(t.verification) ? ` · ${t.verification}` : ''}`.replace(/\|/g, '\\|');
+                const sum = `${t.resultSummary || '—'}${deliv}${t.approvedBy ? ` · ${t.approvedBy} 复核${t.reviewNote ? ' · ' + t.reviewNote : ''}` : ''}${t.verification && !t.resultSummary.includes(t.verification) ? ` · ${t.verification}` : ''}`.replace(/\|/g, '\\|');
                 return `| \`${t.id}\` | ${t.ready ? 'READY' : t.status} | v${t.version} | ${t.title.replace(/\|/g, '\\|')} | ${t.owner || '—'} | ${t.blockedBy?.join(', ') || '—'} | ${sum} |`;
             }),
         ];
@@ -1182,8 +1197,20 @@ export class AgentTeam {
         return currentDag(this.#graph);
     }
 
-    snapshot() {
-        const dag = this.computeDagWaves(), ready = this.getReadyTasks();
+    // Session-local validators cover same-millisecond changes and reloads. Never persist them.
+    readWorkbench(tab, previous) {
+        if (!this.active || !['board', 'deliveries', 'roster'].includes(tab)) return { team: this.snapshot() };
+        const { teamId, active, members, messages, tasks } = this.state;
+        if (tab === 'roster') {
+            const stats = { review: tasks.filter(t => t.status === 'review').length };
+            return { team: { teamId, active, members, messages, stats } };
+        }
+        const revision = this.#revision ??= randomUUID();
+        return previous === revision ? { revision } : { revision, team: this.snapshot({ compact: true }) };
+    }
+
+    snapshot({ compact = false } = {}) {
+        const dag = currentDag(this.#graph, !compact), ready = this.getReadyTasks();
         const stats = {
             total: this.state.tasks.length, ready: ready.length, waitingDeps: 0, inProgress: 0, review: 0,
             completed: 0, failed: 0, progressPct: 0, unreadForCaptain: 0,
@@ -1205,7 +1232,9 @@ export class AgentTeam {
         const dispatch = planDispatch(tasks, ready);
         this.#counts = { ...stats, fileConflicts: dag.fileConflicts.length,
             parallel: dispatch.safeBatchIds.length, sequential: dispatch.sequentialIds.length };
-        return { ...this.state, tasks, stats, dag, readyTaskIds: ready.map(t => t.id), dispatch };
+        const view = { ...this.state, tasks, stats, dag, readyTaskIds: ready.map(t => t.id), dispatch };
+        if (compact) { delete view.messages; delete view.ralph; }
+        return view;
     }
 
     // Session events need only a few numbers. Never retain the graph or the full snapshot.

@@ -2,6 +2,11 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { Agent } from '../src/agent.js';
+import { makeAgentTeamTool } from '../src/tools/agent-team.js';
+
+function toolBytes({ name, description, schema }) {
+    return Buffer.byteLength(JSON.stringify({ name, description, schema }));
+}
 
 const ids = Array.from({ length: 32 }, (_, i) => 'view-' + i);
 const inputs = Array.from({ length: 64 }, (_, i) => 'api-' + i);
@@ -13,8 +18,8 @@ const tasks = [
 ];
 
 function setup(home) {
-    let calls = 0;
-    const options = { cwd: home, system: 'Fixture', tools: [], persistMemory: false, workDomain: () => 'coding',
+    let calls = 0, workerTool;
+    const options = { cwd: home, system: 'Fixture', tools: [makeAgentTeamTool(() => parent.team)], persistMemory: false, workDomain: () => 'coding',
         ui: new Proxy({}, { get: () => () => {} }), provider: { r: { name: 'fixture', model: 'fixture', contextWindow: 128000 } } };
     const parent = new Agent({ ...options, maxParallelAgents: 4, makeSubagent() {
         const child = new Agent({ ...options, isSubagent: true });
@@ -23,6 +28,7 @@ function setup(home) {
             const i = Number(/Implement view-(\d+)/.exec(prompt)?.[1]);
             for (const id of [inputs[i], inputs[i + 32]]) assert.ok(prompt.includes(id + '.json'));
             child.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'Read both interfaces' }] });
+            workerTool = child.tools[0];
             calls++;
             return 'done';
         };
@@ -33,7 +39,7 @@ function setup(home) {
     for (const id of inputs) Object.assign(team.getTask(id), { status: 'completed',
         deliverables: [id + '.json'], resultSummary: id + ' ' + '接口说明 '.repeat(96) });
     assert.equal(team.snapshot().stats.ready, 33);
-    return { parent, team, count: () => calls };
+    return { parent, team, count: () => calls, worker: () => workerTool };
 }
 
 export async function measureHandoff(home, timings) {
@@ -44,6 +50,7 @@ export async function measureHandoff(home, timings) {
         for (const id of ids) assert.ok(team.renderTaskAssignmentBrief(id).includes(id + '.js'));
     }, 1);
     const samples = [];
+    let captainBytes, workerBytes;
     for (let round = -3; round < 15; round++) {
         const batch = setup(home);
         const signal = AbortSignal.timeout(30000);
@@ -56,6 +63,8 @@ export async function measureHandoff(home, timings) {
         }
         const elapsed = performance.now() - begin;
         assert.equal(batch.count(), ids.length);
+        captainBytes = toolBytes(batch.parent.tools[0]);
+        workerBytes = toolBytes(batch.worker());
         const after = batch.team.snapshot();
         assert.equal(after.stats.completed, 96);
         assert.equal(after.stats.ready, 416);
@@ -64,5 +73,5 @@ export async function measureHandoff(home, timings) {
     }
     samples.sort((a, b) => a - b);
     return { unit: 'ms / 32 workers', workers: 32, concurrency: 4, samples: samples.length, errors: 0,
-        up64Chars: long.length, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
+        up64Chars: long.length, captainBytes, workerBytes, batchBriefs, dispatchToWriteback: { p50: +samples[7].toFixed(3), p95: +samples[14].toFixed(3) } };
 }
