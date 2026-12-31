@@ -310,3 +310,99 @@ test('single-pass trajectory diagnostics match the CLI for cache changes and mis
     assert.equal(cacheDiag.calls, 5);
     assert.equal(cacheDiag.cacheDrops, 2);
 });
+
+test('handoff carries current check types to the next worker without commands or output', async () => {
+    const prompts = [];
+    const parent = captain((_request, prompt, _signal, child) => {
+        prompts.push(prompt);
+        if (prompts.length === 1) {
+            child.specOracle.checkFileScope('src/header.js');
+            child.specOracle.recordOracleRun({ check: 'lint', command: 'npm run lint -- private-token', summary: 'private-output', passed: true });
+            return 'Lint passed. Tests passed.';
+        }
+        return 'Read the contract';
+    });
+    const team = parent.team;
+    team.createTeam({ tasks: [task('A'), task('B', ['A'])] });
+    await launch(parent, 'A');
+    const item = team.getTask('A');
+    assert.equal(item.status, 'review');
+    assert.deepEqual(item.evidence.passed, ['lint']);
+    assert.deepEqual(item.evidence.missing, ['test']);
+    assert.equal(item.evidence.revision, 1);
+    assert.equal(team.getReadyTasks().length, 0);
+    team.completeTask('A', { actor: item.reviewer, reviewNote: 'Checked layout manually' });
+    await launch(parent, 'B');
+    assert.match(prompts[1], /lint/);
+    assert.match(prompts[1], /缺少测试/);
+    assert.match(prompts[1], /Checked layout manually/);
+    assert.doesNotMatch(JSON.stringify([team.snapshot(), prompts[1], team.exportReportMarkdown()]), /private-token|private-output/);
+});
+
+test('a review cannot be accepted by its submitter or bypassed by finishing a blocked child', () => {
+    const team = board();
+    team.createTeam({ members: [{ id: 'maker', name: 'Ada' }, { id: 'qa', name: 'Sam', agentType: 'reviewer' }],
+        tasks: [task('A'), task('B', ['A'])] });
+    team.claimTask('A', 'maker');
+    const original = team.submitForReview('A', { actor: 'maker', summary: 'draft', deliverables: ['draft.md'] });
+    const submitted = structuredClone(original);
+    for (const actor of ['maker', 'Ada']) assert.throws(() => team.completeTask('A', { actor }), { code: 'SELF_REVIEW' });
+    assert.throws(() => team.completeTask('B'), { code: 'TASK_BLOCKED' });
+    assert.deepEqual(team.getTask('A'), submitted);
+    assert.deepEqual(team.getReadyTasks(), []);
+    team.rejectTask('A', { reviewer: 'qa', reason: 'Please revise' });
+    team.claimTask('A', 'maker');
+    team.completeTask('A', { summary: 'revised', deliverables: ['final.md'] });
+    assert.deepEqual(team.getTask('A').deliverables, ['final.md']);
+    assert.deepEqual(team.getReadyTasks().map(t => t.id), ['B']);
+});
+
+test('live assignments cannot finish their own review through AgentTeam or impersonate other workers', async () => {
+    const { makeAgentTeamTool } = await import('../src/tools/agent-team.js');
+    const team = board();
+    team.createTeam({ tasks: [task('A'), task('B', ['A'])] });
+    const tool = makeAgentTeamTool(team);
+    const assignment = team.beginAssignment(team.getTask('A'), 1, 'builder-a', true);
+    const ctx = { teamAssignment: assignment };
+    await assert.rejects(tool.run({ action: 'complete_task', task_id: 'A', from: 'reviewer' }, ctx));
+    assert.throws(() => team.completeTask('A'), { code: 'ASSIGNMENT_ACTIVE' });
+    await tool.run({ action: 'send_message', from: 'reviewer', to: 'captain', content: 'working' }, ctx);
+    assert.equal(team.readMailbox('captain')[0].from, 'builder-a');
+    team.retryTask('A');
+    await assert.rejects(tool.run({ action: 'send_message', to: 'captain', content: 'old result' }, ctx));
+    assert.equal(team.readMailbox('captain').length, 1);
+});
+
+test('editing cannot silently turn a review or an old report into a new completion', () => {
+    const team = board();
+    team.createTeam({ tasks: [task('A'), task('B', ['A'])] });
+    const pending = team.getTask('A');
+    assert.throws(() => team.updateTask('A', { title: 'override', status: 'completed' }));
+    assert.equal(pending.title, 'Build A');
+    team.claimTask('A', 'builder-a');
+    team.submitForReview('A', { actor: 'builder-a', summary: 'Draft' });
+    assert.throws(() => team.updateTask('A', { files: ['unrelated.js'] }));
+    team.completeTask('A', { actor: 'captain' });
+    assert.throws(() => team.updateTask('A', { title: 'New requirement' }));
+    assert.equal(team.getTask('A').title, 'Build A');
+});
+
+test('a worker crossing declared files submits a review with a safe durable receipt', async () => {
+    const parent = captain((_request, _prompt, _signal, child) => {
+        const spec = child.specOracle;
+        spec.checkFileScope('src/table.js');
+        spec.recordOracleRun({ check: 'test', passed: true, command: 'npm test -- some-private-target' });
+        return 'Tests passed.';
+    });
+    const team = parent.team = new AgentTeam('review-proof', { home });
+    team.createTeam({ tasks: [task('A', [], ['src/header.js'])] });
+    await launch(parent, 'A');
+    const copy = AgentTeam.load('review-proof', { home }).getTask('A');
+    assert.equal(copy.status, 'review');
+    assert.equal(copy.evidence.outside, 1);
+    assert.deepEqual(copy.evidence.passed, ['test']);
+    assert.doesNotMatch(JSON.stringify(copy), /some-private-target/);
+    team.retryTask('A');
+    assert.equal(team.getTask('A').evidence, undefined);
+    assert.equal(team.getTask('A').resultSummary, '');
+});

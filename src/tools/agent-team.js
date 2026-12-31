@@ -130,7 +130,17 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
             const team = typeof getTeam === 'function' ? getTeam() : getTeam;
             if (!team)
                 throw new Error('AgentTeam 存储尚未初始化');
-            const actor = String(input.from || input.owner || ctx?.actorRole || 'captain').trim();
+            const bound = ctx?.teamAssignment;
+            if (bound) {
+                if (!team.currentAssignment(bound)) throw new Error('任务已改派，旧队员不能再写回');
+                if (input.action === 'submit_review' && input.task_id === bound.task.id) {
+                    bound.requireReview = true;
+                    return { content: 'Review requested. Finish your work and report deliverables. The runtime submits the result.' };
+                }
+                if (!['status', 'read_mailbox', 'send_message', 'export_report'].includes(input.action))
+                    throw new Error('受派队员只负责当前任务，任务状态由交付时的检查结果更新');
+            }
+            const actor = bound?.owner || String(input.from || input.owner || ctx?.actorRole || 'captain').trim();
             const localNote = isLocal()
                 ? '\n[Local Single-Slot Guardrail] Current model runs on a local single-slot engine: execute READY DAG tasks sequentially yourself without spawning concurrent Task sub-agents.'
                 : '';
@@ -311,7 +321,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                         to: input.to || 'all',
                         kind: input.kind || 'info',
                         content: input.content || input.summary || '',
-                        taskId: input.task_id || '',
+                        taskId: input.task_id || bound?.task.id || '',
                     });
                     return {
                         content: `Sent [${msg.kind}] message ${msg.id} from ${msg.from} to ${msg.to}.`,
@@ -319,15 +329,16 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     };
                 }
                 case 'read_mailbox': {
-                    const msgs = team.readMailbox(input.to || actor, {
+                    const recipient = bound ? actor : input.to || actor;
+                    const msgs = team.readMailbox(recipient, {
                         unreadOnly: input.unread_only === true,
                         markAsRead: input.mark_read !== false,
                     });
                     if (!msgs.length)
-                        return { content: `Mailbox for ${input.to || actor} is empty.`, display: '暂无新消息' };
+                        return { content: `Mailbox for ${recipient} is empty.`, display: '暂无新消息' };
                     const body = msgs.map(m => `- [${m.id} · ${m.kind}] ${m.from} → ${m.to}${m.taskId ? ` (${m.taskId})` : ''}: ${m.content}`).join('\n');
                     return {
-                        content: `Mailbox (${msgs.length} messages for ${input.to || actor}):\n${body}`,
+                        content: `Mailbox (${msgs.length} messages for ${recipient}):\n${body}`,
                         display: `${msgs.length} 条邮箱消息`,
                     };
                 }

@@ -3420,6 +3420,7 @@ export class Agent {
                         this.turnChanges.set(p, before);
                 },
                 callId: u.id,
+                teamAssignment: this.teamAssignment,
                 actorRole: this.roleLabel || 'captain',
                 model: this.provider?.r?.model || '',
                 team: () => this.root.team,
@@ -4552,6 +4553,7 @@ export class Agent {
         sub.readHashes = previous.readHashes;
         sub.readCache = previous.readCache;
         if (assignment) {
+            sub.teamAssignment = assignment;
             sub.specOracle = previous.specOracle;
             sub.editedCode = previous.editedCode;
         }
@@ -4717,6 +4719,7 @@ export class Agent {
         if (boundTeamTask) {
             const claimant = boundTeamTask.owner || boundTeamMember?.id || boundTeamTask.role || type || id;
             entry.assignment = resumed || team.beginAssignment(boundTeamTask, teamVersion, claimant, req.teamRequireReview === true);
+            sub.teamAssignment = entry.assignment;
             teamAssignmentBlock = team.renderTaskAssignmentBrief(teamTaskId, claimant);
         }
         // 内部实现说明

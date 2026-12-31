@@ -139,6 +139,7 @@ export class SpecContractEngine {
         return claims.filter(check => check === 'check' ? !passed.length : !passed.includes(check));
     }
 
+    get pendingChecks() { return this.#failedChecks.size; }
     get lastFailure() {
         return this.#failedChecks.size ? Array.from(this.#failedChecks.values()).at(-1) : null;
     }

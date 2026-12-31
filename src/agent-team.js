@@ -13,7 +13,8 @@ import { redactSecrets } from './redact.js';
 import { advanceRalphState, buildRalphHandover, buildRalphRoundPrompt, createRalphState } from './deepseek-harness.js';
 
 const MAX_MESSAGES = 300;
-const VALID_STATUSES = new Set(['pending', 'in_progress', 'review', 'completed', 'blocked', 'failed']);
+const CHECK_NAMES = { test: '测试', types: '类型检查', lint: '代码规范', build: '构建', check: '检查' };
+const checkNames = checks => checks.map(check => CHECK_NAMES[check] || '检查').join('、');
 const VALID_MSG_KINDS = new Set(['info', 'handoff', 'review_request', 'blocker', 'finding']);
 
 function safeId(raw, fallback = 'session') {
@@ -571,7 +572,12 @@ export class AgentTeam {
         task.version++;
         if (status === 'pending') {
             task.owner = task.reviewer = task.startedAt = task.finishedAt = null;
+            task.resultSummary = '';
+            task.deliverables = [];
+            delete task.reviewFrom;
+            delete task.approvedBy;
             delete task.verification;
+            delete task.evidence;
         }
         if (status !== 'in_progress') this._releaseMembers(task, status === 'failed' ? 'blocked' : 'idle');
     }
@@ -622,15 +628,25 @@ export class AgentTeam {
             this.failTask(id, { actor, reason: entry.error || `sub-agent ${entry.status}` });
             return note(`marked failed (${entry.status}) · blocker alert sent to captain`);
         }
-        const summary = clip(String(entry.result || '').replace(/\s+/g, ' '), 500);
+        const text = String(entry.result || '').trim();
         const oracle = entry.agent?.specOracle;
-        const gate = oracle?.checkGate;
-        const reason = oracle?.lastFailure ? '仍有检查失败，需重跑失败项'
-            : gate === 'unverified' && (entry.agent.editedCode?.size || oracle.oracleRuns?.length) ? '修改后尚未复测'
-            : !summary ? '缺少交付说明' : '';
+        const declared = new Set(lease.task.files.map(name => name.toLowerCase()));
         const deliverables = [...(oracle?.touchedFiles || []), ...(entry.salvagedFiles || [])];
+        const outside = declared.size ? deliverables.filter(name => !declared.has(name.toLowerCase())).length : 0;
+        // Only facts from the child runtime go into the receipt. No command line or stdout.
+        const missing = oracle?.missingChecks(text) || [];
+        const passed = oracle?.passedChecks || [];
+        const gate = oracle?.checkGate || 'none';
+        lease.task.evidence = { revision: oracle?.revision || 0, gate, passed, missing, outside,
+            stale: oracle?.staleChecks || 0, pending: oracle?.pendingChecks || 0 };
+        const reason = oracle?.lastFailure ? '仍有检查失败，需重跑失败项'
+            : gate === 'unverified' && (entry.agent.editedCode?.size || oracle.oracleRuns?.length || oracle.staleChecks) ? '修改后尚未复测'
+            : missing.length ? `缺少${checkNames(missing)}通过记录`
+            : outside ? `${outside} 个交付文件不在任务声明中`
+            : !text ? '缺少交付说明' : '';
+        const summary = clip(text.replace(/\s+/g, ' '), 500);
         const report = { actor, summary: reason ? `${reason}。${summary}` : summary, deliverables };
-        lease.task.verification = reason || (gate === 'passed' ? '已执行的检查通过' : '');
+        lease.task.verification = reason || (passed.length ? `${checkNames(passed)}已通过` : '');
         if (lease.requireReview || reason) {
             this.submitForReview(id, report);
             return note(`moved to review · ${reason || 'review_request posted to team mailbox'}`);
@@ -746,6 +762,8 @@ export class AgentTeam {
 
     updateTask(taskId, patch = {}, { expectedVersion } = {}) {
         const task = this._checkedTask(taskId, expectedVersion);
+        if (task.status === 'completed' || task.status === 'review' || (patch.status && patch.status !== task.status))
+            throw new Error('编辑不能更改状态或改写已提交的任务，请先处理复核或新建任务');
         if (patch.blockedBy !== undefined) {
             const deps = dependencies(patch.blockedBy);
             if (this.wouldCreateCycle(task.id, deps))
@@ -764,9 +782,7 @@ export class AgentTeam {
             task.priority = patch.priority;
         if (patch.files !== undefined || patch.targetFiles !== undefined)
             task.files = normalizeTargetFiles(patch.targetFiles ?? patch.files);
-        const active = task.status === 'in_progress' && this.assignments.get(task)?.version === task.version;
-        const status = VALID_STATUSES.has(patch.status) ? patch.status : task.status;
-        this._transition(task, active && status === 'in_progress' ? 'pending' : status);
+        this._transition(task, task.status === 'in_progress' ? 'pending' : task.status);
         this._save();
         this._emit('team.task.updated', `更新任务 [${task.id}] → ${task.status} (v${task.version})`, { taskId: task.id, status: task.status, version: task.version });
         return task;
@@ -811,15 +827,24 @@ export class AgentTeam {
         return task;
     }
 
+    _assertDeliverable(task) {
+        if (this.assignments.has(task))
+            throw Object.assign(new Error('子任务仍在运行，由系统在交付时写回。可先停止或改派。'), { code: 'ASSIGNMENT_ACTIVE' });
+        if (this.getBlockedReasons(task).length)
+            throw Object.assign(new Error('前置依赖尚未完成'), { code: 'TASK_BLOCKED' });
+    }
+
     _recordResult(task, summary, deliverables) {
-        if (summary) task.resultSummary = clip(summary, 600);
+        if (summary) task.resultSummary = clip(redactSecrets(String(summary)).text, 600);
         if (Array.isArray(deliverables) && deliverables.length)
             task.deliverables = [...new Set([...(task.deliverables || []), ...deliverables.map(String).filter(Boolean)])].slice(0, 20);
     }
 
     submitForReview(taskId, { actor = '', summary = '', deliverables = [], reviewer = 'reviewer', expectedVersion } = {}) {
         const task = this._checkedTask(taskId, expectedVersion);
-        const who = String(actor || task.owner || 'captain').trim();
+        this._assertDeliverable(task);
+        if (task.status !== 'in_progress') throw new Error('请先认领任务再提交复核');
+        const who = task.reviewFrom = task.owner || String(actor || 'captain').trim();
         const now = Date.now();
         this._recordResult(task, summary || task.resultSummary || '已提交待复核', deliverables);
         task.reviewer = String(reviewer || 'reviewer').trim();
@@ -852,10 +877,18 @@ export class AgentTeam {
     completeTask(taskId, { actor = '', summary = '', deliverables = [], reviewNote = '', expectedVersion } = {}) {
         const task = this._checkedTask(taskId, expectedVersion);
         if (task.status === 'completed') return { task, newlyUnblocked: [] };
-        const who = String(actor || task.owner || 'captain').trim();
+        this._assertDeliverable(task);
+        const checking = task.status === 'review';
+        const who = String(actor || (checking ? 'captain' : task.owner) || 'captain').trim();
+        if (checking) {
+            const memberId = name => memberFor(this.state.members, name)?.id ?? name;
+            if (memberId(who) === memberId(task.reviewFrom || task.owner))
+                throw Object.assign(new Error('请由另一位队员或用户复核'), { code: 'SELF_REVIEW' });
+            task.approvedBy = who;
+        }
         const now = Date.now();
         this._recordResult(task, summary, deliverables);
-        if (reviewNote) task.reviewNote = clip(reviewNote, 400);
+        if (reviewNote) task.reviewNote = clip(redactSecrets(String(reviewNote)).text, 400);
         this._transition(task, 'completed', now);
         task.finishedAt = now;
         const ownerMember = memberFor(this.state.members, task.owner);
@@ -873,8 +906,9 @@ export class AgentTeam {
 
     rejectTask(taskId, { reviewer = 'reviewer', reason = '', expectedVersion } = {}) {
         const task = this._checkedTask(taskId, expectedVersion);
+        if (task.status !== 'review') throw new Error('任务未在复核中，请刷新后重试');
         const prevOwner = task.owner;
-        task.reviewNote = clip(reason || '复核未通过，需返工修订', 400);
+        task.reviewNote = clip(redactSecrets(String(reason || '复核未通过，需返工修订')).text, 400);
         this._transition(task, 'pending');
         this.sendMessage({
             from: reviewer,
@@ -957,8 +991,9 @@ export class AgentTeam {
             const upstream = task.blockedBy.map(depId => {
                 const d = byId.get(depId);
                 if (!d) return null;
+                const proof = d.evidence ? ` · passed=${d.evidence.passed.join(',') || 'none'}${d.evidence.missing.length ? ' missing=' + d.evidence.missing.join(',') : ''}` : '';
                 const deliv = d.deliverables?.length ? ` · deliverables: ${d.deliverables.join(', ')}` : '';
-                return `- [${d.id}] ${d.title} (${d.status}): ${d.resultSummary || '(no summary)'}${deliv}`;
+                return `- [${d.id}] ${d.title} (${d.status}): ${d.resultSummary || '(no summary)'}${proof}${deliv}${d.approvedBy ? ' · review: ' + (d.reviewNote || d.approvedBy) : ''}`;
             }).filter(Boolean);
             if (upstream.length)
                 lines.push('', 'Completed Upstream Prerequisite Outputs:', ...upstream);
@@ -1149,7 +1184,7 @@ export class AgentTeam {
                 case 'completed': stats.completed++; break;
                 case 'failed': case 'blocked': stats.failed++; break;
             }
-            return { ...task, ready: task.status === 'pending' && !unmetDeps.length, unmetDeps };
+            return { ...task, assigned: this.assignments.has(task), ready: task.status === 'pending' && !unmetDeps.length, unmetDeps };
         });
         if (stats.total) stats.progressPct = Math.round(stats.completed / stats.total * 100);
         for (const m of this.state.messages)
