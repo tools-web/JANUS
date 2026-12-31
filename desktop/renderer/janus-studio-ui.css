@@ -2477,7 +2477,12 @@
   .as-node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* Keep project text behind the settings window out of the form. */
+/* Keep project text and settings labels from bleeding through reviews. */
+body:has(.settings-ov) .overlay > .dialog {
+  --glass: color-mix(in srgb, var(--accent) 4%, var(--bg));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 .settings {
   border-radius: 18px !important;
   border: 1px solid var(--line-strong) !important;

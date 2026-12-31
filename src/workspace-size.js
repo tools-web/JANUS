@@ -49,3 +49,15 @@ export function workspaceUsage(bytes, files = 0, links = 0) {
     return { bytes, files, links, limit: WORKSPACE_LIMIT, remaining: WORKSPACE_LIMIT - bytes,
         ok: bytes <= WORKSPACE_LIMIT };
 }
+
+// One scan per import. The caller charges staged bytes before writing, including metadata.
+export async function workspaceAllowance(root, dest) {
+    const relative = path.relative(root, dest);
+    if (path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep))
+        return () => {};
+    let { remaining } = await measureWorkspace(root);
+    return bytes => {
+        if (bytes > remaining) throw new Error('安装将超过 JANUS 目录的 1 GB 上限，请先检查目录体积。');
+        remaining -= bytes;
+    };
+}

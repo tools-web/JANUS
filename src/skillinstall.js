@@ -3,14 +3,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PATHS } from './config.js';
-import { parseFrontmatter } from './prompt.js';
+import { workspaceAllowance, workspaceRoot } from './workspace-size.js';
+import { readPublicTree } from '../mcp/github-client.mjs';
+import { manualSkill, parseFrontmatter } from './prompt.js';
 
 const DEFAULT_DEST = path.join(PATHS.home, 'skills');
 const SAFE_NAME = /^[\w.-]+$/;
 const MAX_SKILLS = 50;
 const MAX_FILES = 300;
 const MAX_BYTES = 20 * 1024 * 1024;
-const SCRIPT_PATH = /\.(?:bat|cmd|cjs|js|mjs|ps1|py|rb|sh|bash|zsh)$/i;
+const SCRIPT_PATH = /\.(?:bat|cmd|cjs|js|mjs|ts|ps1|py|rb|sh|bash|zsh|exe|com|vbs)$/i;
 
 export function parseGithubUrl(input) {
     let s = input.trim().replace(/\.git$/, '').replace(/\/+$/, '');
@@ -27,17 +29,6 @@ export function parseGithubUrl(input) {
     if (kind === 'tree' || kind === 'blob')
         return { owner, repo, ref, dir: rest.join('/').replace(/\/?SKILL\.md$/i, '') };
     return { owner, repo, dir: parts.slice(2).join('/').replace(/\/?SKILL\.md$/i, '') };
-}
-
-async function getJson(url) {
-    const res = await fetch(url, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'solo-agent' }, signal: AbortSignal.timeout(30_000) });
-    if (res.status === 403 || res.status === 429)
-        throw new Error('GitHub 接口访问太频繁，稍后再试');
-    if (res.status === 404)
-        throw new Error('找不到这个仓库或路径（私有仓库暂不支持）');
-    if (!res.ok)
-        throw new Error(`GitHub 返回 HTTP ${res.status}`);
-    return res.json();
 }
 
 function assertSafeRepoPath(repoPath) {
@@ -83,22 +74,6 @@ function directChild(root, name) {
     return target;
 }
 
-async function resolveCommit(g, pinnedSha) {
-    if (pinnedSha != null) {
-        if (!/^[a-f0-9]{40}$/i.test(pinnedSha))
-            throw new Error('固定提交号无效');
-        return { ref: g.ref ?? pinnedSha, sha: pinnedSha.toLowerCase() };
-    }
-    const ref = g.ref ?? (await getJson(`https://api.github.com/repos/${g.owner}/${g.repo}`)).default_branch;
-    if (!ref)
-        throw new Error('无法确认 GitHub 仓库默认分支');
-    const commit = await getJson(`https://api.github.com/repos/${g.owner}/${g.repo}/commits/${encodeURIComponent(ref)}`);
-    const sha = String(commit.sha ?? '').toLowerCase();
-    if (!/^[a-f0-9]{40}$/.test(sha))
-        throw new Error(`GitHub 未返回有效提交号：${ref}`);
-    return { ref, sha };
-}
-
 async function fetchFile(owner, repo, sha, repoPath) {
     const encoded = repoPath.split('/').map(encodeURIComponent).join('/');
     const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${sha}/${encoded}`, { signal: AbortSignal.timeout(60_000) });
@@ -107,85 +82,133 @@ async function fetchFile(owner, repo, sha, repoPath) {
     return Buffer.from(await res.arrayBuffer());
 }
 
-async function collectPlans(input, dest, pinnedSha) {
+// Build one index from the pinned tree. A catalog never downloads skill contents.
+async function scan(input, options) {
     const g = parseGithubUrl(input);
-    if (g.dir)
-        assertSafeRepoPath(g.dir);
-    const { ref, sha } = await resolveCommit(g, pinnedSha);
-    const tree = await getJson(`https://api.github.com/repos/${g.owner}/${g.repo}/git/trees/${sha}?recursive=1`);
-    if (tree.truncated)
-        throw new Error('仓库文件树不完整，暂不能安全导入');
-    const prefix = g.dir ? `${g.dir}/` : '';
-    const inScope = (tree.tree ?? []).filter(entry => {
-        const p = String(entry.path ?? '');
-        return !prefix || p === prefix.slice(0, -1) || p.startsWith(prefix);
-    });
-    for (const entry of inScope) {
-        assertSafeRepoPath(entry.path);
-        if (entry.mode === '120000')
-            throw new Error(`Skill 包含符号链接：${entry.path}`);
+    if (g.dir) assertSafeRepoPath(g.dir);
+    const { ref, sha, tree } = await readPublicTree(g.owner + '/' + g.repo, g.ref, options);
+    const files = [], groups = new Map();
+    for (const file of tree) {
+        if (g.dir && file.path !== g.dir && !file.path?.startsWith(g.dir + '/')) continue;
+        assertSafeRepoPath(file.path);
+        if (file.mode === '120000') throw new Error('Skill 包含符号链接：' + file.path);
+        if (file.type !== 'blob') continue;
+        files.push(file);
+        if (/(^|\/)SKILL\.md$/i.test(file.path)) {
+            const dir = path.posix.dirname(file.path);
+            groups.set(dir, { dir, base: dir === '.' ? '' : dir + '/', skillFile: file.path, own: [], total: 0, scriptPaths: [] });
+        }
     }
-    const files = inScope.filter(entry => entry.type === 'blob');
-    const skillDirs = files
-        .filter(file => /(^|\/)SKILL\.md$/i.test(file.path))
-        .map(file => path.posix.dirname(file.path))
-        .filter((dir, _i, all) => !all.some(other => other !== dir && other !== '.' && dir.startsWith(`${other}/`)));
-    if (!skillDirs.length)
+    // A nested example with another SKILL.md belongs to the outer skill.
+    for (const file of files) {
+        let group = groups.get('.');
+        for (let i = file.path.indexOf('/'); i !== -1; i = file.path.indexOf('/', i + 1)) {
+            const parent = groups.get(file.path.slice(0, i));
+            if (parent) { group = parent; break; }
+        }
+        if (!group) continue;
+        const rel = file.path.slice(group.base.length);
+        if (rel.split('/').some(p => p.startsWith('.'))) continue;
+        group.own.push(file);
+        group.total += file.size ?? 0;
+        if (file.mode === '100755' || SCRIPT_PATH.test(rel)) group.scriptPaths.push(rel);
+    }
+    const entries = [];
+    for (const [dir, group] of groups) {
+        const { own, total, scriptPaths } = group;
+        if (!own.length) { groups.delete(dir); continue; }
+        const blocked = own.length > MAX_FILES ? `超过 ${MAX_FILES} 个文件`
+            : total > MAX_BYTES ? '超过 20 MiB' : '';
+        entries.push({ dir, files: own.length, bytes: total, scripts: scriptPaths.length, blocked });
+    }
+    if (!entries.length)
         throw new Error(`这个位置没有找到 SKILL.md：${g.owner}/${g.repo}/${g.dir || ''}`);
-    if (skillDirs.length > MAX_SKILLS)
-        throw new Error(`一次找到 ${skillDirs.length} 个 Skill，太多了：请给出具体的目录链接`);
+    const catalog = { id: crypto.randomUUID(), repository: g.owner + '/' + g.repo, ref, commitSha: sha, limit: MAX_SKILLS, entries };
+    return { g, ref, sha, groups, catalog };
+}
 
-    const plans = [];
-    const resolvedDest = path.resolve(dest);
-    for (const dir of skillDirs) {
-        const base = dir === '.' ? '' : `${dir}/`;
-        const own = files.filter(file => (base ? file.path.startsWith(base) : true) && !file.path.slice(base.length).split('/').some(part => part.startsWith('.')));
-        if (own.length > MAX_FILES)
-            throw new Error(`${dir} 里文件太多（${own.length} 个）`);
-        for (const file of own)
-            assertSafeRepoPath(file.path.slice(base.length));
-        const total = own.reduce((sum, file) => sum + (file.size ?? 0), 0);
-        if (total > MAX_BYTES)
-            throw new Error(`${dir} 太大（${(total / 1024 / 1024).toFixed(1)} MB）`);
-        const skillFile = own.find(file => file.path.slice(base.length).toLowerCase() === 'skill.md');
-        if (!skillFile)
-            throw new Error(`找不到 Skill 定义文件：${dir}`);
-        const skillBytes = await fetchFile(g.owner, g.repo, sha, skillFile.path);
-        const { meta } = parseFrontmatter(skillBytes.toString('utf8'));
-        const fallback = path.posix.basename(dir === '.' ? g.repo : dir);
-        const name = normalizedName(meta.name, fallback);
-        const target = directChild(resolvedDest, name);
-        const targetStat = fs.existsSync(target) ? fs.lstatSync(target) : null;
-        plans.push({
-            name,
-            dir,
-            base,
-            own,
-            total,
-            target,
-            overwrite: Boolean(targetStat),
-            skillFile: skillFile.path,
-            skillBytes,
-            scriptPaths: own.filter(file => SCRIPT_PATH.test(file.path)).map(file => file.path.slice(base.length)).slice(0, 12),
-        });
+// Limit outstanding reads and finish in-flight writes before rollback can remove the stage.
+async function inBatches(items, fn) {
+    const out = [];
+    for (let i = 0; i < items.length; i += 4) {
+        const chunk = await Promise.allSettled(items.slice(i, i + 4).map(fn));
+        for (const result of chunk) {
+            if (result.status === 'rejected') throw result.reason;
+            out.push(result.value);
+        }
     }
-    return { g, ref, sha, plans };
+    return out;
+}
+
+function targetRevision(target) {
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('目标技能目录已变化，请重新检查');
+    const md = fs.lstatSync(path.join(target, 'SKILL.md'), { throwIfNoEntry: false });
+    return [stat.ino, stat.ctimeMs, md?.ino, md?.ctimeMs, md?.size].join('/');
+}
+
+async function prepare(source, dest, dirs = [...source.groups.keys()]) {
+    const { g, sha, groups, catalog } = source;
+    if (!Array.isArray(dirs) || !dirs.length || dirs.length > MAX_SKILLS || new Set(dirs).size !== dirs.length)
+        throw new Error(`一次请选择 1 至 ${MAX_SKILLS} 个不同的技能。也可以提供具体的目录链接。`);
+    const selected = dirs.map(dir => groups.get(dir));
+    if (selected.some(item => !item)) throw new Error('所选技能不在当前目录，请重新浏览');
+    const blocked = catalog.entries.find(item => item.blocked && dirs.includes(item.dir));
+    if (blocked) throw new Error(blocked.dir + ' ' + blocked.blocked);
+    const names = new Set();
+    const plans = await inBatches(selected, async group => {
+        const skillBytes = await fetchFile(g.owner, g.repo, sha, group.skillFile);
+        const { meta } = parseFrontmatter(skillBytes.toString('utf8'));
+        const name = normalizedName(meta.name, path.posix.basename(group.dir === '.' ? g.repo : group.dir));
+        if (names.has(name.toLowerCase())) throw new Error('所选技能有相同的安装名称：' + name);
+        names.add(name.toLowerCase());
+        const target = directChild(dest, name);
+        return { ...group, skillBytes, name, target, before: targetRevision(target),
+            manualOnly: manualSkill(meta), description: meta.description?.slice(0, 255) };
+    });
+    const skills = plans.map(p => ({
+        name: p.name, dir: p.dir, files: p.own.length, bytes: p.total, overwrite: p.before !== null,
+        scriptPaths: p.scriptPaths, manualOnly: p.manualOnly, description: p.description,
+    }));
+    return { source, plans, preview: { repository: catalog.repository, ref: source.ref, commitSha: sha, skills, id: crypto.randomUUID() } };
+}
+
+// Keep plans and bytes in the main process. The renderer can only redeem one reviewed selection.
+export function createSkillImporter(dest = DEFAULT_DEST) {
+    let source, review, revision = 0;
+    function ensure(valid) {
+        if (!valid) throw new Error('技能清单已更新，请重新浏览并预览');
+    }
+    return {
+        async browse(input, useCli = false) {
+            const version = ++revision;
+            source = review = null;
+            const repo = await scan(input, { useCli: useCli === true });
+            ensure(version === revision);
+            source = repo;
+            return repo.catalog;
+        },
+        async preview(id, dirs) {
+            ensure(source && source.catalog.id === id && Array.isArray(dirs));
+            const version = ++revision;
+            review = null;
+            const plan = await prepare(source, dest, dirs);
+            ensure(version === revision);
+            review = plan;
+            return plan.preview;
+        },
+        async install(id) {
+            ensure(review && review.preview.id === id);
+            const plan = review;
+            review = null;
+            return commitSkills(plan, dest);
+        },
+    };
 }
 
 export async function inspectSkillsFromGithub(input, dest = DEFAULT_DEST) {
-    const { g, ref, sha, plans } = await collectPlans(input, dest);
-    return {
-        repository: `${g.owner}/${g.repo}`,
-        ref,
-        commitSha: sha,
-        skills: plans.map(plan => ({
-            name: plan.name,
-            files: plan.own.length,
-            bytes: plan.total,
-            overwrite: plan.overwrite,
-            scriptPaths: plan.scriptPaths,
-        })),
-    };
+    return (await prepare(await scan(input), dest)).preview;
 }
 
 function backupRootFor(dest, stateDir) {
@@ -245,11 +268,20 @@ function backupName(sha) {
 
 /** 下载固定提交并安装；成功覆盖时保留上一版，失败时恢复原目录。 */
 export async function installSkillsFromGithub(input, dest = DEFAULT_DEST, options = {}) {
+    const source = await scan(input, { pinnedSha: options.commitSha });
+    return commitSkills(await prepare(source, dest, options.dirs), dest, options);
+}
+
+async function commitSkills({ source: { g, ref, sha }, plans }, dest, options = {}) {
     fs.mkdirSync(dest, { recursive: true });
     const destStat = fs.lstatSync(dest);
     if (destStat.isSymbolicLink() || !destStat.isDirectory())
         throw new Error('Skill 安装目录不安全');
-    const { g, ref, sha, plans } = await collectPlans(input, dest, options.commitSha);
+    const charge = await workspaceAllowance(workspaceRoot(path.resolve(import.meta.dirname, '..')), dest);
+    const write = (file, data) => {
+        charge(Buffer.byteLength(data));
+        fs.writeFileSync(file, data, { flag: 'wx' });
+    };
     const stageRoot = fs.mkdtempSync(path.join(dest, '.solo-skill-install-'));
     const backupRoot = backupRootFor(dest, options.stateDir);
     const committed = [];
@@ -257,8 +289,8 @@ export async function installSkillsFromGithub(input, dest = DEFAULT_DEST, option
         for (const plan of plans) {
             const stage = path.join(stageRoot, plan.name);
             fs.mkdirSync(stage);
-            const hashes = [];
-            for (const file of plan.own) {
+            let stored = 0;
+            const hashes = await inBatches(plan.own, async file => {
                 const rel = file.path.slice(plan.base.length);
                 assertSafeRepoPath(rel);
                 const output = path.resolve(stage, ...rel.split('/'));
@@ -266,21 +298,24 @@ export async function installSkillsFromGithub(input, dest = DEFAULT_DEST, option
                 if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
                     throw new Error(`Skill 文件超出暂存目录：${rel}`);
                 const bytes = file.path === plan.skillFile ? plan.skillBytes : await fetchFile(g.owner, g.repo, sha, file.path);
+                stored += bytes.length;
+                if (stored > MAX_BYTES) throw new Error(plan.name + ' 超过 20 MiB');
                 fs.mkdirSync(path.dirname(output), { recursive: true });
-                fs.writeFileSync(output, bytes, { flag: 'wx' });
-                hashes.push({ path: rel, size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
-            }
-            fs.writeFileSync(path.join(stage, '.solo-source.json'), JSON.stringify({
+                write(output, bytes);
+                return { path: rel, size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+            });
+            write(path.join(stage, '.solo-source.json'), JSON.stringify({
                 repository: `${g.owner}/${g.repo}`,
                 ref,
                 commit: sha,
                 installedAt: new Date().toISOString(),
                 files: hashes,
-            }, null, 2) + '\n', { flag: 'wx' });
+            }, null, 2) + '\n');
         }
 
         for (const plan of plans) {
             const stage = path.join(stageRoot, plan.name);
+            if (plan.before !== targetRevision(plan.target)) throw new Error(plan.name + ' 的本地目录已变化，请重新预览');
             const hadPrevious = assertSafeInstalledTarget(plan.target);
             let saved = null;
             if (hadPrevious) {
@@ -310,7 +345,7 @@ export async function installSkillsFromGithub(input, dest = DEFAULT_DEST, option
             files: plan.own.length,
             path: plan.target,
             commit: sha,
-            backup: plan.overwrite ? latestBackup(plan.name, dest, options.stateDir) : null,
+            backup: plan.before ? latestBackup(plan.name, dest, options.stateDir) : null,
         }));
     } catch (error) {
         const rollbackErrors = [];

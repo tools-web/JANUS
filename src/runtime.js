@@ -577,7 +577,13 @@ export async function createRuntime(o) {
     const projectDir = local ? o.cwd : null;
     const agents = mergeAgents(loadAgents(projectDir));
     const readRoots = [...skillDirs(projectDir), ...agentDirs(projectDir), bundledSkillsDir()];
-    const skills = loadSkills(projectDir, cfg.disabledSkills);
+    // Explicit /skill and $skill commands use the full list. Models only see automatic skills.
+    const allSkills = [], skills = [];
+    function refreshSkills() {
+        allSkills.splice(0, allSkills.length, ...loadSkills(projectDir, cfg.disabledSkills));
+        skills.splice(0, skills.length, ...allSkills.filter(s => !s.manualOnly));
+    }
+    refreshSkills();
     const skillTool = makeSkillTool(skills);
     let mcpTools = uniqueToolNames((o.mcpClients ?? []).flatMap(m => m.asTools())); // 0.99.30：清洗截断后重名的加后缀
     const competition = o.competition;
@@ -1013,7 +1019,7 @@ export async function createRuntime(o) {
         return reviewerCache.provider;
     }
     return {
-        agent, host, tools, shell: host.shell, memory, skills, agents, commands, hooks, evidenceStore,
+        agent, host, tools, shell: host.shell, memory, skills: allSkills, agents, commands, hooks, evidenceStore,
         trajectory, harnessKernel, team,
         ensureSentinelTools,
         subagentsRunLocal,
@@ -1025,7 +1031,7 @@ export async function createRuntime(o) {
             agent.deny = next.deny ?? [];
         },
         reloadSkills() {
-            skills.splice(0, skills.length, ...loadSkills(projectDir, cfg.disabledSkills));
+            refreshSkills();
             const i = tools.indexOf(skillTool);
             if (skills.length && i < 0)
                 tools.splice(Math.max(0, tools.findIndex(t => t.name === 'TodoWrite')), 0, skillTool);

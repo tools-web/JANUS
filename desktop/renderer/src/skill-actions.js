@@ -5,7 +5,7 @@ import { scopeName } from './skill-catalog.js';
 
 const nameOf = item => item.label || item.name;
 const shared = '其他应用也可能使用这个共享目录。';
-const safeText = text => String(text).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ');
+export const safeText = text => String(text).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ');
 
 /** The default focus is cancel, even with a long list of pending switches.
  * 内部实现说明 */

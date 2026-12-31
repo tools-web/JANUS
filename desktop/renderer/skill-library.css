@@ -140,3 +140,39 @@
     .sk-tabs button[data-tab] span { padding-inline: 3px; }
     .sk-tools select.input { flex-basis: 80px; padding-inline: 4px; }
 }
+
+.sk-import .row > input { min-width: 0; flex: 1; }
+.sk-import .row .btn { flex: none; }
+.sk-import .field-hint { margin-top: 6px; }
+.sk-import .sk-hint:empty { display: none; }
+.sk-import .sk-hint { margin-bottom: 2px; overflow-wrap: anywhere; }
+.sk-pick { border-top: 1px solid var(--line); margin-top: 10px; font-size: 12px; }
+.sk-pick .sk-meta b { color: var(--ink); overflow-wrap: anywhere; }
+.sk-pick .sk-meta:last-child { margin-bottom: 0; }
+.sk-pick .sk-tools { align-items: center; }
+.sk-pick .sk-tools > label { display: flex; gap: 7px; align-items: center; }
+.sk-import .field-hint > label { display: flex; align-items: center; gap: 6px; margin-left: auto; cursor: pointer; }
+.sk-import input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+.sk-choices {
+    margin: 10px 0; border: 1px solid var(--line); border-radius: 9px;
+    max-height: clamp(140px, 31vh, 286px); overflow-y: auto; overscroll-behavior: contain;
+}
+.sk-choices > label {
+    display: grid; grid-template-columns: 16px minmax(0,1fr) auto; gap: 3px 10px;
+    align-items: center; min-height: 38px; padding: 8px 12px; cursor: pointer;
+}
+.sk-choices > label + label { border-top: 1px solid var(--line); }
+.sk-choices > label:hover { background: var(--hover); }
+.sk-choices > label:has(:checked) { background: var(--accent-soft); }
+.sk-choices > label:has(:disabled) { cursor: default; color: var(--muted); }
+.sk-choices b { font: 500 12px/1.45 var(--mono); overflow-wrap: anywhere; }
+.sk-choices small, .sk-import-review small { color: var(--muted); font: 12px/1.6 var(--font); }
+.sk-import-review small, .sk-import-review details { width: 100%; }
+.sk-import-review code { display: block; user-select: text; }
+.sk-import-review summary { color: var(--accent-ink); cursor: pointer; }
+.sk-choices .sk-replace, .sk-import-review .sk-replace { color: var(--amber); font-weight: 600; }
+@container skills (max-width: 485px) {
+    .sk-choices > label { grid-template-columns: 16px minmax(0,1fr); }
+    .sk-choices small { grid-column: 2; }
+    .sk-pick .sk-meta > span { flex-basis: auto; }
+}

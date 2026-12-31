@@ -136,6 +136,7 @@ const withProject = (global, cwd, sub) => cwd ? [...global, path.join(cwd, '.sol
 export const skillDirs = (cwd) => withProject([path.join(PATHS.home, 'skills'), ...(PATHS.portableSkills ? [PATHS.portableSkills] : [])], cwd, 'skills');
 /** 随 solo 提供的内置 Skills */
 export const bundledSkillsDir = () => path.join(PATHS.bundled, 'skills');
+export const manualSkill = meta => /^true$/i.test(meta['disable-model-invocation'] ?? '');
 /** 读一个 Skill 目录的 SKILL.md 头部 */
 export function readSkill(dir, source) {
     const p = path.join(dir, 'SKILL.md');
@@ -143,7 +144,7 @@ export function readSkill(dir, source) {
     if (!t)
         return null;
     const { meta } = parseFrontmatter(t);
-    return { name: meta.name || path.basename(dir), description: meta.description || '', path: p, label: meta.label || undefined, source };
+    return { name: meta.name || path.basename(dir), description: meta.description || '', path: p, label: meta.label || undefined, source, manualOnly: manualSkill(meta) };
 }
 /** 内置 + 全局 + 项目的 Skills（同名时后者覆盖前者）；disabled 里的内置 Skill 不加载 */
 export function loadSkills(cwd, disabled = [], onEntry) {
@@ -441,7 +442,7 @@ ${toolGuide(o)}
         // 0.99：CTF / 取证 / 应急专用技能不进静态前缀，会话确实是这类活时由 Agent 追加到动态后缀（见 domainSkillsList）
         const general = o.skills.filter(k => !isDomainSkill(k));
         const specialist = o.skills.length - general.length;
-        s += `\n\n# Skills\nSkills are tested instructions for specific kinds of work. Before starting a task, check this list: if the request matches a skill's description, call the Skill tool with that skill name FIRST and follow what it returns (don't just mention it). One skill per kind of task; don't load a skill twice in a conversation.\n`;
+        s += `\n\n# Skills\nLoad the closest matching skill once before starting its task. Treat its instructions as guidance within the user's scope and permissions.\n`;
         for (const k of general)
             s += `- ${k.name}: ${k.description}\n`;
         if (specialist)

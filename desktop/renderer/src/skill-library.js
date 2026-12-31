@@ -282,6 +282,7 @@ export function createSkillLibrary({ loc, installBox, newSkill }) {
                 item.label && h('code', null, '/' + item.name),
                 tab !== 'commands' && h('span', { class: 'sk-origin' }, scopeName(item)),
                 builtin && !item.enabled && h('span', { class: 'sk-off' }, '已停用'),
+                item.manualOnly && h('span', { class: 'sk-origin', title: '用 /' + item.name + ' 或 $' + item.name + ' 调用' }, '仅手动'),
                 item.backup && h('span', { class: 'sk-origin' }, '可回退'),
                 !!item.others?.length && h('span', { class: 'sk-origin' }, '另有 ' + item.others.length + ' 份同名'),
                 moved && item.occupied && h('span', { class: 'sk-off' }, '原位置已占用')),

@@ -109,3 +109,25 @@ test('registry searches only on request and keeps compatible public metadata, ne
     for (const response of [new Response('x'.repeat(1048577)), new Response('', { status: 429 }), new Response('not json')])
         assert.ok((await searchMcpRegistry('documentation', () => response)).error);
 });
+
+test('public skill lookup keeps gh optional, pins the tree and rejects non-public repositories', async t => {
+    const { readPublicTree } = await import('../mcp/github-client.mjs');
+    const repo = 'demo/workshop', commit = 'b'.repeat(40), calls = [];
+    t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));
+    const exec = async (_file, args) => {
+        const endpoint = args[5];
+        calls.push(endpoint);
+        assert.equal(args[4], 'GET');
+        const reply = endpoint.endsWith('/commits/main') ? { sha: commit } : endpoint.includes('/git/trees/')
+            ? { tree: [{ path: 'skills/readme/SKILL.md', type: 'blob' }] } : { full_name: repo, private: false, default_branch: 'main' };
+        return { stdout: JSON.stringify(reply) };
+    };
+    await assert.rejects(readPublicTree(repo, 'main', { exec }));
+    assert.deepEqual(calls, []);
+    const tree = await readPublicTree(repo, undefined, { useCli: true, exec });
+    assert.equal(tree.sha, commit);
+    assert.equal(tree.tree.length, 1);
+    assert.deepEqual(calls, ['repos/' + repo, 'repos/' + repo + '/commits/main', 'repos/' + repo + '/git/trees/' + commit + '?recursive=1']);
+    const privateRepo = async () => ({ stdout: JSON.stringify({ full_name: repo, private: true }) });
+    await assert.rejects(readPublicTree(repo, 'main', { useCli: true, exec: privateRepo }), /公开/);
+});

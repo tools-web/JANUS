@@ -886,7 +886,7 @@ async function main() {
                 if (!skills.length)
                     return void say(c.dim('没有 Skill。把含 SKILL.md 的文件夹放到 ~/.solo/skills/ 或项目 .solo/skills/'));
                 for (const s of skills)
-                    say(`  ${c.bold(s.name.padEnd(30))} ${c.dim(`${s.source === 'builtin' ? '内置 · ' : ''}${s.label ?? ''} ${s.description.slice(0, 70)}`)}`);
+                    say(`  ${c.bold(s.name.padEnd(30))} ${c.dim(`${s.source === 'builtin' ? '内置 · ' : ''}${s.manualOnly ? '仅手动 · ' : ''}${s.label ?? ''} ${s.description.slice(0, 70)}`)}`);
                 say(c.dim('\n  点名使用：/名字 要求（或 $名字 要求）；从 GitHub 安装：/skills install <链接>'));
                 return;
             }

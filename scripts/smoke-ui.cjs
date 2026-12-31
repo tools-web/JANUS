@@ -11,6 +11,7 @@ const packaged = path.basename(path.dirname(root)) === 'resources' && fs.existsS
 if (process.env.JANUS_SMOKE_APP_ROOT && !packaged) throw new Error('Expected an installed resources/app directory');
 const theme = process.argv.includes('--dark') ? 'dark' : 'light';
 const captures = process.argv.includes('--screenshots');
+const measure = process.argv.includes('--measure-board');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'janus-ui-'));
 const home = path.join(temp, 'home'), project = path.join(temp, 'Atlas');
 const env = { SOLO_HOME: home, SOLO_PREVIEW_PROFILE: '1', SOLO_NO_AUDIT: '1' };
@@ -47,10 +48,71 @@ function seed() {
     });
 }
 
+// Measure the desktop interaction separately from bench-runtime's CPU timings.
+// A fixed seed keeps both readings on the same board even when comparing shells.
+async function measureBoard(app, page) {
+    await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        win.webContents.setBackgroundThrottling(false);
+        win.setContentSize(1400, 880);
+    });
+    await page.locator('.start-row[data-session]').first().click();
+    await page.locator('.start-workspace').waitFor({ state: 'hidden' });
+    await page.locator('.ops-cockpit').waitFor();
+    await page.waitForTimeout(420);
+    return page.evaluate(async () => {
+        const { call } = await import('./src/api.js');
+        const { currentView } = await import('./src/state.js');
+        const { openTeamWorkbenchModal } = await import('./src/team-workbench-modal.js');
+        const sid = currentView().sid, samples = [];
+        for (let i = -2; i < 9; i++) {
+            const before = performance.now();
+            const { team } = await call('team.get', sid);
+            const ipcMs = performance.now() - before;
+            if (team?.tasks?.length !== 512 || team.tasks.at(-1).title !== 'Check component 511' ||
+                team.stats.ready !== 128 || team.dag.criticalPathDepth !== 4 || document.querySelector('.tw-modal'))
+                throw Error('Unexpected board fixture or previous dialog');
+            let close;
+            const sample = await new Promise((resolve, reject) => {
+                const timer = setTimeout(() => { observer.disconnect(); reject(Error('Layout timeout')); }, 6000);
+                const observer = new MutationObserver(() => {
+                    const card = document.querySelector('.tw-task');
+                    if (!card) return;
+                    const initialY = card.getBoundingClientRect().top;
+                    const layoutMs = performance.now() - start;
+                    card.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+                    const rect = card.getBoundingClientRect(), locateMs = performance.now() - start;
+                    observer.disconnect();
+                    clearTimeout(timer);
+                    if (!card.textContent.includes('Check component 0') || !rect.height || !rect.width ||
+                        rect.top >= innerHeight || rect.bottom <= 0) return reject(Error('Cannot locate first task'));
+                    resolve({ ipcMs, initialY, layoutMs, locateMs, cards: document.querySelectorAll('.tw-task').length,
+                        elements: document.querySelectorAll('.tw-modal *').length });
+                });
+                observer.observe(document.body, { childList: true, subtree: true });
+                const start = performance.now();
+                close = openTeamWorkbenchModal('board', { sid });
+            });
+            if (i >= 0) samples.push(sample);
+            close();
+            await new Promise(resolve => setTimeout(resolve, 240));
+        }
+        return { viewport: [innerWidth, innerHeight], samples };
+    });
+}
+
 async function check() {
     seed();
+    if (measure) {
+        process.env.SOLO_HOME = home;
+        process.env.SOLO_NO_AUDIT = '1';
+        const { AgentTeam } = await import('../src/agent-team.js');
+        const tasks = Array.from({ length: 512 }, (_, i) => ({ id: 'T' + i, title: 'Check component ' + i,
+            files: ['ui/' + i % 236 + '.js'], blockedBy: i % 4 ? ['T' + (i - 1)] : [] }));
+        new AgentTeam('20261220-102200-ax00', { home }).createTeam({ name: 'Atlas', goal: 'Check all components', tasks });
+    }
     const app = await _electron.launch({ executablePath: packaged ? exe : require('electron'), env,
-        cwd: project, timeout: 20000, args: [...(packaged ? [] : [root]), '--hidden', ...(captures ? ['--force-device-scale-factor=1', '--disable-lcd-text'] : []), '--disable-background-networking',
+        cwd: project, timeout: 20000, args: [...(packaged ? [] : [root]), '--hidden', ...(captures || measure ? ['--force-device-scale-factor=1', '--disable-lcd-text'] : []), '--disable-background-networking',
             '--disable-component-update', '--disable-features=CalculateNativeWinOcclusion',
             '--user-data-dir=' + path.join(temp, 'chromium')] });
     try {
@@ -76,6 +138,12 @@ async function check() {
         const profile = await p.evaluate(async () => (await import('./src/state.js')).S.boot.dataDir);
         assert.equal(path.resolve(profile), path.resolve(home));
         assert.equal(await p.locator('.start-row[data-session]').count(), 4);
+        if (measure) {
+            const report = await measureBoard(app, p);
+            assert.deepEqual(errors, []);
+            console.log(JSON.stringify(report));
+            return;
+        }
         const clipped = await p.evaluate(async () => {
             const { createStudioStatusBar } = await import('./src/studio-statusbar.js');
             const noop = () => {};
@@ -478,6 +546,52 @@ async function check() {
         assert.deepEqual(stored.mcpServers.guide, { type: 'http', url: config.mcpServers.guide.url, disabled: true });
         await dismiss('.settings-ov');
         console.log('OK: GitHub validation, catalog filters, disabled import and narrow settings');
+        // Fake only the public catalog and files, inside this test process. Do not use gh or accounts.
+        await app.evaluate(() => {
+            const original = globalThis.fetch;
+            globalThis.restoreCatalogFetch = () => { globalThis.fetch = original; delete globalThis.restoreCatalogFetch; };
+            globalThis.fetch = async url => {
+                const sha = 'a'.repeat(40);
+                if (url === 'https://api.github.com/repos/demo/guide/commits/main') return Response.json({ sha });
+                if (url === 'https://api.github.com/repos/demo/guide/git/trees/' + sha + '?recursive=1')
+                    return Response.json({ tree: Array.from({ length: 60 }, (_, i) =>
+                        ({ path: 'skills/lesson-' + i + '/SKILL.md', type: 'blob', size: 100 })) });
+                if (url === 'https://raw.githubusercontent.com/demo/guide/' + sha + '/skills/lesson-59/SKILL.md')
+                    return new Response('---\nname: lesson-59\ndisable-model-invocation: true\n---\nCheck the local example.');
+                throw Error('Unexpected network request in the skills fixture');
+            };
+        });
+        await p.evaluate(async () => (await import('./src/settings-gateway.js')).openSettings('skills'));
+        await p.getByRole('button', { name: '从 GitHub 安装' }).click();
+        const picker = p.locator('.sk-import');
+        const url = picker.getByRole('textbox', { name: 'GitHub 技能链接' });
+        await picker.getByRole('button', { name: 'pstack' }).click();
+        assert.equal(await url.inputValue(), 'https://github.com/backnotprop/pstack/tree/main/skills');
+        assert.equal(await picker.getByRole('checkbox', { name: '使用本机 gh' }).isChecked(), false);
+        await url.fill('https://github.com/demo/guide/tree/main/skills');
+        await url.press('Enter');
+        const lookupSkill = picker.getByRole('searchbox');
+        await lookupSkill.fill('lesson-59');
+        await picker.getByRole('checkbox', { name: 'skills/lesson-59' }).check();
+        await lookupSkill.fill('lesson-7');
+        await picker.getByText(/列表外 1 项/).waitFor();
+        await resize(540, 720);
+        assert.ok(await picker.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        for (const accept of [false, true]) {
+            await picker.getByRole('button', { name: '预览安装' }).click();
+            const review = p.locator('.sk-import-review');
+            await review.getByText(/仅手动/).waitFor();
+            assert.equal(await p.evaluate(() => document.activeElement.textContent), '取消');
+            assert.ok(!fs.existsSync(path.join(home, 'skills', 'lesson-59')));
+            if (accept) await review.getByRole('button', { name: '确认安装' }).click();
+            else await p.keyboard.press('Escape');
+            await review.waitFor({ state: 'hidden' });
+        }
+        await p.locator('.skill-library > .sk-tools input').fill('lesson-59');
+        await p.locator('.sk-item[data-key="skills:lesson-59"]').getByText('仅手动').waitFor();
+        await app.evaluate(() => globalThis.restoreCatalogFetch());
+        await dismiss('.settings-ov');
+        console.log('OK: 60-skill directory, explicit selection, cancel and manual-only import');
         assert.deepEqual(errors, []);
         console.log('OK: layouts, editor, shortcuts, task filters, release history, storage and session');
     } finally {

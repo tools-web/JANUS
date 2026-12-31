@@ -3,6 +3,7 @@ import { releaseHistory } from './release-history.js';
 import { applyAppearance } from './appearance.js';
 export { applyAppearance };
 import { STUDIO_ACCENTS, STUDIO_CHAT_STYLES, STUDIO_DENSITIES, STUDIO_SURFACES } from './studio-theme-popover.js';
+import { skillImportBox } from './skill-import.js';
 import { createSkillLibrary } from './skill-library.js';
 import { readCustodyView } from './custody-view.js';
 import { auditReviewPage } from './audit-review.js';
@@ -58,7 +59,7 @@ const GROUPS = [
     ['扩展', [
             { id: 'mcp', label: 'MCP 插件', icon: 'plug', keywords: 'mcp 插件市场 导入 registry github 服务器 工具 搜索 状态 time 时间 时区 context7 文档 记忆 sqlite 智谱 github deepwiki fetch filesystem' },
             { id: 'agents', label: '子 Agent', icon: 'bot', keywords: '子 Agent 自定义 agents 审查员 探索者 执行者 测试员 规划师' },
-            { id: 'skills', label: 'Skills', icon: 'book', keywords: '技能 命令 已移出 插件 共享 启用 停用 批量 恢复 github 安装 调试 测试 设计 取证 攻防 日常 写作' },
+            { id: 'skills', label: 'Skills', icon: 'book', keywords: '技能 命令 已移出 插件 共享 启用 停用 批量 恢复 github pstack 安装 调试 测试 设计 取证 攻防 日常 写作' },
             { id: 'browser', label: '浏览器', icon: 'globe', keywords: 'browser 网页 截图 点击 localhost 测试' },
             { id: 'utilities', label: '小工具', icon: 'cards', keywords: '小工具 下载 自动 安装 准备 命令 工具箱 jq yq shfmt dasel rg ripgrep SHA-256' },
             { id: 'computer', label: '电脑操作', icon: 'monitor', keywords: 'computer use 电脑 桌面 鼠标 键盘 截屏 截图 点击 窗口 控件 键鼠 输入 自检 UIA' },
@@ -1961,58 +1962,8 @@ async function agentsPage(el) {
 }
 async function skillsPage(el) {
     const loc = currentLoc();
-    const redraw = () => void library.refresh();
-    const url = h('input', { class: 'input mono', placeholder: 'https://github.com/owner/repo/tree/main/skills/xxx', style: 'flex:1; min-width:0' });
-    const installBtn = h('button', { class: 'btn primary' }, icon('download'), '安装');
-    const install = async (u = url.value.trim()) => {
-        if (!el.isConnected || installBtn.disabled) return;
-        if (!u)
-            return errorToast('粘贴 GitHub 链接');
-        const revision = url.value;
-        installBtn.disabled = true;
-        clear(installBtn, h('span', { class: 'spinner' }), '检查中…');
-        try {
-            const preview = await call('skills.preview', u);
-            const rows = preview.skills.slice(0, 10).map(skill => `${skill.name} · ${skill.overwrite ? '覆盖' : '新增'} · ${skill.files} 个文件`);
-            if (preview.skills.length > rows.length)
-                rows.push(`另有 ${preview.skills.length - rows.length} 个 Skill`);
-            const scripts = preview.skills.flatMap(skill => skill.scriptPaths.map(script => `${skill.name}/${script}`)).slice(0, 8);
-            const message = [
-                `来源：${preview.repository}`,
-                `固定提交：${preview.commitSha}`,
-                '',
-                ...rows,
-                scripts.length ? '' : null,
-                scripts.length ? `包含脚本：${scripts.join('、')}` : null,
-                '脚本不会自动运行。',
-            ].filter(line => line !== null).join('\n');
-            if (!el.isConnected || url.value !== revision) return;
-            if (!(await confirmDialog({ title: '确认安装这些 Skill？', message, ok: '确认安装', defaultCancel: true })) || !el.isConnected || url.value !== revision)
-                return;
-            clear(installBtn, h('span', { class: 'spinner' }), '安装中…');
-            const r = await call('skills.install', u, preview.commitSha);
-            toast(`已安装 ${r.map(x => x.name).join('、')} · ${preview.commitSha.slice(0, 12)}`);
-            redraw();
-        }
-        catch (e) {
-            errorToast(e);
-        }
-        finally {
-            installBtn.disabled = false;
-            clear(installBtn, icon('download'), '安装');
-        }
-    };
-    installBtn.addEventListener('click', () => void install());
-    url.setAttribute('aria-label', 'GitHub 技能链接');
-    url.addEventListener('keydown', e => {
-        if (e.key === 'Enter' && !e.repeat && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); void install(); }
-    });
-    const installBox = h('div', { class: 'install-box' },
-        h('div', { class: 'row' }, url, installBtn),
-        h('div', { class: 'field-hint' }, '支持 GitHub 仓库、目录或 SKILL.md 链接。安装前请核对清单，同仓库可能包含多个技能。'),
-        h('div', { class: 'field-hint' }, '示例',
-            ...['anthropics/skills/tree/main/skills/mcp-builder', 'obra/superpowers/tree/main/skills/using-git-worktrees'].map(path =>
-                h('button', { class: 'btn ghost sm', onclick: () => { url.value = 'https://github.com/' + path; url.focus(); } }, path.split('/').at(-1)))));
+    const redraw = () => library.refresh();
+    const installBox = skillImportBox(redraw);
     const newSkill = h('button', { class: 'btn sm', onclick: async () => {
         const name = await promptDialog({ title: '新建 Skill', message: '名称（字母、数字、-）', placeholder: 'pdf-report' });
         if (!name || !el.isConnected) return;

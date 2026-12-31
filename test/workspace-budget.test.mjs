@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { measureWorkspace, workspaceRoot, workspaceUsage } from '../src/workspace-size.js';
+import { measureWorkspace, workspaceRoot, workspaceUsage, workspaceAllowance } from '../src/workspace-size.js';
 import { configureNativeProfiles } from '../desktop/main/local-profile.js';
 
 function temp(t) {
@@ -29,6 +29,18 @@ test('decimal GB boundary includes dependencies, profile, ignored files and Git,
     assert.equal(workspaceUsage(1_000_000_000).ok, true);
     assert.equal(workspaceUsage(1_000_000_001).ok, false);
     await assert.rejects(measureWorkspace(root, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+});
+
+test('a plugin import inside the installation charges raw bytes and UTF-8 metadata before writing', async t => {
+    const root = temp(t);
+    fs.writeFileSync(path.join(root, 'seed'), 'abc');
+    const charge = await workspaceAllowance(root, path.join(root, 'profile', 'skills'));
+    charge(999_999_994);
+    charge(Buffer.byteLength('图'));
+    assert.throws(() => charge(1), /1 GB/);
+    const external = await workspaceAllowance(root, root + '-other');
+    assert.doesNotThrow(() => external(1_000_000_001));
+    assert.deepEqual(fs.readdirSync(root), ['seed']);
 });
 
 test('single-folder startup uses only a complete local profile, preserves explicit and legacy choices', t => {

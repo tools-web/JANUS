@@ -22,7 +22,7 @@ export function describeSkills(load, disabled, origin) {
             seen.add(copy.path);
             return true;
         });
-        return { name: s.name, label: s.label, description: s.description, ...metadata(s), others };
+        return { name: s.name, label: s.label, description: s.description, manualOnly: s.manualOnly, ...metadata(s), others };
     });
 }
 

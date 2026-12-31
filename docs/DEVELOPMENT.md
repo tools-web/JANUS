@@ -6,6 +6,8 @@
 
 团队调度从 [team-plan.js](../src/team-plan.js) 进入，子智能体并发队列见 [subagent-slots.js](../src/subagent-slots.js)。[插件市场](../desktop/renderer/src/mcp-market.js)与[清单解析](../desktop/renderer/src/mcp-import.js)分开维护。新插件或 UI 改动请复测窄窗口、两种主题和无账号场景。应用目录体积按十进制 1 GB 验收，安装包在开发目录之外构建。
 
+[GitHub 技能导入](../src/skillinstall.js)按提交建立目录索引，预览时才读取所选定义。桌面进程保留本次预览，界面只提交一次性确认编号。重新浏览或更换预览会使旧编号失效。[运行时](../src/runtime.js)分开维护用户可点名的全部技能与允许模型调用的子集。热加载后，两者都会更新。
+
 ## 从干净配置开始
 
 在普通用户的独立练习环境里按 [首页](../README.md) 安装。若要与已有配置分开，可在新的 PowerShell 窗口中进入项目目录后执行：

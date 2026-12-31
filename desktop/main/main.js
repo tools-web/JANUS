@@ -46,7 +46,7 @@ import { loadRuns, loadWorkflows } from '../../src/workflow.js';
 import { removeWorkflowEdit, saveWorkflowEdit } from './workflow-edits.js';
 import { workflowRunSummaries } from '../renderer/src/workflow-history.js';
 import { discoverProjectChecks } from '../../src/project-check-discovery.js';
-import { inspectSkillsFromGithub, installSkillsFromGithub, listSkillBackups, restorePreviousSkill } from '../../src/skillinstall.js';
+import { createSkillImporter, listSkillBackups, restorePreviousSkill } from '../../src/skillinstall.js';
 import { browseRemote, forgetFingerprint, importSshConfig, isRemoteLoc, parseLoc, removeSshServer, saveSshServer, setHostHooks, sshConfigCandidates, testSshServer, toLoc, } from './hosts.js';
 import { Scheduler } from './scheduler.js';
 import { makeBrowserTool } from './browser.js';
@@ -853,6 +853,7 @@ async function start() {
         manager.reloadConfig();
         return cfgView();
     };
+    const skillImport = createSkillImporter();
     const skillArchive = createSkillArchive({ home: PATHS.home, sharedHome: path.join(PATHS.home, 'shared'), readSkill });
     const skillSettings = () => readSkillSettings(() => readJSON(PATHS.config, {}));
     const skillCatalog = loc => describeSkills(
@@ -1763,9 +1764,10 @@ async function start() {
             addMcpServer(name, c, key);
             reload();
         },
-        'skills.preview': url => inspectSkillsFromGithub(url),
-        'skills.install': async (url, commitSha) => {
-            const r = await installSkillsFromGithub(url, undefined, { commitSha });
+        'skills.browse': skillImport.browse,
+        'skills.preview': skillImport.preview,
+        'skills.install': async id => {
+            const r = await skillImport.install(id);
             manager.reloadSkills();
             return r;
         },

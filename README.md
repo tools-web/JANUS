@@ -17,7 +17,7 @@
 
 **图中的 Atlas 是演示项目。** T2 可以开始，T3 正在等同一文件释放，T7 需要队员复核。点击任务上的依赖编号就能跳到上游卡片。
 
-[安装与更新](#安装与更新) · [第一次使用](#第一次使用) · [连接 GitHub](#连接-github) · [插件市场](#插件市场) · [团队工作台](#团队工作台) · [从源码运行](#从源码运行) · [常见问题](#常见问题)
+[安装与更新](#安装与更新) · [第一次使用](#第一次使用) · [连接 GitHub](#连接-github) · [插件市场](#插件市场) · [从 GitHub 选装技能](#从-github-选装技能) · [团队工作台](#团队工作台) · [从源码运行](#从源码运行) · [常见问题](#常见问题)
 
 > [!CAUTION]
 > **本产品仅供学习交流，禁止商用。严禁用于任何违法行为、未经授权的攻击或测试。**
@@ -100,6 +100,19 @@
 
 </details>
 
+## 从 GitHub 选装技能
+
+MCP 插件提供工具，Skill 提供完成任务的方法。以 [pstack](https://github.com/backnotprop/pstack) 为例，可以只选你需要的工程技能。
+
+1. 打开 **设置 → Skills → 从 GitHub 安装**，点「pstack」填入仓库目录，再点「浏览技能」。默认匿名读取公开仓库。遇到限流时，可勾选「使用本机 gh」重试。
+2. 搜索 `principle-`，勾选 `principle-experience-first` 和 `principle-prove-it-works`。换筛选词会保留选择。「仅看已选」可以核对完整名单。
+3. 点「预览安装」，核对固定提交、技能名称、脚本和同名覆盖提示。确认后安装到个人技能库，供所有项目使用。安装时不会执行脚本。
+4. 在会话中输入 `/principle-prove-it-works 验证这次改动是否修复了问题`。标注「仅手动」的技能支持 `/名称` 和 `$名称`，不会进入模型自动选择列表。
+
+![从 pstack 目录筛选工程技能，查看所选数量后再预览安装](docs/images/skills-259.png)
+
+一次最多选择 50 项，每项最多 300 个文件、20 MiB。超限项会单独标示。示例仓库[本次验证的版本](https://github.com/backnotprop/pstack/tree/dc8edf6e5e0dcff3bfd5ab6e4390916df0ad0c44/skills)有 60 个顶层技能，其中 `statechart` 有 499 个文件，超过单项上限。示例链接只填入地址，不会自动安装。
+
 ## 团队工作台
 
 | 想查看什么 | 操作 |
@@ -113,7 +126,7 @@
 
 [窄窗口看板](docs/images/team-259-compact.png) · [队员与邮箱](docs/images/roster-259.png) · [轨迹与耗时](docs/images/trajectory-259.png) · [模型工具调用体检](docs/model-tool-check.md)
 
-同机五轮离线复测中，512 项看板的快照耗时中位数由 **9.15 ms 降至 0.18 ms**。打开 8,192 条事件的日志由 **7.50 ms 降至 0.72 ms**。数据只覆盖本地处理，详见[样本、P95 与复测命令](docs/performance-2.59.md)。
+在同一桌面环境的五轮离线对比中，打开 512 项看板并定位首张卡片的中位耗时由 **76.3 ms 降至 9.4 ms**。数据计到页面布局完成，排除实际屏幕绘制和模型推理。查看[测试环境、波动范围和复测命令](docs/performance-2.59.md)。
 
 ## 从源码运行
 
@@ -149,7 +162,7 @@ npm start -- --text-chat     # 模型直聊，不调用 Agent 工具
 npm start -- --review-only   # 只读复核，不启动模型任务
 ```
 
-仓库源码不附带模型权重、个人配置、API 密钥、预编译加速器或外部取证工具链。部分内部目录和配置沿用历史名称 `solo`。更多开发说明见 [源码结构与运行说明](docs/DEVELOPMENT.md)。
+仓库源码不附带模型权重、个人配置、API 密钥、预编译加速器或外部工具链。部分内部目录和配置沿用历史名称 `solo`。更多开发说明见 [源码结构与运行说明](docs/DEVELOPMENT.md)。
 
 > [!WARNING]
 > **授权必须来自对目标有权授权的人。** 只在自有实验环境或已明确获准的范围内学习。参赛不等于可以测试赛事平台、其他队伍或第三方服务。发现越界、误操作或凭据泄露，立即停止任务，核查后台进程，撤销相关权限并通知受影响方。不要把未经脱敏的记录发到公开 Issue。
@@ -180,4 +193,4 @@ npm start -- --review-only   # 只读复核，不启动模型任务
 
 ---
 
-**作者：** [tools-web](https://github.com/tools-web) · [Releases 下载](https://github.com/tools-web/JANUS/releases/latest) · [更新日志](CHANGELOG.md) · [贡献说明](CONTRIBUTING.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [非商业使用许可](LICENSE)
+**作者** [tools-web](https://github.com/tools-web) · [Releases 下载](https://github.com/tools-web/JANUS/releases/latest) · [更新日志](CHANGELOG.md) · [贡献说明](CONTRIBUTING.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [非商业使用许可](LICENSE)
