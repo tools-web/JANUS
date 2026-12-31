@@ -25,15 +25,13 @@ const NOTE_LABEL = { goal: '目标', answer: '答案', fact: '已确认', hypoth
 /** 2.6.71：源码文件预览内按行实时搜词（返回 1-based 命中行号数组） */
 export function findMatchingLines(text, query, maxHits = 250) {
     const q = String(query ?? '').trim().toLowerCase();
-    if (!q || typeof text !== 'string' || !text)
-        return [];
+    if (!q || typeof text !== 'string' || !text) return [];
     const lines = text.split('\n');
     const hits = [];
     for (let i = 0; i < lines.length; i++) {
         if (lines[i].toLowerCase().includes(q)) {
             hits.push(i + 1);
-            if (hits.length >= maxHits)
-                break;
+            if (hits.length >= maxHits) break;
         }
     }
     return hits;
@@ -41,8 +39,7 @@ export function findMatchingLines(text, query, maxHits = 250) {
 /** 按题目（topic）分组：每组给出答案和关键证据，顺序按条目第一次出现（和 src/notes.js 的 evidenceBoard 同逻辑）。
  *  2.6.66：solved 只认真拿到结果的答案（answerOutcome）；只有「思路」的题 approach=true，不算已解。 */
 function groupEvidence(items, includeOpenTopics = false, flagContext = false) {
-    if (!items?.length)
-        return [];
+    if (!items?.length) return [];
     const goals = items.filter(x => x.kind === 'goal');
     const order = [];
     const map = new Map();
@@ -113,16 +110,13 @@ const trunc = (s, n) => (s && s.length > n ? s.slice(0, n) + '…' : (s || ''));
 /** 活动图节点的副标题：操作的目标——路径取文件名（尾部），搜索/命令等取开头，让节点一眼看懂 */
 const shortTarget = (s) => {
     const t = String(s ?? '').split('\n')[0].trim();
-    if (!t)
-        return '';
-    if (/^[^\s"'`]*[\\/][^\s"'`]+$/.test(t))
-        return t.length > 17 ? '…' + t.slice(-16) : t;
+    if (!t) return '';
+    if (/^[^\s"'`]*[\\/][^\s"'`]+$/.test(t)) return t.length > 17 ? '…' + t.slice(-16) : t;
     return trunc(t, 17);
 };
 const firstLine = (s) => String(s ?? '').split('\n').map(l => l.trim()).find(Boolean) ?? '';
 /** 笔记 id 前缀 = 记录它的那次 Notes 调用 id 的后 4 位（和 src/notes.js 的 idPrefix 一致），据此从证据找回原始调用 */
 const notePrefix = (callId) => String(callId ?? '').replace(/[^A-Za-z0-9]/g, '').slice(-4).toLowerCase();
-/** 内部实现说明 */
 const READ_ONLY = new Set(['Read', 'LocalRead', 'Grep', 'Glob', 'RepoMap', 'ForensicsIndex', 'MobileForensics', 'WebFetch', 'WebSearch', 'Recall']);
 const WRITES = new Set(['Edit', 'Write', 'MultiEdit', 'LocalEdit', 'LocalWrite', 'NotebookEdit']);
 const isShell = (n) => /^(Bash|PowerShell|Shell)$/.test(n);
@@ -135,8 +129,7 @@ const mostCommon = (arr) => {
 };
 export function diagnoseTrace(items, cwd) {
     const tools = (items ?? []).filter(i => i.kind === 'tool' && i.status !== 'running' && i.name !== 'TodoWrite' && i.name !== 'Notes' && i.name !== 'Task');
-    if (tools.length < 3)
-        return [];
+    if (tools.length < 3) return [];
     const found = [];
     // ① 重复调用：中间没改过东西，却用同样的参数又调了一次（读同一个文件、同样的搜索、同一条命令）
     const fileOf = (i) => i.input?.file_path ?? i.input?.path ?? '';
@@ -243,8 +236,7 @@ export function activityFlow(items, running) {
     for (const i of all)
         if (isMain(i))
             mainCount++;
-    if (mainCount < 3)
-        return null;
+    if (mainCount < 3) return null;
     // 多轮会话：至少两轮都有工具活动时，每一轮前面插一个“你的消息”节点，长会话一眼分得清哪轮做了什么
     let turnsWithWork = 0, curHas = false;
     for (const i of all) {
@@ -266,8 +258,7 @@ export function activityFlow(items, running) {
             pendingTurn = markTurns ? it : null;
             continue;
         }
-        if (!isMain(it))
-            continue;
+        if (!isMain(it)) continue;
         if (pendingTurn) {
             steps.push({ id: pendingTurn.id, kind: 'turn', title: trunc(firstLine(pendingTurn.text), 16) || '你的消息', ids: [pendingTurn.id], _name: '' });
             pendingTurn = null;
@@ -312,8 +303,7 @@ export function activityFlow(items, running) {
     for (let t = 0; t < trunkN; t++) {
         const T = steps[t];
         const subs = T._name === 'Task' ? subsOf.get(T.id) : undefined;
-        if (!subs?.length)
-            continue;
+        if (!subs?.length) continue;
         const br = [];
         for (const it of subs)
             pushTool(br, it);
@@ -346,8 +336,7 @@ export function activityFlow(items, running) {
 let nbArchOpen = false;
 function notebookSection(notes, fresh, jump) {
     const all = notes?.items ?? [];
-    if (!all.length)
-        return null;
+    if (!all.length) return null;
     const items = all.filter(x => !x.arch);
     const archived = all.filter(x => x.arch);
     const order = ['goal', 'flag', 'fact', 'hypothesis'];
@@ -355,8 +344,7 @@ function notebookSection(notes, fresh, jump) {
     const rows = [];
     for (const k of order) {
         const arr = by(k);
-        if (!arr.length)
-            continue;
+        if (!arr.length) continue;
         rows.push(h('h5', { class: 'nb-group' }, NOTE_LABEL[k]));
         for (const x of arr)
             rows.push(h('div', { class: `nb-item ${x.status === 'ruled_out' ? 'out' : x.status === 'confirmed' ? 'ok' : ''}${fresh ? fresh(x.id) : ''}` }, h('div', { class: 'nb-text' }, x.text, x.kind !== 'goal' && x.kind !== 'fact' ? h('span', { class: 'nb-badge' }, NOTE_STATUS_TEXT[x.status] ?? x.status) : null, jump ? iconBtn('target', '跳到对话里记录它的地方', () => jump(x.id), 'sm nb-loc') : null), x.evidence ? h('div', { class: 'nb-sub' }, `证据：${x.evidence}`) : null, x.reason ? h('div', { class: 'nb-sub' }, `原因：${x.reason}`) : null));
@@ -372,8 +360,7 @@ function notebookSection(notes, fresh, jump) {
             } }, icon('right', 'chev'), icon('archive'), h('span', null, `已归档 ${archN} 条旧线索`), h('span', { class: 'grow' }), h('span', { class: 'nb-arch-hint' }, '压缩 · 未丢失'));
         rows.push(h('div', { class: 'nb-arch' }, archHead, archBody));
     }
-    if (!rows.length)
-        return null;
+    if (!rows.length) return null;
     const count = archived.length ? `${items.length} 条 · 归档 ${archived.length}` : `${items.length} 条`;
     return h('div', { class: 'panel-section' }, h('h4', null, icon('book'), '侦查笔记', h('span', { class: 'grow' }), h('span', { class: 'kbd' }, count)), h('div', { class: 'notebook' }, ...rows));
 }
@@ -597,10 +584,8 @@ function flagsSection(rows, {rename, save, organize}) {
     return h('section',{class:'panel-section result-section','aria-label':'按题目整理的本地结果'},head,notice,board);
 }
 
-// 内部实现说明
 // and anchor to a visible record rather than to a pixel count before a prepend.
 const resultOwner = new WeakMap();
-// 内部实现说明
 // fresh port; nothing is persisted or shared between Steps and the board.
 const resultUpdates = new WeakMap(), observedResultParents = new WeakSet();
 function updateNotice(list, next, reading, outer, sid) {
@@ -657,7 +642,6 @@ function observeResultStart(list,outer) {
     observedResultParents.add(outer);
     outer.addEventListener('scroll',()=>clearAtStart(outer.querySelector('.result-list'),outer),{passive:true});
 }
-// 内部实现说明
 // Chromium. Otherwise a long sequence of prepends silently walks the page.
 const resultFractions = new WeakMap();
 function readingFraction(el, sid, at) {
@@ -747,8 +731,6 @@ function updateResultRegion(host, children, sid, outer) {
     const focus=document.activeElement, focusRow=list.contains(focus) ? focus?.closest?.('.flag-item') : null;
     const focused=focusRow && {key:resultReadKey(focusRow).key,label:focus.getAttribute('title')};
     const noticeFocused=focus?.classList?.contains('result-new-count') && previous.contains(focus);
-    // 内部实现说明
-    // 内部实现说明
     list.style.overflowAnchor='none';
     mountResultGroups(list,next);
     const notice=previous.querySelector('.result-announcement');
@@ -793,10 +775,8 @@ function updateResultRegion(host, children, sid, outer) {
 
 function whyOf(i) {
     const a = i.approval;
-    if (a?.denied)
-        return ['shield-alert', '自动模式拦下', 'blocked'];
-    if (i.status === 'denied')
-        return ['x', '你拒绝了', 'blocked'];
+    if (a?.denied) return ['shield-alert', '自动模式拦下', 'blocked'];
+    if (i.status === 'denied') return ['x', '你拒绝了', 'blocked'];
     switch (a?.by) {
         case 'auto': return ['shield-check', 'AI 审核后放行', 'auto'];
         case 'user': return ['user', '你允许的', ''];
@@ -921,8 +901,7 @@ export class Panel {
         let blocked = 0;
         if (v) {
             for (const i of v.items) {
-                if (i.kind !== 'tool')
-                    continue;
+                if (i.kind !== 'tool') continue;
                 if (i.name === 'Task')
                     agents++;
                 if (/^(Edit|Write|MultiEdit|LocalEdit|LocalWrite|NotebookEdit)$/.test(i.name) && i.status !== 'running' && i.status !== 'error' && i.status !== 'denied')
@@ -1062,8 +1041,7 @@ export class Panel {
      */
     drawRail(defs, v) {
         this.railEl.hidden = !v;
-        if (!v)
-            return;
+        if (!v) return;
         const byId = new Map(defs.filter(Array.isArray).map(d => [d[0], d]));
         const meta = new Map(this.processMeta.map(m => [m[0], m]));
         const process = this.processMeta.map(m => m[0]).filter(id => byId.has(id));
@@ -1157,15 +1135,13 @@ export class Panel {
         return Number.isFinite(cost) && cost > 0 ? Math.min(1000, Math.max(180, Math.round(cost * 5))) : 180;
     }
     static smoothCost(prev, cost) {
-        if (!Number.isFinite(cost) || cost < 0)
-            return prev;
+        if (!Number.isFinite(cost) || cost < 0) return prev;
         return Number.isFinite(prev) && prev > 0 ? prev * 0.6 + cost * 0.4 : cost;
     }
     update(immediate = false) {
         this.drawTabs();
         this.follow();
-        if (!this.isOpen)
-            return;
+        if (!this.isOpen) return;
         if (!['exploration', 'tasks', 'agents', 'log', 'evidence', 'board'].includes(S.panelTab))
             return;
         const v = currentView();
@@ -1217,8 +1193,7 @@ export class Panel {
             void this.render();
     }
     async render(tabsReady = false) {
-        if (!this.isOpen)
-            return;
+        if (!this.isOpen) return;
         if (tabsReady !== true) this.drawTabs();
         clearInterval(this.timer);
         const v = currentView();
@@ -1296,8 +1271,7 @@ export class Panel {
     }
     /** 实时刷新时，第一次出现的条目返回高亮类；切标签 / 换会话不高亮 */
     freshMark(id, set) {
-        if (id == null)
-            return '';
+        if (id == null) return '';
         const isNew = !set.has(id);
         set.add(id);
         return isNew && this.liveRefresh ? ' just-added' : '';
@@ -1334,8 +1308,7 @@ export class Panel {
             found = diagnoseTrace(items, cwd);
             this.diagCache = { sid, cwd, len, at: now, found };
         }
-        if (!found.length)
-            return null;
+        if (!found.length) return null;
         const cnt = (k) => found.filter(f => f.kind === k).length;
         const chips = [['repeat', '重复'], ['fail', '失败'], ['slow', '慢']].filter(([k]) => cnt(k)).map(([k, l]) => h('span', { class: `dg-chip dg-${k}` }, `${l} ${cnt(k)}`));
         const body = h('div', { class: 'dg-body', hidden: !this.diagOpen }, ...found.map(f => {
@@ -1353,10 +1326,8 @@ export class Panel {
             } }, icon('right', 'chev'), icon('pulse'), h('span', { class: 'dg-t' }, `效率体检 · ${found.length} 处可改进`), h('span', { class: 'grow' }), ...chips);
         return h('div', { class: 'panel-section dg' }, head, body);
     }
-    /** 内部实现说明 */
     async adviseFromDiag(found) {
-        if (this.diagAdvicePending)
-            return;
+        if (this.diagAdvicePending) return;
         const v = currentView();
         const sid = v?.sid;
         const loc = v?.state?.cwd;
@@ -1368,13 +1339,11 @@ export class Panel {
         const inScope = () => currentView() === v && S.current === sid && v.state?.cwd === loc;
         let written = 0;
         const stopIfChanged = () => {
-            if (inScope())
-                return false;
+            if (inScope()) return false;
             toast(`会话或项目已切换，已停止后续写入。原项目 ${loc}：已写入 ${written} 条。`, 'info', 6000, 'hadvice');
             return true;
         };
-        if (!inScope())
-            return;
+        if (!inScope()) return;
         this.diagAdvicePending = true;
         try {
             for (const button of this.body?.querySelectorAll('.dg-advise') ?? [])
@@ -1382,24 +1351,19 @@ export class Panel {
             const trace = (v?.items ?? []).filter(i => i.kind === 'tool' && i.name !== 'TodoWrite').slice(-80).map(i => `${i.name} | ${trunc(i.label || '', 80)} | ${i.status}${i.display ? ` (${trunc(i.display, 40)})` : ''} | ${i.ms ?? ''}`);
             toast('正在根据体检结果生成改进建议…', 'info', 60000, 'hadvice');
             const rules = await call('harness.advise', found.map(({ title, detail, tip }) => ({ title, detail, tip })), trace, loc);
-            if (stopIfChanged())
-                return;
+            if (stopIfChanged()) return;
             toast('', 'info', 1, 'hadvice');
             const text = await promptDialog({ title: '把经验写进项目说明', message: `目标项目：${loc}\n根据这次的效率体检总结出下面几条规则，一行一条，可以直接改。确认后会逐条追加到该项目的 SOLO.md；切换会话或项目后将停止写入。`, value: rules.join('\n'), multiline: true, wide: true, rows: 7, ok: '写进项目说明' });
-            if (stopIfChanged())
-                return;
+            if (stopIfChanged()) return;
             const lines = (text ?? '').split(/\r?\n/).map(l => l.replace(/^\s*[-*•]\s*/, '').trim()).filter(Boolean);
-            if (!lines.length)
-                return;
+            if (!lines.length) return;
             let file;
             for (const l of lines) {
-                if (stopIfChanged())
-                    return;
+                if (stopIfChanged()) return;
                 file = await call('memory.append', loc, `${l}（效率体检）`);
                 written++;
                 // An already sent append can finish; never continue into another session.
-                if (stopIfChanged())
-                    return;
+                if (stopIfChanged()) return;
             }
             toast(`已写进项目说明：${file || loc}（${written} 条）`, 'info', 4500);
         }
@@ -1415,16 +1379,14 @@ export class Panel {
     }
     /** 0.32 活动图点节点：跳到对话里那次调用；真实工作流则跳到对应步骤 */
     flowNodeClick(i) {
-        if (!this.flowWf)
-            return;
+        if (!this.flowWf) return;
         if (!this.flowWf.isActivity) {
             if (!this.hooks.revealStep?.(i))
                 toast('这一步还没有在对话中执行', 'info', 2200);
             return;
         }
         const st = this.flowWf.steps[i];
-        if (!st?.ids?.length)
-            return;
+        if (!st?.ids?.length) return;
         const k = this.flowJump?.id === st.id ? (this.flowJump.k + 1) % st.ids.length : 0;
         this.flowJump = { id: st.id, k };
         if (!this.hooks.reveal?.(st.ids[k]))
@@ -1439,8 +1401,7 @@ export class Panel {
     }
     /** 任务页里的工作流：默认画成流程图（DOM 常驻，状态变化只改样式类，过渡才丝滑），可以切成列表 */
     wfSection(wf, sid, liveState, items) {
-        if (!wf)
-            return null;
+        if (!wf) return null;
         this.flowWf = wf;
         if (!this.wfSec) {
             this.flowView = new FlowView({ mode: 'panel', onNode: i => this.flowNodeClick(i) });
@@ -1540,8 +1501,7 @@ export class Panel {
         const rawGroups = allGroups.filter(g => g.key && !META_BOARD_TOPIC_RE.test(titleOf(g.key)));
         const prefixedByTitle = new Map();
         for (const g of rawGroups) {
-            if (!topicParts(g.key))
-                continue;
+            if (!topicParts(g.key)) continue;
             const tk = titleOf(g.key).toLowerCase();
             prefixedByTitle.set(tk, !prefixedByTitle.has(tk) ? g : null);
         }
@@ -1944,8 +1904,7 @@ export class Panel {
                 const rel = f.path.startsWith(base) ? f.path.slice(base.length + 1).replace(/\\/g, '/') : f.path;
                 const holder = h('div');
                 const row = h('div', { class: 'frow', title: f.path, onclick: async () => {
-                        if (holder.childElementCount)
-                            return holder.replaceChildren();
+                        if (holder.childElementCount) return holder.replaceChildren();
                         try {
                             holder.replaceChildren(renderDiff(await call('git.diff', loc, f.path), { head: false }));
                         }
@@ -1988,8 +1947,7 @@ export class Panel {
                 }
             } }, icon('wand'), '生成');
         const commit = h('button', { class: 'btn sm primary', onclick: async () => {
-                if (!ta.value.trim())
-                    return errorToast('先写提交信息');
+                if (!ta.value.trim()) return errorToast('先写提交信息');
                 if (!(await confirmDialog({ title: '提交全部改动？', message: '会把工作区的所有改动（包括新文件）加入暂存区并提交，不会推送。', ok: '提交' })))
                     return;
                 try {
@@ -2011,8 +1969,7 @@ export class Panel {
                 toast(`已复制 ${c.rel} 的 Diff`);
             } }, icon('copy'), '复制 Diff'), h('button', { class: 'btn sm', onclick: async () => {
                 const ok = await confirmDialog({ title: `还原 ${c.rel}？`, message: '这个文件会恢复成本会话修改之前的样子。', ok: '还原', danger: true });
-                if (!ok)
-                    return;
+                if (!ok) return;
                 try {
                     await call('chat.revertFile', sid, c.path);
                     toast('已还原');
@@ -2046,8 +2003,7 @@ export class Panel {
             this.body.replaceChildren(h('div', { class: 'empty' }, '先选择一个项目目录。'));
             return;
         }
-        if (this.fileView)
-            return this.preview(loc, this.fileView, isCurrent);
+        if (this.fileView) return this.preview(loc, this.fileView, isCurrent);
         const list = h('div', { class: 'ftree' });
         const input = h('input', { class: 'fsearch-input', placeholder: '筛选文件…', spellcheck: false, value: this.fileQuery });
         const search = debounce(() => void this.drawFiles(loc, list), 160);
@@ -2081,8 +2037,7 @@ export class Panel {
         const q = this.fileQuery;
         if (q) {
             const hits = await call('files.search', loc, q);
-            if (q !== this.fileQuery || loc !== this.fileLoc)
-                return;
+            if (q !== this.fileQuery || loc !== this.fileLoc) return;
             list.replaceChildren(...(hits.length
                 ? hits.map(rel => this.fileRow(loc, list, { name: rel.split('/').pop(), rel, dir: false }, 0, rel))
                 : [h('div', { class: 'empty' }, '没有匹配的文件。')]));
@@ -2094,13 +2049,11 @@ export class Panel {
                 rows.push(this.fileRow(loc, list, e, depth));
                 if (e.dir && this.openDirs.has(e.rel))
                     await walk(e.rel, depth + 1);
-                if (rows.length > 4000)
-                    return;
+                if (rows.length > 4000) return;
             }
         };
         await walk('', 0);
-        if (loc !== this.fileLoc || this.fileQuery)
-            return;
+        if (loc !== this.fileLoc || this.fileQuery) return;
         list.replaceChildren(...(rows.length ? rows : [h('div', { class: 'empty' }, '目录是空的。')]));
     }
     fileRow(loc, list, e, depth, hint) {
@@ -2139,8 +2092,7 @@ export class Panel {
             errorToast(e);
             return this.files(loc, isCurrent);
         }
-        if (!isCurrent() || this.fileView !== rel || this.fileLoc !== loc)
-            return;
+        if (!isCurrent() || this.fileView !== rel || this.fileLoc !== loc) return;
         const slash = rel.lastIndexOf('/');
         const md = p.kind === 'text' && /^(md|markdown|mdx)$/.test(p.lang);
         const kb = p.size < 1024 ? `${p.size} B` : p.size < 1024 * 1024 ? `${(p.size / 1024).toFixed(1)} KB` : `${(p.size / 1024 / 1024).toFixed(1)} MB`;
@@ -2247,7 +2199,6 @@ export class Panel {
     }
     openAgents = new Set();
     /**
-     * 内部实现说明
      * 被拦下或带可疑内容的每一步，以及它凭什么执行——你允许的、规则允许的、权限模式放行的、自动模式 AI 审核的。
      */
     log() {
@@ -2402,8 +2353,7 @@ export class Panel {
     }
     async background(isCurrent) {
         const list = await call('bg.list');
-        if (!isCurrent())
-            return;
+        if (!isCurrent()) return;
         const sub = this.processSubbar?.('bg');
         if (!list.length) {
             this.body.replaceChildren(...(sub ? [sub] : []), h('div', { class: 'empty' }, '没有后台任务。JANUS 启动开发服务器、监听进程这类长时间运行的命令时，会出现在这里（SSH 服务器上的也会）。'));

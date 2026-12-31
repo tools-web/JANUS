@@ -47,19 +47,16 @@ function sessionEfforts(options) {
 }
 /** 剩余额度：服务商在响应头里给了限流信息才显示（不返回限流头的服务不显示这一块） */
 function quotaRows(rl) {
-    if (!rl || (!rl.requests && !rl.tokens))
-        return [];
+    if (!rl || (!rl.requests && !rl.tokens)) return [];
     const resetText = (r) => {
-        if (!r)
-            return '';
+        if (!r) return '';
         const t = Date.parse(r);
         if (/\d{4}-\d{2}-\d{2}/.test(r) && !Number.isNaN(t))
             return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' 重置';
         return `${String(r).trim()} 后重置`;
     };
     const cell = (label, w, color, fmt) => {
-        if (!w?.limit)
-            return null;
+        if (!w?.limit) return null;
         const pct = Math.max(0, Math.min(100, (w.remaining / w.limit) * 100));
         return h('div', { class: 'q-cell' },
             h('div', { class: 'q-top' }, h('span', { class: 'q-l' }, label), h('span', { class: 'q-r' }, resetText(w.reset))),
@@ -70,8 +67,7 @@ function quotaRows(rl) {
         cell('请求数', rl.requests, 'linear-gradient(90deg, #3aa0ff, #5b8cff)', n => (n >= 1000 ? fmtTokens(n) : String(n))),
         cell('Tokens', rl.tokens, 'linear-gradient(90deg, #8b6cff, #b07bff)', fmtTokens),
     ].filter(Boolean);
-    if (!cells.length)
-        return [];
+    if (!cells.length) return [];
     return [h('div', { class: 'mc-sec' }, h('div', { class: 'mc-h' }, h('span', null, '剩余额度'), h('b', { class: 'sub' }, modelLabel(rl.model ?? ''))), h('div', { class: 'q-grid' }, cells))];
 }
 /** 用量：本会话 / 今天 / 最近 7 天（token 和估算费用） */
@@ -180,8 +176,7 @@ export function effortSlider(cur, onPick, levels = EFFORTS) {
         show(Math.round(nextP * N));
     };
     track.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0)
-            return;
+        if (e.button !== 0) return;
         e.preventDefault();
         track.focus({ preventScroll: true });
         track.setPointerCapture(e.pointerId);
@@ -195,16 +190,14 @@ export function effortSlider(cur, onPick, levels = EFFORTS) {
         flush();
     });
     track.addEventListener('pointermove', (e) => {
-        if (!down)
-            return;
+        if (!down) return;
         track.classList.add('drag');
         nextP = Math.max(0, Math.min(1, posAt(e.clientX) - grab));
         if (!raf)
             raf = requestAnimationFrame(flush);
     });
     const release = () => {
-        if (!down)
-            return;
+        if (!down) return;
         down = false;
         if (raf) {
             cancelAnimationFrame(raf);
@@ -296,9 +289,7 @@ export class Composer {
     compBtn = h('button', { class: 'cpill comp', hidden: true });
     /** 0.25：联网从顶栏挪到这里，和「电脑操作」并排 */
     webBtn = h('button', { class: 'cpill web' });
-    /** 内部实现说明 */
     ringBtn = h('button', { class: 'cpill ring cring', hidden: true });
-    /** 内部实现说明 */
     enhanceBtn = h('button', { class: 'icon-btn enhance-btn', type: 'button', hidden: true, title: '润色草稿（Ctrl+Shift+E）：让模型把这段话写清楚、补全要点，发之前你看一眼；Ctrl+Z 或「撤销」恢复原文', 'aria-label': '润色草稿' }, icon('wand'));
     enhanceNote = h('div', { class: 'enhance-note', hidden: true, role: 'status', 'aria-live': 'polite' });
     enhancing = false;
@@ -354,8 +345,7 @@ export class Composer {
      */
     async enhance() {
         const draft = this.ta.value;
-        if (!draft.trim() || this.enhancing || !this.hk.enhance)
-            return;
+        if (!draft.trim() || this.enhancing || !this.hk.enhance) return;
         this.enhancing = true;
         this.el.classList.add('enhancing');
         this.ta.readOnly = true;
@@ -379,8 +369,7 @@ export class Composer {
             this.enhanceBtn.replaceChildren(icon('wand'));
             this.enhanceBtn.title = '润色草稿（Ctrl+Shift+E）：让模型把这段话写清楚、补全要点，发之前你看一眼；Ctrl+Z 或「撤销」恢复原文';
         }
-        if (this.ta.value !== draft)
-            return this.hideEnhanceNote();
+        if (this.ta.value !== draft) return this.hideEnhanceNote();
         if (!r?.changed) {
             this.hideEnhanceNote();
             return toast('草稿已经很清楚了，没有改动');
@@ -412,8 +401,7 @@ export class Composer {
     undoEnhance() {
         const orig = this.enhanceOriginal;
         this.hideEnhanceNote();
-        if (orig == null)
-            return;
+        if (orig == null) return;
         this.ta.focus();
         this.ta.select();
         if (!document.execCommand?.('insertText', false, orig) || this.ta.value !== orig) {
@@ -442,13 +430,11 @@ export class Composer {
     scheduleWfHint() {
         clearTimeout(this.wfHintTimer);
         this.refreshInputTriage();
-        if (!this.hk.runRecommendedWorkflow)
-            return;
+        if (!this.hk.runRecommendedWorkflow) return;
         this.wfHintTimer = setTimeout(() => void this.refreshWfHint(), 240);
     }
     refreshInputTriage() {
-        if (typeof renderInputTriageBar !== 'function' || !this.inputTriageEl)
-            return;
+        if (typeof renderInputTriageBar !== 'function' || !this.inputTriageEl) return;
         renderInputTriageBar(this.inputTriageEl, this.ta.value, {
             dismissedText: this.inputTriageDismissed,
             onDismiss: (txt) => {
@@ -504,10 +490,8 @@ export class Composer {
         const ho = st ? null : effectiveHomeOptions(S.homeOptions, S.config, S.prefs);
         const pname = st?.provider || ho?.provider || S.config?.provider;
         const p = S.config?.profiles?.find(x => x.name === pname);
-        if (!p)
-            return false;
-        if (p.integration === 'strata' || p.integration === 'basalt')
-            return true;
+        if (!p) return false;
+        if (p.integration === 'strata' || p.integration === 'basalt') return true;
         return Boolean(p.authOptional && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(p.baseURL ?? '').trim()));
     }
     async refreshWfHint() {
@@ -635,11 +619,9 @@ export class Composer {
     /** ↑ / ↓：输入框为空（或正在翻历史）时翻出之前发过的消息 */
     browseHistory(dir) {
         const list = this.hk.history();
-        if (!list.length)
-            return false;
+        if (!list.length) return false;
         if (this.hi < 0) {
-            if (dir === 1 || this.ta.value.trim() || this.atts.length)
-                return false;
+            if (dir === 1 || this.ta.value.trim() || this.atts.length) return false;
             this.hiSaved = this.ta.value;
         }
         const next = this.hi < 0 ? list.length - 1 : this.hi + (dir === -1 ? -1 : 1);
@@ -675,8 +657,7 @@ export class Composer {
         for (const item of list) {
             // Import recovery metadata is renderer-private, never a message attachment.
             const { retrySource: _retrySource, ...a } = item;
-            if (a.error)
-                continue;
+            if (a.error) continue;
             if (a.image || a.text !== undefined)
                 target.push(a);
             else {
@@ -746,8 +727,7 @@ export class Composer {
         }
     }
     attachmentFailure(state, batch, file, error, retry = null) {
-        if (batch.cancelled)
-            return;
+        if (batch.cancelled) return;
         const reason = String(error?.message ?? error ?? '附件读取失败').slice(0, 300);
         const source = typeof file?.retrySource?.path === 'string' && file.retrySource.path
             ? { kind: 'path', path: file.retrySource.path } : retry ?? { kind: 'pick' };
@@ -759,15 +739,13 @@ export class Composer {
             this.renderAttachmentStatus();
     }
     commitAttachments(state, list, batch, retry = null) {
-        if (batch.cancelled)
-            return;
+        if (batch.cancelled) return;
         if (!list.length) {
             batch.pending = 0;
             return;
         }
         if (state.atts === this.atts) {
-            if (state.loc !== this.hk.cwd())
-                throw new Error('添加附件期间项目已切换，请在目标项目重新添加文件');
+            if (state.loc !== this.hk.cwd()) throw new Error('添加附件期间项目已切换，请在目标项目重新添加文件');
         }
         else if (!state.saved)
             throw new Error('添加附件期间草稿已替换，请重新添加文件');
@@ -797,16 +775,14 @@ export class Composer {
             toast('附件已保留在原会话草稿中');
     }
     cancelAttachmentBatch(state, batch) {
-        if (!this.currentAttachmentState(state, false) || !batch.running || batch.cancelled)
-            return;
+        if (!this.currentAttachmentState(state, false) || !batch.running || batch.cancelled) return;
         batch.cancelled = true;
         batch.abortRead?.();
         batch.cancelWait?.();
         this.renderAttachmentStatus();
     }
     dismissAttachmentFailure(state, batch, failure) {
-        if (!this.currentAttachmentState(state, false) || failure.retrying)
-            return;
+        if (!this.currentAttachmentState(state, false) || failure.retrying) return;
         const index = batch.failed.indexOf(failure);
         if (index >= 0) batch.failed.splice(index, 1);
         this.renderAttachmentStatus();
@@ -832,8 +808,7 @@ export class Composer {
                     if (index >= 0) batch.failed.splice(index, 1);
                 }
                 catch (error) {
-                    if (attempt.cancelled)
-                        return;
+                    if (attempt.cancelled) return;
                     failure.reason = String(error?.message ?? error ?? '附件读取失败').slice(0, 300);
                     errorToast(new Error(`${failure.name}：${failure.reason}`));
                 }
@@ -848,8 +823,7 @@ export class Composer {
         }
     }
     renderAttachmentStatus() {
-        if (!this.attachmentStatus)
-            return;
+        if (!this.attachmentStatus) return;
         const state = this.attachmentStates?.get(this.atts);
         const batches = state?.batches.filter(batch => batch.running || batch.prepared || batch.failed.length || batch.cancelled) ?? [];
         this.attachmentStatus.hidden = !batches.length;
@@ -997,10 +971,8 @@ export class Composer {
     onSend() {
         if (this.pendingAttachments() || this.failedAttachments() || this.mismatchedAttachments())
             return this.running() ? this.hk.stop() : this.submit();
-        if (this.ta.value.trim() || this.atts.length)
-            return this.submit();
-        if (this.hk.queueLen?.())
-            return this.hk.flushQueue();
+        if (this.ta.value.trim() || this.atts.length) return this.submit();
+        if (this.hk.queueLen?.()) return this.hk.flushQueue();
         if (this.running())
             this.hk.stop();
     }
@@ -1038,11 +1010,8 @@ export class Composer {
     scheduleAutosize() {
         const len = this.ta.value.length;
         const maxH = Math.floor(window.innerHeight * 0.4);
-        // 内部实现说明
-        if (this.autosizeMaxed && len > 2000 && this.ta.style.height === `${maxH}px`)
-            return;
-        if (this.autosizeRaf)
-            return;
+        if (this.autosizeMaxed && len > 2000 && this.ta.style.height === `${maxH}px`) return;
+        if (this.autosizeRaf) return;
         this.autosizeRaf = requestAnimationFrame(() => {
             this.autosizeRaf = 0;
             this.autosize();
@@ -1069,8 +1038,7 @@ export class Composer {
             return;
         }
         const text = this.ta.value.trim();
-        if (!text && !this.atts.length)
-            return;
+        if (!text && !this.atts.length) return;
         const atts = this.atts;
         this.ta.value = '';
         this.atts = [];
@@ -1124,7 +1092,6 @@ export class Composer {
                 toast('请先完成附件读取，或重试/移除失败项，再编辑队列或历史输入');
                 return;
             }
-            // 内部实现说明
             if (e.key === 'ArrowUp' && this.hi < 0 && !this.ta.value && !this.atts.length) {
                 const q = this.hk.editLastQueued?.();
                 if (q) {
@@ -1224,8 +1191,7 @@ export class Composer {
             this.hidePopup();
     }
     openPopup(p) {
-        if (!p.items.length)
-            return this.hidePopup();
+        if (!p.items.length) return this.hidePopup();
         this.popup = p;
         this.drawPopup();
     }
@@ -1318,10 +1284,8 @@ export class Composer {
                 }
             }
             for (const { file, path } of entries) {
-                if (batch.cancelled)
-                    return;
-                if (path)
-                    continue;
+                if (batch.cancelled) return;
+                if (path) continue;
                 try {
                     if (!file.type?.startsWith('image/'))
                         throw new Error(`无法读取文件路径：${file.name || '文件'}。请使用“添加文件”重新选择本机文件`);
@@ -1342,15 +1306,13 @@ export class Composer {
         }, { label: '粘贴图片', files: [f] });
     }
     async readImageFile(f, batch) {
-        if (f.size > 5 * 1024 * 1024)
-            throw new Error('图片超过 5MB');
+        if (f.size > 5 * 1024 * 1024) throw new Error('图片超过 5MB');
         const dataUrl = await new Promise((resolve, reject) => {
             const r = new FileReader();
             let settled = false;
             let timeout;
             const finish = (fn, value) => {
-                if (settled)
-                    return;
+                if (settled) return;
                 settled = true;
                 clearTimeout(timeout);
                 if (batch) batch.abortRead = null;
@@ -1375,8 +1337,7 @@ export class Composer {
     }
     onPaste(e) {
         const files = [...(e.clipboardData?.items ?? [])].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
-        if (!files.length)
-            return;
+        if (!files.length) return;
         e.preventDefault();
         const text = e.clipboardData?.getData?.('text/plain');
         if (text) this.insert(text);
@@ -1405,8 +1366,7 @@ export class Composer {
                     message: '读文件、改项目里的文件直接做；会改东西的命令、联网、MCP 工具、项目外的文件，先由 AI 审核：它只看你说过的话和 JANUS 要做的操作（不看 JANUS 的解释和工具输出，免得被说服或被注入的内容带偏），越界或有风险的拦下，让 JANUS 换个做法。连续拦下 3 次会转为问你。\n\n危险命令和敏感文件（密钥、凭证）仍会先问你。审核也可能判断错，重要的环境请用「询问权限」。每次审核会多调用一次模型，可以在 设置 → 权限 → 自动模式 里换成更便宜的审核模型。',
                     ok: '开启',
                 });
-                if (!ok || !isCurrent())
-                    return;
+                if (!ok || !isCurrent()) return;
                 markAutoIntro();
             }
             if (mode === 'yolo') {
@@ -1415,8 +1375,7 @@ export class Composer {
                     message: 'JANUS 会不经询问直接改文件、运行任何命令（rm -rf、强制推送这类危险命令仍会先问你）。只在你能随时恢复的环境里用。',
                     ok: '开启', danger: true,
                 });
-                if (!ok || !isCurrent())
-                    return;
+                if (!ok || !isCurrent()) return;
             }
             if (isCurrent()) await this.hk.setOptions({ mode });
         }
@@ -1444,8 +1403,7 @@ export class Composer {
     /** 0.29：把当前会话的做法总结成一个可复用的 Skill——先生成草稿，弹预览让用户看/改，确认再存（不再是黑箱直存） */
     async saveAsSkill() {
         const st = this.hk.state();
-        if (!st?.id)
-            return;
+        if (!st?.id) return;
         toast('正在把这次的做法总结成技能…', 'info', 120000, 'mk-skill');
         let draft;
         try {
@@ -1457,8 +1415,7 @@ export class Composer {
         }
         toast('', 'info', 1, 'mk-skill');
         const edited = await skillPreviewDialog(draft);
-        if (!edited)
-            return;
+        if (!edited) return;
         try {
             const r = await call('skills.writeDraft', edited.slug, edited.description, edited.body);
             toast(`技能「${r.slug}」已创建`, 'info', 3500, 'mk-skill');

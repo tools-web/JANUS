@@ -63,8 +63,7 @@ const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  */
 let relCache = { loc: '', base: '', res: null };
 export function relPaths(text, loc) {
-    if (!text || !loc)
-        return text;
+    if (!text || !loc) return text;
     // 同一个项目的正则只编译一次（长会话打开时每个步骤都要算）
     if (relCache.loc !== loc) {
         const root = locParts(loc).path.replace(/[\\/]+$/, '');
@@ -75,8 +74,7 @@ export function relPaths(text, loc) {
         relCache = { loc, base, res: root.length < 3 || !base ? null : [new RegExp(` in ${flex}[\\\\/]?(?=$|\\s)`, flags), new RegExp(`${flex}[\\\\/]`, flags), new RegExp(`${flex}(?=$|[\\s"'])`, flags)] };
     }
     // 大多数标签里根本没有项目路径：先用目录名粗筛，省掉三次正则替换
-    if (!relCache.res || !text.toLowerCase().includes(relCache.base))
-        return text;
+    if (!relCache.res || !text.toLowerCase().includes(relCache.base)) return text;
     return text.replace(relCache.res[0], '').replace(relCache.res[1], '').replace(relCache.res[2], '.');
 }
 /** 用户消息超过这么多行 / 字就先收起 */
@@ -97,8 +95,7 @@ const firstLine = (text) => {
     const head = text.slice(0, 256).replace(previewMarks, '').trimStart();
     const nl = head.indexOf('\n');
     const end = nl < 0 ? 160 : Math.min(nl, 160);
-    if (head.trimEnd().length >= end)
-        return head.slice(0, end);
+    if (head.trimEnd().length >= end) return head.slice(0, end);
     // Prefix was all whitespace/formatting, or an ambiguous whitespace tail.
     const whole = text.length <= 256 ? head.trimEnd() : text.replace(previewMarks, '').trim();
     return whole.split('\n', 1)[0].slice(0, 160);
@@ -135,8 +132,7 @@ export function renderDiff(d, opts = {}) {
     return h('div', { class: 'diff' }, opts.head === false ? null : h('div', { class: 'dhead' }, icon('file'), h('span', { class: 'path' }, d.path), h('span', { style: 'color: var(--add-ink)' }, `+${d.added}`), h('span', { style: 'color: var(--del-ink)' }, `-${d.removed}`)), body);
 }
 function thumbs(images) {
-    if (!images?.length)
-        return null;
+    if (!images?.length) return null;
     return h('div', { class: 'thumbs' }, images.map(i => h('img', { src: imgSrc(i), alt: '', onclick: () => viewImage(imgSrc(i)) })));
 }
 const io = (title, text, o = {}) => h('div', { class: 'io' }, h('div', { class: 'io-h' }, title), h('pre', { class: `${o.err ? 'err' : ''} ${o.live ? 'live-out' : ''}` }, text));
@@ -160,8 +156,7 @@ export function collectUserTurnIds(items = []) {
 /** 2.6.72：把 AI 回复（或框选片段）格式化为 Markdown 引用块，方便针对局部结论继续追问 */
 export function formatReplyQuote(fullText, selectedText = '') {
     const raw = String(selectedText || fullText || '').trim();
-    if (!raw)
-        return '';
+    if (!raw) return '';
     const clipped = raw.length > 320 ? `${raw.slice(0, 320).trimEnd()}…` : raw;
     const quoted = clipped.split(/\r?\n/).slice(0, 8).map(l => `> ${l}`).join('\n');
     return `${quoted}\n\n`;
@@ -192,7 +187,6 @@ export class Transcript {
     changeTs = [];
     /**
      * 0.20 对话视图：verbose 详细（步骤全部展开，思考过程、命令输出也展开）/ normal 标准 / summary 精简（只看结论：
-     * 内部实现说明
      */
     get view() {
         const v = document.documentElement.dataset.view;
@@ -201,10 +195,8 @@ export class Transcript {
     /** 标准视图下：步骤多的卡片（历史里 ≥4 步）默认收起 */
     defaultOpen(g) {
         const view = this.view;
-        if (view === 'verbose')
-            return true;
-        if (view === 'summary')
-            return false;
+        if (view === 'verbose') return true;
+        if (view === 'summary') return false;
         return g.ids.length < 4 || (g === this.groupList[this.groupList.length - 1] && this.turnActive);
     }
     /** 切换视图：没手动展开 / 收起过的卡片和步骤按新视图重排（只重画步骤行，不重建整条对话） */
@@ -218,12 +210,10 @@ export class Transcript {
                 this.updateHead(g);
         }
         for (const [id, g] of this.groups) {
-            if (this.userOpen.has(id))
-                continue;
+            if (this.userOpen.has(id)) continue;
             const it = this.items.get(id);
             const el = this.els.get(id);
-            if (!it || !el || !g.body.contains(el))
-                continue;
+            if (!it || !el || !g.body.contains(el)) continue;
             const fresh = this.renderRow(it);
             el.replaceWith(fresh);
             this.els.set(id, fresh);
@@ -329,8 +319,7 @@ export class Transcript {
         }
     }
     flushDirtyGroups() {
-        if (!this.dirtyGroups.size)
-            return;
+        if (!this.dirtyGroups.size) return;
         for (const g of this.dirtyGroups)
             this.updateHead(g);
         this.dirtyGroups.clear();
@@ -378,8 +367,7 @@ export class Transcript {
         }
         const rem = this.olderEnd;
         const loadNext = () => {
-            if (!this.olderItems || this.olderEnd <= 0)
-                return;
+            if (!this.olderItems || this.olderEnd <= 0) return;
             let start = Math.max(0, this.olderEnd - OLDER_CHUNK);
             while (start > 0 && this.olderItems[start].kind !== 'user')
                 start--;
@@ -401,8 +389,7 @@ export class Transcript {
         let rendered = items.length - end;
         const step = () => {
             // A jump to a previous turn can load this range before idle fires.
-            if (gen !== this.gen || this.olderEnd !== end)
-                return;
+            if (gen !== this.gen || this.olderEnd !== end) return;
             if (rendered >= AUTO_RENDER_MAX) {
                 this.olderEnd = end;
                 this.updateOlderBar();
@@ -429,11 +416,9 @@ export class Transcript {
     }
     /** 跳转定位到尚未挂载的历史条目时，同步补挂到该条目所在轮次 */
     loadOlderUntil(id) {
-        if (!this.olderItems || this.olderEnd <= 0)
-            return false;
+        if (!this.olderItems || this.olderEnd <= 0) return false;
         const idx = this.olderItems.findIndex(x => x.id === id);
-        if (idx < 0 || idx >= this.olderEnd)
-            return false;
+        if (idx < 0 || idx >= this.olderEnd) return false;
         let start = idx;
         while (start > 0 && this.olderItems[start].kind !== 'user')
             start--;
@@ -465,11 +450,9 @@ export class Transcript {
         let last;
         for (let i = its.length - 1; i >= 0; i--) {
             const it = its[i];
-            if (it.kind === 'user' && !it.step)
-                break;
+            if (it.kind === 'user' && !it.step) break;
             last ??= it;
-            if (it.kind !== 'tool' || it.parentId || it.name === 'TodoWrite')
-                continue;
+            if (it.kind !== 'tool' || it.parentId || it.name === 'TodoWrite') continue;
             steps++;
             if (!cur && it.status === 'running')
                 cur = it;
@@ -485,15 +468,12 @@ export class Transcript {
             const lbl = this.label(cur).text;
             return lbl ? `${doing} · ${lbl}` : doing;
         }
-        if (last?.kind === 'thinking' && !last.done)
-            return '正在思考';
-        if (last?.kind === 'assistant')
-            return '正在回复';
+        if (last?.kind === 'thinking' && !last.done) return '正在思考';
+        if (last?.kind === 'assistant') return '正在回复';
         return '思考中';
     }
     refreshStatus() {
-        if (this.status.hidden)
-            return;
+        if (this.status.hidden) return;
         // 0.99.8：草稿卡在时，状态行跟着说"正在写入 xx"，不再停在主进程最后一次给的"思考中"
         const t = (this.draft ? '' : this.statusRaw) || this.liveLabel();
         if (this.statusText.textContent !== t)
@@ -599,7 +579,6 @@ export class Transcript {
         this.statusRaw = null;
     }
     /**
-     * 内部实现说明
      * 紧挨在状态行上面；只是预览——真正的步骤卡片出现、或这次模型调用结束就撤掉。原地更新文字，转圈动画不重启。
      */
     draft = null;
@@ -638,13 +617,11 @@ export class Transcript {
             this.el.insertBefore(el, this.status.parentNode === this.el ? this.status : null);
     }
     lastBlock() {
-        if (this.target !== this.el)
-            return this.target.lastElementChild;
+        if (this.target !== this.el) return this.target.lastElementChild;
         const last = this.el.lastElementChild;
         return last === this.status ? this.status.previousElementSibling : last;
     }
     /**
-     * 内部实现说明
      * 以前某一条的数据不对（旧版本存档、异常的工具结果）会让 add 抛出，打开会话时后面的内容全都不显示、看起来像白屏。
      * 现在这一条换成一行说明（可复制错误），其余照常显示；patch / 流式刷新同样兜住。
      */
@@ -681,8 +658,7 @@ export class Transcript {
             this.changeTs.push(it.ts);
         if (it.kind === 'assistant' || it.kind === 'user' || (it.kind === 'notice' && it.level === 'error'))
             this.actionRev++;
-        if (it.kind === 'tool' && it.parentId)
-            return this.addSub(it);
+        if (it.kind === 'tool' && it.parentId) return this.addSub(it);
         if (it.kind === 'tool' || it.kind === 'thinking') {
             this.addStep(it);
             if (!this.batching && this.target === this.el)
@@ -694,8 +670,7 @@ export class Transcript {
             queueMicrotask(() => { if (gen === this.gen) this.refreshStatus(); });
         }
         const el = this.render(it);
-        if (!el)
-            return;
+        if (!el) return;
         this.els.set(it.id, el);
         if (it.kind === 'notice' && appendRoutineNotice(this.lastBlock(), el, this.view === 'verbose'))
             return;
@@ -713,14 +688,11 @@ export class Transcript {
     }
     patchInner(id, patch) {
         const it = this.items.get(id);
-        if (!it)
-            return;
+        if (!it) return;
         Object.assign(it, patch);
         const el = this.els.get(id);
-        if (!el)
-            return;
-        if (it.kind === 'tool' && it.parentId)
-            return this.updateSub(it);
+        if (!el) return;
+        if (it.kind === 'tool' && it.parentId) return this.updateSub(it);
         if (it.kind === 'assistant' || it.kind === 'thinking') {
             this.pendingMd.delete(id);
             if (!this.pendingMd.size) this.cancelMdSchedule();
@@ -755,8 +727,7 @@ export class Transcript {
     /** 流式增量：数据已由调用方追加到 item 上（和会话状态共用同一个对象），这里只负责刷新显示 */
     delta(id, field) {
         const it = this.items.get(id);
-        if (!it)
-            return;
+        if (!it) return;
         if (field === 'progress' && it.kind === 'tool') {
             if (it.name === 'Computer' && !it.parentId) {
                 // A phase change updates the track and its caption together.
@@ -828,16 +799,13 @@ export class Transcript {
             clearTimeout(this.outTimer);
             this.outTimer = 0;
         }
-        if (!this.pendingOut.size)
-            return;
-        // 内部实现说明
+        if (!this.pendingOut.size) return;
         // auto-follow for that result without affecting the main transcript.
         const changes = [];
         for (const id of this.pendingOut) {
             const it = this.items.get(id);
             const out = this.els.get(id)?.querySelector('.live-out');
-            if (!out || it?.kind !== 'tool')
-                continue;
+            if (!out || it?.kind !== 'tool') continue;
             const text = it.name === 'Computer' ? computerStep(it).text : (it.progress ?? '').slice(-20000);
             const before = out.textContent;
             if (text !== before)
@@ -855,15 +823,13 @@ export class Transcript {
     /** 流式文字每帧最多刷新一次（rAF 或兜底定时器任一先到即刷新） */
     flushMd() {
         this.cancelMdSchedule();
-        if (!this.pendingMd.size)
-            return;
+        if (!this.pendingMd.size) return;
         const ids = [...this.pendingMd];
         this.pendingMd.clear();
         for (const id of ids) {
             const it = this.items.get(id);
             const el = this.els.get(id);
-            if (!it || !el)
-                continue;
+            if (!it || !el) continue;
             try {
                 this.flushOneMd(id, it, el);
             }
@@ -1051,8 +1017,7 @@ export class Transcript {
         const out = new Map();
         let acc = new Map();
         for (const it of this.items.values()) {
-            if (it.id === untilId)
-                break;
+            if (it.id === untilId) break;
             if (it.kind === 'changes') {
                 acc = new Map();
                 continue;
@@ -1144,15 +1109,13 @@ export class Transcript {
         const showHead = visible.length >= 3 || !g.open || this.view === 'summary';
         g.head.hidden = !showHead;
         g.el.classList.toggle('flat', !showHead);
-        if (!showHead)
-            return;
+        if (!showHead) return;
         const counts = new Map();
         let running = false;
         let errors = 0;
         let todos = 0;
         for (const i of its) {
-            if (i.kind !== 'tool')
-                continue;
+            if (i.kind !== 'tool') continue;
             if (i.status === 'running')
                 running = true;
             if (i.status === 'error' && !goalUnmet(i))
@@ -1193,14 +1156,11 @@ export class Transcript {
                 return { text: String(input.question ?? ''), code: false };
             case 'Browser': {
                 const a = String(input.action ?? '');
-                if (a === 'navigate')
-                    return { text: String(input.url ?? ''), code: true };
-                if (a === 'click')
-                    return { text: `[${input.ref}]`, code: true };
+                if (a === 'navigate') return { text: String(input.url ?? ''), code: true };
+                if (a === 'click') return { text: `[${input.ref}]`, code: true };
                 if (a === 'type')
                     return { text: `${JSON.stringify(String(input.text ?? '').slice(0, 60))} → [${input.ref}]${input.submit ? ' ⏎' : ''}`, code: true };
-                if (a === 'press')
-                    return { text: String(input.key ?? ''), code: true };
+                if (a === 'press') return { text: String(input.key ?? ''), code: true };
                 if (a === 'scroll')
                     return { text: input.direction === 'up' ? '向上' : '向下', code: false };
                 if (a === 'eval')
@@ -1218,15 +1178,12 @@ export class Transcript {
         if (this.view === 'verbose' && it.status !== 'running') {
             if ((it.name === 'Bash' || it.name === 'PowerShell') && (it.output || it.progress))
                 return true;
-            if (it.name === 'Task' || it.name === 'GoalCheck')
-                return true;
-            if (it.diff && it.diff.lines.length <= 200)
-                return true;
+            if (it.name === 'Task' || it.name === 'GoalCheck') return true;
+            if (it.diff && it.diff.lines.length <= 200) return true;
         }
         if (it.status === 'running' && (it.name === 'Bash' || it.name === 'PowerShell' || it.name === 'Task' || it.name === 'GoalCheck'))
             return true;
-        if (it.diff && it.diff.lines.length <= 60 && it.status === 'done')
-            return true;
+        if (it.diff && it.diff.lines.length <= 60 && it.status === 'done') return true;
         return it.name === 'AskUserQuestion';
     }
     renderRow(it) {
@@ -1356,8 +1313,7 @@ export class Transcript {
     refreshMeta(id) {
         const it = id ? this.items.get(id) : undefined;
         const row = id ? this.els.get(id) : undefined;
-        if (!it || it.kind !== 'tool' || !row)
-            return;
+        if (!it || it.kind !== 'tool' || !row) return;
         row.querySelector(':scope > .act-line > .meta')?.replaceWith(this.metaFor(it));
     }
     /** 状态变化时：只有最后一条错误显示“重试”，只有最后一条回答显示“重新生成” */
@@ -1367,8 +1323,7 @@ export class Transcript {
         this.idle = idle;
         this.failed = failed;
         const sig = `${idle ? 1 : 0}|${failed ? 1 : 0}|${this.actionRev}`;
-        if (sig === this.lastActionSig)
-            return;
+        if (sig === this.lastActionSig) return;
         this.lastActionSig = sig;
         const retry = [...this.el.querySelectorAll('.retry-btn')];
         retry.forEach((b, i) => (b.hidden = !(idle && failed && i === retry.length - 1)));
@@ -1489,8 +1444,7 @@ export class Transcript {
     /** 0.32：从活动面板跳回对话——展开所在的工具组 / 子 Agent 卡片，滚到这一行并闪一下。找不到返回 false */
     reveal(id, opts = {}) {
         const it = this.items.get(id);
-        if (!it)
-            return false;
+        if (!it) return false;
         const targetId = it.kind === 'tool' && it.parentId ? it.parentId : id;
         if (!this.els.has(targetId) && this.olderEnd > 0)
             this.loadOlderUntil(targetId);
@@ -1514,8 +1468,7 @@ export class Transcript {
             openGroup(id);
             el = this.els.get(id);
         }
-        if (!el)
-            return false;
+        if (!el) return false;
         const bundle = it.kind === 'notice' && el.closest('details.notice-bundle');
         if (bundle) bundle.open = true;
         el.scrollIntoView({ block: opts.block ?? 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
@@ -1557,8 +1510,7 @@ export class Transcript {
     /** 2.6.71：按用户提问轮次快速跳转（Alt+↑ 上一轮 / Alt+↓ 下一轮） */
     jumpTurn(dir = 1) {
         const ids = collectUserTurnIds(this.itemList);
-        if (!ids.length)
-            return { index: 0, total: 0, found: false };
+        if (!ids.length) return { index: 0, total: 0, found: false };
         if (this.turnCursor < 0 || this.turnCursor >= ids.length)
             this.turnCursor = dir >= 0 ? 0 : ids.length - 1;
         else
@@ -1588,8 +1540,7 @@ export class Transcript {
     /** 2.6.70：快速跳转到对话中的下一条 / 上一条报错或被拦截步骤（Alt+E / Alt+Shift+E） */
     jumpError(dir = 1) {
         const errs = collectTranscriptErrors(this.itemList);
-        if (!errs.length)
-            return { index: 0, total: 0, found: false };
+        if (!errs.length) return { index: 0, total: 0, found: false };
         if (this.errorCursor < 0 || this.errorCursor >= errs.length)
             this.errorCursor = dir >= 0 ? 0 : errs.length - 1;
         else
@@ -1616,8 +1567,7 @@ export class Transcript {
     revealStep(stepIndex) {
         const nodes = [...this.el.querySelectorAll(`.step-div[data-step-index="${CSS.escape(String(stepIndex))}"]`)];
         const el = nodes.at(-1);
-        if (!el)
-            return false;
+        if (!el) return false;
         el.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'instant' : 'smooth' });
         el.classList.remove('flash');
         void el.offsetWidth;
@@ -1635,8 +1585,7 @@ export class Transcript {
     updateSub(it) {
         this.refreshMeta(it.parentId);
         const el = this.el.querySelector(`.sub[data-id="${CSS.escape(it.id)}"]`);
-        if (!el)
-            return;
+        if (!el) return;
         const fresh = this.subLine(it);
         el.replaceWith(fresh);
         this.els.set(it.id, fresh);

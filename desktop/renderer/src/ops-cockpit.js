@@ -113,8 +113,7 @@ export function createOpsCockpit({ onContext, onArch, onTeam, onTrajectory } = {
             rk?.maxScore, sal?.savedTokensEst, spec?.revision, spec?.oraclePassed, spec?.oracleTotal, spec?.pendingChecks,
             spec?.passedChecks, spec?.staleChecks, spec?.recentChecks,
         ]);
-        if (sig === lastSig && !el.hidden)
-            return;
+        if (sig === lastSig && !el.hidden) return;
         lastSig = sig;
         el.hidden = false;
         el.classList.toggle('is-collapsed', collapsed);

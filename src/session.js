@@ -13,16 +13,12 @@ export function newSessionId() {
 }
 export function titleOf(messages) {
     for (const m of messages) {
-        if (m.role !== 'user' || m.kind)
-            continue;
-        if (m.meta?.step)
-            return titleText(`${m.meta.step.workflow}：${m.meta.step.display}`);
-        if (m.meta?.display)
-            return titleText(m.meta.display);
+        if (m.role !== 'user' || m.kind) continue;
+        if (m.meta?.step) return titleText(`${m.meta.step.workflow}：${m.meta.step.display}`);
+        if (m.meta?.display) return titleText(m.meta.display);
         // 跳过系统附带的说明（以 [ 开头）和工具结果
         const t = m.content.find(b => b.type === 'text' && !b.text.startsWith('['));
-        if (t?.text)
-            return titleText(t.text);
+        if (t?.text) return titleText(t.text);
     }
     return '(空会话)';
 }
@@ -55,8 +51,7 @@ export function titleText(raw) {
     return body.slice(0, 60);
 }
 function isWorkflowRun(run) {
-    if (!run || typeof run !== 'object' || Array.isArray(run))
-        return false;
+    if (!run || typeof run !== 'object' || Array.isArray(run)) return false;
     const wf = run.workflow;
     return !!wf && typeof wf === 'object' && !Array.isArray(wf)
         && typeof wf.id === 'string' && !!wf.id.trim()
@@ -97,8 +92,7 @@ function prepareSessionOut(s) {
 }
 export function saveSession(s) {
     const out = prepareSessionOut(s);
-    if (!out)
-        return;
+    if (!out) return;
     writeEpochs.set(s.id, (writeEpochs.get(s.id) ?? 0) + 1);
     fs.mkdirSync(PATHS.sessions, { recursive: true });
     const file = path.join(PATHS.sessions, `${s.id}.json`);
@@ -122,8 +116,7 @@ export function saveSession(s) {
  */
 export function saveSessionAsync(s) {
     const out = prepareSessionOut(s);
-    if (!out)
-        return Promise.resolve();
+    if (!out) return Promise.resolve();
     const epoch = (writeEpochs.get(s.id) ?? 0) + 1;
     writeEpochs.set(s.id, epoch);
     const json = JSON.stringify(out);
@@ -131,8 +124,7 @@ export function saveSessionAsync(s) {
     const tmp = `${file}.${epoch}.tmp`;
     const prev = asyncWriteChains.get(s.id) ?? Promise.resolve();
     const next = prev.catch(() => { }).then(async () => {
-        if (writeEpochs.get(s.id) !== epoch)
-            return;
+        if (writeEpochs.get(s.id) !== epoch) return;
         await fs.promises.mkdir(PATHS.sessions, { recursive: true });
         await fs.promises.writeFile(tmp, json);
         if (writeEpochs.get(s.id) !== epoch) {
@@ -159,31 +151,26 @@ export function saveSessionAsync(s) {
     return tracked;
 }
 /**
- * 内部实现说明
  * 数字原样；纯数字字符串、ISO 日期字符串解析；其他（null、"abc"、NaN、负数）用 fallback。
  * 以前会话文件里的 updated 是字符串或缺失时，侧栏出“NaN 年 NaN 月”“NaNmo”，排序也乱（今天的会话排到最底下）。
  */
 export function toMs(v, fallback) {
-    if (typeof v === 'number')
-        return Number.isFinite(v) && v > 0 ? v : fallback;
+    if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : fallback;
     if (typeof v === 'string' && v.trim()) {
         const t = v.trim();
         const n = /^\d{10,16}$/.test(t) ? Number(t) : Date.parse(t);
-        if (Number.isFinite(n) && n > 0)
-            return n;
+        if (Number.isFinite(n) && n > 0) return n;
     }
     return fallback;
 }
 /** 读进来的会话：会话级 updated / created 规整成数字（坏了用文件修改时间），消息上的坏时间戳去掉（UI 对缺失本来就有处理） */
 export function normalizeSessionTimes(s, fileMtimeMs = Date.now()) {
-    if (!s || typeof s !== 'object')
-        return s;
+    if (!s || typeof s !== 'object') return s;
     s.updated = toMs(s.updated, Math.round(fileMtimeMs));
     s.created = toMs(s.created, s.updated);
     if (Array.isArray(s.messages))
         for (const m of s.messages) {
-            if (!m || typeof m !== 'object' || m.ts === undefined)
-                continue;
+            if (!m || typeof m !== 'object' || m.ts === undefined) continue;
             const t = toMs(m.ts, undefined);
             if (t === undefined)
                 delete m.ts;
@@ -243,16 +230,13 @@ export function loadSessionForPeek(id) {
 export function takeSession(id) {
     const h = handoff.get(id);
     handoff.delete(id);
-    if (h && Date.now() - h.at < HANDOFF_MS && h.stamp === stampOf(id))
-        return h.data;
+    if (h && Date.now() - h.at < HANDOFF_MS && h.stamp === stampOf(id)) return h.data;
     return loadSession(id);
 }
 /** 同一个项目：同一台机器上的同一个目录 */
 export function sameProject(a, b) {
-    if ((a.host ?? '') !== (b.host ?? ''))
-        return false;
-    if (a.host)
-        return a.cwd === b.cwd;
+    if ((a.host ?? '') !== (b.host ?? '')) return false;
+    if (a.host) return a.cwd === b.cwd;
     const left = path.resolve(a.cwd);
     const right = path.resolve(b.cwd);
     // Match normal Windows filesystem semantics; remote paths remain exact.
@@ -266,8 +250,7 @@ function savedTitle(s) {
         return s.title;
     try {
         const fresh = titleOf([...(s.archived ?? []), ...(s.messages ?? [])]);
-        if (fresh && fresh !== '(空会话)')
-            return fresh;
+        if (fresh && fresh !== '(空会话)') return fresh;
     }
     catch { }
     return titleText(s.title);
@@ -294,8 +277,7 @@ const INDEX_FILE = () => path.join(PATHS.home, 'sessions-index.json');
 let indexLoaded = false;
 let indexTimer;
 function loadIndex() {
-    if (indexLoaded)
-        return;
+    if (indexLoaded) return;
     indexLoaded = true;
     let cleaned = false;
     try {
@@ -318,8 +300,7 @@ function loadIndex() {
 }
 /** 缓存有变化：2 秒后写回索引文件（合并多次变化） */
 function persistIndexSoon() {
-    if (indexTimer)
-        return;
+    if (indexTimer) return;
     indexTimer = setTimeout(() => {
         indexTimer = undefined;
         try {
@@ -375,8 +356,7 @@ export function listSessions(cwd, limit = 20, host, includeIds = []) {
         catch {
             continue;
         }
-        if (cwd && !sameProject(c.meta, { cwd, host }))
-            continue;
+        if (cwd && !sameProject(c.meta, { cwd, host })) continue;
         out.push({ ...c.meta });
     }
     if (changed)
@@ -384,7 +364,6 @@ export function listSessions(cwd, limit = 20, host, includeIds = []) {
     return out.sort((a, b) => (toMs(b.updated, 0) - toMs(a.updated, 0))).slice(0, limit);
 }
 /**
- * 内部实现说明
  * 确定性判断一条已保存会话是否处于“上次运行被中断 / 等待工具完成 / 持续目标仍未收尾”的可续跑状态。
  * 绝不自动发请求，只返回结构化诊断供界面或启动恢复提示用户显式确认继续。
  */
@@ -397,11 +376,9 @@ export function detectSessionInterruption(session) {
     // 2.7.1：同时读取实际持久化的 subArtifacts 与兼容字段 subagents（按 id 去重），并识别 v2.7.0 awaiting_user 待细化子 Agent
     const subById = new Map();
     for (const src of [session.subagents, session.subArtifacts]) {
-        if (!Array.isArray(src))
-            continue;
+        if (!Array.isArray(src)) continue;
         for (const sa of src) {
-            if (!sa || typeof sa !== 'object')
-                continue;
+            if (!sa || typeof sa !== 'object') continue;
             const k = sa.id || sa.callId || `idx_${subById.size}`;
             subById.set(k, sa);
         }
@@ -474,14 +451,11 @@ function recoveryRow(s, updated, info) {
 export function findInterruptedSessions(sessions, { now = Date.now(), maxAgeMs = 48 * 3600_000, limit = 10 } = {}) {
     const out = [];
     for (const s of Array.isArray(sessions) ? sessions : []) {
-        if (!s || s.archivedAt)
-            continue;
+        if (!s || s.archivedAt) continue;
         const updated = toMs(s.updated, 0);
-        if (maxAgeMs > 0 && updated > 0 && (now - updated) > maxAgeMs)
-            continue;
+        if (maxAgeMs > 0 && updated > 0 && (now - updated) > maxAgeMs) continue;
         const info = detectSessionInterruption(s);
-        if (!info.interrupted)
-            continue;
+        if (!info.interrupted) continue;
         out.push(recoveryRow(s, updated, info));
     }
     return out.sort((a, b) => b.updated - a.updated).slice(0, limit);

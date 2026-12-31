@@ -1,6 +1,5 @@
 /**
  * 2.7.0：交互式子 Agent 直接对话抽屉（主 Agent 派发 → 用户直接与子 Agent 多轮对话细化需求 → 一键同步回主 Agent）。
- * 内部实现说明
  */
 import { call } from './api.js';
 import { fmtMs, h, icon } from './dom.js';
@@ -33,8 +32,7 @@ export function statusMeta(status) {
 }
 
 export function fallbackFromTaskItem(it) {
-    if (!it || typeof it !== 'object')
-        return null;
+    if (!it || typeof it !== 'object') return null;
     const inp = it.input ?? {};
     const outId = it.agentId || String(it.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || inp.resume || '';
     return {
@@ -54,8 +52,7 @@ export function fallbackFromTaskItem(it) {
 }
 
 function fmtClock(ts) {
-    if (!Number.isFinite(ts) || ts <= 0)
-        return '';
+    if (!Number.isFinite(ts) || ts <= 0) return '';
     try {
         return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
     }
@@ -306,8 +303,7 @@ export class SubagentChatDrawer {
     }
 
     upsertAgentMeta(meta) {
-        if (!meta?.id)
-            return;
+        if (!meta?.id) return;
         const idx = this.agents.findIndex(a => a.id === meta.id || (meta.callId && a.callId === meta.callId));
         if (idx >= 0)
             this.agents[idx] = { ...this.agents[idx], ...meta };
@@ -316,18 +312,15 @@ export class SubagentChatDrawer {
     }
 
     matchesActive(ev) {
-        if (!this.activeMeta || !ev)
-            return false;
-        if (ev.agentId && ev.agentId === this.activeMeta.id)
-            return true;
+        if (!this.activeMeta || !ev) return false;
+        if (ev.agentId && ev.agentId === this.activeMeta.id) return true;
         if (ev.callId && (ev.callId === this.activeMeta.callId || this.activeMeta.callIds?.includes(ev.callId)))
             return true;
         return false;
     }
 
     onEvent(ev) {
-        if (!ev || ev.sid !== this.sid)
-            return;
+        if (!ev || ev.sid !== this.sid) return;
         if (ev.kind === 'meta' && ev.meta) {
             this.upsertAgentMeta(ev.meta);
             if (this.matchesActive(ev)) {
@@ -352,8 +345,7 @@ export class SubagentChatDrawer {
             }
             return;
         }
-        if (!this.isOpen)
-            return;
+        if (!this.isOpen) return;
         if (ev.kind === 'item') {
             if (!ev.item?.id || this.rows.has(ev.item.id)) return;
             const stick = this.isNearBottom();
@@ -665,8 +657,7 @@ export class SubagentChatDrawer {
     }
 
     renderItem(it) {
-        if (!it)
-            return null;
+        if (!it) return null;
         switch (it.kind) {
             case 'delegate':
                 return h('div', { class: 'sc-msg is-delegate', 'data-id': it.id },
@@ -803,8 +794,7 @@ export class SubagentChatDrawer {
     }
 
     async stopActive() {
-        if (!this.sid || !this.activeMeta)
-            return;
+        if (!this.sid || !this.activeMeta) return;
         try {
             await this.invoke('subagent.stop', this.sid, this.activeMeta.id);
             toast('已停止当前子 Agent（上下文已保留，可继续对话）', 'info', 2200);
@@ -842,8 +832,7 @@ export class SubagentChatDrawer {
     }
 
     async copyMarkdown() {
-        if (!this.sid || !this.activeMeta)
-            return;
+        if (!this.sid || !this.activeMeta) return;
         try {
             const md = await this.invoke('subagent.markdown', this.sid, this.activeMeta.id);
             copyText(md);

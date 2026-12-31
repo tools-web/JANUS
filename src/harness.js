@@ -211,16 +211,12 @@ const HINTS = [
     },
 ];
 export function errorHint(toolName, text, p = {}) {
-    if (!text)
-        return undefined;
+    if (!text) return undefined;
     const t = text.length > 6000 ? `${text.slice(0, 3000)}\n${text.slice(-3000)}` : text;
     for (const h of HINTS) {
-        if (h.shell && !p.shell)
-            continue;
-        if (h.toolRe && !h.toolRe.test(String(toolName || '')))
-            continue;
-        if (typeof h.match === 'function' ? h.match(t, p) : h.re.test(t))
-            return h.hint(p);
+        if (h.shell && !p.shell) continue;
+        if (h.toolRe && !h.toolRe.test(String(toolName || ''))) continue;
+        if (typeof h.match === 'function' ? h.match(t, p) : h.re.test(t)) return h.hint(p);
     }
     return undefined;
 }
@@ -231,8 +227,7 @@ export function errorHint(toolName, text, p = {}) {
 export function isBenignShellProbeExit1(command, text) {
     const cmd = String(command ?? '').trim();
     const out = String(text ?? '');
-    if (!cmd || !/\bExit code:\s*1\b/.test(out))
-        return false;
+    if (!cmd || !/\bExit code:\s*1\b/.test(out)) return false;
     if (/(?:Traceback \(most recent|SyntaxError|IndentationError|command not found|is not recognized|Permission denied|Access is denied|timed out|Segmentation fault|ENOENT|No such file or directory)/i.test(out))
         return false;
     if (/\bfor\s+\w+\s+in\b[\s\S]*\[\s+-[a-zA-Z]\s+[^\]]+\]\s*&&[\s\S]*\bdone\s*$/.test(cmd))
@@ -242,8 +237,7 @@ export function isBenignShellProbeExit1(command, text) {
 }
 /** 用户拒绝、hook 拦下、重复调用被跳过、子 Agent 到时/手动停止收口这类“非工具报错”不计入连续出错连击 */
 export function countsAsFailure(text, command = '') {
-    if (command && isBenignShellProbeExit1(command, text))
-        return false;
+    if (command && isBenignShellProbeExit1(command, text)) return false;
     return !/^(The user (rejected|denied)|A PreToolUse hook blocked|This call is blocked by a deny rule|Not run: this exact call|Interrupted by user|Skipped: the user rejected)/.test(text || '')
         && !/\(status:\s*(?:timeout|stopped)\)/.test(text || '');
 }

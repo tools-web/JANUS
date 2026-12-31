@@ -124,8 +124,7 @@ export class AgentFlowMachine {
     }
 
     _transition(nextPhase, trigger, now) {
-        if (nextPhase === this.phase)
-            return;
+        if (nextPhase === this.phase) return;
         this.transitions.push({
             from: this.phase,
             to: nextPhase,
@@ -312,8 +311,7 @@ export class AgentFlowMachine {
 
     /** 生成零 LLM 成本的结构化跨窗口交接蓝图（Shift-Handoff Ledger） */
     buildShiftHandoffText() {
-        if (this.totalSteps === 0 && this.modifiedFiles.size === 0)
-            return '';
+        if (this.totalSteps === 0 && this.modifiedFiles.size === 0) return '';
         const snap = this.snapshot();
         const lines = [
             `Current Phase: ${snap.phase} (steps=${snap.totalSteps}, verifyGate=${snap.verificationGate}${snap.lastVerifyCommand ? `, lastCheck=\`${snap.lastVerifyCommand}\`` : ''})`,

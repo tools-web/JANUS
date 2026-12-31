@@ -1,5 +1,4 @@
 // 2.11.0：Prompt Cache 分层断层根因追踪器与 TTL-Aware 空闲微压缩判定（零 LLM 调用，零原文留存）。
-// 内部实现说明
 //   model -> effort -> systemBase -> tools (逐工具指纹，精确定位增删改工具名) -> systemSuffix -> message prefix head -> TTL
 // 1. 每次请求前用 12 位 SHA-256 摘要对比上一轮，精确归因静默缓存击穿；
 // 2. 云端会话闲置超过 ephemeral cache TTL（默认 5m，可配置 '1h'）时，上游缓存已自然失效，
@@ -12,17 +11,13 @@ const MIN_BREAK_BASE_TOKENS = 2048;
 
 /** 解析 promptCacheTtl 配置（'5m' | '1h' | 毫秒数），非法值回退 5 分钟 */
 export function parseCacheTtlMs(raw) {
-    if (raw === '1h' || raw === '60m' || raw === 3600)
-        return ONE_HOUR_CACHE_TTL_MS;
-    if (raw === '5m' || raw === 300)
-        return DEFAULT_CACHE_TTL_MS;
+    if (raw === '1h' || raw === '60m' || raw === 3600) return ONE_HOUR_CACHE_TTL_MS;
+    if (raw === '5m' || raw === 300) return DEFAULT_CACHE_TTL_MS;
     const n = Number(raw);
-    if (Number.isFinite(n) && n >= 30_000 && n <= 24 * 3600_000)
-        return Math.round(n);
+    if (Number.isFinite(n) && n >= 30_000 && n <= 24 * 3600_000) return Math.round(n);
     return DEFAULT_CACHE_TTL_MS;
 }
 
-/** 内部实现说明 */
 export function anthropicCacheControl(ttl, droppedTtl = false) {
     if (!droppedTtl && (ttl === '1h' || ttl === '60m' || ttl === 3600 || ttl === ONE_HOUR_CACHE_TTL_MS))
         return { type: 'ephemeral', ttl: '1h' };
@@ -143,8 +138,7 @@ export class PromptCacheTracker {
     isIdleExpired({ isLocal = false, ttlMs, now = Date.now() } = {}) {
         const ttl = ttlMs !== undefined ? parseCacheTtlMs(ttlMs) : this.ttlMs;
         this.ttlMs = ttl;
-        if (isLocal || !this.lastResponseAt)
-            return { expired: false, idleMs: 0, ttlMs: ttl };
+        if (isLocal || !this.lastResponseAt) return { expired: false, idleMs: 0, ttlMs: ttl };
         const idleMs = Math.max(0, now - this.lastResponseAt);
         return { expired: idleMs > ttl, idleMs, ttlMs: ttl };
     }

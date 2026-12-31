@@ -50,8 +50,7 @@ function clip(s, max = 300) {
 }
 
 function normalizeTargetFiles(files) {
-    if (!Array.isArray(files))
-        return [];
+    if (!Array.isArray(files)) return [];
     const seen = new Set();
     const out = [];
     for (const raw of files) {
@@ -59,12 +58,10 @@ function normalizeTargetFiles(files) {
         if (!name) continue;
         const clean = path.posix.normalize(name).slice(0, 180);
         const key = clean.toLowerCase();
-        if (seen.has(key))
-            continue;
+        if (seen.has(key)) continue;
         seen.add(key);
         out.push(clean);
-        if (out.length >= 20)
-            break;
+        if (out.length >= 20) break;
     }
     return out;
 }
@@ -159,8 +156,7 @@ export function teamTemplatesPath(home = PATHS.home) {
 export function listTeamTemplates(home = PATHS.home) {
     try {
         const fp = teamTemplatesPath(home);
-        if (!fs.existsSync(fp))
-            return [];
+        if (!fs.existsSync(fp)) return [];
         const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
         return Array.isArray(raw) ? raw.filter(t => t && typeof t === 'object' && typeof t.id === 'string' && Array.isArray(t.members)) : [];
     }
@@ -171,12 +167,10 @@ export function listTeamTemplates(home = PATHS.home) {
 
 export function saveTeamTemplate(tpl = {}, home = PATHS.home) {
     const cleanName = redactSecrets(clip(tpl.name || '', 60)).text;
-    if (!cleanName)
-        throw new Error('团队模板名称不能为空');
+    if (!cleanName) throw new Error('团队模板名称不能为空');
     const cleanId = labelId(tpl.id || cleanName.toLowerCase()) || `tpl-${Date.now().toString(36)}`;
     const members = roster(Array.isArray(tpl.members) ? tpl.members.slice(0, 16) : [], 'fast');
-    if (!members.length)
-        throw new Error('团队模板至少需要 1 名队员');
+    if (!members.length) throw new Error('团队模板至少需要 1 名队员');
     const tasks = (Array.isArray(tpl.tasks) ? tpl.tasks : []).slice(0, 40).map((t, idx) => ({
         id: String(t.id || `T${idx + 1}`).trim(),
         title: redactSecrets(clip(t.title || `任务 ${idx + 1}`, 160)).text,
@@ -205,12 +199,10 @@ export function saveTeamTemplate(tpl = {}, home = PATHS.home) {
 
 export function deleteTeamTemplate(id, home = PATHS.home) {
     const cleanId = String(id || '').trim();
-    if (!cleanId)
-        return false;
+    if (!cleanId) return false;
     const all = listTeamTemplates(home);
     const next = all.filter(x => x.id !== cleanId);
-    if (next.length === all.length)
-        return false;
+    if (next.length === all.length) return false;
     atomicWriteJson(teamTemplatesPath(home), next);
     return true;
 }
@@ -314,8 +306,7 @@ export class AgentTeam {
 
     _load() {
         try {
-            if (!fs.existsSync(this.filePath))
-                return;
+            if (!fs.existsSync(this.filePath)) return;
             const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
             if (parsed && typeof parsed === 'object') {
                 this.state = {
@@ -335,8 +326,7 @@ export class AgentTeam {
     _save() {
         this.#revision = this.#counts = undefined;
         this.state.updatedAt = Date.now();
-        if (!this.persist)
-            return;
+        if (!this.persist) return;
         try {
             atomicWriteJson(this.filePath, this.state);
         }
@@ -344,8 +334,7 @@ export class AgentTeam {
     }
 
     subscribe(fn, { withSnapshot = true } = {}) {
-        if (typeof fn !== 'function')
-            return () => { };
+        if (typeof fn !== 'function') return () => { };
         this.listeners.set(fn, withSnapshot);
         return () => this.listeners.delete(fn);
     }
@@ -412,8 +401,7 @@ export class AgentTeam {
     }
 
     dissolveTeam(reason = '') {
-        if (!this.state.active)
-            return this.snapshot();
+        if (!this.state.active) return this.snapshot();
         this.state.active = false;
         this.state.autoAdvance = false;
         for (const t of this.state.tasks) this._invalidateAssignment(t);
@@ -496,8 +484,7 @@ export class AgentTeam {
     /** 2.42.0：生成文本版 DAG 波次拓扑图（用于 CLI /team waves 与纯文本汇报） */
     renderWaveTopologyText() {
         const snap = this.snapshot();
-        if (!snap.tasks.length)
-            return '当前共享任务板暂无任务节点。';
+        if (!snap.tasks.length) return '当前共享任务板暂无任务节点。';
         const byId = new Map(snap.tasks.map(t => [t.id, t]));
         const lines = [
             `协作团队「${snap.name || '未命名'}」DAG 波次拓扑（关键路径 ${snap.dag.criticalPathDepth} 层 · 进度 ${snap.stats.completed}/${snap.stats.total} · ${snap.stats.progressPct}%${snap.autoAdvance ? ' · ⚡全自动波次' : ''}）`,
@@ -521,8 +508,7 @@ export class AgentTeam {
 
     setMemberStatus(memberId, patch = {}) {
         const m = memberFor(this.state.members, memberId);
-        if (!m)
-            return null;
+        if (!m) return null;
         let metaChanged = false;
         if (patch.status)
             m.status = String(patch.status);
@@ -563,8 +549,7 @@ export class AgentTeam {
         if (!this.state.active)
             this.createTeam({ name: '多智能体协作团队', preset: 'fullstack-dev' });
         const cleanName = String(name || id || '').trim();
-        if (!cleanName)
-            throw new Error('队员名称不能为空');
+        if (!cleanName) throw new Error('队员名称不能为空');
         const [member] = roster([{ id: id || cleanName.toLowerCase(), name: cleanName, role, agentType, model, effort }], 'fast', Date.now());
         if (this.state.members.some(m => m.id === member.id))
             throw new Error(`队员 ID "${member.id}" 已存在`);
@@ -681,17 +666,14 @@ export class AgentTeam {
     wouldCreateCycle(taskId, blockedBy = []) {
         const deps = dependencies(blockedBy);
         if (!deps.length) return false;
-        if (deps.includes(taskId))
-            return true;
+        if (deps.includes(taskId)) return true;
         // 若 taskId 依赖 dep，则如果从任意 dep 沿既有 blockedBy 边能回到 taskId，就构成环
         const visited = new Set();
         const stack = [...deps];
         while (stack.length) {
             const cur = stack.pop();
-            if (cur === taskId)
-                return true;
-            if (visited.has(cur))
-                continue;
+            if (cur === taskId) return true;
+            if (visited.has(cur)) continue;
             visited.add(cur);
             const node = this.getTask(cur);
             if (node?.blockedBy?.length) {
@@ -744,8 +726,7 @@ export class AgentTeam {
             if (t.status !== 'in_progress' || this.assignments.get(t)?.version === t.version)
                 continue;
             const lastBeat = t.updatedAt || t.startedAt || 0;
-            if (!lastBeat || now - lastBeat < cutoff)
-                continue;
+            if (!lastBeat || now - lastBeat < cutoff) continue;
             const prevOwner = t.owner || 'unknown';
             this._transition(t, 'pending', now);
             reaped.push({ taskId: t.id, title: t.title, prevOwner, idleMs: now - lastBeat });
@@ -766,8 +747,7 @@ export class AgentTeam {
     }
 
     getBlockedReasons(task) {
-        if (!task?.blockedBy?.length)
-            return [];
+        if (!task?.blockedBy?.length) return [];
         return task.blockedBy.filter(depId => this.#graph.nodes.get(depId)?.task.status !== 'completed');
     }
 
@@ -975,8 +955,7 @@ export class AgentTeam {
     /** 2.40.0：一键重置失败/阻塞任务为 pending，方便重新认领与派发 */
     retryTask(taskId, { reason = '', expectedVersion } = {}) {
         const task = this._checkedTask(taskId, expectedVersion);
-        if (task.status === 'completed')
-            throw new Error(`任务 "${task.id}" 已完成，无需重试`);
+        if (task.status === 'completed') throw new Error(`任务 "${task.id}" 已完成，无需重试`);
         if (reason) task.reviewNote = clip(reason, 300);
         this._transition(task, 'pending');
         this._save();
@@ -1110,8 +1089,7 @@ export class AgentTeam {
 
     sendMessage({ from = 'captain', to = 'all', kind = 'info', content = '', taskId = '' } = {}) {
         const clean = redactSecrets(String(content ?? '').trim()).text;
-        if (!clean)
-            throw new Error('邮箱消息内容不能为空');
+        if (!clean) throw new Error('邮箱消息内容不能为空');
         const msg = {
             id: `M${this.state.messages.length + 1}-${Math.random().toString(36).slice(2, 6)}`,
             from: String(from || 'captain').trim(),
@@ -1176,8 +1154,7 @@ export class AgentTeam {
     }
 
     advanceRalph(opts = {}) {
-        if (!this.state.ralph)
-            throw new Error('当前会话未初始化 Ralph 迭代循环，请先执行 ralph_init');
+        if (!this.state.ralph) throw new Error('当前会话未初始化 Ralph 迭代循环，请先执行 ralph_init');
         advanceRalphState(this.state.ralph, opts);
         this._save();
         const r = this.state.ralph;
@@ -1196,8 +1173,7 @@ export class AgentTeam {
     }
 
     stopRalph(reason = '用户手动停止') {
-        if (!this.state.ralph)
-            return null;
+        if (!this.state.ralph) return null;
         this.state.ralph.status = 'stopped';
         this.state.ralph.finishedAt = Date.now();
         this._save();
@@ -1263,8 +1239,7 @@ export class AgentTeam {
     }
 
     renderBoardPrompt({ memberId = 'captain', maxTasks = 24, snapshot: snap = this.snapshot(), offset } = {}) {
-        if (!snap.active && !snap.tasks.length && !snap.ralph)
-            return '';
+        if (!snap.active && !snap.tasks.length && !snap.ralph) return '';
         const lines = [];
         const page = Number.isSafeInteger(offset) && offset >= 0;
         if (snap.active && !page) {

@@ -23,7 +23,6 @@ export const clearedNote = (file, id, gist) => `[Cleared to save context${gist ?
 /**
  * 0.99.2：同一批清理里，只有第一条带完整说明（归档路径 + Recall 用法），其余只留提要和 id。
  * 以前每条都带 ~270 字的同样说明，长会话里几百条占位光说明就上万 token、每次请求都重发；
- * 内部实现说明
  * Recall 不指定文件时会在会话里出现过的所有归档里按 id 找，所以省掉路径也取得回来。
  */
 export const compactClearedNote = (id, gist) => `[Cleared${gist ? `: ${gist}` : ''} · Recall id "${id}"]`;
@@ -35,14 +34,11 @@ export function archivePathsIn(messages) {
     const out = [];
     const re = /(?:Full original|Full output) saved in (.+?) under "=== /g;
     for (const m of messages ?? []) {
-        if (m?.role !== 'user' || !Array.isArray(m.content))
-            continue;
+        if (m?.role !== 'user' || !Array.isArray(m.content)) continue;
         for (const b of m.content) {
-            if (b?.type !== 'tool_result')
-                continue;
+            if (b?.type !== 'tool_result') continue;
             const t = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.filter(x => x?.type === 'text').map(x => x.text).join('\n') : '';
-            if (!t.includes(' saved in '))
-                continue;
+            if (!t.includes(' saved in ')) continue;
             for (const hit of t.matchAll(re))
                 if (!out.includes(hit[1]))
                     out.push(hit[1]);
@@ -53,18 +49,14 @@ export function archivePathsIn(messages) {
 const isMasked = (t) => /\[\.\.\.\s*\d+\s*chars masked\b/.test(t);
 /** Unicode surrogate-pair safe prefix/suffix slicing (aligned with dsh compaction-tool-result-pruner). */
 function safeHead(s, max) {
-    if (max <= 0)
-        return '';
-    if (s.length <= max)
-        return s;
+    if (max <= 0) return '';
+    if (s.length <= max) return s;
     const c = s.charCodeAt(max - 1);
     return s.slice(0, c >= 0xd800 && c <= 0xdbff ? max - 1 : max);
 }
 function safeTail(s, max) {
-    if (max <= 0)
-        return '';
-    if (s.length <= max)
-        return s;
+    if (max <= 0) return '';
+    if (s.length <= max) return s;
     let start = s.length - max;
     const c = s.charCodeAt(start);
     if (c >= 0xdc00 && c <= 0xdfff)
@@ -92,7 +84,6 @@ export function textTokens(s) {
     return cjk + (s.length - cjk) / 3.5;
 }
 const LANDMARK_FLAG_RE = /\b[A-Za-z0-9_-]{2,20}\{[\x21-\x7e]{4,160}\}/g;
-/** 内部实现说明 */
 export function landmark(text) {
     const t = String(text ?? '');
     const lines = t.split('\n');
@@ -115,16 +106,12 @@ export function landmark(text) {
 }
 const IMAGE_TOKENS = 1500;
 function blockTokens(b) {
-    if (b.type === 'text')
-        return textTokens(b.text);
+    if (b.type === 'text') return textTokens(b.text);
     if (b.type === 'tool_result')
         return textTokens(resultText(b.content)) + (typeof b.content === 'string' ? 0 : b.content.filter(x => x.type === 'image').length * IMAGE_TOKENS);
-    if (b.type === 'tool_use')
-        return textTokens(JSON.stringify(b.input ?? {}));
-    if (b.type === 'image')
-        return IMAGE_TOKENS;
-    if (b.type === 'thinking')
-        return textTokens(b.thinking ?? '');
+    if (b.type === 'tool_use') return textTokens(JSON.stringify(b.input ?? {}));
+    if (b.type === 'image') return IMAGE_TOKENS;
+    if (b.type === 'thinking') return textTokens(b.thinking ?? '');
     return 70;
 }
 /** 粗略估算 token 数（只在没有服务端用量时用：压缩后、切分保留部分时） */
@@ -149,20 +136,15 @@ export function clearCandidates(messages, keep = KEEP_RECENT_GROUPS) {
     // 一条带工具结果的 user 消息算一组（对应模型一次发出的那批工具调用）
     const groups = [];
     for (const m of messages) {
-        if (m.role !== 'user')
-            continue;
+        if (m.role !== 'user') continue;
         const g = [];
         m.content.forEach((b, i) => {
-            if (b.type !== 'tool_result' || b.is_error)
-                return;
+            if (b.type !== 'tool_result' || b.is_error) return;
             const name = names.get(b.tool_use_id) ?? '';
-            if (!CLEARABLE.has(name) && !name.startsWith('mcp__'))
-                return;
-            if (typeof b.content !== 'string' && b.content.some(x => x.type === 'image'))
-                return;
+            if (!CLEARABLE.has(name) && !name.startsWith('mcp__')) return;
+            if (typeof b.content !== 'string' && b.content.some(x => x.type === 'image')) return;
             const text = resultText(b.content);
-            if (isCleared(text) || text.length < MIN_CLEAR_CHARS)
-                return;
+            if (isCleared(text) || text.length < MIN_CLEAR_CHARS) return;
             g.push({ m, i, id: b.tool_use_id, name, text });
         });
         if (g.length)
@@ -205,7 +187,6 @@ export function microcompact(messages, keep = KEEP_RECENT_GROUPS, file, items = 
     return { cleared, savedChars };
 }
 /**
- * 内部实现说明
  * 仅挑出较早且超过 thresholdChars 的大段工具输出（不含已折叠/已清理项），保留首尾关键内容、折叠中间冗余段。
  */
 export function maskCandidates(messages, keep = KEEP_RECENT_GROUPS, thresholdChars = 8192) {
@@ -215,25 +196,20 @@ const MIDDLE_SIGNAL_RE = /(?:^|\s)(?:FAIL(?:ED)?\b|✖|✗|Error:|TypeError:|Ref
 
 /** 2.48.0：从即将被 Tier-1 掩码折叠的中间段提取高信号报错/断言/Flag 证据行，防上下文失忆 */
 export function extractPreservedMiddleSignals(middle, { maxLines = 8, maxChars = 900 } = {}) {
-    if (typeof middle !== 'string' || !middle.trim())
-        return '';
+    if (typeof middle !== 'string' || !middle.trim()) return '';
     const kept = [];
     const seen = new Set();
     let total = 0;
     for (const raw of middle.split('\n')) {
         const line = raw.trim();
-        if (!line || line.length < 4 || !MIDDLE_SIGNAL_RE.test(line))
-            continue;
+        if (!line || line.length < 4 || !MIDDLE_SIGNAL_RE.test(line)) continue;
         const clipped = line.length > 160 ? `${line.slice(0, 157)}…` : line;
-        if (seen.has(clipped))
-            continue;
-        if (total + clipped.length + 2 > maxChars && kept.length > 0)
-            break;
+        if (seen.has(clipped)) continue;
+        if (total + clipped.length + 2 > maxChars && kept.length > 0) break;
         seen.add(clipped);
         kept.push(clipped);
         total += clipped.length + 2;
-        if (kept.length >= maxLines)
-            break;
+        if (kept.length >= maxLines) break;
     }
     return kept.length ? `\n[Preserved key signals from omitted middle:]\n${kept.map(l => `  ${l}`).join('\n')}` : '';
 }
@@ -246,8 +222,7 @@ export function maskObservations(messages, { keep = KEEP_RECENT_GROUPS, threshol
     let masked = 0;
     let savedChars = 0;
     for (const { m, i, id, text } of targets) {
-        if (text.length <= headChars + tailChars + 200)
-            continue;
+        if (text.length <= headChars + tailChars + 200) continue;
         const head = safeHead(text, headChars);
         const tail = safeTail(text, tailChars);
         const middle = text.slice(head.length, Math.max(head.length, text.length - tail.length));
@@ -260,8 +235,7 @@ export function maskObservations(messages, { keep = KEEP_RECENT_GROUPS, threshol
                 : `\n\n[... ${omitted} chars masked · Recall id "${id}" ...]${signals}\n\n`)
             : `\n\n[... ${omitted} chars masked to save context ...]${signals}\n\n`;
         const next = head + marker + tail;
-        if (next.length >= text.length)
-            continue;
+        if (next.length >= text.length) continue;
         const b = m.content[i];
         savedChars += text.length - next.length;
         m.content[i] = { ...b, content: next };
@@ -277,8 +251,7 @@ const EVICTED_IMAGE_NOTE = '[Earlier image omitted to save context and session s
 export function evictOldToolImages(messages, keep = 2) {
     const imgGroups = [];
     for (const m of messages) {
-        if (m.role !== 'user' || !Array.isArray(m.content))
-            continue;
+        if (m.role !== 'user' || !Array.isArray(m.content)) continue;
         const hits = [];
         m.content.forEach((b, i) => {
             if (b?.type === 'tool_result' && Array.isArray(b.content) && b.content.some(x => x?.type === 'image'))
@@ -294,8 +267,7 @@ export function evictOldToolImages(messages, keep = 2) {
         for (const i of hits) {
             const b = m.content[i];
             const nextContent = b.content.map(x => {
-                if (x?.type !== 'image')
-                    return x;
+                if (x?.type !== 'image') return x;
                 evicted++;
                 savedChars += String(x.source?.data ?? x.data ?? '').length;
                 return { type: 'text', text: EVICTED_IMAGE_NOTE };
@@ -309,8 +281,7 @@ export function evictOldToolImages(messages, keep = 2) {
 const ARCHIVE_FLAG_PRESERVE_RE = /\b[A-Za-z0-9_-]{2,20}\{[\x21-\x7e]{4,160}\}/g;
 
 function slimSingleText(text, maxChars, headChars, tailChars) {
-    if (typeof text !== 'string' || text.length <= maxChars)
-        return { text, saved: 0 };
+    if (typeof text !== 'string' || text.length <= maxChars) return { text, saved: 0 };
     const head = safeHead(text, headChars);
     const tail = safeTail(text, tailChars);
     const middle = text.slice(head.length, text.length - tail.length);
@@ -318,29 +289,24 @@ function slimSingleText(text, maxChars, headChars, tailChars) {
     const flagBlock = preservedFlags.length ? `\n[Preserved evidence tokens: ${preservedFlags.join(' | ')}]` : '';
     const omitted = middle.length;
     const next = `${head}\n… [Archived tool output slimmed (${omitted} chars omitted; full raw transcript preserved on disk)]${flagBlock}\n${tail}`;
-    if (next.length >= text.length)
-        return { text, saved: 0 };
+    if (next.length >= text.length) return { text, saved: 0 };
     return { text: next, saved: text.length - next.length };
 }
 
 /**
- * 内部实现说明
  * 已进入 archived 的消息永不再发给模型（完整 200KB 原文已先落盘到 compacted-transcript 文件供 Recall/Grep 检索），
  * 但每次 checkpoint 存盘都要对整个 session JSON 执行 JSON.stringify——实测 2,689 条归档会让单会话膨胀到 30MB+。
  * 这里对归档里超长的 tool_result / thinking 块做保首尾 + 保全全部 Flag 实证 token 的无损瘦身，单会话体积直降 70%~85%。
  */
 export function slimArchivedToolResults(archived, { maxChars = 8_000, headChars = 3_800, tailChars = 2_800 } = {}) {
-    if (!Array.isArray(archived) || !archived.length)
-        return { slimmed: 0, savedChars: 0 };
+    if (!Array.isArray(archived) || !archived.length) return { slimmed: 0, savedChars: 0 };
     let slimmed = 0;
     let savedChars = 0;
     for (const m of archived) {
-        if (!Array.isArray(m?.content))
-            continue;
+        if (!Array.isArray(m?.content)) continue;
         for (let i = 0; i < m.content.length; i++) {
             const b = m.content[i];
-            if (!b)
-                continue;
+            if (!b) continue;
             if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.length > 4_000) {
                 const nextThink = `${b.thinking.slice(0, 1800)}\n… [Archived thinking slimmed (${b.thinking.length - 3000} chars)] …\n${b.thinking.slice(-1200)}`;
                 savedChars += b.thinking.length - nextThink.length;
@@ -398,8 +364,7 @@ export function evictImagesForSize(messages) {
     };
     for (let i = 0; i < last; i++) {
         const m = messages[i];
-        if (!hasImage(m))
-            continue;
+        if (!hasImage(m)) continue;
         m.content = m.content.map(b => b?.type === 'image' ? drop(b)
             : b?.type === 'tool_result' && Array.isArray(b.content) && b.content.some(x => x?.type === 'image')
                 ? { ...b, content: b.content.map(x => (x?.type === 'image' ? drop(x) : x)) }
@@ -530,7 +495,6 @@ export function isUserTurn(m) {
 }
 // ───────────────────────── 压缩 ─────────────────────────
 //
-// 内部实现说明
 // - 要压缩的部分先转成“文字稿”（工具结果截到 2000 字），作为一条消息交给模型写摘要：
 //   请求小、不带工具定义，不会因为历史本身太大而压缩失败
 // - 已经有摘要时让模型在旧摘要上更新（增量），多次压缩也不会越传越走样
@@ -541,8 +505,7 @@ const INPUT_CHARS = 600;
 const TEXT_CHARS = 6000;
 /** Surrogate-pair safe head clip (aligned with dsh compaction-tool-result-pruner). */
 const clip = (s, max) => {
-    if (s.length <= max)
-        return s;
+    if (s.length <= max) return s;
     let end = max;
     const code = s.charCodeAt(end - 1);
     if (code >= 0xd800 && code <= 0xdbff)
@@ -569,14 +532,11 @@ export function trackFiles(messages, base) {
     const read = [...(base?.read ?? [])];
     const modified = [...(base?.modified ?? [])];
     for (const m of messages) {
-        if (m.role !== 'assistant')
-            continue;
+        if (m.role !== 'assistant') continue;
         for (const b of m.content) {
-            if (b.type !== 'tool_use')
-                continue;
+            if (b.type !== 'tool_use') continue;
             const p = pathArg(b.input);
-            if (!p)
-                continue;
+            if (!p) continue;
             if (b.name === 'Read')
                 pushRecent(read, p);
             else if (b.name === 'Edit' || b.name === 'Write' || b.name === 'NotebookEdit')
@@ -589,8 +549,7 @@ export function trackFiles(messages, base) {
 export function userWords(messages) {
     const out = [];
     for (const m of messages) {
-        if (!isUserTurn(m))
-            continue;
+        if (!isUserTurn(m)) continue;
         const text = m.content
             .filter(b => b.type === 'text')
             .map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim())
@@ -609,14 +568,12 @@ export function keepRecent(list, maxChars, each = 2000) {
     let used = 0;
     for (let i = list.length - 1; i >= 0; i--) {
         const t = clip(list[i], each);
-        if (used + t.length > maxChars)
-            break;
+        if (used + t.length > maxChars) break;
         out.unshift(t);
         used += t.length;
     }
     return out;
 }
-/** 内部实现说明 */
 export function serializeTranscript(messages, limits = { result: RESULT_CHARS, text: TEXT_CHARS }) {
     const calls = new Map();
     const out = [];
@@ -632,8 +589,7 @@ export function serializeTranscript(messages, limits = { result: RESULT_CHARS, t
             }
             continue;
         }
-        if (m.kind === 'summary')
-            continue;
+        if (m.kind === 'summary') continue;
         if (m.kind === 'interrupt') {
             // 2.6.77：打断时被停下的子 Agent 可以续跑，压缩摘要里也留住它们的 agent_id
             const ids = (m.content ?? []).map(b => b?.type === 'text' ? b.text : '').join('\n').match(/agent_id "[^"\n]{1,80}"/g) ?? [];
@@ -666,11 +622,9 @@ export function serializeTranscript(messages, limits = { result: RESULT_CHARS, t
 /** 文字稿装不下时先截得更短，还不够就保留开头（最初的需求）和结尾、省略中间 */
 export function fitTranscript(messages, maxChars) {
     let t = serializeTranscript(messages);
-    if (t.length <= maxChars)
-        return t;
+    if (t.length <= maxChars) return t;
     t = serializeTranscript(messages, { result: 400, text: 2000 });
-    if (t.length <= maxChars)
-        return t;
+    if (t.length <= maxChars) return t;
     const head = Math.floor(maxChars * 0.25);
     return `${t.slice(0, head)}\n\n[… ${t.length - maxChars} characters from the middle of the conversation omitted …]\n\n${t.slice(t.length - (maxChars - head))}`;
 }
@@ -683,11 +637,9 @@ export function tailStart(messages, budget) {
     let best = messages.length;
     for (let i = messages.length - 1; i > 0; i--) {
         const m = messages[i];
-        if (m.kind === 'summary')
-            break;
+        if (m.kind === 'summary') break;
         size += estimateTokens([m]);
-        if (size > budget)
-            break;
+        if (size > budget) break;
         if (m.role === 'assistant' || isUserTurn(m))
             best = i;
     }
@@ -697,15 +649,12 @@ export function tailStart(messages, budget) {
 export function lastTodos(messages) {
     for (let i = messages.length - 1; i >= 0; i--) {
         const m = messages[i];
-        if (m.role !== 'assistant')
-            continue;
+        if (m.role !== 'assistant') continue;
         for (let j = m.content.length - 1; j >= 0; j--) {
             const b = m.content[j];
-            if (b.type !== 'tool_use' || b.name !== 'TodoWrite')
-                continue;
+            if (b.type !== 'tool_use' || b.name !== 'TodoWrite') continue;
             const todos = Array.isArray(b.input?.todos) ? b.input.todos : [];
-            if (!todos.length)
-                return undefined;
+            if (!todos.length) return undefined;
             return todos.map(t => `- [${t.status === 'completed' ? 'x' : t.status === 'in_progress' ? '~' : ' '}] ${t.content ?? ''}`).join('\n');
         }
     }
@@ -774,7 +723,6 @@ export function prefixCompactionRequest(focus) {
     ].filter(Boolean).join('\n\n');
 }
 /** 只留摘要本身（去掉 <analysis>、<summary> 标签和包住全文的代码块） */
-// 内部实现说明
 // 以前用非贪婪正则取第一个 <summary>…</summary>。摘要正文里一引用这两个标签（做 Agent / 压缩相关的开发时很常见），
 // 要么从引用处截断、后半截丢了，要么没包标签时把引用之前的全部丢了。现在只认独占一行的开始标签、结束取最后一个。
 export function formatSummary(text) {
@@ -797,10 +745,8 @@ export function formatSummary(text) {
 }
 /** 旧摘要消息里的摘要正文（0.99.32 起原文存在 meta.summary；更早的会话从文字里取，结束标签取最后一个） */
 export function summaryOf(m) {
-    if (m.kind !== 'summary')
-        return undefined;
-    if (typeof m.meta?.summary === 'string')
-        return m.meta.summary;
+    if (m.kind !== 'summary') return undefined;
+    if (typeof m.meta?.summary === 'string') return m.meta.summary;
     const t = m.content.map(b => (b.type === 'text' ? b.text : '')).join('\n');
     const open = t.indexOf('<summary>');
     const close = t.lastIndexOf('</summary>');
@@ -808,8 +754,7 @@ export function summaryOf(m) {
 }
 /** 2.49.0：将活跃 AgentTeam DAG 与 Ralph 收敛状态浓缩为跨压缩持久化账本（零信息丢失） */
 export function formatTeamCompactionBlock(teamSnap) {
-    if (!teamSnap || (!teamSnap.active && teamSnap.ralph?.status !== 'active'))
-        return '';
+    if (!teamSnap || (!teamSnap.active && teamSnap.ralph?.status !== 'active')) return '';
     const lines = [];
     if (teamSnap.active) {
         const st = teamSnap.stats || {};
@@ -917,8 +862,7 @@ export function extractHandoffContext(messages = [], { maxFiles = 15, maxSummary
     let lastSummary = '';
     const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'Patch', 'NotebookEdit']);
     for (const m of messages ?? []) {
-        if (!m || m.role !== 'assistant')
-            continue;
+        if (!m || m.role !== 'assistant') continue;
         if (Array.isArray(m.content)) {
             let textBuf = '';
             for (const b of m.content) {
@@ -946,7 +890,6 @@ export function extractHandoffContext(messages = [], { maxFiles = 15, maxSummary
     return { modifiedFiles, lastSummary };
 }
 /**
- * 内部实现说明
  * 与其在长上下文里硬撑，不如带着确定性的状态开一个干净的会话。有案件就以案件为准；没有就用
  * 原始任务、改动文件、最近进展、侦查笔记和任务清单。
  */
@@ -996,8 +939,7 @@ export function isContextOverflow(err) {
  */
 export function isServiceUnavailable(err) {
     const msg = String(err?.message ?? err);
-    if (isContextOverflow(err))
-        return false;
+    if (isContextOverflow(err)) return false;
     if (/\b(400|401|403|404)\b|unauthori[sz]ed|authentication|forbidden|invalid.{0,20}(api.?key|token)|quota|insufficient|billing|余额|欠费|无效的.{0,6}(key|令牌)/i.test(msg))
         return false;
     return /overload|\b(429|5\d\d)\b|rate.?limit|too many requests|busy|capacity|temporarily unavailable|bad gateway|service unavailable|internal server error|gateway time-?out|timed? ?out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up|fetch failed|访问量过大|繁忙|过载|限流|稍后再试|\b130[25]\b/i.test(msg);
@@ -1007,8 +949,7 @@ export function isServiceUnavailable(err) {
 // 重复调用检测（同一调用连续 3 次，或长度 1~5 的循环重复 5 次）：
 // 先在结果里提醒模型换思路，还在重复就停下这一轮，交给用户。
 const stable = (v) => {
-    if (Array.isArray(v))
-        return `[${v.map(stable).join(',')}]`;
+    if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
     if (v && typeof v === 'object')
         return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`;
     return JSON.stringify(v) ?? 'null';
@@ -1086,12 +1027,10 @@ export class LoopGuard {
         for (let k = 1; k <= 3; k++) {
             const times = repeats(this.keys, k);
             // 长度 k 的循环里每一项都一样，其实是 k=1 的情况，已经算过
-            if (k > 1 && new Set(this.keys.slice(-k)).size === 1)
-                continue;
+            if (k > 1 && new Set(this.keys.slice(-k)).size === 1) continue;
             const name = this.names[this.names.length - 1];
             const stopAt = k === 1 ? 5 : 4;
-            if (times >= stopAt)
-                return { level: 'stop', name, times, cycle: k, escalation: 3 };
+            if (times >= stopAt) return { level: 'stop', name, times, cycle: k, escalation: 3 };
             if (times >= 3 && !warn)
                 warn = { level: 'warn', name, times, cycle: k, escalation: times >= stopAt - 1 ? 2 : 1 };
         }
@@ -1104,8 +1043,7 @@ export class LoopGuard {
         for (let i = 0; i < uses.length; i++) {
             const u = uses[i];
             const res = results[i];
-            if (!u || !res)
-                continue;
+            if (!u || !res) continue;
             if (['Bash', 'PowerShell', 'LocalBash', 'LocalPowerShell'].includes(u.name) && !res.is_error && !u.input?.run_in_background) {
                 this.editStreakByFile.clear();
                 this.editWarned.clear();
@@ -1159,14 +1097,12 @@ export class LoopGuard {
                 this.errorStreak = [];
             }
         }
-        if (stopFinding)
-            return stopFinding;
+        if (stopFinding) return stopFinding;
         const maxSame = (arr) => {
             const counts = new Map();
             let best = 0;
             for (const x of arr) {
-                if (!x)
-                    continue;
+                if (!x) continue;
                 const n = (counts.get(x) ?? 0) + 1;
                 counts.set(x, n);
                 if (n > best)
@@ -1189,8 +1125,7 @@ export class LoopGuard {
 }
 /** 末尾长度为 k 的片段连续重复了几次 */
 function repeats(keys, k) {
-    if (keys.length < k)
-        return 0;
+    if (keys.length < k) return 0;
     const cycle = keys.slice(-k);
     let n = 0;
     for (let end = keys.length; end >= k; end -= k) {

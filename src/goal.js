@@ -26,10 +26,8 @@ export function newGoal(text, o = {}) {
  */
 export function parseGoalArgs(arg) {
     let s = arg.trim();
-    if (!s)
-        return { action: 'show' };
-    if (/^(clear|off|stop|done|cancel|清除|取消|结束)$/i.test(s))
-        return { action: 'clear' };
+    if (!s) return { action: 'show' };
+    if (/^(clear|off|stop|done|cancel|清除|取消|结束)$/i.test(s)) return { action: 'clear' };
     let check;
     let maxRounds;
     s = s.replace(/(?:^|\s)--check(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))/, (_m, a, b, c) => {
@@ -73,7 +71,6 @@ export async function runGoalCheck(host, cwd, command, signal, onData) {
     };
 }
 // ───────────────────────── 持续目标（Persistent Goal）生命周期 ─────────────────────────
-// 内部实现说明
 // 进程重启后怎么收尾」从 agent 循环里拆出来，做成纯状态机。agent.js 只负责发消息与计时，
 // 这里负责转换，所以五类问题都能在没有 Agent 的单测里复现和验证：
 //
@@ -90,7 +87,6 @@ export const GOAL_ROUNDS_MIN = 1;
 export const GOAL_ROUNDS_MAX = 99;
 /** 连续这么多轮一个工具都没调用，就认为模型在空转，暂停等用户。 */
 export const GOAL_NO_PROGRESS_LIMIT = 3;
-/** 内部实现说明 */
 export const GOAL_BLOCKED_STREAK_LIMIT = 3;
 /** 时间线只保留最近这么多轮；索引不能跟着数组长度走，否则压缩后会重号。 */
 export const GOAL_ROUNDS_KEPT = 60;
@@ -181,7 +177,6 @@ function newGoalId() {
 }
 
 /**
- * 内部实现说明
  * roundLimit 是「续跑上限」，roundsUsed 只统计 continue 轮。
  */
 export function newPersistentGoal(input = {}) {
@@ -305,7 +300,6 @@ export function normalizePersistentGoal(raw) {
         .filter(Boolean)
         .slice(-GOAL_ROUNDS_KEPT);
     const limitRaw = raw.roundLimit ?? raw.maxRounds;
-    // 内部实现说明
     const limitNum = Number(limitRaw);
     const roundLimit = limitRaw === 0
         ? 0
@@ -483,7 +477,6 @@ export function recordGoalProgress(goal, progress = {}, at = Date.now()) {
     return { ...next, rounds };
 }
 
-/** 内部实现说明 */
 export function recordGoalBlocker(goal, reason, at = Date.now()) {
     const current = normalizePersistentGoal(goal);
     if (!current) throw new Error('持续目标状态无效');
@@ -537,7 +530,6 @@ export function resumePersistentGoal(goal, extraRounds = GOAL_ROUNDS_DEFAULT, at
     if (!current) throw new Error('持续目标状态无效');
     if (current.status === 'active') return current;
     const extra = clampGoalRounds(extraRounds, GOAL_ROUNDS_DEFAULT);
-    // 内部实现说明
     const limit = current.roundLimit === 0 ? 0 : current.roundLimit + extra;
     const { endedAt: _endedAt, completion: _completion, blocked: _blocked, lastBlocker: _lastBlocker, noticeKey: _noticeKey, pauseReason: _pauseReason, pauseNote: _pauseNote, ...rest } = current;
     return {
@@ -874,7 +866,6 @@ export function goalSnapshot(goal, live = {}) {
 }
 
 /**
- * 内部实现说明
  * 统一封装停止屏障（stopping）、单飞调度、普通对话边界、用量/子 Agent 归属隔离、
  * 过期失败隔离、通知去重与自动模式联动；供 agent.js / manager.js 收口直连。
  */
@@ -1332,8 +1323,7 @@ export function judgeTranscript(messages, since, maxChars = 40_000) {
 }
 /** 只接受完整独立的 JSON 对象（可包在单个 JSON 代码围栏内），不从示例或散文中猜测验收。 */
 export function parseVerdict(text) {
-    if (typeof text !== 'string')
-        return undefined;
+    if (typeof text !== 'string') return undefined;
     let body = text.trim();
     const fenced = body.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
     if (fenced)
@@ -1342,8 +1332,7 @@ export function parseVerdict(text) {
         const j = JSON.parse(body);
         if (!j || Array.isArray(j) || typeof j !== 'object' || typeof j.met !== 'boolean')
             return undefined;
-        if (Object.hasOwn(j, 'blocked') && typeof j.blocked !== 'boolean')
-            return undefined;
+        if (Object.hasOwn(j, 'blocked') && typeof j.blocked !== 'boolean') return undefined;
         return { met: j.met, blocked: j.blocked === true, reason: String(j.reason ?? '').trim(), next: String(j.next ?? '').trim() };
     }
     catch {
@@ -1354,10 +1343,8 @@ export function parseVerdict(text) {
 export async function judgeGoal(provider, g, messages, signal, onRetry, serviceTier = 'default', { retryDelayMs = 1200, maxAttempts = 3 } = {}) {
     const transcript = judgeTranscript(messages, g.since);
     const isRetryableStreamDrop = (err) => {
-        if (!err || isAbort(err, signal))
-            return false;
-        if (err.retryable === true)
-            return true;
+        if (!err || isAbort(err, signal)) return false;
+        if (err.retryable === true) return true;
         const msg = `${err?.code ?? ''} ${err?.cause?.code ?? ''} ${err?.message ?? ''}`;
         return /ERR_SSL|ERR_HTTP2|ERR_CONNECTION|ECONNRESET|ETIMEDOUT|SEC_E_MESSAGE_ALTERED|0x8009030f|unexpected eof|socket hang up|TLS.*传输帧异常|回复输出到一半断开了/i.test(msg);
     };
@@ -1375,8 +1362,7 @@ export async function judgeGoal(provider, g, messages, signal, onRetry, serviceT
             break;
         }
         catch (err) {
-            if (attempt >= maxAttempts || !isRetryableStreamDrop(err))
-                throw err;
+            if (attempt >= maxAttempts || !isRetryableStreamDrop(err)) throw err;
             const wait = Math.max(0, Math.round(retryDelayMs * attempt * (0.85 + Math.random() * 0.3)));
             onRetry?.(attempt, wait);
             if (wait > 0)
@@ -1388,8 +1374,7 @@ export async function judgeGoal(provider, g, messages, signal, onRetry, serviceT
         throw failed(`目标评估回复未完整结束（${signal?.aborted ? 'aborted' : res.stopReason ?? 'unknown'}），未采用评估结果。`);
     const text = res.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
     const v = parseVerdict(text);
-    if (!v)
-        throw failed(`评估结果看不懂：${text.slice(0, 200) || '（空）'}`);
+    if (!v) throw failed(`评估结果看不懂：${text.slice(0, 200) || '（空）'}`);
     const verdict = {
         met: v.met,
         blocked: !v.met && v.blocked,

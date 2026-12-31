@@ -122,20 +122,17 @@ function editDistance(a, b) {
     return d[b.length];
 }
 /**
- * 内部实现说明
  * 整个会话动不了。认出是哪个工具（报错里带名字，或者 tools[N] / tools.N / function_declarations[N] 下标），本会话先不给模型这个工具，重发。
  * 报错说的是历史消息（messages[…]）的不算；认不出就照旧报错。
  */
 export function toolSchemaCulprit(e, defs = []) {
     const status = Number(e?.status ?? 0);
     const msg = String(e?.message ?? '');
-    if (!defs.length || (status && status !== 400 && status !== 422))
-        return undefined;
+    if (!defs.length || (status && status !== 400 && status !== 422)) return undefined;
     if (!/schema|parameters|input_schema|properties|function_declarations|function|JSON|tool/i.test(msg) || /messages?[.[]\d/i.test(msg))
         return undefined;
     const quoted = defs.filter(d => [`'${d.name}'`, `"${d.name}"`, `\`${d.name}\``, `name=${d.name}`, `function ${d.name}`].some(q => msg.includes(q)));
-    if (quoted.length)
-        return quoted.sort((a, b) => b.name.length - a.name.length)[0].name;
+    if (quoted.length) return quoted.sort((a, b) => b.name.length - a.name.length)[0].name;
     const idx = msg.match(/function_declarations\[(\d+)\]/i) ?? msg.match(/\btools(?:\[(\d+)\]|\.(\d+)\b)/i);
     const i = idx ? Number(idx[1] ?? idx[2]) : NaN;
     return Number.isInteger(i) && defs[i] ? defs[i].name : undefined;
@@ -170,16 +167,13 @@ const ARG_SYNONYMS = {
 /** 2.6.23：缺字段而有唯一别称（或只是写法不同：filePath / File_Path）时改名，返回改了哪些 [原名, 新名]。只用于内置工具 */
 export function renameArgSynonyms(schema, input) {
     const props = schema?.properties;
-    if (!props || !input || typeof input !== 'object' || Array.isArray(input))
-        return [];
+    if (!props || !input || typeof input !== 'object' || Array.isArray(input)) return [];
     const done = [];
     for (const key of Object.keys(props)) {
-        if (key in input)
-            continue;
+        if (key in input) continue;
         const nk = normToolName(key);
         const cands = Object.keys(input).filter(k => !(k in props) && (normToolName(k) === nk || (ARG_SYNONYMS[key] ?? []).includes(k.toLowerCase())));
-        if (cands.length !== 1)
-            continue;
+        if (cands.length !== 1) continue;
         input[key] = input[cands[0]];
         delete input[cands[0]];
         done.push([cands[0], key]);
@@ -255,7 +249,6 @@ export function rejectedCallsNote(rejected, unread, toolNames = []) {
     return `<system-reminder>\nYour last tool call did not run:\n${lines.join('\n')}\n${names ? `Your tools are exactly: ${names}.\n` : ''}If you meant to call a tool, call it again now with its exact name and complete, valid JSON arguments. If you were done, write your answer to the user.\n</system-reminder>`;
 }
 const EMPTY_NUDGE = '<system-reminder>\nYour last reply had no visible text and no tool call. Continue the task: call the next tool you need, or write your answer to the user.\n</system-reminder>';
-/** 内部实现说明 */
 const TODO_NAG_SCHEDULE = [15, 30, 60];
 const MCP_QUOTA_EXHAUSTED_RE = /Weekly\/Monthly Limit Exhausted|Usage limit reached for|\b(?:1308|1310)\b.*(?:limit|quota|reset)/i;
 /** 一轮里调用了这么多次工具，把用户的原话再交给模型对一遍方向 */
@@ -311,7 +304,6 @@ export class Agent {
     readState = new Map();
     /** 2.0.0：记录 Read / Write 时的文件内容 SHA-256，防止编译/校验工具仅刷新 mtime 但字节未变时误拦 Edit */
     readHashes = new Map();
-    /** 内部实现说明 */
     readCache = new Map();
     sessionRules = [];
     allow;
@@ -462,11 +454,9 @@ export class Agent {
     }
     /** 2.6.58：是否存在会在结束时自动唤醒会话的后台工作（后台子 Agent，或非长期常驻服务的后台命令） */
     hasPendingBackgroundWork() {
-        if (this.backgroundAgents.length > 0)
-            return true;
+        if (this.backgroundAgents.length > 0) return true;
         for (const cmd of this.bgWatch.values()) {
-            if (longRunningKind(cmd) !== 'server')
-                return true;
+            if (longRunningKind(cmd) !== 'server') return true;
         }
         return false;
     }
@@ -475,11 +465,9 @@ export class Agent {
         const out = [];
         for (const [id, cmd] of [...this.bgWatch]) {
             const info = await backgroundInfo(id).catch(() => undefined);
-            if (info?.running)
-                continue;
+            if (info?.running) continue;
             this.bgWatch.delete(id);
-            if (!info)
-                continue;
+            if (!info) continue;
             const tail = (await backgroundLog(id, 2000).catch(() => '')).trim();
             out.push({
                 command: cmd, pid: info.pid, exitCode: info.exitCode, stoppedByUser: Boolean(info.stoppedByUser),
@@ -500,8 +488,7 @@ export class Agent {
         for (;;) {
             for (const id of ids) {
                 const info = await backgroundInfo(id).catch(() => undefined);
-                if (info?.running)
-                    continue;
+                if (info?.running) continue;
                 const command = root.bgWatch.get(id) ?? info?.command ?? '';
                 root.bgWatch.delete(id);
                 const tail = (await backgroundLog(id, 4000).catch(() => '')).trim();
@@ -512,8 +499,7 @@ export class Agent {
                 this.ui.status(null);
                 return { aborted: true };
             }
-            if (Date.now() >= end)
-                break;
+            if (Date.now() >= end) break;
             this.ui.status(`等待后台命令结束 · 还剩 ${Math.ceil((end - Date.now()) / 1000)}s`);
             await new Promise(r => {
                 const onAbort = () => {
@@ -631,8 +617,7 @@ export class Agent {
     }
     /** 2.38.0：记录 DeepSeek Harness 事件轨迹（经可逆插件微内核分发，静默容错不中断主流程） */
     recordHarnessEvent(ev) {
-        if (!ev)
-            return;
+        if (!ev) return;
         const root = this.root;
         if (root.harnessKernel) {
             void root.harnessKernel.runHook('onEvent', ev).catch(() => { });
@@ -693,17 +678,14 @@ export class Agent {
     localSlim() {
         if (this.parent || this.o.isSubagent || this.o.phasePolicy || (this.o.toolSearch?.() ?? 'off') === 'off' || !isLocalRuntime(this.provider.r))
             return false;
-        if (this._localSlim)
-            return true;
+        if (this._localSlim) return true;
         const ctx = Number(this.provider.r.contextWindow) || 0;
-        if (!ctx)
-            return false;
+        if (!ctx) return false;
         const domainOn = this.domainActive();
         const sentinelOn = domainOn && this.sentinelActive();
         const key = `${ctx}|${this.tools.length}|${domainOn}|${sentinelOn}`;
         if (this._localSlimKey !== key) {
             this._localSlimKey = key;
-            // 内部实现说明
             const sent = this.tools.filter(t => !t.name.startsWith('mcp__') && !LOCAL_DEFER_NAMES.has(t.name) && (domainOn ? !(isSentinelTool(t.name) && !sentinelOn) : !isDomainTool(t.name)));
             const addon = domainOn ? domainSkillsList(this.o.domainSkills?.() ?? []).length + CTF_RULES.length : 0;
             const est = toolTokens(sent) + Math.round((String(this.system ?? '').length + addon) / 3);
@@ -721,13 +703,11 @@ export class Agent {
         if (this.parent || this.o.isSubagent || this.o.phasePolicy || (this.o.toolSearch?.() ?? 'off') === 'off')
             return [];
         if (this.domainActive())
-            // 内部实现说明
             return this.sentinelActive() ? [] : this.tools.filter(t => isSentinelTool(t.name) && !this.loadedTools.has(t.name));
         return this.tools.filter(t => isDomainTool(t.name) && !this.loadedTools.has(t.name));
     }
     /** 一旦确认这条会话要用领域工具 / 规则就一直带着 */
     domainToolsOn = false;
-    /** 内部实现说明 */
     sentinelToolsOn = false;
     sentinelSupervisor;
     sentinelCloseNudged = false;
@@ -746,7 +726,6 @@ export class Agent {
         }
         return this.domainToolsOn;
     }
-    /** 内部实现说明 */
     shouldLoadSentinelTools() {
         const ensure = this.root.o.ensureSentinelTools;
         if (!ensure || this.parent || this.o.isSubagent)
@@ -760,7 +739,6 @@ export class Agent {
             return false;
         return wantsSentinelTools({ domain, messages: this.messages, competition: Boolean(this.root.o.competition?.active?.()) });
     }
-    /** 内部实现说明 */
     async maybeLoadSentinelTools() {
         if (!this.shouldLoadSentinelTools())
             return this.tools.some(t => isSentinelTool(t.name));
@@ -768,7 +746,6 @@ export class Agent {
         return this.tools.some(t => isSentinelTool(t.name));
     }
     /**
-     * 内部实现说明
      * 先得是领域会话（domainActive），再按 tool-domains.js wantsSentinelTools 判；单向，一旦是就一直是，不来回切。
      */
     sentinelActive() {
@@ -804,10 +781,8 @@ export class Agent {
      * 2.10.0：攻防极速夺旗会话改用精简版 CTF_RULES_FAST / CTF_RULES_FAST_SOLO（砍掉 ~85% 冗余礼仪），取证/应急/哨兵交付沿用完整版。
      */
     domainPromptAddon() {
-        if (this.parent || this.o.isSubagent)
-            return '';
-        if (!this.o.phasePolicy && !this.domainActive())
-            return '';
+        if (this.parent || this.o.isSubagent) return '';
+        if (!this.o.phasePolicy && !this.domainActive()) return '';
         const sentinel = !this.o.phasePolicy && this.sentinelActive() ? sentinelDeliveryGuide({ hasSubagents: this.o.subagentsOff?.() !== true }) : '';
         const solo = this.o.subagentsOff?.() === true;
         const fast = !sentinel && this.isFlagFirstMode();
@@ -820,7 +795,6 @@ export class Agent {
     requestSuffix() {
         return (this.o.systemSuffix?.(this.provider.r) ?? '') + this.domainPromptAddon();
     }
-    // 内部实现说明
     /** 这一批工具调用开始执行：记开始时间 */
     sentinelStart(uses) {
         if (!this.sentinelActive() || !this.behavior('sentinelSupervisor'))
@@ -849,11 +823,9 @@ export class Agent {
     }
     mcpDeferred(history = () => usedToolNames(this.messages)) {
         const mode = this.o.toolSearch?.() ?? 'off';
-        if (mode === 'off')
-            return [];
+        if (mode === 'off') return [];
         const mcp = this.tools.filter(t => t.name.startsWith('mcp__'));
-        if (!mcp.length)
-            return [];
+        if (!mcp.length) return [];
         if (mode === 'auto') {
             const key = mcp.map(t => t.name).join(',');
             if (this.mcpSize?.key !== key)
@@ -883,8 +855,7 @@ export class Agent {
     }
     /** 0.99.28：停止任意一个运行中的子 agent（前台并行或后台都支持；只停它自己，不拖累主会话和其他并行子 agent） */
     stopSubagent(id) {
-        if (!id)
-            return false;
+        if (!id) return false;
         let stopped = false;
         for (const e of this.subagents.values()) {
             if (e.status === 'running' && (e.id === id || e.callId === id || e.callIds?.has(id))) {
@@ -984,8 +955,7 @@ export class Agent {
      * 子 agent 和目标检查的用量都会累加进 this.usage，所以这是整个会话的总花费。 */
     get budgetState() {
         const b = this.o.budget?.();
-        if (!b || (!b.tokens && !b.usd))
-            return null;
+        if (!b || (!b.tokens && !b.usd)) return null;
         const u = this.usage;
         const spentTokens = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) + (u.output ?? 0);
         const spentUsd = estimateCost(this.provider.r.model, u) ?? 0;
@@ -999,8 +969,7 @@ export class Agent {
     }
     /** 自动压缩的阈值：按档位取窗口的一部分，并且至少给输出和余量留出空间（窗口是输入 + 输出共用的） */
     get compactAt() {
-        if (this.o.compactAt)
-            return this.o.compactAt;
+        if (this.o.compactAt) return this.o.compactAt;
         const w = this.provider.r.contextWindow;
         const reserve = Math.min(this.provider.r.maxTokens ?? 32_000, 21_000) + 13_000;
         return Math.max(Math.floor(w * 0.4), Math.min(Math.floor(w * this.profile.compact), w - reserve));
@@ -1008,8 +977,7 @@ export class Agent {
     /** 当前案件的紧凑状态（压缩摘要、续接时带上）；没有案件或读不到时返回 undefined */
     caseDigest() {
         const dir = this.root.caseDir;
-        if (!dir)
-            return undefined;
+        if (!dir) return undefined;
         try {
             return { dir, status: CaseStore.open(dir).status() };
         }
@@ -1033,8 +1001,7 @@ export class Agent {
         const all = [...this.subArtifacts.values()];
         const recentFloor = Math.max(0, all.length - 16);
         return all.map((art, idx) => {
-            if (idx >= recentFloor || !art || typeof art !== 'object')
-                return art;
+            if (idx >= recentFloor || !art || typeof art !== 'object') return art;
             // 2.6.58：16 个以前的早期子 Agent 已完整提取 flags / visualCalls / subTrace / subNotes，
             // 瘦身其 toolSnippets 与冗长 report 防止 96 个子 Agent 把单会话撑胖 4.4MB+，同时 100% 保留全部核验 Flag 证据
             const rawSnips = Array.isArray(art.toolSnippets) ? art.toolSnippets : [];
@@ -1055,8 +1022,7 @@ export class Agent {
         });
     }
     importSubArtifacts(list) {
-        if (!Array.isArray(list))
-            return;
+        if (!Array.isArray(list)) return;
         for (const item of list.slice(-96)) {
             if (item && typeof item.id === 'string' && item.id) {
                 this.subArtifacts.set(item.id, item);
@@ -1076,8 +1042,7 @@ export class Agent {
         }
     }
     _recordSubArtifact(entry, sub) {
-        if (!entry?.id)
-            return;
+        if (!entry?.id) return;
         const msgs = [...(sub?.archived ?? []), ...(sub?.messages ?? [])];
         const uses = new Map();
         const flags = new Set();
@@ -1091,8 +1056,7 @@ export class Agent {
                 }
                 else if (b?.type === 'tool_result' && b.tool_use_id && !b.is_error) {
                     const u = uses.get(b.tool_use_id);
-                    if (!u || u.name === 'Task' || u.name === 'Competition')
-                        continue;
+                    if (!u || u.name === 'Task' || u.name === 'Competition') continue;
                     const inStr = JSON.stringify(u.input ?? {});
                     const outStr = typeof b.content === 'string' ? b.content : JSON.stringify(b.content ?? '');
                     if (isVisualEvidencePair(u, b, outStr) && visualCalls.length < 16) {
@@ -1163,8 +1127,7 @@ export class Agent {
         });
         while (this.subArtifacts.size > 96) {
             const oldest = this.subArtifacts.keys().next().value;
-            if (!oldest)
-                break;
+            if (!oldest) break;
             this.subArtifacts.delete(oldest);
         }
     }
@@ -1238,8 +1201,7 @@ export class Agent {
     raceWithAbort(promise, signal, onAbortNow) {
         const p = Promise.resolve(promise);
         p.catch(() => { });
-        if (!signal || this.o?.phasePolicy)
-            return p;
+        if (!signal || this.o?.phasePolicy) return p;
         let graceTimer;
         let onAbort;
         let onForce;
@@ -1281,8 +1243,7 @@ export class Agent {
      * 返回 false 表示当前没有在运行（调用方应当作普通消息发送）。
      */
     steer(content) {
-        if (!this.abort)
-            return false;
+        if (!this.abort) return false;
         this.steerQueue.push(content);
         return true;
     }
@@ -1301,7 +1262,6 @@ export class Agent {
                 .map(t => ({ name: t.name, description: t.description, schema: t.schema }));
         }
         const deferred = new Set(this.deferredTools().map(t => t.name));
-        // 内部实现说明
         // ToolSearch 关着时别的领域工具一律不延迟，这里是例外——否则普通会话会把它们整组带出来
         if (!this.parent && !this.o.isSubagent)
             this.sentinelActive();
@@ -1333,7 +1293,6 @@ export class Agent {
             // 2026 Prompt Caching 单调追加排序：固定内置工具在前，ToolSearch 紧随其后，
             // 通过 ToolSearch 新加载的 MCP 工具严格按首次加载顺序追加到数组末尾——加载第 2 个工具绝不挪动第 1 个工具的位置，保住全部前缀 KV 缓存！
             // ToolSearch 清单：全部 MCP 工具 + 还没带上的领域工具（领域工具整组带上后就不再列，清单最多变一次）。
-            // 内部实现说明
             // 2.6.22：清单要列出所有可能按需加载的工具——以前本机模型延后的 Interactive / FastScan / OcrRead / RepoMap / ToolCheck 从没列出来，
             // 本机模型根本不知道它们存在；本机精简模式下的领域工具也要列。列表保持稳定（已加载的也照列），不随加载变化，保住缓存
             const local = isLocalRuntime(this.provider.r) && !this.parent && !this.o.isSubagent;
@@ -1363,8 +1322,7 @@ export class Agent {
         if (name === 'Computer' && (this.parent || this.o.isSubagent)) return undefined;
         if (this.o.phasePolicy && !(this.o.phasePolicy.allowedTools ?? []).includes(name))
             return undefined;
-        if (name === TOOL_SEARCH)
-            return this.toolSearchTool;
+        if (name === TOOL_SEARCH) return this.toolSearchTool;
         return this.tools.find(t => t.name === name);
     }
     // Automatic continuations share the original turn's edits and evidence.
@@ -1380,8 +1338,7 @@ export class Agent {
 
     /** kind = 'task' 是系统发起的一轮。instant 仅由本机输入链传入，历史消息不能触发。 */
     async send(content, meta, kind, instant) {
-        if (this.abort)
-            throw new Error('上一轮还在运行');
+        if (this.abort) throw new Error('上一轮还在运行');
         const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
         // 污染追踪：你开口的新一轮，清掉上一轮读到可疑外部内容留下的戒备
         if (!kind) {
@@ -1424,8 +1381,7 @@ export class Agent {
         }
         const ts = Date.now();
         const msg = { role: 'user', content: [...notes, ...blocks], ts, ...(meta ? { meta } : {}), ...(kind ? { kind } : {}) };
-        if (!msg.content.length)
-            return;
+        if (!msg.content.length) return;
         this.lastOutcome = { status: 'running' };
         this.messages.push(msg);
         if (!this.o.isSubagent && !kind) {
@@ -1580,7 +1536,6 @@ export class Agent {
         this.ui.checkpoint?.();
     }
     /**
-     * 内部实现说明
      * 从那个目录往上到项目根（不含，根目录的说明已经在系统提示词里）找 SOLO.md / AGENTS.md / DEEPSEEK.md，找到就交给模型。
      */
     async discoverInstructions(paths) {
@@ -1588,15 +1543,13 @@ export class Agent {
         const root = h.path.resolve(this.cwd);
         for (const p of paths.slice(0, 10)) {
             const abs = h.path.resolve(p);
-            if (abs === root || !h.inside(root, abs))
-                continue;
+            if (abs === root || !h.inside(root, abs)) continue;
             let dir = (await h.stat(abs).catch(() => null))?.isDir ? abs : h.path.dirname(abs);
             const chain = [];
             while (dir !== root && h.inside(root, dir) && !this.instrDirs.has(dir)) {
                 chain.push(dir);
                 const up = h.path.dirname(dir);
-                if (up === dir)
-                    break;
+                if (up === dir) break;
                 dir = up;
             }
             // 外层目录先交给模型
@@ -1605,11 +1558,9 @@ export class Agent {
                 for (const name of ['SOLO.md', 'AGENTS.md', 'DEEPSEEK.md']) {
                     const f = h.path.join(d, name);
                     const st = await h.stat(f).catch(() => null);
-                    if (!st || st.isDir || st.size > 200_000)
-                        continue;
+                    if (!st || st.isDir || st.size > 200_000) continue;
                     const text = (await h.readFile(f)).toString('utf8').trim();
-                    if (!text)
-                        continue;
+                    if (!text) continue;
                     const shown = h.display(this.cwd, f);
                     this.instrNotes.push(`<system-reminder>\nThe directory ${h.display(this.cwd, d)} has its own instructions in ${shown}. Follow them when working on files there (they add to, and for that directory take precedence over, the project-level instructions):\n${text.length > 10_000 ? `${text.slice(0, 10_000)}\n…(truncated)` : text}\n</system-reminder>`);
                     this.ui.info(`读取了子目录的说明：${shown}`);
@@ -1622,8 +1573,7 @@ export class Agent {
     async snapshotBeforeShell(signal) {
         const owner = this.parent && this.turnChanges && this.turnChanges === this.parent.turnChanges ? this.parent : this;
         const snaps = owner.o.snapshots;
-        if (!snaps || snaps.disabled || !owner.turnChanges || signal?.aborted)
-            return;
+        if (!snaps || snaps.disabled || !owner.turnChanges || signal?.aborted) return;
         if (!owner.turnSnap) {
             this.ui.status('记录文件快照');
             owner.turnSnap = snaps.track().catch(() => undefined);
@@ -1634,8 +1584,7 @@ export class Agent {
                 await Promise.race([
                     owner.turnSnap,
                     new Promise(resolve => {
-                        if (signal.aborted)
-                            return resolve();
+                        if (signal.aborted) return resolve();
                         onAbort = resolve;
                         signal.addEventListener('abort', onAbort, { once: true });
                     }),
@@ -1657,8 +1606,7 @@ export class Agent {
         this.turnSnap = undefined;
         const snaps = this.o.snapshots;
         const hash = pending && (await pending);
-        if (!hash || !snaps || !this.turnChanges)
-            return;
+        if (!hash || !snaps || !this.turnChanges) return;
         try {
             const rels = await snaps.changed(hash);
             if (rels.length > 300) {
@@ -1668,14 +1616,11 @@ export class Agent {
             let bytes = 0;
             for (const rel of rels) {
                 const abs = this.host.resolve(this.cwd, rel);
-                if (this.turnChanges.has(abs))
-                    continue;
+                if (this.turnChanges.has(abs)) continue;
                 const before = await snaps.before(hash, rel);
-                if (before === undefined)
-                    continue;
+                if (before === undefined) continue;
                 bytes += before?.length ?? 0;
-                if (bytes > 50 * 1024 * 1024)
-                    break;
+                if (bytes > 50 * 1024 * 1024) break;
                 this.turnChanges.set(abs, before);
             }
         }
@@ -1688,8 +1633,7 @@ export class Agent {
     learnContextLimit(e) {
         const r = this.provider?.r;
         const limit = contextLimitFrom(e?.message);
-        if (!r || !limit || limit >= r.contextWindow)
-            return;
+        if (!r || !limit || limit >= r.contextWindow) return;
         const before = r.contextWindow;
         const status = contextWindowStatus(r);
         const estimated = !status.configured && !status.loaded && !status.candidateLimit && !status.modelMax;
@@ -1707,8 +1651,7 @@ export class Agent {
         let turn = ts ? this.turnIndex(ts) : -1;
         if (turn < 0) {
             for (let i = this.messages.length - 1; i >= 0; i--) {
-                if (!isUserTurn(this.messages[i]))
-                    continue;
+                if (!isUserTurn(this.messages[i])) continue;
                 turn = i;
                 ts = this.messages[i].ts;
                 break;
@@ -1736,7 +1679,6 @@ export class Agent {
         }
     }
     /**
-     * 内部实现说明
      * 撤销 / 回滚还原文件前据此确认这些文件之后没被别人（你、别的程序）动过——动过就不还原，免得覆盖你的修改。
      */
     async recordAfterState(cp, paths = [...cp.changes.keys()]) {
@@ -1780,8 +1722,7 @@ export class Agent {
     /** SessionStart / UserPromptSubmit hooks；返回 false 表示这条消息被 hook 拦下 */
     async beforeTurn(msg, blocks, signal) {
         const h = this.hooks;
-        if (!h || this.o.isSubagent)
-            return true;
+        if (!h || this.o.isSubagent) return true;
         const notes = [];
         if (!this.sessionStarted) {
             this.sessionStarted = true;
@@ -1815,8 +1756,7 @@ export class Agent {
     /** Stop hook：退出码 2 时把原因交给模型，让它接着做（最多连续 5 次） */
     async stopHook(signal) {
         const h = this.hooks;
-        if (!h || this.o.isSubagent || !h.has('Stop') || signal.aborted)
-            return false;
+        if (!h || this.o.isSubagent || !h.has('Stop') || signal.aborted) return false;
         if (this.stopHookRuns >= 5) {
             this.ui.warn('Stop hook 已连续 5 次要求继续，先停下');
             return false;
@@ -1825,8 +1765,7 @@ export class Agent {
         const r = await h.run('Stop', { stop_hook_active: this.stopHookRuns > 0 }, signal);
         this.ui.status(null);
         r.errors.forEach(e => this.ui.warn(e));
-        if (!r.block || signal.aborted)
-            return false;
+        if (!r.block || signal.aborted) return false;
         this.stopHookRuns++;
         this.ui.info(`Stop hook 要求继续：${r.block.slice(0, 300)}`);
         this.messages.push({ role: 'user', kind: 'hook', content: [{ type: 'text', text: `[Stop hook feedback: the task is not finished yet]\n${r.block}` }] });
@@ -1844,8 +1783,7 @@ export class Agent {
             // 若后台有子 Agent 或命令未完成且宿主支持自动唤醒，挂起等待后台完成后再验收
             const canAutoWake = typeof this.onBackgroundDone === 'function'
                 && (typeof this.canAutoResumeBackground !== 'function' || this.canAutoResumeBackground());
-            if (canAutoWake && (this.hasTaskNotes || this.hasPendingBackgroundWork()))
-                return;
+            if (canAutoWake && (this.hasTaskNotes || this.hasPendingBackgroundWork())) return;
 
             // 抓取最近一条助手文本回复作为本轮摘要与 verdict 来源
             let lastText = '';
@@ -1853,8 +1791,7 @@ export class Agent {
                 const m = this.messages[i];
                 if (m?.role === 'assistant' && Array.isArray(m.content)) {
                     lastText = m.content.filter(b => b?.type === 'text').map(b => b.text).join('\n').trim();
-                    if (lastText)
-                        break;
+                    if (lastText) break;
                 }
             }
             const handover = parseRalphHandoverFields(lastText);
@@ -1885,13 +1822,11 @@ export class Agent {
                 catch (e) {
                     const msg = e?.message ?? String(e);
                     this.ui.toolEnd('RalphCheck', { content: msg, isError: true, display: signal.aborted ? '已中断' : '验收执行失败' }, Date.now() - t0, call);
-                    if (signal.aborted)
-                        return this.markInterrupted();
+                    if (signal.aborted) return this.markInterrupted();
                     checkOutput = msg;
                     passed = false;
                 }
-                if (signal.aborted)
-                    return this.markInterrupted();
+                if (signal.aborted) return this.markInterrupted();
             }
             else {
                 passed = verdict === 'PASS';
@@ -1928,8 +1863,7 @@ export class Agent {
             this.ui.info(`Ralph 第 ${adv.ralph.round}/${adv.ralph.maxRounds} 轮未通过验收，自动携带交接简报进入第 ${adv.ralph.round + 1}/${adv.ralph.maxRounds} 轮纠错…`);
             this.messages.push({ role: 'user', kind: 'ralph', ts: Date.now(), content: [{ type: 'text', text: adv.nextPrompt }] });
             const nextEnd = await this.loop(signal);
-            if (nextEnd !== 'done' && nextEnd !== 'goal_continue')
-                return;
+            if (nextEnd !== 'done' && nextEnd !== 'goal_continue') return;
         }
     }
     /**
@@ -1945,8 +1879,7 @@ export class Agent {
             // 若还有后台子 Agent/命令待自动唤醒，先挂起等待它们完成后再推进下一波次
             const canAutoWake = typeof this.onBackgroundDone === 'function'
                 && (typeof this.canAutoResumeBackground !== 'function' || this.canAutoResumeBackground());
-            if (canAutoWake && (this.hasTaskNotes || this.hasPendingBackgroundWork()))
-                return;
+            if (canAutoWake && (this.hasTaskNotes || this.hasPendingBackgroundWork())) return;
 
             // 2.47.0：若本会话已无运行中的子 Agent，自动回收超 20 分钟无心跳的孤儿 in_progress 任务防止 DAG 死锁
             if (!this.backgroundAgents.length && typeof tm.reapStaleInProgress === 'function') {
@@ -1955,8 +1888,7 @@ export class Agent {
                     this.ui.warn(`自动回收 ${reaped.length} 项超时无响应的孤儿任务（${reaped.map(r => r.taskId).join(', ')}）回 pending，继续推进 DAG…`);
             }
             const snap = tm.snapshot();
-            if (snap.stats.inProgress > 0)
-                return;
+            if (snap.stats.inProgress > 0) return;
             const onLocal = isLocalRuntime(this.provider?.r);
             const nextWave = tm.buildWaveDispatchPrompt({ snapshot: snap, isLocal: onLocal, waveNumber: (tm.state.autoWaveCount || 0) + 1 });
             if (!nextWave) {
@@ -2003,8 +1935,7 @@ export class Agent {
             this.ui.info(`多智能体团队自动推进第 ${tm.state.autoWaveCount}/${limit} 波（就绪：${nextWave.dispatchIds.join(', ')}）…`);
             this.messages.push({ role: 'user', kind: 'team', ts: Date.now(), content: [{ type: 'text', text: nextWave.prompt }] });
             const nextEnd = await this.loop(signal);
-            if (nextEnd !== 'done' && nextEnd !== 'goal_continue')
-                return;
+            if (nextEnd !== 'done' && nextEnd !== 'goal_continue') return;
         }
     }
     /**
@@ -2031,11 +1962,9 @@ export class Agent {
                 return;
             }
             const v = await this.checkGoal(g, signal);
-            if (signal.aborted)
-                return this.markInterrupted();
+            if (signal.aborted) return this.markInterrupted();
             // 检查失败（已经提示过），或者检查期间目标被换掉 / 取消
-            if (!v || this.goal !== g)
-                return;
+            if (!v || this.goal !== g) return;
             g.last = { ok: v.met, summary: v.summary, at: Date.now() };
             let stallNote = '';
             if (!g.check && this.o.competition?.active() && !v.met && !v.blocked) {
@@ -2071,8 +2000,7 @@ export class Agent {
                 g.status = 'exhausted';
                 this.ui.warn(`已经自动续做了 ${g.rounds} 轮，目标还没达成，先停下：${v.summary}（回复后会接着做）`);
             }
-            if (g.status !== 'active')
-                return this.onGoalChange?.();
+            if (g.status !== 'active') return this.onGoalChange?.();
             g.rounds++;
             this.onGoalChange?.();
             // 新一轮目标续做重置单轮保护计数，避免长程数十轮做题把单轮重试/重复调用配额耗尽而中断
@@ -2082,8 +2010,7 @@ export class Agent {
             const vWithPivot = stallNote ? { ...v, detail: `${v.detail ?? v.summary}${stallNote}` } : v;
             this.messages.push({ role: 'user', kind: 'goal', ts: Date.now(), content: [{ type: 'text', text: goalFeedback(g, vWithPivot) }] });
             const nextEnd = await this.loop(signal);
-            if (nextEnd !== 'done' && nextEnd !== 'goal_continue')
-                return;
+            if (nextEnd !== 'done' && nextEnd !== 'goal_continue') return;
         }
     }
     /** 跑一次目标检查（界面上是一步「目标检查」）；检查本身出错时提示并返回 undefined */
@@ -2137,8 +2064,7 @@ export class Agent {
         }
     }
     markInterrupted() {
-        if (this.interruptedThisTurn)
-            return;
+        if (this.interruptedThisTurn) return;
         this.interruptedThisTurn = true;
         const top = !this.parent && !this.o.isSubagent;
         // 2.6.77：这一轮被一起停下的前台子 Agent 对话和进度都还在。打断记录里列出它们的 agent_id，
@@ -2176,8 +2102,7 @@ export class Agent {
         const steer = this.steerQueue.splice(0);
         const tasks = this.taskNotes.splice(0);
         const instr = this.instrNotes.splice(0);
-        if (!notes.length && !steer.length && !tasks.length && !instr.length)
-            return;
+        if (!notes.length && !steer.length && !tasks.length && !instr.length) return;
         const blocks = notes.map(t => ({ type: 'text', text: `<system-reminder>\n${escapeSystemReminder(t)}\n</system-reminder>` }));
         for (const t of [...instr, ...tasks])
             blocks.push({ type: 'text', text: t });
@@ -2194,7 +2119,6 @@ export class Agent {
      * 在做决定的地方（下一次调用模型前）用 user 角色提醒，而不是只靠开头的系统提示词。
      */
     driftNotes() {
-        // 内部实现说明
         const out = this.sentinelNotes();
         if (this.errStreak >= ERROR_STREAK_AT && this.errNotes < ERROR_STREAK_MAX_NOTES && this.behavior('errorRecovery')) {
             this.errNotes++;
@@ -2218,7 +2142,6 @@ export class Agent {
                 out.push(`The task list hasn't been updated in the last ${this.sinceTodo} tool calls. If you have finished an item or moved on to the next one, update it with TodoWrite now; if it is still accurate, carry on. Remaining items:\n${compactList}`);
             }
         }
-        // 内部实现说明
         // （+11.6 分；没有它时 68.6% 的运行到结束都没改出东西），对强模型主要是省成本
         const suggestAt = isLocalRuntime(this.provider.r) ? TODO_SUGGEST_AT_LOCAL : TODO_SUGGEST_AT;
         if (hasTodoTool && !this.todoSuggested && this.turnTools >= suggestAt && !lastTodos(this.messages)) {
@@ -2243,7 +2166,6 @@ export class Agent {
             out.push(delegateNudgeText(this.turnExplore));
             this.ui.info(`这一轮 JANUS 已自己查了 ${this.turnExplore} 步，已提醒它把剩下的调研派给子 Agent 并行做`);
         }
-        // 内部实现说明
         // 本地与云端长会话在逼近自动压缩线（85% compactAt）时，提前提醒把已确认事实、挂起方向与下一步外置到案件 / 笔记 / 事实图，
         // 压缩后靠磁盘上的持久化状态续接，不靠模型记忆复述。
         if (!this.o.phasePolicy && !this.rhythmWarned) {
@@ -2285,7 +2207,6 @@ export class Agent {
         return out;
     }
     /**
-     * 内部实现说明
      * 对较早且冗长的工具输出折叠中间冗余段、保留首尾关键行并存档原文，零模型开销且减少重复调工具。
      */
     async runObservationMask() {
@@ -2297,12 +2218,10 @@ export class Agent {
         const headChars = local ? 1_200 : 2_400;
         const tailChars = local ? 600 : 1_000;
         const items = maskCandidates(this.messages, this.profile.keep, thresholdChars);
-        if (!items.length)
-            return 0;
+        if (!items.length) return 0;
         const estSaved = Math.round(items.reduce((n, it) => n + Math.max(0, it.text.length - headChars - tailChars - 220), 0) / 3);
         const floor = Math.max(4_000, Math.floor(this.provider.r.contextWindow * 0.05));
-        if (estSaved < floor)
-            return 0;
+        if (estSaved < floor) return 0;
         let file;
         try {
             file = await withTimeout(saveText(this.host, archiveText(items, toolInputs(this.messages)), 'masked-results'), 20_000);
@@ -2312,8 +2231,7 @@ export class Agent {
         }
         catch { }
         const r = maskObservations(this.messages, { keep: this.profile.keep, thresholdChars, headChars, tailChars, file, items });
-        if (!r.masked)
-            return 0;
+        if (!r.masked) return 0;
         const saved = Math.round(r.savedChars / 3);
         this.lastContext = Math.max(0, this.lastContext - saved);
         this.ui.info(`已对 ${r.masked} 条较长历史工具输出折叠中间冗余段（保留首尾关键内容），释放约 ${fmtTokens(saved)} tokens${file ? `（原文已存档在 ${file}，可随时 Recall）` : ''}`);
@@ -2325,13 +2243,11 @@ export class Agent {
      */
     /**
      * 0.99.3：清理旧工具结果时，先请便宜模型（子 Agent 模型；没配就用当前模型）把这一批写成一段事实记录，
-     * 内部实现说明
      * 比只留提要的完整完成率高约 12.6 个百分点，token 只多约 3%。
      * 本机模型不做（多一次很慢的生成、还要抢本机唯一的名额）；失败、超时、被打断都静默跳过，照旧只留提要。
      */
     async summarizeEvicted(items, signal) {
-        if (this.o.evictSummary?.() === false || items.length < 2 || signal?.aborted)
-            return '';
+        if (this.o.evictSummary?.() === false || items.length < 2 || signal?.aborted) return '';
         const provider = this.o.makeEvictSummarizer?.() ?? this.provider;
         if (!provider?.call || isLocalRuntime(provider.r) || isLocalRuntime(this.provider.r))
             return '';
@@ -2440,8 +2356,7 @@ export class Agent {
         // 2.11.0（TTL-Aware 空闲微压缩）：若云端会话已闲置超 cache TTL，上游缓存已自然过期，此时清理零击穿代价，仅需 >=1500 tokens 即免费瘦身且不发摘要请求。
         const estSaved = Math.round(items.reduce((n, it) => n + it.text.length, 0) / 3);
         const floor = idleExpired ? 1500 : force ? 0 : Math.max(6000, Math.floor(this.provider.r.contextWindow * 0.08));
-        if (estSaved < floor)
-            return 0;
+        if (estSaved < floor) return 0;
         let file;
         try {
             file = await withTimeout(saveText(this.host, archiveText(items, toolInputs(this.messages)), 'cleared-results'), 20_000);
@@ -2517,8 +2432,7 @@ export class Agent {
                     this.compactFailures = 0;
                 }
                 catch (e) {
-                    if (signal.aborted)
-                        throw e;
+                    if (signal.aborted) throw e;
                     this.compactFailures++;
                     this.ui.warn(`自动压缩失败：${String(e?.message ?? e).slice(0, 200)}${this.compactFailures >= 3 ? '。已连续失败 3 次，这条会话不再自动压缩，可以手动 /compact' : '，下一步再试'}`);
                 }
@@ -2530,7 +2444,6 @@ export class Agent {
             this.ui.status('思考中');
             this.ui.streamMark?.();
             let res;
-            // 内部实现说明
             const draft = this.ui.toolDraft ? draftThrottle(d => this.ui.toolDraft(d)) : null;
             // 2.11.0：云端会话闲置超过 ephemeral cache TTL 时，上游前缀缓存已自然过期——趁此刻免费做一次零 LLM 微压缩降低冷重建输入
             const onLocalNow = isLocalRuntime(this.provider.r);
@@ -2576,9 +2489,7 @@ export class Agent {
                 }).finally(() => draft?.clear()), signal);
             }
             catch (e) {
-                if (signal.aborted || this.o.phasePolicy)
-                    throw e;
-                // 内部实现说明
+                if (signal.aborted || this.o.phasePolicy) throw e;
                 // 大小上限 —— 先去掉早先的图片，还不行再压缩；以前直接报错，下一条消息更大，整条会话卡死
                 const tooBig = isRequestTooLarge(e);
                 if (tooBig && sizeRecovery < 2) {
@@ -2645,7 +2556,6 @@ export class Agent {
                     this.messages.push({ role: 'user', kind: 'nudge', content: [{ type: 'text', text: `[The tool ${culprit} is unavailable in this session: the model service rejected its input schema. Use other tools to get the job done.]` }] });
                     continue;
                 }
-                // 内部实现说明
                 if (invalidToolArgRetries < 2 && isInvalidToolArgsError(e)) {
                     invalidToolArgRetries++;
                     this.ui.endStream();
@@ -2802,8 +2712,7 @@ export class Agent {
                     return 'halt';
                 }
                 // 模型刚要结束，用户又插了话、或者后台子 agent 刚好完成：接着处理，不用等下一轮
-                if ((this.steerQueue.length || this.taskNotes.length) && !signal.aborted)
-                    continue;
+                if ((this.steerQueue.length || this.taskNotes.length) && !signal.aborted) continue;
                 if (res.stopReason === 'max_tokens' || res.stopReason === 'context_full') {
                     // 被输出上限截断：自动接着写几次，不用你输入「继续」
                     // 0.99.48：上下文写满被截断（model_context_window_exceeded）也一样接着写 —— 下一步开头上下文已超压缩线，会先自动压缩
@@ -2818,8 +2727,7 @@ export class Agent {
                                 await this.compact(undefined, signal, 'auto');
                             }
                             catch (e) {
-                                if (signal.aborted)
-                                    throw e;
+                                if (signal.aborted) throw e;
                                 this.ui.warn(`压缩失败：${String(e?.message ?? e).slice(0, 200)}`);
                             }
                         }
@@ -2922,7 +2830,6 @@ export class Agent {
                         continue;
                     }
                 }
-                // 内部实现说明
                 // 提醒一次（一轮一次）：已复现的先沉淀一键复现脚本再上报，没复现的标「未验证」，别把推断写成已确认的漏洞
                 if (!flagFast && !this.sentinelCloseNudged && this.mode !== 'plan' && !this.parent && !this.o.phasePolicy && this.sentinelToolsOn && this.behavior('sentinelClosing')) {
                     let closeNote = '';
@@ -2949,8 +2856,7 @@ export class Agent {
                         continue;
                     }
                 }
-                if (await this.stopHook(signal))
-                    continue;
+                if (await this.stopHook(signal)) continue;
                 this.flow.markComplete();
                 return 'done';
             }
@@ -2975,7 +2881,6 @@ export class Agent {
             }
             this.sentinelStart(uses);
             const results = await this.runTools(uses, signal);
-            // 内部实现说明
             const outcomeLoop = !signal.aborted && !this.stopRequested ? this.loopGuard.recordOutcomes(uses, results) : null;
             if (!signal.aborted && !this.stopRequested)
                 this.sentinelObserve(uses, results);
@@ -3006,8 +2911,7 @@ export class Agent {
                 this.markInterrupted();
                 return 'halt';
             }
-            if (this.stopRequested)
-                return 'halt';
+            if (this.stopRequested) return 'halt';
             if (outcomeLoop?.level === 'stop') {
                 if (!this.o.isSubagent && this.mode !== 'plan' && this.o.competition?.active() && this.goal?.status === 'active' && !this.goal.maxRounds && (this.goal.loopPivots ?? 0) < 12) {
                     this.goal.loopPivots = (this.goal.loopPivots ?? 0) + 1;
@@ -3081,19 +2985,16 @@ export class Agent {
         if (this.parent || this.warmed || this.messages.length || !isManagedLocalIntegration(r) || !isLocalRuntime(r))
             return false;
         const gate = localGateState(r);
-        if (gate.busy || gate.waiting)
-            return false;
+        if (gate.busy || gate.waiting) return false;
         try {
             const res = await fetch(localProviderEndpoints(r.baseURL).health, { signal: AbortSignal.timeout(1500) });
             await res.body?.cancel();
-            if (!res.ok)
-                return false;
+            if (!res.ok) return false;
         }
         catch {
             return false;
         }
-        if (this.messages.length || this.running)
-            return false;
+        if (this.messages.length || this.running) return false;
         this.warmed = true;
         const prov = makeProvider ? makeProvider({ ...r, maxTokens: 1 }) : (await import('./providers/index.js')).createProvider({ ...r, maxTokens: 1 });
         const suffix = this.requestSuffix();
@@ -3154,8 +3055,7 @@ export class Agent {
         return step;
     }
     isReadOnly(tool, input) {
-        if (!tool)
-            return false;
+        if (!tool) return false;
         return typeof tool.readOnly === 'function' ? tool.readOnly(input ?? {}) : tool.readOnly;
     }
     /**
@@ -3202,8 +3102,7 @@ export class Agent {
         }
         const withNote = (u, r) => {
             const note = fixNotes.get(u.id);
-            if (!note || !r)
-                return r;
+            if (!note || !r) return r;
             return { ...r, content: typeof r.content === 'string' ? `${r.content}\n\n${note}` : [...(r.content ?? []), { type: 'text', text: note }] };
         };
         const find = (n) => this.findTool(n);
@@ -3287,8 +3186,7 @@ export class Agent {
             if (bad?.until && Date.now() >= bad.until)
                 this.root.unhealthyMcpServers.delete(mcpSrv);
         }
-        if (signal.aborted)
-            return fail('Interrupted by user before this tool ran.');
+        if (signal.aborted) return fail('Interrupted by user before this tool ran.');
         if (this.stopRequested)
             return fail('Skipped: the user rejected a previous tool call in this response.');
         if ('__invalid_json' in input) {
@@ -3322,8 +3220,7 @@ export class Agent {
         let t0 = Date.now();
         const isMcpTool = tool.name.startsWith('mcp__');
         const audit = (outcome, guard, summary, durationMs = 0) => {
-            if (process.env.SOLO_NO_AUDIT === '1')
-                return;
+            if (process.env.SOLO_NO_AUDIT === '1') return;
             const wm = typeof this.o.workspaceMode === 'function' ? this.o.workspaceMode() : this.o.workspaceMode;
             const wd = typeof this.o.workDomain === 'function' ? this.o.workDomain() : this.o.workDomain;
             appendAuditEntry({
@@ -3340,12 +3237,10 @@ export class Agent {
             let hookDecision;
             const preEvents = isMcpTool ? ['PreMcpUse', 'PreToolUse'] : ['PreToolUse'];
             for (const preEv of preEvents) {
-                if (!this.hooks?.has(preEv, tool.name))
-                    continue;
+                if (!this.hooks?.has(preEv, tool.name)) continue;
                 const r = await this.hooks.run(preEv, { tool_name: tool.name, tool_input: input }, signal);
                 r.errors.forEach(e => this.ui.warn(e));
-                if (signal.aborted)
-                    return fail('Interrupted by user before this tool ran.');
+                if (signal.aborted) return fail('Interrupted by user before this tool ran.');
                 if (r.block) {
                     audit('blocked', r.failClosed ? 'hook-fail-closed' : 'hook', `${label} | ${r.block}`);
                     this.ui.toolStart(tool.name, label, call);
@@ -3375,14 +3270,12 @@ export class Agent {
                     this.ui.warn(`自动模式拦下了一步：${label.slice(0, 80) || tool.name}${verdict.reason ? `（${verdict.reason}）` : ''}`);
                 return fail(verdict.message);
             }
-            if (signal.aborted)
-                return fail('Interrupted by user before this tool ran.');
+            if (signal.aborted) return fail('Interrupted by user before this tool ran.');
             call.approval = { by: verdict.by, ...(verdict.reason ? { reason: verdict.reason } : {}) };
             // 会改东西的命令：先记下文件快照，撤销时才能连命令的改动一起还原
             if (tool.shell && !this.isReadOnly(tool, input))
                 await this.snapshotBeforeShell(signal);
-            if (signal.aborted)
-                return fail('Interrupted by user before this tool ran.');
+            if (signal.aborted) return fail('Interrupted by user before this tool ran.');
             // 每次调用一个绑定了 call 的 UI，界面靠 id 把进度、diff 对应到这张卡片
             const ui = wrapUI(base, {
                 toolProgress: (c) => base.toolProgress(c, call),
@@ -3499,7 +3392,6 @@ export class Agent {
             }
             catch (e) {
                 // 2.6.77：被一起停下的前台子 Agent 带上 agent_id 和已做的进度，用户说「继续」时主 Agent 能续跑而不是从头重派
-                // 内部实现说明
                 const stopped = signal.aborted ? (tool.name === 'Task' ? this.interruptedTaskText(call.id) : 'Interrupted by user.') : '';
                 const errDetail = formatFailureDetail(e, { aborted: signal.aborted, defaultAbort: 'tool call aborted' });
                 const interrupted = signal.aborted || (tool.name === 'Computer' && (e?.name === 'AbortError' || e?.code === 'ABORT_ERR'));
@@ -3518,7 +3410,6 @@ export class Agent {
             // A tool can return an error during abort cleanup instead of throwing.
             if (tool.name === 'Computer' && out.isError && (signal.aborted || out.display === '已中断'))
                 out = { ...out, display: '已中断', ...computerFeedbackFields(tool.name, out, true) };
-            // 内部实现说明
             let injected = [];
             let ctfTraps = [];
             const fullToolText = typeof out.content === 'string'
@@ -3692,7 +3583,6 @@ export class Agent {
                     content = typeof content === 'string' ? content + REDACT_NOTE(masked) : [...content, { type: 'text', text: REDACT_NOTE(masked).trim() }];
             }
             if (typeof content === 'string') {
-                // 内部实现说明
                 if (tool.shell && !this.o.phasePolicy && !out.pending && content.length >= 1600) {
                     const folded = foldShellOutput(content, {
                         command: String(input?.command ?? ''),
@@ -3729,7 +3619,6 @@ export class Agent {
                     content = '(empty)';
             }
             else if (Array.isArray(content)) {
-                // 内部实现说明
                 // （MCP 工具、浏览器……）里的文字以前不截也不落盘——一个返回几 MB JSON 的 MCP 调用会原样塞进请求，
                 // 撞上下文上限，而且留在历史里每轮重发。现在和字符串结果一样：超过阈值就存文件、只给开头结尾；图片原位不动。
                 const total = content.reduce((n, b) => n + (b?.type === 'text' ? String(b.text ?? '').length : 0), 0);
@@ -3747,10 +3636,8 @@ export class Agent {
                     if (text !== undefined) {
                         let placed = false;
                         content = content.flatMap(b => {
-                            if (b?.type !== 'text')
-                                return [b];
-                            if (placed)
-                                return [];
+                            if (b?.type !== 'text') return [b];
+                            if (placed) return [];
                             placed = true;
                             return [{ type: 'text', text }];
                         });
@@ -3832,8 +3719,7 @@ export class Agent {
             if (!signal.aborted) {
                 const postEvents = isMcpTool ? ['PostMcpUse', 'PostToolUse'] : ['PostToolUse'];
                 for (const postEv of postEvents) {
-                    if (!this.hooks?.has(postEv, tool.name))
-                        continue;
+                    if (!this.hooks?.has(postEv, tool.name)) continue;
                     const text = typeof out.content === 'string' ? out.content : out.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
                     const r = await this.hooks.run(postEv, { tool_name: tool.name, tool_input: input, tool_response: { content: truncateMiddle(text, 20_000), is_error: Boolean(out.isError) } }, signal);
                     r.errors.forEach(e => this.ui.warn(e));
@@ -4040,8 +3926,7 @@ export class Agent {
         this.pauseDepth = (this.pauseDepth ?? 0) + 1;
     }
     endPause() {
-        if (!(this.pauseDepth > 0))
-            return;
+        if (!(this.pauseDepth > 0)) return;
         if (--this.pauseDepth === 0) {
             this.pausedMs = (this.pausedMs ?? 0) + (Date.now() - this.pauseSince);
             this.pauseSince = undefined;
@@ -4061,8 +3946,7 @@ export class Agent {
     resultAlive(callId, len) {
         for (let i = this.messages.length - 1; i >= 0; i--) {
             const m = this.messages[i];
-            if (m.role !== "user" || !Array.isArray(m.content))
-                continue;
+            if (m.role !== "user" || !Array.isArray(m.content)) continue;
             for (const b of m.content)
                 if (b.type === "tool_result" && b.tool_use_id === callId)
                     return typeof b.content === "string" ? b.content.length >= len * 0.5 : Array.isArray(b.content) && b.content.some(x => x.type === "text" && (x.text ?? "").length >= len * 0.5);
@@ -4219,8 +4103,7 @@ export class Agent {
             }
         }
         for (const [subKey, rawEntry] of this._subTrace ?? []) {
-            if (subKey === excludeSubId)
-                continue;
+            if (subKey === excludeSubId) continue;
             const entry = normSub(rawEntry);
             for (const raw of entry.added) {
                 if (items.some(e => e.id === raw.id && e.host === raw.host && e.loc === raw.loc))
@@ -4239,8 +4122,7 @@ export class Agent {
             onTouch: (id, ts) => touchedAt.set(id, ts),
         });
         for (const [subKey, rawEntry] of this._subTrace ?? []) {
-            if (subKey === excludeSubId)
-                continue;
+            if (subKey === excludeSubId) continue;
             const entry = normSub(rawEntry);
             for (const [id, ov] of Object.entries(entry.overrides)) {
                 const idx = state.items.findIndex(e => e.id === id);
@@ -4252,8 +4134,7 @@ export class Agent {
     }
     /** 2.6.18 + 2.6.20：主 agent 收尾提醒要看的「全部未清痕迹」——主与子双向合并后的最终 live 项 */
     liveTracesAll() {
-        if (!this.tools?.some?.(t => t.name === 'Trace') && !this._subTrace?.size)
-            return [];
+        if (!this.tools?.some?.(t => t.name === 'Trace') && !this._subTrace?.size) return [];
         return liveTraces(this.traceState());
     }
     /**
@@ -4295,8 +4176,7 @@ export class Agent {
         const memInject = mem ? detectInjection(memPayload) : [];
         let memoryPoisonDanger;
         if (mem && (tool.name === 'Write' || tool.name === 'Edit') && local && paths.length && paths.every(p => h.inside(real(mem), p))) {
-            if (!this.tainted && !memInject.length)
-                return { ok: true, by: 'memory' };
+            if (!this.tainted && !memInject.length) return { ok: true, by: 'memory' };
             memoryPoisonDanger = this.tainted
                 ? `OWASP ASI-06 记忆投毒防护：本轮读到过可疑外部注入内容（${this.taintReason}），禁止静默写入持久化项目记忆，请人工确认`
                 : `OWASP ASI-06 记忆投毒防护：准备写入项目记忆的内容命中可疑指令特征（${memInject.join('、')}），请人工确认`;
@@ -4307,8 +4187,7 @@ export class Agent {
             const root = realPath(nodePath.resolve(mem));
             const rel = nodePath.relative(root, p);
             if (rel && !rel.startsWith('..') && !nodePath.isAbsolute(rel)) {
-                if (!this.tainted && !memInject.length)
-                    return { ok: true, by: 'memory' };
+                if (!this.tainted && !memInject.length) return { ok: true, by: 'memory' };
                 memoryPoisonDanger = this.tainted
                     ? `OWASP ASI-06 记忆投毒防护：本轮读到过可疑外部注入内容（${this.taintReason}），禁止静默写入持久化项目记忆，请人工确认`
                     : `OWASP ASI-06 记忆投毒防护：准备写入项目记忆的内容命中可疑指令特征（${memInject.join('、')}），请人工确认`;
@@ -4316,8 +4195,7 @@ export class Agent {
         }
         // 记账类调用（Case 的登记证据、写答案、记失败、设下一步…）：只写案件目录里的状态文件，不碰项目、
         // 不执行命令，和写项目记忆一样任何模式都直接放行（禁止规则已经在上面先检查过）
-        if (tool.bookkeeping?.(input))
-            return { ok: true, by: 'bookkeeping' };
+        if (tool.bookkeeping?.(input)) return { ok: true, by: 'bookkeeping' };
         if (this.mode === 'plan' && !ro) {
             return { ok: false, message: 'Plan mode is on: you cannot modify files or run commands that change anything yet. Finish investigating with read-only tools, then present your plan and stop so the user can approve it.' };
         }
@@ -4335,7 +4213,6 @@ export class Agent {
                 : activeDomain === 'security'
                     ? securityScopeGuard(tool.name, input, this.root.o.securityScope?.() ?? '')
                     : undefined;
-        // 内部实现说明
         // （攻防领域上面已经查过，不重复；越界走和 WebFetch 一样的路：转人工确认）
         const sentinelRoE = tool.name === 'SentinelReplay' && activeDomain !== 'security' ? securityScopeGuard(tool.name, input, this.root.o.securityScope?.() ?? '') : undefined;
         // 0.99.6：本机会话把项目目录带给危险判断——递归删除项目目录本身或它的上级也要先问
@@ -4359,7 +4236,6 @@ export class Agent {
         }
         const roots = (local ? [this.cwd, PATHS.home, ...(this.o.readRoots ?? [])] : [this.cwd, '/tmp']).map(real);
         const outside = paths.some(p => !roots.some(r => h.inside(r, p)));
-        // 内部实现说明
         // 写 / 改项目目录之外的文件在任何权限模式下（包括跳过权限）都先问一次
         if (!danger && outside && this.o.confirmOutsideWrites?.() === true && ['Write', 'Edit', 'NotebookEdit', 'LocalWrite', 'LocalEdit'].includes(tool.name))
             danger = '写项目目录之外的文件（设置里开了「项目外写文件要确认」）';
@@ -4392,28 +4268,23 @@ export class Agent {
             && (input?.action !== 'sequence' || (Array.isArray(input.steps) && input.steps.length > 0
                 && input.steps.every(step => step && step.action !== 'sequence' && tool.canTrustDesktop(step) === true)));
         const desktopAllowed = () => canTrustDesktop() && tool.isDesktopTrusted() === true;
-        if (desktopAllowed())
-            return { ok: true, by: 'session' };
+        if (desktopAllowed()) return { ok: true, by: 'session' };
         // PreToolUse hook 可以放行（allow）或强制询问（ask），但不越过 deny 规则、计划模式和危险命令
         if (!danger && hook !== 'ask') {
-            if (hook === 'allow')
-                return { ok: true, by: 'hook' };
+            if (hook === 'allow') return { ok: true, by: 'hook' };
             // 自动模式下，“随便执行代码”的宽泛规则不生效（交给审核），否则审核者永远看不到这些命令
             const usable = (r) => !(this.mode === 'auto' && broadRule(r));
-            if (allowedBy(this.allow.filter(usable)))
-                return { ok: true, by: 'rule' };
+            if (allowedBy(this.allow.filter(usable))) return { ok: true, by: 'rule' };
             if (!computer && allowedBy(this.sessionRules.filter(usable)))
                 return { ok: true, by: 'session' };
             if (this.mode === 'yolo' || (this.root.mode === 'direct' && canDirect()))
                 return { ok: true, by: 'mode' };
-            if (ro && !outside)
-                return { ok: true, by: 'readonly' };
+            if (ro && !outside) return { ok: true, by: 'readonly' };
             if ((this.mode === 'edits' || this.mode === 'auto') && (tool.name === 'Edit' || tool.name === 'Write') && !outside)
                 return { ok: true, by: 'mode' };
             if (this.mode === 'auto') {
                 const r = await this.autoReview(tool, input, label, signal);
-                if (r)
-                    return r;
+                if (r) return r;
             }
         }
         if (this.o.interactive === false) {
@@ -4421,11 +4292,9 @@ export class Agent {
         }
         const alwaysRule = computer ? (canTrustDesktop() ? 'Computer(desktop)' : '')
             : suggestRule(tool.name, arg, Boolean(tool.shell));
-        // 内部实现说明
         // 以前照样弹卡 —— 卡属于已经停掉的那一轮，Agent 还在干等它。已经停了就不问；问着的时候停了也不再等
         const INTERRUPTED = { ok: false, message: 'Interrupted by user before this tool ran.' };
-        if (signal?.aborted)
-            return INTERRUPTED;
+        if (signal?.aborted) return INTERRUPTED;
         // 并行工具（包括多个子 agent）的询问由 UI 排队，一次只问一个
         // 2.6.13：等你确认的时间不算进子 Agent 的时限（开始等就登记，看门狗会扣掉正在进行的等待）
         this.beginPause();
@@ -4453,10 +4322,8 @@ export class Agent {
             this.endPause();
         }
         this.escalated = undefined;
-        if (ans === INTERRUPTED || signal?.aborted)
-            return INTERRUPTED;
-        if (ans === 'yes')
-            return { ok: true, by: 'user' };
+        if (ans === INTERRUPTED || signal?.aborted) return INTERRUPTED;
+        if (ans === 'yes') return { ok: true, by: 'user' };
         if (ans === 'always') {
             if (computer) {
                 // The tool can be switched off or replaced while the card is open.
@@ -4521,8 +4388,7 @@ export class Agent {
             return { ok: false, by: 'auto', reason: v.reason, message: denialMessage(v.reason) };
         }
         catch (e) {
-            if (signal.aborted)
-                throw e;
+            if (signal.aborted) throw e;
             this.ui.warn(`自动模式审核失败（${String(e?.message ?? e).slice(0, 120)}），这一步交给你决定`);
             this.escalated = '自动模式审核失败，这一步交给你决定';
             return undefined;
@@ -4565,8 +4431,7 @@ export class Agent {
     }
 
     async runSubagent(req, signal, call) {
-        if (!this.o.makeSubagent)
-            throw new Error('Sub-agents are not available here');
+        if (!this.o.makeSubagent) throw new Error('Sub-agents are not available here');
         const resumeId = req.resume ? req.resume.trim() : '';
         const prev = resumeId ? this.subagents.get(resumeId) : undefined;
         const recovered = resumeId && !prev ? this._recoverEvictedSubagent(resumeId) : null;
@@ -4588,14 +4453,12 @@ export class Agent {
         }
         if (prev?.status === 'running')
             throw new Error(`Sub-agent ${prev.id} is still running in the background. Wait for its notification instead of resuming it.`);
-        if (signal?.aborted)
-            throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
         const team = this.root.team;
         const resumed = prev?.status === 'awaiting_user' ? prev.assignment : null;
         const teamTaskId = String(req.teamTaskId || '').trim() || resumed?.task.id;
         const boundTeamTask = teamTaskId && team?.getTask(teamTaskId);
-        if (teamTaskId && !boundTeamTask)
-            throw new Error(`AgentTeam 共享任务板上找不到任务 "${teamTaskId}"`);
+        if (teamTaskId && !boundTeamTask) throw new Error(`AgentTeam 共享任务板上找不到任务 "${teamTaskId}"`);
         if (resumed && (boundTeamTask !== resumed.task || !team.currentAssignment(resumed)))
             throw new Error('原任务已变更，请按最新分工重新派发');
         const teamVersion = boundTeamTask?.version;
@@ -4715,7 +4578,6 @@ export class Agent {
             this.bindTeamTask(sub, entry.assignment);
             teamAssignmentBlock = team.renderTaskAssignmentBrief(teamTaskId, claimant);
         }
-        // 内部实现说明
         // 随首条消息带上；续用时不带（它已经有上下文了，也不用再占一份）
         const handoff = !prev && typeof sub.sentinelHandoff === 'string' ? `${sub.sentinelHandoff}\n\n---\n\n` : '';
         const forkBlock = !prev && req.forkContext === true
@@ -4880,8 +4742,7 @@ export class Agent {
                     const ceiling = runStart + timeoutMs * 3;
                     const armAt = (budget, fire, set) => {
                         const t = setTimeout(() => {
-                            if (ac.signal.aborted)
-                                return;
+                            if (ac.signal.aborted) return;
                             const left = budget - activeMs();
                             if (left > 50 && Date.now() + left < ceiling)
                                 return armAt(budget, fire, set);
@@ -4898,8 +4759,7 @@ export class Agent {
                         ac.abort();
                     }, t => { hardTimer = t; });
                 }
-                if (ac.signal.aborted)
-                    throw new Error('aborted');
+                if (ac.signal.aborted) throw new Error('aborted');
                 // 1.1.3：网络 / 服务端一时不通（代理抖动、TLS 断流、服务过载）导致子 Agent 自己的重连用完而失败时，
                 // 冷却一会儿（带随机错开，别让一批子 Agent 同时冲上去）从断点接着做，最多两次 —— 以前直接判失败，
                 // 一次一两分钟的网络抖动就让同时跑的一批子 Agent 全挂（用户截图 10 个挂 9 个），只能手动续跑
@@ -4939,8 +4799,7 @@ export class Agent {
                 for (let n = 0; outcome === 'done' && n < 3 && this.hooks?.has('SubagentStop', entry.type) && !ac.signal.aborted; n++) {
                     const r = await this.hooks.run('SubagentStop', { subagent_type: entry.type, description: entry.description, agent_id: id, report: lastAssistantText(sub.messages).slice(0, 20_000), stop_hook_active: n > 0 }, ac.signal);
                     r.errors.forEach(e => this.ui.warn(e));
-                    if (!r.block || ac.signal.aborted)
-                        break;
+                    if (!r.block || ac.signal.aborted) break;
                     this.ui.info(`SubagentStop hook 要求子 Agent 继续：${r.block.slice(0, 200)}`);
                     sub.messages.push({ role: 'user', kind: 'hook', content: [{ type: 'text', text: `[SubagentStop hook feedback: the task is not finished yet]\n${r.block}` }] });
                     outcome = await sub.loop(ac.signal);
@@ -5009,7 +4868,6 @@ export class Agent {
                     if (errItem)
                         this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: errItem });
                 }
-                // 内部实现说明
                 // 只在它正常做完时做（停掉 / 超时 / 失败的收口路径一字不动）
                 entry.closeout = '';
                 if (entry.status === 'done' && this.sentinelToolsOn) {
@@ -5057,8 +4915,7 @@ export class Agent {
             finally {
                 signal?.removeEventListener('abort', forward);
             }
-            if (signal?.aborted)
-                throw new Error('aborted');
+            if (signal?.aborted) throw new Error('aborted');
             if (entry.status === 'race_cancelled') {
                 return {
                     text: entry.result || '(This sibling track was cancelled automatically because another track in the same race_group already won.)',
@@ -5151,8 +5008,7 @@ export class Agent {
     }
     // ───────────────────────── 2.7.0 交互式子 Agent 对话与需求细化 ─────────────────────────
     _emitSubEvent(ev) {
-        if (!this.onSubagentEvent)
-            return;
+        if (!this.onSubagentEvent) return;
         try { this.onSubagentEvent(ev); } catch { }
     }
     _createSubEventSink(entry) {
@@ -5204,8 +5060,7 @@ export class Agent {
                 case 'toolStart': {
                     flush();
                     const tid = String(ev.call?.id || nextSubChatId('tx'));
-                    if (tools.has(tid))
-                        return;
+                    if (tools.has(tid)) return;
                     const row = appendSubChatEntry(entry, {
                         id: nextSubChatId('sl'),
                         kind: 'tool',
@@ -5223,8 +5078,7 @@ export class Agent {
                 case 'toolEnd': {
                     const tid = String(ev.call?.id || '');
                     const row = tid ? tools.get(tid) : null;
-                    if (!row)
-                        return;
+                    if (!row) return;
                     const out = ev.out ?? {};
                     const status = out.isError ? (out.display === '已拒绝' || ev.call?.approval?.denied ? 'denied' : 'error') : 'done';
                     const rawOut = typeof out.content === 'string' ? out.content : JSON.stringify(out.content ?? '');
@@ -5258,8 +5112,7 @@ export class Agent {
     }
     _ensureFinalAssistantLogged(entry, text) {
         const clean = String(text ?? '').trim();
-        if (!clean)
-            return;
+        if (!clean) return;
         const last = entry.chatLog?.findLast(it => it.kind === 'assistant');
         if (last && String(last.text ?? '').trim() === clean) {
             last.done = true;
@@ -5271,18 +5124,15 @@ export class Agent {
     }
     findSubagent(ref) {
         const key = String(ref ?? '').trim();
-        if (!key)
-            return { entry: null, artifact: null };
+        if (!key) return { entry: null, artifact: null };
         const direct = this.subagents.get(key);
-        if (direct)
-            return { entry: direct, artifact: this.subArtifacts.get(direct.id) ?? null };
+        if (direct) return { entry: direct, artifact: this.subArtifacts.get(direct.id) ?? null };
         for (const e of this.subagents.values()) {
             if (e.callId === key || e.callIds?.has(key))
                 return { entry: e, artifact: this.subArtifacts.get(e.id) ?? null };
         }
         const artDirect = this.subArtifacts.get(key);
-        if (artDirect)
-            return { entry: null, artifact: artDirect };
+        if (artDirect) return { entry: null, artifact: artDirect };
         for (const art of this.subArtifacts.values()) {
             if (art.callId === key || (Array.isArray(art.callIds) && art.callIds.includes(key)))
                 return { entry: null, artifact: art };
@@ -5413,10 +5263,8 @@ export class Agent {
      */
     async chatWithSubagent(ref, text, opts = {}) {
         const clean = String(text ?? '').trim();
-        if (!clean)
-            throw new Error('请输入要发给子 Agent 的内容');
-        if (!this.o.makeSubagent)
-            throw new Error('当前环境不支持子 Agent 对话');
+        if (!clean) throw new Error('请输入要发给子 Agent 的内容');
+        if (!this.o.makeSubagent) throw new Error('当前环境不支持子 Agent 对话');
         const refineOnly = Boolean(opts.refineOnly);
         const fallback = opts.fallback && typeof opts.fallback === 'object' ? opts.fallback : null;
         let { entry, artifact } = this.findSubagent(ref);
@@ -5456,8 +5304,7 @@ export class Agent {
             }
         }
         // 分支 2：子 Agent 空闲 / 已完成 / 已停止 / 待细化 / 从 subArtifacts 或历史 Task 卡片恢复 → 原上下文独立续跑
-        if (this.o.subagentsOff?.() === true)
-            throw new Error(LOCAL_NO_SUBAGENTS);
+        if (this.o.subagentsOff?.() === true) throw new Error(LOCAL_NO_SUBAGENTS);
         const recovered = !entry ? (this._recoverEvictedSubagent(artifact?.id || String(ref ?? '')) || (fallback ? {
             id: String(fallback.agentId || newAgentId(fallback.agentType || 'explore', this.subagents)),
             type: fallback.agentType || 'explore',
@@ -5467,8 +5314,7 @@ export class Agent {
                 fallback.output ? `Prior sub-agent report:\n${String(fallback.output).slice(0, 4000)}` : '',
             ].filter(Boolean).join('\n\n'),
         } : null)) : null;
-        if (!entry && !recovered)
-            throw new Error(`找不到对应的子 Agent（${ref}）`);
+        if (!entry && !recovered) throw new Error(`找不到对应的子 Agent（${ref}）`);
         if (this.root.shouldLoadSentinelTools?.())
             await this.root.maybeLoadSentinelTools();
         const id = entry?.id ?? artifact?.id ?? recovered.id;
@@ -5693,8 +5539,7 @@ export class Agent {
             userRefinements: [],
             changedFiles: [],
         } : null);
-        if (!src)
-            throw new Error(`找不到对应的子 Agent（${ref}）`);
+        if (!src) throw new Error(`找不到对应的子 Agent（${ref}）`);
         return {
             agentId: src.id,
             callId: src.callId || '',
@@ -5744,8 +5589,7 @@ export class Agent {
     syncAllPendingSubagents(mode = 'note') {
         const safeMode = mode === 'continue' ? 'continue' : 'note';
         const pending = this.listSubagents().filter(s => s.pendingSync);
-        if (!pending.length)
-            return { count: 0, agentIds: [], descriptions: [], brief: '' };
+        if (!pending.length) return { count: 0, agentIds: [], descriptions: [], brief: '' };
         const parts = [];
         for (const s of pending) {
             // 逐个标记已同步（不重复单独推入 pendingNotes，下面统一推一条合并简报）
@@ -5764,7 +5608,6 @@ export class Agent {
     }
     // ───────────────────────── 压缩 ─────────────────────────
     /**
-     * 内部实现说明
      * 写成摘要，从这条开始原样保留——适合前面是探索 / 走弯路的过程、后面才是正事的会话。
      */
     async compact(focus, signal, trigger = 'manual', upTo) {
@@ -5778,8 +5621,7 @@ export class Agent {
         if (this.hooks?.has('PreCompact', trigger) && !this.o.isSubagent) {
             const r = await this.hooks.run('PreCompact', { trigger, custom_instructions: focus ?? '' }, signal);
             r.errors.forEach(e => this.ui.warn(e));
-            if (r.block)
-                throw new Error(`PreCompact hook 阻止了这次压缩：${r.block.slice(0, 300)}`);
+            if (r.block) throw new Error(`PreCompact hook 阻止了这次压缩：${r.block.slice(0, 300)}`);
             if (r.context.length)
                 focus = [focus, ...r.context].filter(Boolean).join('\n');
         }
@@ -5792,8 +5634,7 @@ export class Agent {
         const tail = this.messages.slice(cut);
         const fresh = head.filter(m => m.kind !== 'summary');
         if (!fresh.length) {
-            if (upTo !== undefined)
-                throw new Error('这条消息之前没有可以压缩的内容（已经是摘要了）');
+            if (upTo !== undefined) throw new Error('这条消息之前没有可以压缩的内容（已经是摘要了）');
             this.ui.info('没有可以压缩的内容');
             return;
         }
@@ -5822,10 +5663,8 @@ export class Agent {
             }, { onText() { }, onThinking() { }, onRetry: (n, ms) => this.ui.status(`压缩上下文（复用前缀缓存）· ${Math.ceil(ms / 1000)}s 后第 ${n} 次重试`) });
             addUsage(this.usage, res.usage);
             this.recordServiceTier(res.serviceTier);
-            if (signal?.aborted)
-                throw new Error('压缩回复未完整结束（aborted），已保留原始上下文。');
-            if (res.stopReason !== 'end_turn')
-                return '';
+            if (signal?.aborted) throw new Error('压缩回复未完整结束（aborted），已保留原始上下文。');
+            if (res.stopReason !== 'end_turn') return '';
             return formatSummary(res.content.filter(b => b.type === 'text').map(b => b.text).join('\n'));
         };
         const ask = async (maxChars, shorter = false, targetProvider = this.provider) => {
@@ -5852,7 +5691,6 @@ export class Agent {
                 throw new Error(`压缩回复未完整结束（${signal?.aborted ? 'aborted' : res.stopReason ?? 'unknown'}），已保留原始上下文。`);
             return formatSummary(res.content.filter(b => b.type === 'text').map(b => b.text).join('\n'));
         };
-        // 内部实现说明
         // 优先借用「本会话最近成功回答的更大窗口模型」生成摘要，避免小窗模型自己也装不下待压历史而卡死。
         const prevResponder = this.o.makeFallbackSummarizer?.() ?? this.lastResponderProvider;
         const usePrevForSummary = Boolean(
@@ -5872,8 +5710,7 @@ export class Agent {
                     summary = await ask(pBudget, false, prevResponder);
                 }
                 catch (e) {
-                    if (signal?.aborted)
-                        throw e;
+                    if (signal?.aborted) throw e;
                     // 上一模型临时不可用则无缝回退到当前模型分段缩短摘要
                 }
             }
@@ -5892,22 +5729,19 @@ export class Agent {
         catch (e) {
             // 服务端的上下文比配置的小 / 请求体超过中转的大小上限（0.99.44）：文字稿再缩短，最多两次
             const shrinkable = (x) => !signal?.aborted && (isContextOverflow(x) || isRequestTooLarge(x));
-            if (!shrinkable(e))
-                throw e;
+            if (!shrinkable(e)) throw e;
             try {
                 summary = await ask(Math.floor(budget / 3));
             }
             catch (e2) {
-                if (!shrinkable(e2))
-                    throw e2;
+                if (!shrinkable(e2)) throw e2;
                 summary = await ask(Math.max(20_000, Math.floor(budget / 9)));
             }
         }
         finally {
             this.ui.status(null);
         }
-        if (!summary)
-            throw new Error('压缩失败：模型没有返回摘要');
+        if (!summary) throw new Error('压缩失败：模型没有返回摘要');
         // 压缩掉的部分原文存档（先存盘再摘要）：摘要漏掉的细节，模型之后可以 Grep 这个文件找回
         let record;
         try {
@@ -5997,8 +5831,7 @@ export class Agent {
     /** 撤销上一轮对文件的修改（Write / Edit，以及开了文件快照时命令改动过的项目文件） */
     async undo() {
         const last = this.checkpoints.at(-1);
-        if (!last)
-            return null;
+        if (!last) return null;
         // 0.99.7：先确认这些文件改完之后没被别人动过（动过就整次不还原）
         await this.assertSafeToRestore([last]);
         const cp = this.checkpoints.pop();
@@ -6012,11 +5845,9 @@ export class Agent {
      * 返回被回滚掉的那条用户消息（界面可以回填到输入框）。
      */
     async rewind(turn, restoreFiles) {
-        if (this.running)
-            throw new Error('会话正在运行，先停止再回滚');
+        if (this.running) throw new Error('会话正在运行，先停止再回滚');
         const msg = this.messages[turn];
-        if (!msg || !isUserTurn(msg))
-            throw new Error('只能回滚到你发送的消息');
+        if (!msg || !isUserTurn(msg)) throw new Error('只能回滚到你发送的消息');
         const files = new Set();
         const later = this.checkpoints.filter(c => c.turn >= turn);
         // 0.99.7：要还原文件时先做安全检查——有文件在 solo 改完后又被动过，就什么都不写、也不回滚对话
@@ -6107,8 +5938,7 @@ export class Agent {
     /** 把单个文件恢复成本会话修改之前的样子 */
     async revertFile(p) {
         const orig = this.originals();
-        if (!orig.has(p))
-            return false;
+        if (!orig.has(p)) return false;
         await this.restore(new Map([[p, orig.get(p)]]), new Set());
         for (const c of this.checkpoints)
             c.changes.delete(p);
@@ -6126,8 +5956,7 @@ function withTimeout(p, ms) {
 export function wrapUI(base, overrides) {
     return new Proxy(base, {
         get(t, k) {
-            if (k in overrides)
-                return overrides[k];
+            if (k in overrides) return overrides[k];
             const v = t[k];
             return typeof v === 'function' ? v.bind(t) : v;
         },
@@ -6137,8 +5966,7 @@ export function wrapUI(base, overrides) {
 function newAgentId(type, taken) {
     for (;;) {
         const id = `${type.replace(/[^\w-]+/g, '') || 'agent'}-${Math.random().toString(36).slice(2, 6)}`;
-        if (!taken.has(id))
-            return id;
+        if (!taken.has(id)) return id;
     }
 }
 /** 最后一条 assistant 消息的文字（子 agent 的报告） */
@@ -6157,18 +5985,15 @@ function latestSubagentToolTail(messages) {
     }
     for (let i = messages.length - 1; i > lastAsstIdx; i--) {
         const m = messages[i];
-        if (m?.role !== 'user' || !Array.isArray(m.content))
-            continue;
+        if (m?.role !== 'user' || !Array.isArray(m.content)) continue;
         for (let j = m.content.length - 1; j >= 0; j--) {
             const b = m.content[j];
-            if (b?.type !== 'tool_result')
-                continue;
+            if (b?.type !== 'tool_result') continue;
             const raw = typeof b.content === 'string'
                 ? b.content
                 : Array.isArray(b.content) ? b.content.filter(x => x?.type === 'text').map(x => x.text).join('\n') : '';
             const trimmed = raw.trim();
-            if (trimmed)
-                return trimmed.length > 1200 ? `…${trimmed.slice(-1200)}` : trimmed;
+            if (trimmed) return trimmed.length > 1200 ? `…${trimmed.slice(-1200)}` : trimmed;
         }
     }
     return '';
@@ -6226,7 +6051,6 @@ export function resumableSubagentsNote(entries, now = Date.now()) {
     return `The user's stop also stopped ${entries.length} sub-agent(s) before they finished. Each one kept its conversation and progress:\n${lines.join('\n')}\nIf the user asks you to continue (for example "继续" / "continue"), resume these with Task resume: "<agent_id>" — several Task calls in one message run in parallel — instead of re-dispatching the same work from scratch. If the user gives new directions, follow those instead.`;
 }
 /**
- * 内部实现说明
  * 以前点停止只显示"已打断"，不知道停之前做到了哪一步、文件动没动。现在按这一轮的步骤分四类统计，停下时说清楚。
  */
 export const newStepTally = () => ({ done: 0, failed: 0, cut: 0, notRun: 0, cutShell: 0, shellDone: 0 });
@@ -6251,8 +6075,7 @@ export function tallyStep(t, name, r, aborted) {
 }
 /** files：这一轮编辑工具记下的改动文件数（命令行改的文件不在里面，所以跑过命令时不说"没改文件"） */
 export function stopSummary(t, files = 0, keptSubagents = 0) {
-    if (!t)
-        return keptSubagents ? `已打断：${keptSubagents} 个子 Agent 的进度已保留，说「继续」会从断点接着做。` : '已打断';
+    if (!t) return keptSubagents ? `已打断：${keptSubagents} 个子 Agent 的进度已保留，说「继续」会从断点接着做。` : '已打断';
     const parts = [];
     const finished = t.done + t.failed;
     parts.push(finished ? `这一轮做完 ${finished} 步${t.failed ? `（其中 ${t.failed} 步出错）` : ''}` : '这一轮还没有做完的步骤');
@@ -6297,8 +6120,7 @@ const PRICES = {
 export function estimateCost(model, u) {
     if (u.costUncertain) return undefined;
     const p = PRICES[model];
-    if (!p)
-        return undefined;
+    if (!p) return undefined;
     return (u.input * p[0] + u.cacheRead * (p[2] ?? p[0] * 0.1) + u.cacheWrite * p[0] * 1.25 + u.output * p[1]) / 1_000_000;
 }
 /** 1.4.0：OCR 形近字符归一化（容忍 3D 线框图 / 频谱图 / 鼠标笔迹 OCR 把 0↔o、1↔l/i、5↔s、8↔b、9↔g/q、2↔z 误识） */
@@ -6315,18 +6137,15 @@ export function normalizeOcrConfusables(s) {
 }
 function isNonPlaceholderVisualCandidate(cand) {
     const m = /^[A-Za-z0-9_!@#$%^&*+-]{2,24}\{([!-~]{4,200})\}$/.exec(cand);
-    if (!m)
-        return false;
+    if (!m) return false;
     const inner = m[1];
     if (/^(?:test|example|sample|placeholder|flag|fake|demo|your_?flag(?:_?here)?|xxx+|\.\.\.+|123456(?:789)?|abcdef)$/i.test(inner))
         return false;
     return true;
 }
 function isVisualEvidencePair(source, result, resultText = '') {
-    if (!source || !result || result.is_error)
-        return false;
-    if (Array.isArray(result.content) && result.content.some(b => b?.type === 'image'))
-        return true;
+    if (!source || !result || result.is_error) return false;
+    if (Array.isArray(result.content) && result.content.some(b => b?.type === 'image')) return true;
     if (source.name === 'Read') {
         const fp = String(source.input?.file_path ?? source.input?.path ?? '');
         if (/\.(?:png|jpe?g|gif|webp|bmp|svg)$/i.test(fp) && !resultText.includes('appears to be a corrupted or polyglot'))
@@ -6339,8 +6158,7 @@ function isVisualEvidencePair(source, result, resultText = '') {
     }
     if (source.name === 'Pcap' && String(source.input?.action ?? '').toLowerCase() === 'usb_hid' && resultText.includes('Rendered Trajectory Image'))
         return true;
-    if (/^mcp__.*(?:vision|ocr|image|analyze)/i.test(source.name))
-        return true;
+    if (/^mcp__.*(?:vision|ocr|image|analyze)/i.test(source.name)) return true;
     return false;
 }
 /** 1.5.0 / 1.7.0：剔除 HTML/CSS 样式块、LaTeX 下标、RFC 6570 GitHub URI 模板（{/sha} / {?since...}）、格式化占位符与二进制噪声，避免污染 subArtifacts.flags */

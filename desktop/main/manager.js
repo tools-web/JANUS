@@ -58,13 +58,11 @@ let seq = 0;
 /** 内存里最多保留的空闲会话数 */
 const MAX_IDLE_LIVE = 8;
 /**
- * 内部实现说明
  * 以前只看 lastError——回复被截断 / 内容过滤 / 输出上限 / 原地打转被叫停 / 步数或预算到顶 / 声明做不下去，
  * 这些都不设 lastError，于是当成功、带着半截结果进下一步。你手动停止另算（interrupted）。
  */
 export function workflowStepError(lastError, outcome, interrupted) {
-    if (lastError)
-        return lastError;
+    if (lastError) return lastError;
     if (interrupted || !outcome || (outcome.status !== 'error' && outcome.status !== 'halt'))
         return undefined;
     return outcome.reason || (outcome.status === 'error' ? '这一步出错了' : '这一步没有正常收尾（回复被截断、被循环保护叫停，或到了步数 / 预算上限），结果可能不完整');
@@ -92,8 +90,7 @@ function restoreTierSelection(source, provider, r) {
     return { serviceTier: 'priority', serviceTierScope: { ...source.serviceTierScope }, serviceTierNotice: undefined };
 }
 function checkInput(controller) {
-    if (controller.signal.aborted)
-        throw new DOMException('输入准备已取消', 'AbortError');
+    if (controller.signal.aborted) throw new DOMException('输入准备已取消', 'AbortError');
 }
 const IMG_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' };
 /**
@@ -102,8 +99,7 @@ const IMG_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg'
  */
 export function saveInlineImage(att, dir = PATHS.tmp) {
     try {
-        if (!att?.image?.data)
-            return null;
+        if (!att?.image?.data) return null;
         fs.mkdirSync(dir, { recursive: true });
         const rawName = path.basename(String(att.name || 'image')).replace(/[^\w.-]+/g, '_').replace(/^\.+/, '').slice(0, 60) || 'image';
         const ext = path.extname(rawName) || IMG_EXT[String(att.image.media_type || '').toLowerCase()] || '.png';
@@ -139,8 +135,7 @@ function interruptedDesktopInput(turn) {
     }));
 }
 function reserveInput(l) {
-    if (l.inputController)
-        throw new Error('正在准备另一条输入，请等待完成或先停止');
+    if (l.inputController) throw new Error('正在准备另一条输入，请等待完成或先停止');
     const controller = new AbortController();
     l.inputController = controller;
     l.attachmentAborts.add(controller);
@@ -329,8 +324,7 @@ export class DesktopUI {
         this.endStream();
         const ids = new Set(this.streamIds ?? []);
         this.streamIds = [];
-        if (!ids.size)
-            return;
+        if (!ids.size) return;
         this.live.setItems(this.live.items.filter(i => !ids.has(i.id)));
         this.m.hooks.emit({ type: 'reset', sid: this.live.id });
     }
@@ -357,8 +351,7 @@ export class DesktopUI {
         this.delta(this.curThinking.id, 'text', d);
     }
     closeThinking() {
-        if (!this.curThinking)
-            return;
+        if (!this.curThinking) return;
         this.patch(this.curThinking.id, { done: true, ms: Date.now() - this.curThinking.t0 });
         this.curThinking = undefined;
     }
@@ -377,8 +370,7 @@ export class DesktopUI {
     }
     /** 0.99.8：模型还在写工具参数时的草稿卡（不存盘、不进 items；null = 撤掉） */
     toolDraft(d) {
-        if (!d && !this.live.draft)
-            return;
+        if (!d && !this.live.draft) return;
         this.flush();
         this.live.draft = d ?? null;
         this.m.hooks.emit({ type: 'tool-draft', sid: this.live.id, draft: d ?? null });
@@ -388,29 +380,24 @@ export class DesktopUI {
         if (this.live.draft && !call?.parentId)
             this.toolDraft(null);
         const id = call?.id ?? uid('x');
-        if (this.live.byId.has(id))
-            return;
+        if (this.live.byId.has(id)) return;
         this.add({ kind: 'tool', id, name, label, input: trimInput(call?.input), status: 'running', parentId: call?.parentId, ts: Date.now(), ...(call?.approval ? { approval: call.approval } : {}) });
     }
     /** 2.6.60：支持工具运行期就地更新参数（如子 Agent 题型自动纠偏后即时刷新角色徽标） */
     toolPatch(id, patch) {
-        if (!id || !patch || typeof patch !== 'object')
-            return;
+        if (!id || !patch || typeof patch !== 'object') return;
         const next = patch.input ? { ...patch, input: trimInput(patch.input) } : patch;
         this.patch(id, next);
     }
     toolProgress(chunk, call, stream) {
-        if (!call)
-            return;
+        if (!call) return;
         const it = this.live.byId.get(call.id);
-        if (!it)
-            return;
+        if (!it) return;
         it.progress = ((it.progress ?? '') + chunk).slice(-60_000);
         this.delta(call.id, 'progress', chunk, stream);
     }
     toolEnd(name, out, ms, call) {
-        if (!call)
-            return;
+        if (!call) return;
         const { output, images } = previewOutput(out.content);
         const status = out.isError ? (out.display === '已拒绝' || call.approval?.denied ? 'denied' : 'error') : 'done';
         // 2.6.58：工具完成后清掉流式 progress 缓冲，避免已完成工具卡片在内存与会话 JSON 里双倍留存（实测单会话可省 4.5MB+）
@@ -422,8 +409,7 @@ export class DesktopUI {
             ms, ...feedback, ...(out.flag ? { flag: out.flag } : {}) });
     }
     diff(p, before, after, call) {
-        if (!call)
-            return;
+        if (!call) return;
         this.patch(call.id, { diff: diffView(p, before, after) });
     }
     todos(list) {
@@ -440,8 +426,7 @@ export class DesktopUI {
     }
     statusTimer;
     status(text) {
-        if (this.live.status === text)
-            return;
+        if (this.live.status === text) return;
         this.live.status = text;
         // 0.99.28：多子 Agent 并行时每秒会触发十几次 status 切换，合并成 120ms 一批发 state，避免渲染进程反复整页重绘卡顿
         if (text === null) {
@@ -450,8 +435,7 @@ export class DesktopUI {
             this.m.emitState(this.live);
             return;
         }
-        if (this.statusTimer)
-            return;
+        if (this.statusTimer) return;
         this.statusTimer = setTimeout(() => {
             this.statusTimer = undefined;
             if (this.m.live.get(this.live.id) === this.live)
@@ -474,12 +458,10 @@ export class DesktopUI {
         this.notice('error', msg);
     }
     askPermission(req) {
-        if (req.alreadyAllowed?.())
-            return Promise.resolve('yes');
+        if (req.alreadyAllowed?.()) return Promise.resolve('yes');
         // 2.6.3：这一轮已经停了就不弹卡；卡开着时停了，卡自己关掉（停止时清卡之后才到的询问也能关）
         const sig = req.signal;
-        if (sig?.aborted)
-            return Promise.resolve('no');
+        if (sig?.aborted) return Promise.resolve('no');
         this.live.agent?.suspendDesktopWatch?.();
         this.flush();
         const canDirect = req.canDirect?.() === true && !req.danger;
@@ -493,8 +475,7 @@ export class DesktopUI {
             };
             if (sig) {
                 onAbort = () => {
-                    if (this.live.permissions.get(view.pid)?.resolve !== resolve)
-                        return;
+                    if (this.live.permissions.get(view.pid)?.resolve !== resolve) return;
                     this.live.permissions.delete(view.pid);
                     resolveRaw('no');
                     this.m.hooks.emit({ type: 'permission-done', sid: this.live.id, pid: view.pid });
@@ -511,8 +492,7 @@ export class DesktopUI {
     askQuestion(q) {
         const STOPPED = '(the user stopped the task)';
         const sig = q.signal;
-        if (sig?.aborted)
-            return Promise.resolve(STOPPED);
+        if (sig?.aborted) return Promise.resolve(STOPPED);
         this.live.agent?.suspendDesktopWatch?.();
         this.flush();
         const view = { qid: uid('q'), question: q.question, options: q.options, placeholder: q.placeholder };
@@ -526,8 +506,7 @@ export class DesktopUI {
             if (sig) {
                 onAbort = () => {
                     const entry = this.live.questions.get(view.qid);
-                    if (entry?.resolve !== resolve)
-                        return;
+                    if (entry?.resolve !== resolve) return;
                     clearTimeout(entry.timer);
                     this.live.questions.delete(view.qid);
                     resolveRaw(STOPPED);
@@ -650,8 +629,7 @@ export class Manager {
     async pollBackground() {
         for (const l of this.live.values()) {
             const a = l.agent;
-            if (this.isBusy(l) || !a.watchingBackground)
-                continue;
+            if (this.isBusy(l) || !a.watchingBackground) continue;
             let resume = false;
             const done = await a.collectBackground();
             for (const b of done) {
@@ -679,8 +657,7 @@ export class Manager {
         // 2.6.58：仅排除不会自行退出的常驻服务（longRunningKind === 'server'）；hashcat/john/bkcrack/foremost 等有限长任务（'long'）结束时应自动续跑
         if (l.data.fgs || l.suppressAutoResume || this.isBusy(l) || this.cfg.autoResumeBackground === false || b.stoppedByUser || longRunningKind(b.command) === 'server' || l.wf?.running || l.lastError)
             return false;
-        if (l.permissions.size || l.questions.size)
-            return false;
+        if (l.permissions.size || l.questions.size) return false;
         const last = a.messages[a.messages.length - 1];
         return Boolean(last) && last.kind !== 'interrupt';
     }
@@ -691,12 +668,10 @@ export class Manager {
     evictIdle(keep) {
         const now = Date.now();
         const idle = [...this.live.values()].filter(l => l.id !== keep && l.agent.messages.length && !this.isBusy(l) && !l.agent.backgroundAgents.length && !l.agent.watchingBackground && !l.agent.hasTaskNotes && !l.permissions.size && !l.questions.size);
-        if (idle.length <= MAX_IDLE_LIVE)
-            return;
+        if (idle.length <= MAX_IDLE_LIVE) return;
         idle.sort((a, b) => (this.lastUsed.get(a.id) ?? 0) - (this.lastUsed.get(b.id) ?? 0));
         for (const l of idle.slice(0, idle.length - MAX_IDLE_LIVE)) {
-            if (now - (this.lastUsed.get(l.id) ?? 0) < 10 * 60_000)
-                continue;
+            if (now - (this.lastUsed.get(l.id) ?? 0) < 10 * 60_000) continue;
             this.parked.set(l.id, { sessionRules: l.agent.sessionRules, todos: l.todos, notes: l.notes, trace: l.trace, showThinking: l.agent.showThinking, lastError: l.lastError });
             this.flushSave(l.id);
             l.dispose();
@@ -719,12 +694,10 @@ export class Manager {
         this.connecting = true;
         let incrementalTimer;
         const syncIncremental = () => {
-            if (incrementalTimer)
-                return;
+            if (incrementalTimer) return;
             incrementalTimer = setTimeout(() => {
                 incrementalTimer = undefined;
-                if (gen !== this.mcpGen)
-                    return;
+                if (gen !== this.mcpGen) return;
                 this.hooks.emit({ type: 'mcp' });
                 this.refreshMcpTools();
             }, 150);
@@ -734,8 +707,7 @@ export class Manager {
             // 0.99.51：有工具清单缓存的本机 MCP 先待命、第一次调用才启动（mcpLazy: false 可关）
             lazy: this.cfg.mcpLazy !== false,
             onToolsChanged: () => {
-                if (gen !== this.mcpGen)
-                    return;
+                if (gen !== this.mcpGen) return;
                 this.hooks.emit({ type: 'mcp' });
                 this.refreshMcpTools();
             },
@@ -783,13 +755,11 @@ export class Manager {
     }
     /** 电脑操控 / 浏览器 / Chrome 扩展开关切换后，立即热更新所有已打开会话的工具集合（免重开会话） */
     syncExtraTools(managedNames = ['Computer', 'Browser', 'ChromeBrowser']) {
-        if (!this.hooks.extraTools)
-            return;
+        if (!this.hooks.extraTools) return;
         const managed = new Set(managedNames);
         for (const live of this.live.values()) {
             const tools = live.rt?.agent?.tools;
-            if (!Array.isArray(tools))
-                continue;
+            if (!Array.isArray(tools)) continue;
             const fresh = this.hooks.extraTools({ id: live.id, host: live.host, title: () => live.data.customTitle || live.data.title || '新会话' });
             const desired = new Map();
             for (const t of fresh?.tools ?? []) {
@@ -801,8 +771,7 @@ export class Manager {
             // 移除已关闭的扩展工具并释放其资源
             for (let i = tools.length - 1; i >= 0; i--) {
                 const cur = tools[i];
-                if (!managed.has(cur.name))
-                    continue;
+                if (!managed.has(cur.name)) continue;
                 if (!desired.has(cur.name)) {
                     tools.splice(i, 1);
                     try { cur.dispose?.(); } catch { }
@@ -832,8 +801,7 @@ export class Manager {
         // 慢速 / 断网的 MCP 稍后连上会自动通过 refreshMcpTools() 热挂载到已打开的会话，不再卡死开会话。
         await Promise.race([this.globalMcpReady, new Promise(r => setTimeout(r, 3_500))]);
         const clients = [...this.globalMcp.clients];
-        if (remote)
-            return clients;
+        if (remote) return clients;
         const proj = this.projectServers(cwd);
         if (Object.keys(proj).length && isTrusted(cwd)) {
             if (!this.projectMcp.has(cwd)) {
@@ -859,8 +827,7 @@ export class Manager {
         const out = [];
         const errOf = (errors, name) => errors.find(e => e.startsWith(`${name}:`))?.slice(name.length + 1).trim();
         for (const b of BUILTIN_MCP) {
-            if (this.cfg.mcpServers?.[b.name])
-                continue;
+            if (this.cfg.mcpServers?.[b.name]) continue;
             const on = this.cfg.builtinMcp?.[b.name]?.enabled ?? b.defaultOn;
             const c = this.globalMcp.clients.find(x => x.name === b.name);
             const error = c?.closed || errOf(this.globalMcp.errors, b.name);
@@ -876,8 +843,7 @@ export class Manager {
             const trusted = isTrusted(cwd);
             const r = trusted ? await this.projectMcp.get(cwd) : undefined;
             for (const [name, s] of Object.entries(proj)) {
-                if (this.cfg.mcpServers?.[name])
-                    continue;
+                if (this.cfg.mcpServers?.[name]) continue;
                 const c = r?.clients.find(x => x.name === name);
                 out.push({ name, scope: 'project', cwd, status: s.disabled ? 'disabled' : !trusted ? 'untrusted' : c?.closed ? 'error' : c?.lazy ? 'idle' : c ? 'connected' : r ? 'error' : 'connecting', tools: c?.tools.map(t => t.name) ?? [], error: c?.closed || (r ? errOf(r.errors, name) : undefined), ...(c?.transportNote ? { note: c.transportNote } : {}) });
             }
@@ -960,8 +926,7 @@ export class Manager {
         this.configError = null;
         for (const l of this.live.values()) {
             l.rt.setConfig(this.cfg);
-            if (this.isBusy(l))
-                continue;
+            if (this.isBusy(l)) continue;
             try {
                 // l.pname 在“余额用完已换到另一家备用服务”时就是那家的名字：按它重建，别拼成“原服务 + 备用模型”
                 const r = resolveProfile(this.cfg, l.pname, l.agent.provider.r.model);
@@ -990,16 +955,14 @@ export class Manager {
     /** “# 记忆”加到了项目说明：同一项目里已打开的会话下一轮就知道 */
     noteMemory(loc, text) {
         for (const l of this.live.values()) {
-            if (loc && l.loc !== loc)
-                continue;
+            if (loc && l.loc !== loc) continue;
             l.agent.pendingNotes.push(`[The user added this to the project instructions (SOLO.md): ${text.trim()}]`);
         }
     }
     /** 2.6.54：供 AgentDoctor 自检当前会话轨迹与缓存效率（零副作用快照） */
     sessionSnapshotForDoctor(id) {
         const l = this.live.get(id);
-        if (!l)
-            return null;
+        if (!l) return null;
         return {
             id: l.id,
             title: l.data?.customTitle || l.data?.title || '当前会话',
@@ -1015,11 +978,9 @@ export class Manager {
     /** Skills 变了（安装、删除、启用 / 停用）：已打开的会话下一轮就能用 */
     async learn(id, name) {
         const l = this.live.get(id);
-        if (!l)
-            throw new Error('会话不存在');
+        if (!l) throw new Error('会话不存在');
         const history = [...(l.agent.archived ?? []).slice(-60), ...(l.agent.messages ?? [])];
-        if (history.length < 2)
-            return { skipped: '会话还太短' };
+        if (history.length < 2) return { skipped: '会话还太短' };
         const r = await learnSkill(l.agent.provider, history, name || undefined);
         if (!r.skipped)
             this.reloadSkills();
@@ -1044,8 +1005,7 @@ export class Manager {
     }
     needsSetup() {
         // 配置文件坏了时不把人带进“首次设置”：那里保存不了（不会覆盖坏文件），只会让人以为配置全丢了
-        if (this.configError)
-            return false;
+        if (this.configError) return false;
         try {
             return needsSetup(resolveProfile(this.cfg, activeProviderName(this.cfg)));
         }
@@ -1133,8 +1093,7 @@ export class Manager {
         const { host: hostName, cwd } = parseLoc(loc);
         const host = hostFor(this.cfg, hostName);
         const st = await host.stat(cwd);
-        if (!st?.isDir)
-            throw new Error(`目录不存在：${hostName ? `${host.label}:` : ''}${cwd}`);
+        if (!st?.isDir) throw new Error(`目录不存在：${hostName ? `${host.label}:` : ''}${cwd}`);
         // 指定了在哪个服务上跑（工作流运行框、定时任务）：先确认它存在且能用，不悄悄退回默认服务
         if (o.provider) {
             let r;
@@ -1144,8 +1103,7 @@ export class Manager {
             catch (e) {
                 throw new Error(`找不到模型服务「${o.provider}」：${e?.message ?? e}`);
             }
-            if (needsSetup(r))
-                throw new Error(`「${o.provider}」还没有配置 API Key`);
+            if (needsSetup(r)) throw new Error(`「${o.provider}」还没有配置 API Key`);
         }
         const id = newSessionId();
         const data = {
@@ -1186,8 +1144,7 @@ export class Manager {
         if (this.removingIds?.has(id)) throw new Error('会话正在删除');
         this.lastUsed.set(id, Date.now());
         const l = this.live.get(id);
-        if (l)
-            return l;
+        if (l) return l;
         if (!this.loading.has(id))
             this.loading.set(id, this.load(id).finally(() => this.loading.delete(id)));
         return this.loading.get(id);
@@ -1196,8 +1153,7 @@ export class Manager {
         const generation = this.loadGeneration?.get(id) ?? 0;
         if (this.removingIds?.has(id)) throw new Error('会话正在删除');
         const data = takeSession(id);
-        if (!data)
-            throw new Error('会话不存在或已删除');
+        if (!data) throw new Error('会话不存在或已删除');
         if (Object.hasOwn(data, 'fgs')) {
             validateFGS(data.fgs);
             if (data.fgs.sessionId !== id || data.fgs.loc !== toLoc(data.host, data.cwd))
@@ -1212,8 +1168,7 @@ export class Manager {
         }
         const host = hostFor(this.cfg, data.host);
         const st = await host.stat(data.cwd);
-        if (!st?.isDir)
-            throw new Error(`项目目录不存在：${data.host ? `${host.label}:` : ''}${data.cwd}`);
+        if (!st?.isDir) throw new Error(`项目目录不存在：${data.host ? `${host.label}:` : ''}${data.cwd}`);
         const live = new Live(id, data.cwd, host, data);
         live.competition = loadCompetition(id) ?? data.competition ?? null;
         delete data.competition;
@@ -1399,14 +1354,12 @@ export class Manager {
         });
     }
     async peek(id) {
-        if (this.removingIds?.has(id))
-            throw new Error('会话正在删除');
+        if (this.removingIds?.has(id)) throw new Error('会话正在删除');
         const live = this.live.get(id);
         if (live && !live.closing && !live.deleting)
             return { ...(await this.open(id)), offline: false };
         const data = loadSessionForPeek(id);
-        if (!data)
-            throw new Error('会话不存在或已删除');
+        if (!data) throw new Error('会话不存在或已删除');
         const items = savedItems(data.display, data.archived ?? [], data.messages ?? [], [], data.cwd);
         return { state: this.offlineState(data), items, permissions: [], questions: [], offline: true };
     }
@@ -1493,11 +1446,9 @@ export class Manager {
      * 最多 20 秒一次：实测 1000 次工具调用、15MB 的会话保存一次约 45ms。长任务中途崩溃 / 断电最多丢最后一小段。
      */
     checkpointSave(l) {
-        if (l?.deleting)
-            return;
+        if (l?.deleting) return;
         const now = Date.now();
-        if (now - (l.lastCheckpointSave ?? 0) < 20_000)
-            return;
+        if (now - (l.lastCheckpointSave ?? 0) < 20_000) return;
         l.lastCheckpointSave = now;
         l.ui?.flush();
         // 0.99.28：运行中定期存盘改为异步写盘，避免 15~20MB 会话同步 writeFileSync + Atomics.wait 阻塞主进程
@@ -1509,8 +1460,7 @@ export class Manager {
      * （崩溃、断电、任务管理器结束进程），刚发的这条消息就没了，输入框也已经清空。异步写，不耽误发送。
      */
     saveSent(l) {
-        if (!l || l.deleting)
-            return;
+        if (!l || l.deleting) return;
         try {
             l.ui?.flush?.();
         }
@@ -1533,8 +1483,7 @@ export class Manager {
     /** 立刻落盘某会话待写的内容（关闭 / 归档 / 回收前调用，别丢了刚改的设置）。 */
     flushSave(id) {
         const t = this.pendingSaves.get(id);
-        if (!t)
-            return;
+        if (!t) return;
         clearTimeout(t);
         this.pendingSaves.delete(id);
         const l = this.live.get(id);
@@ -2066,8 +2015,7 @@ export class Manager {
         if (command && (this.isBusy(l) || l.permissions?.size || l.questions?.size)) throw new Error(INSTANT_BUSY);
         if (!o.internal && l.wf?.running) {
             const q = [...l.questions.values()][0];
-            if (q && text.trim())
-                return this.answerQuestion(id, q.view.qid, text.trim());
+            if (q && text.trim()) return this.answerQuestion(id, q.view.qid, text.trim());
             throw new Error('工作流正在运行：等它结束，或者先点「停止」');
         }
         const a = l.agent;
@@ -2083,12 +2031,10 @@ export class Manager {
                 this.emitState(l);
             const blocks = instant ? [{ type: 'text', text }] : await this.inputBlocks(l, text, attachments, controller);
             checkInput(controller);
-            if (this.live.get(id) !== l || l.agent !== a)
-                throw new Error('会话已关闭或已切换，请重新发送');
+            if (this.live.get(id) !== l || l.agent !== a) throw new Error('会话已关闭或已切换，请重新发送');
             if (l.wf !== workflow || (!o.internal && l.wf?.running))
                 throw new Error('工作流状态已变化，请等待结束或停止后重新发送');
-            if (o.internal && workflow?.stop)
-                throw new DOMException('工作流已停止', 'AbortError');
+            if (o.internal && workflow?.stop) throw new DOMException('工作流已停止', 'AbortError');
             assertImageCapability(a.provider.r, blocks);
             if (o.internal && o.step && typeof o.workflowHistory === 'string' && o.workflowHistory) {
                 // This block is prepared data, not input syntax: historical @paths
@@ -2115,29 +2061,23 @@ export class Manager {
         l.attachmentAborts.add(controller);
         const analyzeWithWsl = async (filePath, data, signal) => {
             const tool = l.agent.findTool('WslAnalyzeFile');
-            if (!tool || !signal || signal.aborted)
-                return undefined;
+            if (!tool || !signal || signal.aborted) return undefined;
             const input = { file_path: filePath };
             const label = tool.label?.(input, l.cwd) ?? filePath;
             let hookDecision;
             if (l.agent.hooks?.has('PreToolUse', tool.name)) {
                 const hook = await l.agent.hooks.run('PreToolUse', { tool_name: tool.name, tool_input: input }, signal);
                 hook.errors.forEach(error => l.ui.warn(error));
-                if (signal.aborted)
-                    throw new DOMException('附件分析已取消', 'AbortError');
-                if (hook.block)
-                    return undefined;
+                if (signal.aborted) throw new DOMException('附件分析已取消', 'AbortError');
+                if (hook.block) return undefined;
                 hookDecision = hook.decision;
             }
             const verdict = await l.agent.permit(tool, input, label, hookDecision, signal);
-            if (signal.aborted)
-                throw new DOMException('附件分析已取消', 'AbortError');
-            if (!verdict.ok)
-                return undefined;
+            if (signal.aborted) throw new DOMException('附件分析已取消', 'AbortError');
+            if (!verdict.ok) return undefined;
             const before = createHash('sha256').update(data).digest('hex');
             const analysis = await tool.analyze(input, { cwd: l.cwd, signal });
-            if (signal.aborted)
-                throw new DOMException('附件分析已取消', 'AbortError');
+            if (signal.aborted) throw new DOMException('附件分析已取消', 'AbortError');
             const current = await l.host.readFile(filePath);
             const after = createHash('sha256').update(current).digest('hex');
             if (before !== after || before !== analysis?.sha256)
@@ -2181,8 +2121,7 @@ export class Manager {
         if (chatInstant(text, attachments)) return false;
         const l = await this.ensure(id);
         const a = l.agent;
-        if (l.data.fgs || !a.running || l.wf?.running)
-            return false;
+        if (l.data.fgs || !a.running || l.wf?.running) return false;
         const turn = a.abort;
         const workflow = l.wf;
         const controller = reserveInput(l);
@@ -2191,15 +2130,11 @@ export class Manager {
                 this.emitState(l);
             const blocks = await this.inputBlocks(l, text, attachments, controller);
             checkInput(controller);
-            if (this.live.get(id) !== l || l.agent !== a)
-                throw new Error('会话已关闭或已切换，请重新发送');
-            if (a.abort !== turn || !a.running)
-                throw new Error('当前轮次已结束，请重新发送这条消息');
-            if (l.wf !== workflow || l.wf?.running)
-                throw new Error('工作流状态已变化，请等待结束或停止后重新发送');
+            if (this.live.get(id) !== l || l.agent !== a) throw new Error('会话已关闭或已切换，请重新发送');
+            if (a.abort !== turn || !a.running) throw new Error('当前轮次已结束，请重新发送这条消息');
+            if (l.wf !== workflow || l.wf?.running) throw new Error('工作流状态已变化，请等待结束或停止后重新发送');
             assertImageCapability(a.provider.r, [a.messages, blocks]);
-            if (!a.steer(blocks))
-                return false;
+            if (!a.steer(blocks)) return false;
             const u = userParts({ role: 'user', content: blocks });
             const itemId = uid('u');
             l.steerItems.push(itemId);
@@ -2218,8 +2153,7 @@ export class Manager {
     /** 2.6.49：在「跳过权限（yolo）」模式、活跃 /goal 目标、进行中的 CTF 比赛或设置里配置为不限轮次时，取消后台自动续轮 20 轮硬停机；仅普通默认模式保留 MAX_AUTO_TURNS 防误转兜底 */
     maxAutoTurnsLimit(l) {
         const rawCfg = this.cfg?.maxAutoTurns;
-        if (rawCfg === 'unlimited' || rawCfg === 0 || rawCfg === '0')
-            return Infinity;
+        if (rawCfg === 'unlimited' || rawCfg === 0 || rawCfg === '0') return Infinity;
         const goal = l?.agent?.goal ?? l?.data?.goal;
         if (l?.agent?.mode === 'yolo' || goal?.status === 'active' || Boolean(l?.competition?.groundIds?.length))
             return Infinity;
@@ -2251,8 +2185,7 @@ export class Manager {
     }
     stopAgent(id, callId) {
         const l = this.live.get(id);
-        if (!l)
-            return false;
+        if (!l) return false;
         const ok = l.agent.stopSubagent ? l.agent.stopSubagent(callId) : (l.agent.stopBackgroundAgents(callId), true);
         this.emitState(l);
         return ok;
@@ -2266,8 +2199,7 @@ export class Manager {
                 clearTimeout(timer);
                 timer = undefined;
             }
-            if (!pendingDeltas.size)
-                return;
+            if (!pendingDeltas.size) return;
             for (const ev of pendingDeltas.values())
                 this.hooks.emit({ type: 'subagent', sid: live.id, ...ev });
             pendingDeltas.clear();
@@ -2280,8 +2212,7 @@ export class Manager {
             pendingDeltas.clear();
         });
         return (ev) => {
-            if (!ev || !this.live.has(live.id))
-                return;
+            if (!ev || !this.live.has(live.id)) return;
             if (ev.kind === 'delta' && ev.itemId && ev.field) {
                 const key = `${ev.agentId}|${ev.itemId}|${ev.field}`;
                 const prev = pendingDeltas.get(key);
@@ -2303,18 +2234,14 @@ export class Manager {
     }
     _fallbackSubagentFromItems(l, ref) {
         const key = String(ref ?? '').trim();
-        if (!key || !Array.isArray(l?.items))
-            return null;
+        if (!key || !Array.isArray(l?.items)) return null;
         const match = [...l.items].reverse().find(it => {
-            if (it?.kind !== 'tool' || it.name !== 'Task')
-                return false;
-            if (it.id === key || it.agentId === key)
-                return true;
+            if (it?.kind !== 'tool' || it.name !== 'Task') return false;
+            if (it.id === key || it.agentId === key) return true;
             const outId = String(it.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1];
             return outId === key;
         });
-        if (!match)
-            return null;
+        if (!match) return null;
         const outId = match.agentId || String(match.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || match.input?.resume || '';
         return {
             agentId: outId || undefined,
@@ -2343,13 +2270,10 @@ export class Manager {
         }
         // 兼容旧会话：把尚未进入 subArtifacts 的历史 Task 卡片也纳入切换器，确保所有子 Agent 都能点开对话
         for (const it of [...(l.items ?? [])].reverse()) {
-            if (it?.kind !== 'tool' || it.name !== 'Task')
-                continue;
-            if (coveredCalls.has(it.id))
-                continue;
+            if (it?.kind !== 'tool' || it.name !== 'Task') continue;
+            if (coveredCalls.has(it.id)) continue;
             const rid = it.agentId || String(it.output ?? '').match(/\bagent_id:\s*([a-z0-9_-]+)/i)?.[1] || it.input?.resume || '';
-            if (rid && coveredIds.has(rid))
-                continue;
+            if (rid && coveredIds.has(rid)) continue;
             const key = rid || it.id;
             coveredCalls.add(it.id);
             coveredIds.add(key);
@@ -2381,8 +2305,7 @@ export class Manager {
         const l = await this.ensure(id);
         const fb = fallback || this._fallbackSubagentFromItems(l, ref);
         const res = l.agent.getSubagentHistory?.(ref, fb) ?? null;
-        if (!res)
-            return null;
+        if (!res) return null;
         return res;
     }
     async chatSubagent(id, ref, text, opts = {}) {
@@ -2393,8 +2316,7 @@ export class Manager {
             fallback: fb,
             timeoutMs: opts?.timeoutMs,
             onSettled: () => {
-                if (!this.live.has(l.id))
-                    return;
+                if (!this.live.has(l.id)) return;
                 this.emitState(l);
                 this.save(l, { async: true });
             },
@@ -2475,8 +2397,7 @@ export class Manager {
     /** 2.7.1：将单个子 Agent 对话记录导出为结构化 Markdown */
     async subagentMarkdown(id, ref, fallback = null) {
         const hist = await this.subagentHistory(id, ref, fallback);
-        if (!hist)
-            throw new Error(`找不到对应的子 Agent（${ref}）`);
+        if (!hist) throw new Error(`找不到对应的子 Agent（${ref}）`);
         return formatSubagentChatMarkdown(hist.meta, hist.items);
     }
     /** 2.38.0：多智能体协作团队（AgentTeam）与 DeepSeek Harness 执行轨迹 / Ralph 迭代管理 */
@@ -2531,8 +2452,7 @@ export class Manager {
     async updateTeamMember(id, memberId, patch = {}) {
         const l = await this.ensure(id);
         const updated = l.agent.team.setMemberStatus(memberId, patch);
-        if (!updated)
-            throw new Error(`找不到队员 "${memberId}"`);
+        if (!updated) throw new Error(`找不到队员 "${memberId}"`);
         this.emitState(l);
         return l.agent.team.snapshot();
     }
@@ -2604,8 +2524,7 @@ export class Manager {
         const team = l.agent.team;
         const onLocal = isLocalRuntime(l.agent.provider.r);
         const wave = team.buildWaveDispatchPrompt({ isLocal: onLocal });
-        if (!wave)
-            throw new Error('当前无可派发任务，请检查依赖关系和正在编辑的文件。');
+        if (!wave) throw new Error('当前无可派发任务，请检查依赖关系和正在编辑的文件。');
         if (opts?.autoAdvance === true)
             team.setAutoAdvance(true, { resetCount: true, ...(opts.maxWaves ? { maxWaves: opts.maxWaves } : {}) });
         this.emitState(l);
@@ -2682,8 +2601,7 @@ export class Manager {
         const l = await this.ensure(id);
         const userTurns = l.agent.messages.filter(m => m.role === 'user' && !m.kind);
         const target = userTurns[Math.max(0, Math.min(userTurns.length - 1, Number(turnIndex) || 0))];
-        if (!target?.ts)
-            throw new Error('找不到可分叉的对话轮次时间戳');
+        if (!target?.ts) throw new Error('找不到可分叉的对话轮次时间戳');
         return this.fork(id, target.ts);
     }
     /** 2.7.1：零模型开销汇总主会话与各子 Agent 的真实交付物清单及磁盘核验状态 */
@@ -2784,8 +2702,7 @@ export class Manager {
     async retry(id) {
         const l = await this.ensure(id);
         const a = l.agent;
-        if (l.data.fgs || this.isBusy(l))
-            throw new Error('探索会话请使用继续探索；运行中不能重试');
+        if (l.data.fgs || this.isBusy(l)) throw new Error('探索会话请使用继续探索；运行中不能重试');
         let idx = -1;
         for (let i = a.messages.length - 1; i >= 0; i--) {
             if (isUserTurn(a.messages[i])) {
@@ -2793,11 +2710,9 @@ export class Manager {
                 break;
             }
         }
-        if (idx < 0)
-            throw new Error('没有可以重试的消息');
+        if (idx < 0) throw new Error('没有可以重试的消息');
         const msg = a.messages[idx];
-        if (msg.meta?.computerInstant)
-            throw new Error('即时操作不会自动重放，请确认目标窗口后重新发送口令。');
+        if (msg.meta?.computerInstant) throw new Error('即时操作不会自动重放，请确认目标窗口后重新发送口令。');
         if (interruptedDesktopInput(a.messages.slice(idx + 1)))
             throw new Error('这轮电脑操作已中断，部分步骤可能已经执行。请核对当前窗口，再说明要继续的步骤。');
         const blocks = msg.content.filter(b => !(b.type === 'text' && NOTE.test(b.text)));
@@ -2821,8 +2736,7 @@ export class Manager {
     }
     async stop(id, opts = {}) {
         const l = this.live.get(id);
-        if (!l)
-            return;
+        if (!l) return;
         const forceStop = Boolean(opts?.force);
         if (l.wf?.running) {
             l.wf.stop = true;
@@ -2874,8 +2788,7 @@ export class Manager {
     /** 停止当前会话所有仍在运行的后台子 Agent 与后台命令 */
     async stopBackgroundAll(id) {
         const l = this.live.get(id);
-        if (!l)
-            return { stoppedAgents: 0, stoppedCommands: 0 };
+        if (!l) return { stoppedAgents: 0, stoppedCommands: 0 };
         const stoppedAgents = l.agent?.backgroundAgents?.length ?? 0;
         const bgIds = [...(l.agent?.bgWatch?.keys?.() ?? [])];
         l.agent?.stopBackgroundAgents?.();
@@ -2896,8 +2809,7 @@ export class Manager {
     answerPermission(id, pid, answer) {
         const l = this.live.get(id);
         const p = l?.permissions.get(pid);
-        if (!l || !p)
-            return;
+        if (!l || !p) return;
         if (answer === 'direct') {
             // Recheck the live request in the main process. The renderer cannot
             // use a stale card or a different tool to change a session's mode.
@@ -2937,8 +2849,7 @@ export class Manager {
     answerQuestion(id, qid, text) {
         const l = this.live.get(id);
         const q = l?.questions.get(qid);
-        if (!l || !q)
-            return;
+        if (!l || !q) return;
         clearTimeout(q.timer);
         l.questions.delete(qid);
         q.resolve(text);
@@ -2950,20 +2861,17 @@ export class Manager {
     /** 提问自动继续的时间点（测试可以改小） */
     askTimings = { visible: 60_000, deadline: 300_000 };
     /**
-     * 内部实现说明
      * 5 分钟还没人回答就以"没回答"收口，让模型按最佳判断继续（不再无限卡住，夜里跑的定时任务也不会挂死）。
      * 你在卡片上有动作（打字、点倒计时）就永久暂停这一次。排在后面的提问等轮到队首才开始计时。
      */
     armQuestionTimer(l) {
         const first = [...(l?.questions.values() ?? [])][0];
-        if (!first?.autoContinue || first.view.auto)
-            return;
+        if (!first?.autoContinue || first.view.auto) return;
         const now = Date.now();
         const { visible, deadline } = this.askTimings;
         first.view.auto = { startedAt: now, visibleAt: now + visible, deadlineAt: now + deadline };
         first.timer = setTimeout(() => {
-            if (l.questions.get(first.view.qid) !== first || first.view.auto?.snoozed)
-                return;
+            if (l.questions.get(first.view.qid) !== first || first.view.auto?.snoozed) return;
             l.ui?.info?.('这个问题 5 分钟没人回答，JANUS 按最佳判断继续了（设置里可以关掉「提问自动继续」）');
             this.answerQuestion(l.id, first.view.qid, ASK_NO_ANSWER);
         }, deadline);
@@ -2973,8 +2881,7 @@ export class Manager {
     snoozeQuestion(id, qid) {
         const l = this.live.get(id);
         const q = l?.questions.get(qid);
-        if (!q?.view.auto || q.view.auto.snoozed)
-            return false;
+        if (!q?.view.auto || q.view.auto.snoozed) return false;
         clearTimeout(q.timer);
         q.view.auto = { snoozed: true, startedAt: q.view.auto.startedAt, snoozedAt: Date.now() };
         this.emitState(l);
@@ -2994,8 +2901,7 @@ export class Manager {
         const sys = a.system;
         const cut = (from, to) => {
             const i = sys.indexOf(from);
-            if (i < 0)
-                return '';
+            if (i < 0) return '';
             const j = to ? sys.indexOf(to, i + from.length) : -1;
             return sys.slice(i, j < 0 ? undefined : j);
         };
@@ -3068,8 +2974,7 @@ export class Manager {
         return this.withMaintenance(l, async signal => {
             const a = l.agent;
             const idx = a.turnIndex(ts);
-            if (idx < 0)
-                throw new Error('这条消息已经在之前的压缩里了');
+            if (idx < 0) throw new Error('这条消息已经在之前的压缩里了');
             if (!a.messages.slice(0, idx).some(m => m.kind !== 'summary'))
                 throw new Error('这条消息之前没有可以压缩的内容');
             try {
@@ -3107,7 +3012,6 @@ export class Manager {
         });
     }
     /**
-     * 内部实现说明
      * 正在运行时只记下，这一轮结束时开始检查。
      */
     async setGoal(id, input) {
@@ -3120,16 +3024,13 @@ export class Manager {
             return;
         }
         const text = input.text.trim();
-        if (!text)
-            throw new Error('目标不能为空');
-        if (l.wf?.running)
-            throw new Error('工作流正在运行：等它结束再设定目标');
+        if (!text) throw new Error('目标不能为空');
+        if (l.wf?.running) throw new Error('工作流正在运行：等它结束再设定目标');
         if (!a.running && needsSetup(a.provider.r))
             throw new Error('还没有配置模型服务的 API Key：打开 设置 → 模型服务');
         const goal = newGoal(text, { check: input.check, maxRounds: input.maxRounds });
         a.setGoal(goal);
-        if (a.running)
-            return this.save(l);
+        if (a.running) return this.save(l);
         const how = goal.check ? `（完成的标准：运行 ${goal.check} 通过）` : '';
         this.sendBlocks(l, [{ type: 'text', text: `请完成这个目标：${text}${how}` }], undefined, `设定目标：${text}${how}`);
     }
@@ -3139,8 +3040,7 @@ export class Manager {
         return this.withMaintenance(l, async signal => {
             const a = l.agent;
             const idx = a.turnIndex(ts);
-            if (idx < 0)
-                throw new Error('这条消息在上下文压缩之前，无法回滚');
+            if (idx < 0) throw new Error('这条消息在上下文压缩之前，无法回滚');
             a.stopBackgroundAgents?.();
             if (Array.isArray(a.taskNotes))
                 a.taskNotes.length = 0;
@@ -3184,8 +3084,7 @@ export class Manager {
         if (this.isBusy(l)) throw new Error('运行中不能分叉');
         const a = l.agent;
         const idx = ts ? a.turnIndex(ts) : -1;
-        if (ts && idx < 0)
-            throw new Error('这条消息在上下文压缩之前，无法从这里分叉');
+        if (ts && idx < 0) throw new Error('这条消息在上下文压缩之前，无法从这里分叉');
         const messages = ts ? a.forkMessages(idx) : carryInferredDomain(a.messages, structuredClone(a.messages));
         const inferredDomain = inferredDomainLock(messages)?.value ?? l.data.inferredDomain;
         const nid = newSessionId();
@@ -3205,22 +3104,18 @@ export class Manager {
         return nid;
     }
     /**
-     * 内部实现说明
      * 第一条消息带上确定性的状态（有案件就是案件状态，否则是原始任务、笔记和任务清单），然后接着做。
      * 本地模型上下文越长每一步越慢，这比在长上下文里硬撑快得多。
      */
     async continueInNewSession(id, focus) {
         const l = await this.ensure(id);
-        if (this.isBusy(l))
-            throw new Error('这条会话还在运行，等这一轮结束再续接');
-        if (l.data.fgs)
-            throw new Error('探索会话不支持新会话续接');
+        if (this.isBusy(l)) throw new Error('这条会话还在运行，等这一轮结束再续接');
+        if (l.data.fgs) throw new Error('探索会话不支持新会话续接');
         const a = l.agent;
         const allMsgs = [...a.archived, ...a.messages];
         const allUserWords = userWords(allMsgs);
         const first = allUserWords[0];
-        if (!first && !a.caseDir)
-            throw new Error('这条会话还没有内容，不需要续接');
+        if (!first && !a.caseDir) throw new Error('这条会话还没有内容，不需要续接');
         let caseStatus;
         if (a.caseDir) {
             try {
@@ -3298,8 +3193,7 @@ export class Manager {
         if (o.provider || o.model) {
             const name = o.provider ?? l.pname;
             const r = resolveProfile(this.cfg, name, o.model ?? (o.provider ? undefined : a.provider.r.model));
-            if (needsSetup(r))
-                throw new Error(`「${name}」还没有配置 API Key`);
+            if (needsSetup(r)) throw new Error(`「${name}」还没有配置 API Key`);
             if (a.serviceTier === 'priority' && o.serviceTier === undefined && !samePaidTierScope(paidTierScope(l.pname, a.provider.r), name, r))
                 throw new Error('Fast 费用选择仅适用于原服务和模型；请先显式切回 Standard，换模型后再确认启用 Fast。');
             if (nextTier === 'priority' && !serviceTierInfo(r).fastSupported)
@@ -3350,7 +3244,6 @@ export class Manager {
             this.saveSoon(l);
     }
     /**
-     * 内部实现说明
      * 连着换几次、中间没发消息：只更新同一条，不刷屏。
      */
     modelChangeNotice(l, before) {
@@ -3373,7 +3266,6 @@ export class Manager {
         l.ui.add({ kind: 'notice', id: l.modelNoticeId, level: 'info', text });
     }
     /**
-     * 内部实现说明
      * 用「子 Agent 模型」（便宜、快）；没设、或草稿里像是有密钥（只该发给你本来就要发的主模型）时用当前会话的主模型。
      * 带上最近几轮对话（打码）方便把"那个文件"之类说具体；用量计入这条会话。
      */
@@ -3384,8 +3276,7 @@ export class Manager {
             mainR = l.agent.provider.r;
         else {
             mainR = resolveProfile(this.cfg, activeProviderName(this.cfg));
-            if (needsSetup(mainR))
-                throw new Error('还没有配置模型服务，先在设置里加一个');
+            if (needsSetup(mainR)) throw new Error('还没有配置模型服务，先在设置里加一个');
         }
         let provider;
         let via = 'main';
@@ -3443,15 +3334,11 @@ export class Manager {
     }
     async archive(id, archived) {
         const l = this.live.get(id);
-        if (l?.wf?.running)
-            throw new Error('工作流正在运行，先停止再归档');
-        if (l?.inputController || l?.attachmentAborts.size)
-            throw new Error('正在准备输入，先停止或等待完成再归档');
-        if (this.isBusy(l))
-            throw new Error('会话正在运行，先停止再归档');
+        if (l?.wf?.running) throw new Error('工作流正在运行，先停止再归档');
+        if (l?.inputController || l?.attachmentAborts.size) throw new Error('正在准备输入，先停止或等待完成再归档');
+        if (this.isBusy(l)) throw new Error('会话正在运行，先停止再归档');
         const data = l?.data ?? loadSession(id);
-        if (!data)
-            throw new Error('会话不存在');
+        if (!data) throw new Error('会话不存在');
         data.archivedAt = archived ? Date.now() : undefined;
         if (l)
             this.save(l);
@@ -3466,8 +3353,7 @@ export class Manager {
     async pin(id, pinned) {
         const l = this.live.get(id);
         const data = l?.data ?? loadSession(id);
-        if (!data)
-            throw new Error('会话不存在');
+        if (!data) throw new Error('会话不存在');
         data.pinned = pinned || undefined;
         if (l)
             this.save(l);
@@ -3553,8 +3439,7 @@ export class Manager {
     // ───────────────────────── 工作流 ─────────────────────────
     wfView(l) {
         const w = l.data.workflow;
-        if (!w)
-            return undefined;
+        if (!w) return undefined;
         return {
             id: w.workflow.id,
             name: w.workflow.name,
@@ -3617,10 +3502,8 @@ export class Manager {
      */
     async runWorkflowFrom(id, wfId, inputs) {
         const l = this.live.get(id);
-        if (!l)
-            throw new Error('会话不存在');
-        if (!l.interactive)
-            throw new Error('定时任务的会话不能自己再起工作流');
+        if (!l) throw new Error('会话不存在');
+        if (!l.interactive) throw new Error('定时任务的会话不能自己再起工作流');
         // 2.6.41：只拦「真的还在跑」的工作流。以前只要这条会话是工作流开出来的（哪怕早已取消 / 停止 / 完成）就一律拒绝——
         // 真实会话里：ctf 工作流第 2 步被取消后，用户接着让它做整场比赛，模型要发起 race，被这里挡住；比赛工具又要求先有 race
         // → 两头都拒绝，模型只能绕路手动做、提交不了 flag。已结束的工作流会话发起新工作流照样在新会话里跑、照样要用户确认。
@@ -3629,13 +3512,10 @@ export class Manager {
         const ended = Boolean(run) && (['done', 'failed', 'stopped'].includes(run.result) || ['succeeded', 'failed', 'cancelled', 'interrupted', 'done', 'stopped'].includes(run.phase));
         if (l.wf?.running || (run && !ended))
             throw new Error(`这条会话的工作流「${run?.workflow?.name ?? ''}」还在进行中，不能在工作流里再启动工作流：等它结束，或请用户先停止它再发起。`);
-        if (l.data.fgs)
-            throw new Error('探索会话不能启动工作流');
-        if ((l.wfStarted ?? 0) >= 3)
-            throw new Error('这条会话已经启动过 3 个工作流了，先去看看它们的结果');
+        if (l.data.fgs) throw new Error('探索会话不能启动工作流');
+        if ((l.wfStarted ?? 0) >= 3) throw new Error('这条会话已经启动过 3 个工作流了，先去看看它们的结果');
         const wf = this.workflowsFor(id).find(w => w.id === wfId);
-        if (!wf)
-            throw new Error(`没有工作流 ${wfId}`);
+        if (!wf) throw new Error(`没有工作流 ${wfId}`);
         const a = l.agent;
         const sid = await this.runWorkflow(toLoc(l.data.host, l.cwd), wf, inputs, a.mode,
             { provider: l.pname, model: a.provider?.r?.model, ...mcpSelection(l.data) });
@@ -3645,25 +3525,19 @@ export class Manager {
     async resumeWorkflow(id, opts = {}) {
         const l = await this.ensure(id);
         const run = l.data.workflow;
-        if (!run)
-            throw new Error('这条会话没有工作流');
-        if (l.wf?.running)
-            throw new Error('工作流正在运行');
+        if (!run) throw new Error('这条会话没有工作流');
+        if (l.wf?.running) throw new Error('工作流正在运行');
         if (run.result === 'cancelled') throw new Error('本次工作流已结束，可用同参数重新运行');
         if (run.result === 'paused' && (l.agent?.backgroundAgents?.length || l.agent?.bgWatch?.size || l.permissions?.size || l.questions?.size))
             throw new Error('请先处理当前请求并等待后台任务结束');
         if (opts?.expected !== undefined || run.result === 'paused') {
             const target = workflowTarget({ sid: id, state: { workflow: this.wfView(l) } });
-            if (!target || target.key !== opts?.expected)
-                throw new Error('工作流或步骤已变化，请重新核对');
+            if (!target || target.key !== opts?.expected) throw new Error('工作流或步骤已变化，请重新核对');
         }
-        if (l.data.fgs || this.isBusy(l))
-            throw new Error('探索会话不能运行工作流；会话忙碌时请先停止');
-        if (l.inputController || l.attachmentAborts.size)
-            throw new Error('正在准备输入，请等待完成或先停止');
+        if (l.data.fgs || this.isBusy(l)) throw new Error('探索会话不能运行工作流；会话忙碌时请先停止');
+        if (l.inputController || l.attachmentAborts.size) throw new Error('正在准备输入，请等待完成或先停止');
         const fromIndex = Number.isInteger(opts?.fromIndex) ? opts.fromIndex : null;
-        if (run.result === 'done' && fromIndex === null)
-            throw new Error('工作流已经完成');
+        if (run.result === 'done' && fromIndex === null) throw new Error('工作流已经完成');
         const hasGuidance = typeof opts?.guidance === 'string' && Boolean(opts.guidance.trim());
         if (opts?.action === 'skip' || fromIndex !== null || hasGuidance) {
             const prep = prepareWorkflowResume(run, opts);
@@ -3732,8 +3606,7 @@ export class Manager {
     }
     stopWorkflow(id) {
         const l = this.live.get(id);
-        if (!l?.wf?.running || l.wf.stop)
-            return;
+        if (!l?.wf?.running || l.wf.stop) return;
         return this.stop(id);
     }
     /** 等工作流结束（定时任务用） */
@@ -3780,8 +3653,7 @@ export class Manager {
                 }
                 catch (error) {
                     // A user stop while attachments are preparing is a stopped step, not a failed workflow.
-                    if (error?.name === 'AbortError' && l.wf?.stop)
-                        return { aborted: true };
+                    if (error?.name === 'AbortError' && l.wf?.stop) return { aborted: true };
                     throw error;
                 }
                 await this.whenIdle(l.id);
@@ -3875,10 +3747,8 @@ export class Manager {
                 }
                 this.hooks.notify('工作流在等你确认', `${step.title}`, l.id);
                 const ans = await l.ui.askQuestion({ question: `工作流暂停 · ${step.title}：${meta.display}`, options: ['继续下一步', '停止工作流'], placeholder: '或者写修改意见：让它按意见调整后再问你（回车发送）' });
-                if (ans === '继续下一步')
-                    return 'continue';
-                if (ans === '停止工作流' || ans.startsWith('(the user stopped'))
-                    return 'stop';
+                if (ans === '继续下一步') return 'continue';
+                if (ans === '停止工作流' || ans.startsWith('(the user stopped')) return 'stop';
                 return { feedback: ans };
             },
             update,
@@ -3942,8 +3812,7 @@ export class Manager {
                 if (run.workflow.id === 'race' && l.competition?.environments) {
                     const tool = l.rt.tools.find(t => t.name === 'Competition');
                     for (const [instanceId, env] of Object.entries(l.competition.environments)) {
-                        if (env.status === 'deleted' || env.status === 'starting')
-                            continue;
+                        if (env.status === 'deleted' || env.status === 'starting') continue;
                         try {
                             await tool.run({ action: 'delete_environment', instance_id: instanceId }, { signal: AbortSignal.timeout(12_000) });
                         }
@@ -3989,10 +3858,8 @@ export class Manager {
             const exists = raw !== null;
             const cur = raw ? decodeText(raw)?.text ?? '' : '';
             const prev = before ? decodeText(before)?.text ?? '' : '';
-            if (exists && before && cur === prev)
-                continue;
-            if (!exists && !before)
-                continue;
+            if (exists && before && cur === prev) continue;
+            if (!exists && !before) continue;
             const rel = l.host.display(l.cwd, p);
             out.push({ path: p, rel, status: before === null ? 'added' : !exists ? 'deleted' : 'modified', diff: diffView(rel, prev, cur) });
         }
@@ -4002,8 +3869,7 @@ export class Manager {
         const l = await this.ensure(id);
         return this.withMaintenance(l, async signal => {
             if (l.data.fgs) this.commitExploration(l, { type: 'graph.invalidate', actor: 'controller', expectedRevision: l.data.fgs.revision, payload: { reason: '用户还原了文件；旧事实需要重新检查', invalidMessageRefs: [] } });
-            if (!(await l.agent.revertFile(file)))
-                throw new Error('这个文件不是本会话修改的');
+            if (!(await l.agent.revertFile(file))) throw new Error('这个文件不是本会话修改的');
             this.saveMaintenance(l);
             this.emitState(l);
         });
@@ -4012,8 +3878,7 @@ export class Manager {
     liveMeta() {
         const out = new Map();
         for (const l of this.live.values()) {
-            if (l.closing || l.deleting || this.removingIds?.has(l.id))
-                continue;
+            if (l.closing || l.deleting || this.removingIds?.has(l.id)) continue;
             const st = this.stateOf(l);
             out.set(l.id, {
                 id: l.id, cwd: l.loc, host: l.data.host, title: st.title, updated: l.data.updated, turns: l.agent.messages.filter(isUserTurn).length,
@@ -4030,8 +3895,7 @@ export class Manager {
         const file = path.join(PATHS.sessions, f);
         const st = fs.statSync(file);
         const c = this.searchIndex.get(f);
-        if (c && c.mtimeMs === st.mtimeMs && c.size === st.size)
-            return c;
+        if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c;
         const s = JSON.parse(fs.readFileSync(file, 'utf8'));
         // 每条会话最多索引 40 万字（控制内存）
         let budget = 400_000;
@@ -4082,8 +3946,7 @@ export class Manager {
     }
     search(query, limit = 40) {
         const q = query.trim().toLowerCase();
-        if (!q)
-            return [];
+        if (!q) return [];
         let files = [];
         try {
             files = fs.readdirSync(PATHS.sessions).filter(f => f.endsWith('.json')).sort().reverse().slice(0, 500);
@@ -4117,8 +3980,7 @@ export class Manager {
             }
             if (snippet)
                 hits.push({ id: s.id, title: s.title, cwd: s.cwd, snippet, updated: s.updated });
-            if (hits.length >= limit)
-                break;
+            if (hits.length >= limit) break;
         }
         return hits;
     }

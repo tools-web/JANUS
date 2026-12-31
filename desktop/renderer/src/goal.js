@@ -3,10 +3,8 @@ import { openDialog } from './ui.js';
 /** /goal 的参数：空 = 打开对话框，clear 等 = 取消，其余是目标（可以带 --check 命令、--max 轮数） */
 export function parseGoalArg(arg) {
     let s = arg.trim();
-    if (!s)
-        return { action: 'dialog' };
-    if (/^(clear|off|stop|cancel|清除|取消|结束)$/i.test(s))
-        return { action: 'clear' };
+    if (!s) return { action: 'dialog' };
+    if (/^(clear|off|stop|cancel|清除|取消|结束)$/i.test(s)) return { action: 'clear' };
     let check;
     let max;
     s = s.replace(/(?:^|\s)--check(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))/, (_m, a, b, c) => {
@@ -27,8 +25,7 @@ const PAUSE_REASON = { limit: '轮数上限', 'no-progress': '空转熔断', int
 /** 输入框上方的目标栏 */
 export function renderGoalBar(el, g, hk) {
     el.hidden = !g;
-    if (!g)
-        return void el.replaceChildren();
+    if (!g) return void el.replaceChildren();
     const pauseTag = g.status === 'paused' && g.pauseReason && PAUSE_REASON[g.pauseReason] ? ` · ${PAUSE_REASON[g.pauseReason]}` : '';
     const st = g.status === 'active'
         ? g.rounds ? `已续做 ${g.rounds}${g.maxRounds ? `/${g.maxRounds}` : ''} 轮` : STATUS.active

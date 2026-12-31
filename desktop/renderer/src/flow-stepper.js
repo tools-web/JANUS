@@ -28,12 +28,9 @@ export const VERIFY_BADGES = {
 export function resolveStageState(stageIndex, idx, phase, visitedSet) {
     if (phase === 'complete') return idx < FLOW_STAGES.length ? 'done' : 'pending';
     if (idx === 4 || (idx === 3 && stageIndex < 3)) return 'pending';
-    if (phase === 'recovery' && idx === 2)
-        return 'recovery';
-    if (idx === stageIndex)
-        return 'active';
-    if (idx < stageIndex || visitedSet.has(FLOW_STAGES[idx].id))
-        return 'done';
+    if (phase === 'recovery' && idx === 2) return 'recovery';
+    if (idx === stageIndex) return 'active';
+    if (idx < stageIndex || visitedSet.has(FLOW_STAGES[idx].id)) return 'done';
     return 'pending';
 }
 
@@ -87,8 +84,7 @@ export function createFlowStepper({ onInspect } = {}) {
         const alerts = Array.isArray(flow.alerts) ? flow.alerts : [];
         const visited = Array.isArray(flow.visited) ? flow.visited : [];
         const sig = `${phase}|${stageIndex}|${gate}|${files}|${steps}|${running ? 1 : 0}|${alerts.map(a => a.code).join(',')}|${visited.join(',')}|${flow.nextAction}`;
-        if (sig === lastSig && !el.hidden)
-            return;
+        if (sig === lastSig && !el.hidden) return;
         lastSig = sig;
         el.hidden = false;
         el.classList.toggle('is-running', Boolean(running));

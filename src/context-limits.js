@@ -18,8 +18,7 @@ const keyOf = (baseURL, model) => {
     return `${host}|${String(model ?? '').toLowerCase()}`;
 };
 function load() {
-    if (cache)
-        return cache;
+    if (cache) return cache;
     try {
         const j = JSON.parse(fs.readFileSync(file(), 'utf8'));
         cache = j && typeof j === 'object' && !Array.isArray(j) ? j : {};
@@ -66,8 +65,7 @@ export function contextLimitFrom(message) {
         const m = s.match(re);
         if (m) {
             const n = Number(m[1]);
-            if (n >= 1024 && n <= 20_000_000)
-                return n;
+            if (n >= 1024 && n <= 20_000_000) return n;
         }
     }
     return undefined;

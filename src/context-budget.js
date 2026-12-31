@@ -1,12 +1,10 @@
 // 2026 Agent Harness Engineering：上下文预算与工具 Schema 开销审计器
-// 内部实现说明
 // 将上下文视为稀缺注意力预算而非无限缓存，量化静态提示、外置 MCP Schema 与对话历史占比并给出可执行的防 Context Rot 建议。
 
 /** 估算文本 token 数（兼容中英混排） */
 export function estimateTokens(text) {
     const s = String(text ?? '');
-    if (!s)
-        return 0;
+    if (!s) return 0;
     let cjk = 0;
     for (let i = 0; i < s.length; i++) {
         if (s.charCodeAt(i) > 0x2e80)

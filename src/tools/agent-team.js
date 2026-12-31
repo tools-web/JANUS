@@ -81,8 +81,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
         },
         async run(input, ctx) {
             const team = typeof getTeam === 'function' ? getTeam() : getTeam;
-            if (!team)
-                throw new Error('AgentTeam 存储尚未初始化');
+            if (!team) throw new Error('AgentTeam 存储尚未初始化');
             const bound = ctx?.teamAssignment;
             if (bound) {
                 if (!team.currentAssignment(bound)) throw new Error('任务已改派，旧队员不能再写回');

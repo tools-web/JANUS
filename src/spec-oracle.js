@@ -13,8 +13,7 @@ const VALID_A2A_STATES = new Set(['submitted', 'working', 'input_required', 'com
 
 function normRelPath(filePath, cwd) {
     const raw = String(filePath || '').trim();
-    if (!raw)
-        return '';
+    if (!raw) return '';
     try {
         const resolved = cwd
             ? (path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(cwd, raw))
@@ -29,14 +28,12 @@ function normRelPath(filePath, cwd) {
 
 function matchesPattern(relPath, pattern) {
     const p = String(pattern || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
-    if (!p || !relPath)
-        return false;
+    if (!p || !relPath) return false;
     if (p.endsWith('/*') || p.endsWith('/**')) {
         const prefix = p.replace(/\/\*+$/, '');
         return relPath === prefix || relPath.startsWith(`${prefix}/`);
     }
-    if (p.endsWith('/'))
-        return relPath.startsWith(p);
+    if (p.endsWith('/')) return relPath.startsWith(p);
     return relPath === p || path.basename(relPath) === p;
 }
 
@@ -95,8 +92,7 @@ export function createA2AHandoffEnvelope({
 /** 校验 A2A 交接信封完整性与多跳权限不越权 */
 export function validateA2AHandoff(envelope, parentLease = null) {
     const errors = [];
-    if (!envelope || typeof envelope !== 'object')
-        return { ok: false, errors: ['信封为空或格式非法'] };
+    if (!envelope || typeof envelope !== 'object') return { ok: false, errors: ['信封为空或格式非法'] };
     if (envelope.protocol !== A2A_PROTOCOL_VERSION)
         errors.push(`未知 A2A 协议版本：${envelope.protocol}`);
     if (!VALID_A2A_STATES.has(envelope.state))
@@ -195,11 +191,9 @@ export class SpecContractEngine {
     checkFileScope(filePath) {
         this.invalidateRevision();
         const rel = normRelPath(filePath, this.cwd);
-        if (!rel)
-            return { ok: true, drift: false, advisory: '' };
+        if (!rel) return { ok: true, drift: false, advisory: '' };
         this.touchedFiles.add(rel);
-        if (!this.spec)
-            return { ok: true, drift: false, advisory: '' };
+        if (!this.spec) return { ok: true, drift: false, advisory: '' };
 
         const hitForbidden = this.spec.forbiddenFiles.some(p => matchesPattern(rel, p));
         const hasAllowed = this.spec.allowedFiles.length > 0;

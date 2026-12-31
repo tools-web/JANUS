@@ -17,8 +17,7 @@ The main agent delegated this subtask so the user can directly chat with you to 
 
 function clipText(val, max) {
     const s = typeof val === 'string' ? val : String(val ?? '');
-    if (!max || s.length <= max)
-        return s;
+    if (!max || s.length <= max) return s;
     const head = Math.max(64, Math.floor(max * 0.72));
     const tail = Math.max(32, max - head - 24);
     return `${s.slice(0, head)}\n…(已截断 ${s.length - head - tail} 字)…\n${s.slice(-tail)}`;
@@ -31,8 +30,7 @@ export function nextSubChatId(prefix = 'sc') {
 }
 
 export function sanitizeChatEntry(item, maxChars = MAX_CHAT_TEXT_LIVE) {
-    if (!item || typeof item !== 'object')
-        return null;
+    if (!item || typeof item !== 'object') return null;
     const kind = String(item.kind || '');
     if (!['delegate', 'user', 'assistant', 'thinking', 'tool', 'notice', 'sync'].includes(kind))
         return null;
@@ -66,28 +64,24 @@ export function sanitizeChatEntry(item, maxChars = MAX_CHAT_TEXT_LIVE) {
 }
 
 export function normalizeSubagentChatLog(raw, { maxEntries = MAX_CHAT_LOG_PERSISTED, maxChars = MAX_CHAT_TEXT_PERSISTED } = {}) {
-    if (!Array.isArray(raw) || !raw.length)
-        return [];
+    if (!Array.isArray(raw) || !raw.length) return [];
     const list = [];
     for (const item of raw) {
         const clean = sanitizeChatEntry(item, maxChars);
         if (clean)
             list.push(clean);
     }
-    if (list.length <= maxEntries)
-        return list;
+    if (list.length <= maxEntries) return list;
     // 尽量保留首条主 Agent 派发记录，方便重启后依然看得到最初分配的需求
     const firstDelegate = list[0]?.kind === 'delegate' ? list[0] : null;
-    if (firstDelegate && maxEntries >= 2)
-        return [firstDelegate, ...list.slice(-(maxEntries - 1))];
+    if (firstDelegate && maxEntries >= 2) return [firstDelegate, ...list.slice(-(maxEntries - 1))];
     return list.slice(-maxEntries);
 }
 
 export function appendSubChatEntry(entry, item, maxEntries = MAX_CHAT_LOG_LIVE) {
     entry.chatLog ??= [];
     const clean = sanitizeChatEntry(item, MAX_CHAT_TEXT_LIVE);
-    if (!clean)
-        return null;
+    if (!clean) return null;
     entry.chatLog.push(clean);
     if (entry.chatLog.length > maxEntries) {
         const keepFirst = entry.chatLog[0]?.kind === 'delegate' ? entry.chatLog[0] : null;
@@ -130,8 +124,7 @@ export function recordUserRefinement(entry, text, { refineOnly = false, steered 
 
 export function buildSubagentCompletionRefinementNote(entry) {
     const turns = Number(entry?.userTurns ?? 0);
-    if (turns <= 0)
-        return '';
+    if (turns <= 0) return '';
     const recent = (entry?.userRefinements ?? []).slice(-6);
     const bullets = recent.length
         ? `\nUser's key direct inputs:\n${recent.map((r, i) => `${i + 1}. ${r.text}${r.refineOnly ? ' (refinement discussion)' : ''}`).join('\n')}`
@@ -174,10 +167,8 @@ export function buildSubagentRefinementBrief(info) {
 /** 2.7.1：合并多个待同步子 Agent 的细化简报，供一键批量同步回主 Agent */
 export function buildBatchSubagentRefinementBrief(list = []) {
     const valid = (Array.isArray(list) ? list : []).filter(x => x && x.brief);
-    if (!valid.length)
-        return '';
-    if (valid.length === 1)
-        return valid[0].brief;
+    if (!valid.length) return '';
+    if (valid.length === 1) return valid[0].brief;
     const header = [
         `<subagent-batch-refinement count="${valid.length}">`,
         `用户已完成与以下 ${valid.length} 个子 Agent 的直接对话与需求细化，请统筹吸纳全部细化结论（如需继续某个子任务请使用对应 agent_id 调用 Task resume）：`,
@@ -202,8 +193,7 @@ export function formatSubagentChatMarkdown(meta = {}, items = []) {
         lines.push(`- **改动文件**: ${meta.changedFiles.map(f => `\`${f}\``).join('、')}`);
     lines.push('');
     for (const it of Array.isArray(items) ? items : []) {
-        if (!it || typeof it !== 'object')
-            continue;
+        if (!it || typeof it !== 'object') continue;
         if (it.kind === 'delegate') {
             lines.push('## 主 Agent 分配需求', '', String(it.text || '').trim(), '');
         }
@@ -293,11 +283,9 @@ export function reconstructChatLog({ initialPrompt = '', report = '', messages =
 }
 
 function summarizeToolInput(input) {
-    if (!input || typeof input !== 'object')
-        return '';
+    if (!input || typeof input !== 'object') return '';
     for (const k of ['file_path', 'path', 'command', 'pattern', 'query', 'url', 'description']) {
-        if (typeof input[k] === 'string' && input[k].trim())
-            return input[k].trim().slice(0, 160);
+        if (typeof input[k] === 'string' && input[k].trim()) return input[k].trim().slice(0, 160);
     }
     return '';
 }

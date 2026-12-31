@@ -127,8 +127,7 @@ const challengeBtn = h('button', { class: 'pillbtn chal-btn no-drag', hidden: tr
 // 2.6.67：对话中一键导出某个题目 WP（Writeup）入口（会话顶栏常驻，不打断运行中的 Agent）
 function openOrQuickExportWp(topic = '', quick = false) {
     const sid = currentView()?.sid;
-    if (!sid)
-        return toast('请先进入一个会话后再导出题目 WP');
+    if (!sid) return toast('请先进入一个会话后再导出题目 WP');
     if (quick)
         return void quickExportChallengeWp(sid, topic);
     return openChallengeWriteupModal(sid, { topic });
@@ -217,8 +216,7 @@ const wsOpenDrop = h('button', {
 const wsOpenSplit = h('div', { class: 'ws-open-split no-drag', hidden: true, role: 'group', 'aria-label': '打开工作区文件夹' }, wsOpenMain, wsOpenDrop);
 let cachedEditors = null;
 async function getInstalledEditors() {
-    if (cachedEditors)
-        return cachedEditors;
+    if (cachedEditors) return cachedEditors;
     try {
         const list = await call('shell.editors');
         cachedEditors = Array.isArray(list) ? list : [];
@@ -231,8 +229,7 @@ async function getInstalledEditors() {
 function syncWsOpenSplit(loc, remote = false, isSession = false) {
     const clean = String(loc || '').trim();
     wsOpenSplit.hidden = !clean;
-    if (!clean)
-        return;
+    if (!clean) return;
     const label = locLabel(clean);
     wsOpenSplit.classList.toggle('is-remote', Boolean(remote));
     wsOpenMain.title = remote
@@ -403,15 +400,13 @@ const transcript = new Transcript({
     },
     skipWorkflowStep: async run => {
         const target = selectedWorkflow(run);
-        if (!target)
-            return;
+        if (!target) return;
         if (await confirmDialog({ title: '跳过当前步骤？', message: '当前步骤会标记为「跳过」，工作流将从下一步继续运行。', ok: '跳过并继续' }))
             resumeSelectedRun(target, { action: 'skip' });
     },
     runWorkflowFrom: async (i, run) => {
         const target = selectedWorkflow(run);
-        if (!target)
-            return;
+        if (!target) return;
         const stepTitle = currentView()?.state.workflow?.steps?.[i]?.title ?? `第 ${i + 1} 步`;
         const note = await promptDialog({
             title: `从第 ${i + 1} 步「${stepTitle}」重新运行`,
@@ -420,14 +415,12 @@ const transcript = new Transcript({
             ok: '开始运行',
             multiline: true,
         });
-        if (note === null)
-            return;
+        if (note === null) return;
         resumeSelectedRun(target, { fromIndex: i, ...(note.trim() ? { guidance: note.trim() } : {}) });
     },
     resumeWorkflowWithGuidance: async run => {
         const target = selectedWorkflow(run);
-        if (!target)
-            return;
+        if (!target) return;
         const note = await promptDialog({
             title: '补充说明并继续工作流',
             message: '说明你希望 JANUS 在当前步骤调整什么，提交后立即继续执行。',
@@ -435,8 +428,7 @@ const transcript = new Transcript({
             ok: '继续运行',
             multiline: true,
         });
-        if (!note?.trim())
-            return;
+        if (!note?.trim()) return;
         resumeSelectedRun(target, { guidance: note.trim() });
     },
     rerunWorkflow: async (run) => {
@@ -444,8 +436,7 @@ const transcript = new Transcript({
         const list = await call('workflows.list', loc).catch(() => []);
         if (currentView()?.sid !== sid || currentLoc() !== loc) return toast('项目或会话已切换，请重新选择');
         const w = list.find(x => x.id === run.id);
-        if (!w)
-            return toast('找不到对应的工作流模板');
+        if (!w) return toast('找不到对应的工作流模板');
         runDialog(w, wfHooks, loc || undefined, { initialInputs: run.inputs, previousRun: run });
     },
 });
@@ -460,8 +451,7 @@ function selectedWorkflow(run) {
     return null;
 }
 function resumeSelectedRun(target, options) {
-    if (workflowTarget(currentView())?.key !== target.key)
-        return toast('工作流或步骤已变化，请核对后再继续');
+    if (workflowTarget(currentView())?.key !== target.key) return toast('工作流或步骤已变化，请核对后再继续');
     void act(() => call('workflows.resume', target.sid, { ...options, expected: target.key }));
 }
 /** 会话忙：模型在回复，或者工作流在跑 */
@@ -475,8 +465,7 @@ function pauseQueueForStop(sid) {
 }
 function stopCurrent() {
     const v = currentView();
-    if (!v)
-        return;
+    if (!v) return;
     pauseQueueForStop(v.sid);
     const alreadyStopping = stoppingSids.has(v.sid);
     stoppingSids.add(v.sid);
@@ -489,8 +478,7 @@ function stopCurrent() {
         void call('chat.stop', v.sid, alreadyStopping).catch(errorToast);
 }
 async function stopBackgroundTasks(sid) {
-    if (!sid)
-        return;
+    if (!sid) return;
     await act(async () => {
         const r = await call('chat.stopBackground', sid);
         const total = (r?.stoppedAgents ?? 0) + (r?.stoppedCommands ?? 0);
@@ -723,8 +711,7 @@ async function flushForClose(id) {
 }
 function inputQueue(key = draftKey) {
     const view = S.views.get(key);
-    if (view)
-        return view.queue;
+    if (view) return view.queue;
     if (!detachedQueues.has(key))
         detachedQueues.set(key, []);
     return detachedQueues.get(key);
@@ -756,8 +743,7 @@ function preserveUnsent(owner, text, atts) {
     toast('未发送的输入已保留在原会话消息队列；可点击队列，或清空输入后按 ↑ 恢复');
 }
 function swapDraft(next) {
-    if (next === draftKey)
-        return;
+    if (next === draftKey) return;
     const originalText = composer.ta.value;
     const d = composer.takeDraft() ?? (originalText ? { text: originalText, atts: [] } : null);
     if (d)
@@ -857,8 +843,7 @@ function currentWorkDomain() {
     return normalizeWorkDomain(S.prefs?.workDomain);
 }
 function syncComposerModePlaceholder() {
-    if (!composer?.ta)
-        return;
+    if (!composer?.ta) return;
     if (currentWorkspaceMode() === 'chat') {
         composer.ta.placeholder = '聊聊日常事务、写周报/邮件、总结文档、提炼视频字幕或整理表格…';
         return;
@@ -923,8 +908,7 @@ async function openSecurityScopeDialog() {
 }
 async function setWorkspaceMode(mode) {
     const next = normalizeWorkspaceMode(mode);
-    if (next === currentWorkspaceMode() && document.documentElement.dataset.wmode === next)
-        return;
+    if (next === currentWorkspaceMode() && document.documentElement.dataset.wmode === next) return;
     S.prefs = { ...S.prefs, workspaceMode: next };
     document.documentElement.dataset.wmode = next;
     syncComposerModePlaceholder();
@@ -969,8 +953,7 @@ function syncPanelBtn() {
 }
 function compactBadge(text) {
     const s = String(text || '');
-    if (!s)
-        return '';
+    if (!s) return '';
     const m = s.match(/^(\d+)\/(\d+)$/);
     if (m && s.length > 6) {
         const a = Number(m[1]), b = Number(m[2]);
@@ -1095,8 +1078,7 @@ function showInbox(initial = 'all') {
 }
 function openSubagentChat(taskOrRef = null) {
     const sid = S.current;
-    if (!sid)
-        return toast('请先进入一个会话');
+    if (!sid) return toast('请先进入一个会话');
     return void showAgentChat(sid, taskOrRef);
 }
 function openTeamWorkbench(tab = 'board', extra = {}) {
@@ -1166,8 +1148,7 @@ const challengeHubHooks = {
     },
     dispatchToNewSession: async (prompt, atts = [], title = '') => {
         const loc = currentLoc();
-        if (!loc)
-            throw new Error('先选择一个项目文件夹');
+        if (!loc) throw new Error('先选择一个项目文件夹');
         const cur = currentView()?.state;
         const inheritOpts = cur
             ? { provider: cur.provider || undefined, model: cur.model || undefined, mode: cur.mode || undefined, effort: cur.effort, web: cur.web, showThinking: cur.showThinking }
@@ -1252,7 +1233,6 @@ function shown(key) {
     shownKey = key;
     return changed;
 }
-/** 内部实现说明 */
 let autoTab = 'workflows';
 let workflowInitFilter = 'all';
 let sentinelInitTab = 'traffic';
@@ -1316,8 +1296,7 @@ function renderAutomation() {
     // 指示条滑到选中的标签下面；第一次摆放不播动画
     const place = (animate) => {
         const on = btns.find(b => b.dataset.t === autoTab);
-        if (!on)
-            return;
+        if (!on) return;
         if (!animate)
             ind.style.transition = 'none';
         ind.style.width = `${on.offsetWidth}px`;
@@ -1328,8 +1307,7 @@ function renderAutomation() {
         }
     };
     const show = (id, first) => {
-        if (!first && id === autoTab)
-            return;
+        if (!first && id === autoTab) return;
         cleanupSentinelView();
         autoTab = id;
         S.autoTab = id;
@@ -1538,8 +1516,7 @@ function paintRun(v) {
     paintRunObservation(v);
     const waiting = v ? v.perms.length + v.questions.length : 0;
     runPill.hidden = !waiting && !busy(v);
-    if (runPill.hidden)
-        return syncRunTimer(false);
+    if (runPill.hidden) return syncRunTimer(false);
     if (waiting) {
         paintRunPill('run-pill no-drag wait', v.perms.length ? '等你确认' : '等你回答', waiting > 1 ? waiting : null);
         runPill.title = '有操作在等你处理——点击跳到输入框上方的确认卡片';
@@ -1955,7 +1932,6 @@ function renderDock(v) {
     }
     // 待确认的权限、模型的提问（同一张卡片原地保留：后台子 Agent 刷新状态时，你打到一半的字和焦点不会被冲掉）
     syncAsks(v);
-    // 内部实现说明
     renderQueueAndHints(v);
 }
 /** 0.81：确认 / 提问卡片按 id 复用，只在卡片增减时动 DOM（替换节点会让正在输入的框失焦、内容丢失） */
@@ -2183,12 +2159,10 @@ function questionCard(v, q) {
             if (e.key === 'Enter' && !e.isComposing && free.value.trim())
                 answer(free.value.trim());
         });
-        // 内部实现说明
         let pill = null;
         if (q.auto && !q.auto.snoozed) {
             const snooze = () => {
-                if (!pill)
-                    return;
+                if (!pill) return;
                 pill.remove();
                 pill = null;
                 void call('chat.questionSnooze', v.sid, q.qid).catch(() => { });
@@ -2212,8 +2186,7 @@ function autoContinuePill(auto, onSnooze) {
     const el = h('button', { class: 'auto-pill', type: 'button', hidden: true, title: '5 分钟没人回答，JANUS 会按最佳判断继续。点一下：这次不自动继续，等你回答', onclick: (e) => { e.stopPropagation(); onSnooze(); } }, fill, h('span', { class: 'auto-label' }, '没人回答会自动继续'), time);
     const total = Math.max(1, auto.deadlineAt - auto.visibleAt);
     const tick = () => {
-        if (!el.isConnected && el.dataset.started)
-            return clearInterval(iv);
+        if (!el.isConnected && el.dataset.started) return clearInterval(iv);
         el.dataset.started = '1';
         const now = Date.now();
         if (now < auto.visibleAt) {
@@ -2304,8 +2277,7 @@ function renderOffline(v) {
 /** 服务器指纹变了（靶机 / 服务器重装后很常见）：确认后忘掉旧指纹再连，连接时仍会弹出新指纹让你核对 */
 async function retrustHost(v) {
     const name = v.state.remote?.name;
-    if (!name)
-        return;
+    if (!name) return;
     if (!(await confirmDialog({ title: `重新确认 ${name} 的指纹`, message: '服务器的指纹和上次记下的不一样。通常是靶机或服务器重装了；如果不是你预料中的，可能有人在中间拦截连接，先别继续。\n\n继续会忘掉旧指纹并重新连接，连接时会把新指纹给你核对，确认后才信任。', ok: '忘掉旧指纹并重连' })))
         return;
     try {
@@ -2379,8 +2351,7 @@ const MAX_VIEWS = 10;
 function pruneViews() {
     let extra = S.views.size - MAX_VIEWS;
     for (const [id, v] of S.views) {
-        if (extra <= 0)
-            break;
+        if (extra <= 0) break;
         if (id === S.current || busy(v) || flushing.has(id) || v.queue.length || v.perms.length || v.questions.length)
             continue;
         S.views.delete(id);
@@ -2495,8 +2466,7 @@ const viewingNow = (id) => S.current === id && S.screen === 'session';
 const sessionGone = (e) => /会话不存在|会话正在删除|已被删除|晚到加载/.test(String(e?.message ?? e));
 const removingSessionIds = new Set();
 function sameItemSnapshot(a, b) {
-    if (!a || !b || a.id !== b.id || a.kind !== b.kind)
-        return false;
+    if (!a || !b || a.id !== b.id || a.kind !== b.kind) return false;
     if (a.text !== b.text || a.status !== b.status || a.done !== b.done || a.output !== b.output || a.display !== b.display)
         return false;
     if (a.kind === 'workflow') {
@@ -2513,8 +2483,7 @@ function sameItemSnapshot(a, b) {
  * 成功返回 true；失败时会话留在“只能看记录”的状态，提示条里说明原因并可以重连。
  */
 async function connectSession(id, shown, stillWanted = () => true) {
-    if (removingSessionIds.has(id))
-        return false;
+    if (removingSessionIds.has(id)) return false;
     try {
         const before = S.views.get(id)?.state;
         const raw = await readPromptSnapshot('session.open', id);
@@ -2570,14 +2539,12 @@ async function connectSession(id, shown, stillWanted = () => true) {
     }
 }
 /**
- * 内部实现说明
  * 只有最新那次点击能把会话显示出来。以前快速连点 A、B 时，A 的记录读得慢、晚到，就会把屏幕又切回 A；
  * 现在晚到的只进缓存，下次点 A 秒开。切到首页 / 其他页面（renderTopForPage）也会让还在路上的打开作废。
  */
 async function openSession(id, recoveryEdit = null) {
     sessionDrawer?.dismiss();
-    if (removingSessionIds.has(id))
-        return;
+    if (removingSessionIds.has(id)) return;
     const seq = ++openSeq;
     // A slow automatic restore must yield to typing on the home page, even
     // if navigation was still untouched when the request started.
@@ -2634,17 +2601,14 @@ async function newSession(loc) {
 }
 async function ensureSession(opts = {}) {
     const v = currentView();
-    if (v)
-        return v.sid;
-    if (!S.homeCwd)
-        throw new Error('先选择一个项目文件夹');
+    if (v) return v.sid;
+    if (!S.homeCwd) throw new Error('先选择一个项目文件夹');
     const origin = openSeq;
     const original = S.homeOptions;
     const pending = pendingSessionOptions(S.homeOptions);
     const manual = manualQueues.has('home');
     const id = await createSessionAt(S.homeCwd, pending || undefined);
-    if (openSeq !== origin)
-        throw new Error('创建期间工作位置已改变，已取消发送');
+    if (openSeq !== origin) throw new Error('创建期间工作位置已改变，已取消发送');
     setDelivery(id, manual);
     if (S.homeOptions === original) {
         manualQueues.delete('home');
@@ -2670,8 +2634,7 @@ async function createSessionAt(loc, createOpts) {
         return await call('session.create', loc, createOpts);
     }
     catch (e) {
-        if (isRemote(loc) || !/^目录不存在/.test(String(e?.message ?? '')))
-            throw e;
+        if (isRemote(loc) || !/^目录不存在/.test(String(e?.message ?? ''))) throw e;
         const pick = await confirmDialog({
             title: '项目文件夹不在了',
             message: `${loc}\n可能被移动、改名或删掉了。你的消息还没有发出去。`,
@@ -2700,8 +2663,7 @@ async function createSessionAt(loc, createOpts) {
 async function pickProject(stayHome = false, current = () => true) {
     await act(async () => {
         const dir = await call('project.pick');
-        if (!dir || !current())
-            return;
+        if (!dir || !current()) return;
         S.prefs.recentProjects = [dir, ...S.prefs.recentProjects.filter(x => x !== dir)];
         S.homeCwd = dir;
         if (stayHome || S.screen !== 'session')
@@ -2712,11 +2674,9 @@ async function pickProject(stayHome = false, current = () => true) {
     });
 }
 async function newWorktree(loc, branchArg) {
-    if (!loc || isRemote(loc))
-        return toast('仅本机 Git 项目支持隔离工作树');
+    if (!loc || isRemote(loc)) return toast('仅本机 Git 项目支持隔离工作树');
     const branch = (branchArg ?? '').trim() || (await promptDialog({ title: '在独立工作树中新建会话', message: `会新建一个 Git 分支和工作树目录（在项目旁边），这次的改动不会影响当前分支。${S.prefs.branchPrefix ? `\n分支名会加上前缀「${S.prefs.branchPrefix}」。` : ''}`, placeholder: 'feature-login', ok: '创建' }))?.trim();
-    if (!branch)
-        return;
+    if (!branch) return;
     await act(async () => {
         const dir = await call('project.worktree', loc, branch);
         toast(`已创建工作树：${locLabel(dir)}`);
@@ -2729,7 +2689,6 @@ function needsLocalDispatch(item) {
     return !!chatInstant(item.text, item.atts) || (!item.atts?.length && /^#\s+[^\n]+$/.test(item.text))
         || BUILTIN_LOCAL.has(/^\/([\w.-]+)/.exec(item.text)?.[1]);
 }
-/** 内部实现说明 */
 async function enqueue(text, atts) {
     const owner = inputOwner();
     try {
@@ -2739,8 +2698,7 @@ async function enqueue(text, atts) {
         if (owner.key === 'home')
             owner.key = id;
         const v = S.views.get(id);
-        if (!v)
-            throw new Error('原会话已关闭，输入尚未发送');
+        if (!v) throw new Error('原会话已关闭，输入尚未发送');
         if (!busy(v) && currentView() === v && !manualQueues.has(id) && !pausedQueues.has(id) &&
             (stopEpochs.get(id) ?? 0) === owner.stopEpoch)
             return void send(text, atts);
@@ -2760,8 +2718,7 @@ async function enqueue(text, atts) {
 /** 点队列里的某一条：从队列移除、放回输入框编辑（改完 Enter 再入队 / 发送） */
 function editQueued(v, i) {
     const q = v.queue[i];
-    if (!q)
-        return;
+    if (!q) return;
     if (composer.pendingAttachments() || composer.failedAttachments?.() || composer.mismatchedAttachments?.()) {
         toast('请先处理当前草稿中的附件，再编辑队列消息');
         return;
@@ -2775,8 +2732,7 @@ function editLastQueued() {
     const v = currentView();
     if (v && flushing.has(v.sid)) return null;
     const queue = inputQueue();
-    if (!queue.length)
-        return null;
+    if (!queue.length) return null;
     if (composer.pendingAttachments() || composer.failedAttachments?.() || composer.mismatchedAttachments?.()) {
         toast('请先处理当前草稿中的附件，再编辑队列消息');
         return null;
@@ -2853,60 +2809,46 @@ async function send(text, atts) {
     const cmd = text.match(/^\/([\w.-]+)\s*([\s\S]*)$/);
     if (cmd && BUILTIN_LOCAL.has(cmd[1])) {
         const arg = cmd[2].trim();
-        if (cmd[1] === 'clear')
-            return void newSession(currentLoc());
-        if (cmd[1] === 'memory')
-            return openSettings('personal');
-        if (cmd[1] === 'agents')
-            return openSettings('agents');
-        if (cmd[1] === 'workflows')
-            return go('workflows');
+        if (cmd[1] === 'clear') return void newSession(currentLoc());
+        if (cmd[1] === 'memory') return openSettings('personal');
+        if (cmd[1] === 'agents') return openSettings('agents');
+        if (cmd[1] === 'workflows') return go('workflows');
         if (cmd[1] === 'workflow' || cmd[1] === 'wf')
             return void (arg ? runWorkflowByName(arg) : openWorkflowPicker());
-        if (cmd[1] === 'goal')
-            return void goalCommand(arg);
+        if (cmd[1] === 'goal') return void goalCommand(arg);
         if (cmd[1] === 'agent') {
             const m = arg.match(/^(\S+)\s+([\s\S]+)$/);
-            if (!m)
-                return toast('用法：/agent 名字 要做的事，例如 /agent reviewer 审查最近的改动');
+            if (!m) return toast('用法：/agent 名字 要做的事，例如 /agent reviewer 审查最近的改动');
             if (!S.agents.length)
                 await loadAgents();
             const a = S.agents.find(x => x.name === m[1] || x.label === m[1]);
-            if (!a)
-                return toast(`没有叫「${m[1]}」的子 Agent（/agents 查看）`);
+            if (!a) return toast(`没有叫「${m[1]}」的子 Agent（/agents 查看）`);
             text = `请用 Task 工具把下面的任务交给子 Agent「${a.name}」完成，然后告诉我结果：\n\n${m[2]}`;
         }
         if (cmd[1] === 'doctor') {
             text = `请立即调用 \`AgentDoctor(action="diagnose")\` 对我当前的 JANUS 运行状态做一次全面体检（包含当前会话轨迹与 KV 缓存命中率、审计账本高频工具报错与慢调用热点、MCP 安全与配置、Rust 加速栈及自定义 Skills / SOLO.md 健康度）：\n1. 若存在冗余超大旧工具输出（prunableTokensEst >= 1500），直接调用 \`AgentDoctor(action="prune_context")\` 释放上下文；\n2. 针对诊断出的高频报错、重复踩坑或缺失经验，主动调用 \`evolve_rule\` 或 \`upsert_skill\`（或直接修复对应项目/脚本问题）完成闭环优化；\n3. 用简洁清晰的条目总结发现的问题与已落实的优化项。${arg ? `\n\n额外重点：${arg}` : ''}`;
         }
-        if (cmd[1] === 'learn')
-            return void learnCommand(arg);
-        if (cmd[1] === 'lesson')
-            return void lessonCommand(arg);
+        if (cmd[1] === 'learn') return void learnCommand(arg);
+        if (cmd[1] === 'lesson') return void lessonCommand(arg);
         if (cmd[1] === 'handoff') {
-            if (!S.current)
-                return toast('先选择一个有内容的会话再进行新会话交接');
+            if (!S.current) return toast('先选择一个有内容的会话再进行新会话交接');
             return void continueNew(S.current, arg);
         }
-        if (cmd[1] === 'worktree')
-            return void newWorktree(currentLoc(), arg);
+        if (cmd[1] === 'worktree') return void newWorktree(currentLoc(), arg);
         if (cmd[1] === 'diff') {
-            if (!currentView())
-                return toast('先打开一个会话再查看改动 Diff');
+            if (!currentView()) return toast('先打开一个会话再查看改动 Diff');
             return void togglePanel('changes', true, arg || undefined);
         }
         if (cmd[1] === 'forensics')
             return openSettings('forensics');
-        if (cmd[1] === 'ir')
-            return openSettings('ir');
+        if (cmd[1] === 'ir') return openSettings('ir');
         if (cmd[1] === 'mode') {
             if (!arg) {
                 const curMeta = WORK_DOMAIN_MODES.find(m => m.id === currentWorkDomain()) ?? WORK_DOMAIN_MODES[0];
                 const curLabel = currentWorkspaceMode() === 'chat' ? 'Chat · 日常助手' : curMeta.tag;
                 return toast(`当前工作模式：${curLabel}；用法：/mode auto | coding | security | forensics | ir（或 编程 / 攻防 / 取证 / 应急 / chat）`, 'info', 3400);
             }
-            if (/^(chat|daily|日常|聊天)$/i.test(arg))
-                return void setWorkspaceMode('chat');
+            if (/^(chat|daily|日常|聊天)$/i.test(arg)) return void setWorkspaceMode('chat');
             return void setWorkDomain(arg);
         }
         if (cmd[1] === 'scope') {
@@ -2992,8 +2934,7 @@ async function send(text, atts) {
             composer.autosize();
             composer.updateSend();
             composer.ta.focus();
-            if (taskArg)
-                return void send(prompt, []);
+            if (taskArg) return void send(prompt, []);
             return;
         }
         if (cmd[1] === 'agents' || cmd[1] === 'subagents') {
@@ -3094,21 +3035,16 @@ async function send(text, atts) {
             else
             text = `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：\n1. 先想出 ${n} 种互不相同的思路（不同的切入点、工具或假设），一句话各写一条。\n2. 用 Task 在同一条回复里并行派出 ${n} 个子 agent，每个只负责一条思路：CTF 题按思路选 recon / forensics / exploit / crypto，普通任务用 worker。要求每个在报告末尾给出“状态断言”（确认 / 推测 / 未完成）。\n3. 收齐后挑出最像答案的结果，用 Task 再派一个 verifier（核验员）独立核验——它不投票，只找证据和反例；flag 必须能从原始数据重新得出或被校验器接受。\n4. 把已确认的结论和证据记进 Notes 笔记本，然后把最终答案告诉我；核验没过就说明卡在哪、下一步怎么办。\n任务：${task}`;
         }
-        if (!currentView())
-            return;
-        if (cmd[1] === 'prune')
-            return void pruneTools();
-        if (cmd[1] === 'context')
-            return void openContextHud();
-        if (cmd[1] === 'compact')
-            return void compact(arg);
+        if (!currentView()) return;
+        if (cmd[1] === 'prune') return void pruneTools();
+        if (cmd[1] === 'context') return void openContextHud();
+        if (cmd[1] === 'compact') return void compact(arg);
         if (cmd[1] === 'plan')
             return void act(() => call('chat.options', S.current, { mode: 'plan' }));
         if (cmd[1] === 'undo') {
             const v = currentView();
             const last = [...v.items].reverse().find(i => i.kind === 'user' && i.ts);
-            if (!last?.ts)
-                return toast('没有可以撤销的内容');
+            if (!last?.ts) return toast('没有可以撤销的内容');
             return void rewind(last.ts, true);
         }
     }
@@ -3132,8 +3068,7 @@ async function send(text, atts) {
         if (owner.key === 'home')
             owner.key = id;
         let v = S.views.get(id);
-        if (!v)
-            throw new Error('原会话已关闭，输入尚未发送');
+        if (!v) throw new Error('原会话已关闭，输入尚未发送');
         // 只读查看 / 还在连接：先把会话真正打开（连服务器），连不上就把输入留着
         if (v.offline || v.connecting) {
             if (!(await reconnect(id)) || !(v = S.views.get(id)) || v.offline) {
@@ -3212,15 +3147,13 @@ async function runWorkflowByName(q, domain, exact = false) {
     }
 }
 async function runRecommendedWorkflow(rec, current = () => true) {
-    if (!rec?.id)
-        return;
+    if (!rec?.id) return;
     const loc = currentLoc();
     try {
         const list = await call('workflows.list', loc);
         if (!current()) return;
         const w = list.find(x => x.id === rec.id);
-        if (!w)
-            return toast(`没有找到工作流「${rec.name || rec.id}」`);
+        if (!w) return toast(`没有找到工作流「${rec.name || rec.id}」`);
         runDialog(w, wfHooks, loc || undefined, rec.inputs && Object.keys(rec.inputs).length ? { initialInputs: rec.inputs } : {});
     }
     catch (e) {
@@ -3248,8 +3181,7 @@ async function openWorkflowPicker() {
     let sel = 0;
     let shownList = [];
     const match = (w, q) => {
-        if (!q)
-            return true;
+        if (!q) return true;
         const hay = `${w.name} ${w.id} ${w.description ?? ''} ${(w.steps ?? []).map(s => s.title).join(' ')}`.toLowerCase();
         return q.split(/\s+/).every(word => hay.includes(word));
     };
@@ -3277,8 +3209,7 @@ async function openWorkflowPicker() {
             close();
         else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
-            if (!shownList.length)
-                return;
+            if (!shownList.length) return;
             sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + shownList.length) % shownList.length;
             draw();
         }
@@ -3294,8 +3225,7 @@ async function openWorkflowPicker() {
 /** 回滚到某条消息之前；后面改过文件时问要不要一起还原 */
 async function rewind(ts, undoTurn = false) {
     const v = currentView();
-    if (!v || busy(v))
-        return null;
+    if (!v || busy(v)) return null;
     const changedAfter = transcript.changeTs.some(t => t >= ts);
     const laterTurns = v.items.filter(i => i.kind === 'user' && (i.ts ?? 0) > ts).length;
     const choice = await confirmDialog({
@@ -3306,8 +3236,7 @@ async function rewind(ts, undoTurn = false) {
             ? [{ value: 'both', label: '代码和对话一起回滚', desc: 'JANUS 改过的文件恢复原样（包括它运行的命令改动、新建、删除的项目文件）' }, { value: 'chat', label: '只回滚对话', desc: '磁盘上的文件保持现状' }]
             : undefined,
     });
-    if (!choice)
-        return null;
+    if (!choice) return null;
     const apply = async (restore) => {
         const r = await call('chat.rewind', v.sid, ts, restore);
         composer.setText(r.text, r.images.map((img, i) => ({ name: `图片 ${i + 1}`, image: img })));
@@ -3323,8 +3252,7 @@ async function rewind(ts, undoTurn = false) {
         const msg = String(e?.message ?? e).replace(/^[\s\S]*?Error: (?=这些文件)/, '');
         if (choice !== 'chat' && msg.includes('没有还原任何文件')) {
             const ok = await confirmDialog({ title: '有文件之后被改过，没有还原', message: msg, ok: '只回滚对话（文件保持现状）' });
-            if (!ok)
-                return null;
+            if (!ok) return null;
             try {
                 return await apply(false);
             }
@@ -3339,8 +3267,7 @@ async function rewind(ts, undoTurn = false) {
 }
 async function editResend(ts, text) {
     const r = await rewind(ts);
-    if (!r)
-        return;
+    if (!r) return;
     composer.setText('');
     await send(text, r.images.map((image, i) => ({ name: `图片 ${i + 1}`, image })));
 }
@@ -3364,8 +3291,7 @@ async function continueNew(id, focus) {
 /** /lesson：把一条踩坑经验或项目规范记进 SOLO.md，后续会话自动遵守 */
 async function lessonCommand(arg) {
     const loc = currentLoc();
-    if (!loc)
-        return toast('先选择一个项目');
+    if (!loc) return toast('先选择一个项目');
     let rule = (arg ?? '').trim();
     if (!rule) {
         rule = (await promptDialog({
@@ -3376,8 +3302,7 @@ async function lessonCommand(arg) {
             multiline: true,
         }))?.trim() ?? '';
     }
-    if (!rule)
-        return;
+    if (!rule) return;
     try {
         const file = await call('memory.append', loc, rule);
         toast(`已记入 ${file.split(/[\\/]/).pop()}：${rule.slice(0, 44)}`);
@@ -3388,8 +3313,7 @@ async function lessonCommand(arg) {
 }
 async function learnCommand(arg) {
     const v = currentView();
-    if (!v)
-        return toast('先选择一个会话');
+    if (!v) return toast('先选择一个会话');
     toast('正在从这次会话提炼技能…');
     try {
         const r = await call('chat.learn', v.sid, arg.trim() || undefined);
@@ -3404,10 +3328,8 @@ async function learnCommand(arg) {
 }
 async function compact(focus) {
     const v = currentView();
-    if (!v)
-        return;
-    if (busy(v))
-        return toast('运行中不能压缩');
+    if (!v) return;
+    if (busy(v)) return toast('运行中不能压缩');
     if (!(await confirmDialog({ title: '压缩上下文？', message: 'JANUS 会把之前的对话总结成摘要，释放上下文空间。之前的消息仍然可以回看，但不能再回滚到压缩之前。', ok: '压缩' })))
         return;
     await act(() => call('chat.compact', v.sid, focus));
@@ -3462,10 +3384,8 @@ function openSapperModal(tab = 'kb', initialQuery = '') {
 }
 async function pruneTools() {
     const v = currentView();
-    if (!v)
-        return;
-    if (busy(v))
-        return toast('运行中不能清理工具输出');
+    if (!v) return;
+    if (busy(v)) return toast('运行中不能清理工具输出');
     await act(async () => {
         const r = await call('chat.pruneTools', v.sid);
         if (r?.cleared)
@@ -3477,8 +3397,7 @@ async function pruneTools() {
 const goalHooks = {
     set: async (g) => {
         const id = g ? await ensureSession() : S.current;
-        if (!id)
-            return;
+        if (!id) return;
         if (g)
             toBottom();
         await call('chat.goal', id, g);
@@ -3489,12 +3408,9 @@ const goalHooks = {
 async function goalCommand(arg) {
     const p = parseGoalArg(arg);
     const cur = currentView()?.state.goal;
-    if (p.action === 'dialog')
-        return goalDialog(cur, goalHooks);
-    if (p.action === 'clear')
-        return void act(() => goalHooks.set(null));
-    if (!p.goal.text)
-        return goalDialog(cur, goalHooks, p.goal);
+    if (p.action === 'dialog') return goalDialog(cur, goalHooks);
+    if (p.action === 'clear') return void act(() => goalHooks.set(null));
+    if (!p.goal.text) return goalDialog(cur, goalHooks, p.goal);
     try {
         await goalHooks.set(p.goal);
     }
@@ -3506,10 +3422,8 @@ async function goalCommand(arg) {
 /** 压缩到这里：这条消息之前的对话写成摘要，从这条开始原样保留 */
 async function compactTo(ts) {
     const v = currentView();
-    if (!v)
-        return;
-    if (busy(v))
-        return toast('运行中不能压缩');
+    if (!v) return;
+    if (busy(v)) return toast('运行中不能压缩');
     const ok = await confirmDialog({
         title: '压缩到这里？',
         message: '这条消息之前的对话会总结成一份摘要，从这条消息开始的内容原样保留。适合前面在摸索、走了弯路，后面才是正事的会话。之前的消息仍然可以回看，但不能再回滚到这条之前。',
@@ -3521,8 +3435,7 @@ async function compactTo(ts) {
 async function rename(id) {
     const s = S.sessions.find(x => x.id === id);
     const t = await promptDialog({ title: '重命名会话', value: s?.title ?? '' });
-    if (t === null)
-        return;
+    if (t === null) return;
     await act(() => call('session.rename', id, t));
 }
 async function pin(id) {
@@ -3704,8 +3617,7 @@ async function removeSession(id) {
         return;
     await act(async () => {
         const next = queuedFor(id);
-        if (turnMarks.stamp(id) !== markStamp)
-            return toast('回看标记已变化，请重新核对后再删除。');
+        if (turnMarks.stamp(id) !== markStamp) return toast('回看标记已变化，请重新核对后再删除。');
         if (flushing.has(id) || queued.length !== next.length || queued.some((item, i) => item !== next[i]))
             return toast('队列已变化，请重新核对后再删除。');
         removingSessionIds.add(id);
@@ -3730,8 +3642,7 @@ async function removeSession(id) {
 }
 function sessionMenu() {
     const v = currentView();
-    if (!v)
-        return;
+    if (!v) return;
     const pinnedNow = Boolean(S.sessions.find(x => x.id === v.sid)?.pinned);
     showMenu(titleBtn, [
         { label: pinnedNow ? '取消置顶' : '置顶', icon: 'pin', onClick: () => void pin(v.sid) },
@@ -4047,7 +3958,6 @@ const reading = sessionReading({
     },
 });
 let pinned = true;
-// 内部实现说明
 // from several lines above the bottom.
 const atBottom = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
 let returnFrame = 0, followedTop = null;
@@ -4080,8 +3990,6 @@ toBottomBtn.addEventListener('click', () => {
     pinned = true;
     syncToBottom();
     const start = scroller.scrollTop, began = performance.now();
-    // 内部实现说明
-    // 内部实现说明
     const step = now => {
         if (!pinned || S.screen !== 'session') { returnFrame = 0; return; }
         const t = Math.max(0, Math.min(1, (now - began) / 200));
@@ -4094,7 +4002,6 @@ toBottomBtn.addEventListener('click', () => {
 });
 scroller.addEventListener('scroll', () => {
     // A queued event from our own write may arrive after the next chunk grew
-    // 内部实现说明
     if (!returnFrame && !(pinned && scroller.scrollTop === followedTop && !atBottom())) {
         pinned = atBottom();
         followedTop = pinned ? scroller.scrollTop : null;
@@ -4117,7 +4024,6 @@ scroller.addEventListener('keydown', e => {
 });
 scroller.addEventListener('wheel', e => {
     if (e.ctrlKey || e.defaultPrevented || e.deltaY >= 0) return;
-    // 内部实现说明
     for (let el = e.target; el && el !== scroller; el = el.parentElement) {
         if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
     }
@@ -4164,16 +4070,11 @@ function applyEvent(ev) {
         rail.setUpdate(Boolean(S.boot.update));
         return;
     }
-    if (ev.type === 'remote-update-available')
-        return void sidebar.setRemoteUpdate(ev.version);
-    if (ev.type === 'sessions')
-        return refreshSessionsSoon();
-    if (ev.type === 'tasks')
-        return void tasksRefresh?.();
-    if (ev.type === 'terminal')
-        return terminal.onEvent(ev.tid, ev.chunk, ev.exit);
-    if (ev.type === 'subagent')
-        return subagentChat?.onEvent(ev);
+    if (ev.type === 'remote-update-available') return void sidebar.setRemoteUpdate(ev.version);
+    if (ev.type === 'sessions') return refreshSessionsSoon();
+    if (ev.type === 'tasks') return void tasksRefresh?.();
+    if (ev.type === 'terminal') return terminal.onEvent(ev.tid, ev.chunk, ev.exit);
+    if (ev.type === 'subagent') return subagentChat?.onEvent(ev);
     if (ev.type === 'team' || ev.type === 'trajectory')
         return teamView?.notifyTeamWorkbenchEvent(ev.sid, ev.type);
     if (ev.type === 'computer.takeover') {
@@ -4189,18 +4090,14 @@ function applyEvent(ev) {
         toast('已通过' + source + '接管电脑，' + (current ? '本会话' : '对应会话') + '的消息队列已暂停。', 'info', 4000, 'computer-takeover');
         return;
     }
-    if (ev.type === 'focus-session')
-        return void openSession(ev.sid);
-    if (ev.type === 'open-settings')
-        return openSettings(ev.page);
+    if (ev.type === 'focus-session') return void openSession(ev.sid);
+    if (ev.type === 'open-settings') return openSettings(ev.page);
     if (ev.type === 'theme') {
         document.documentElement.dataset.dark = ev.dark ? '1' : '0';
         return sidebar.render();
     }
-    if (ev.type === 'find')
-        return findBar?.setCount?.(ev.matches, ev.active, ev.requestId);
-    if (ev.type === 'mcp')
-        return;
+    if (ev.type === 'find') return findBar?.setCount?.(ev.matches, ev.active, ev.requestId);
+    if (ev.type === 'mcp') return;
     // 0.19.0：后台拉到新的模型列表后，重新读配置，模型菜单就能看到
     if (ev.type === 'config')
         return void call('config.get').then(c => {
@@ -4601,8 +4498,7 @@ document.addEventListener('keydown', e => {
 const canDrop = () => (S.screen === 'session' || S.screen === 'home') && !settingsOpen() && !document.querySelector('.overlay');
 let dragDepth = 0;
 window.addEventListener('dragenter', e => {
-    if (!e.dataTransfer?.types.includes('Files') || !canDrop())
-        return;
+    if (!e.dataTransfer?.types.includes('Files') || !canDrop()) return;
     dragDepth++;
     composer.el.classList.add('drop');
 });
@@ -4708,8 +4604,7 @@ async function boot() {
     }
     else if (!S.prefs.forensicsEnvNotified) {
         void call('forensics.startupCheck').then(r => {
-            if (!r?.coreMissing?.length)
-                return;
+            if (!r?.coreMissing?.length) return;
             const names = r.coreMissing.slice(0, 3).map(x => x.label).join('、');
             const more = r.coreMissing.length > 3 ? ` 等 ${r.coreMissing.length} 项` : '';
             const card = h('div', { class: 'dfir-env-notice', role: 'status' },

@@ -24,14 +24,11 @@ function clip(s, max = MAX_SUMMARY_CHARS) {
 }
 
 function sanitizeData(obj, depth = 0) {
-    if (obj == null || depth > 3)
-        return undefined;
+    if (obj == null || depth > 3) return undefined;
     if (typeof obj === 'string')
         return redactSecrets(obj.length > 600 ? `${obj.slice(0, 600)}…` : obj).text;
-    if (typeof obj === 'number' || typeof obj === 'boolean')
-        return obj;
-    if (Array.isArray(obj))
-        return obj.slice(0, 20).map(v => sanitizeData(v, depth + 1));
+    if (typeof obj === 'number' || typeof obj === 'boolean') return obj;
+    if (Array.isArray(obj)) return obj.slice(0, 20).map(v => sanitizeData(v, depth + 1));
     if (typeof obj === 'object') {
         const out = {};
         for (const [k, v] of Object.entries(obj).slice(0, 24)) {
@@ -120,8 +117,7 @@ export class TrajectoryStore {
     }
 
     subscribe(fn) {
-        if (typeof fn !== 'function')
-            return () => { };
+        if (typeof fn !== 'function') return () => { };
         this.listeners.add(fn);
         return () => this.listeners.delete(fn);
     }
@@ -257,8 +253,7 @@ export function synthesizeTrajectoryFromMessages(sid, messages = [], usage = {})
     const callById = new Map();
     for (let i = 0; i < (messages?.length ?? 0); i++) {
         const m = messages[i];
-        if (!m || !Array.isArray(m.content))
-            continue;
+        if (!m || !Array.isArray(m.content)) continue;
         const ts = Number.isFinite(m.ts) ? m.ts : Date.now() - ((messages.length - i) * 1000);
         if (m.role === 'user' && !m.kind && m.content.some(b => b?.type === 'text')) {
             turnIndex++;
@@ -368,8 +363,7 @@ export class HarnessPluginKernel {
 
     unregister(id) {
         const entry = this.plugins.get(id);
-        if (!entry)
-            return false;
+        if (!entry) return false;
         this.plugins.delete(id);
         if (entry.dispose) {
             try { entry.dispose(); } catch { }
@@ -379,8 +373,7 @@ export class HarnessPluginKernel {
 
     setEnabled(id, enabled) {
         const entry = this.plugins.get(id);
-        if (!entry)
-            return false;
+        if (!entry) return false;
         entry.enabled = Boolean(enabled);
         return true;
     }
@@ -388,11 +381,9 @@ export class HarnessPluginKernel {
     async runHook(hookName, payload) {
         let current = payload;
         for (const entry of this.plugins.values()) {
-            if (!entry.enabled)
-                continue;
+            if (!entry.enabled) continue;
             const fn = entry.hooks[hookName];
-            if (!fn)
-                continue;
+            if (!fn) continue;
             entry.calls++;
             try {
                 const res = await fn(current);
@@ -447,8 +438,7 @@ export function createDefaultHarnessKernel({ trajectory } = {}) {
         version: '1.0.0',
         hooks: {
             afterResponse: (ctx) => {
-                if (!ctx || !ctx.usage)
-                    return ctx;
+                if (!ctx || !ctx.usage) return ctx;
                 const savings = estimateDeepSeekCacheSavings(ctx.usage, ctx.model);
                 return { ...ctx, cacheSavings: savings };
             },
@@ -461,8 +451,7 @@ export function createDefaultHarnessKernel({ trajectory } = {}) {
         version: '1.0.0',
         hooks: {
             onEvent: (ev) => {
-                if (ev?.type?.startsWith('team.'))
-                    return ev;
+                if (ev?.type?.startsWith('team.')) return ev;
             },
         },
     });
@@ -474,13 +463,11 @@ export function createDefaultHarnessKernel({ trajectory } = {}) {
         version: '1.0.0',
         hooks: {
             afterResponse: (ctx) => {
-                if (!ctx?.usage)
-                    return ctx;
+                if (!ctx?.usage) return ctx;
                 const inp = Math.max(0, Number(ctx.usage.input || 0));
                 const cr = Math.max(0, Number(ctx.usage.cacheRead || 0));
                 const sum = inp + cr;
-                if (sum <= 0)
-                    return ctx;
+                if (sum <= 0) return ctx;
                 const pct = Math.round((cr / sum) * 100);
                 if (prevHitPct != null && prevHitPct >= 50 && pct <= prevHitPct - 30 && trajectory) {
                     trajectory.append({
@@ -503,8 +490,7 @@ export function createDefaultHarnessKernel({ trajectory } = {}) {
 
 export function createRalphState({ goal, checkCommand = '', maxRounds = 5, criteria = '' } = {}) {
     const cleanGoal = String(goal ?? '').trim();
-    if (!cleanGoal)
-        throw new Error('Ralph 迭代循环需要明确的固定目标（goal）');
+    if (!cleanGoal) throw new Error('Ralph 迭代循环需要明确的固定目标（goal）');
     const roundsLimit = Math.max(1, Math.min(15, Math.floor(Number(maxRounds) || 5)));
     return {
         id: `ralph-${Math.random().toString(36).slice(2, 8)}`,
@@ -524,8 +510,7 @@ export function createRalphState({ goal, checkCommand = '', maxRounds = 5, crite
 }
 
 export function buildRalphHandover(state) {
-    if (!state?.rounds?.length)
-        return '';
+    if (!state?.rounds?.length) return '';
     const last = state.rounds[state.rounds.length - 1];
     const parts = [
         `## 上一轮交接简报（第 ${last.round}/${state.maxRounds} 轮）`,
@@ -577,8 +562,7 @@ export function buildRalphRoundPrompt(state, nextRound = (state?.round ?? 0) + 1
 export function parseRalphVerdict(text) {
     const s = String(text ?? '');
     const m = s.match(/RALPH_VERDICT\s*[:：]\s*(PASS|CONTINUE|BLOCKED)/i);
-    if (m)
-        return m[1].toUpperCase();
+    if (m) return m[1].toUpperCase();
     return null;
 }
 
@@ -588,11 +572,9 @@ export function parseRalphHandoverFields(text) {
     const verdict = parseRalphVerdict(s);
     const pick = (re) => {
         const m = s.match(re);
-        if (!m)
-            return '';
+        if (!m) return '';
         const val = String(m[1] ?? '').replace(/^\s*[-*•]\s*/, '').replace(/\s+/g, ' ').trim();
-        if (!val || /^(?:无|暂无|none|n\/a|没有|-|—)$/i.test(val))
-            return '';
+        if (!val || /^(?:无|暂无|none|n\/a|没有|-|—)$/i.test(val)) return '';
         return clip(val, 200);
     };
     const progress = pick(/(?:^|\n)\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:已确认进展|Confirmed\s+Progress)(?:\*{1,2})?\s*[:：]\s*([^\n]+)/i);
@@ -688,8 +670,7 @@ const DEEPSEEK_PRICE_TABLE = {
 };
 
 export function isDeepSeekProfile(r) {
-    if (!r)
-        return false;
+    if (!r) return false;
     return r.family === 'deepseek' || /deepseek/i.test(String(r.model || '')) || /deepseek\.com/i.test(String(r.baseURL || ''));
 }
 
@@ -784,8 +765,7 @@ export function analyzeTrajectory(events = [], model) {
     };
 
     for (const ev of list) {
-        if (!ev || typeof ev !== 'object')
-            continue;
+        if (!ev || typeof ev !== 'object') continue;
         const a = getActor(ev.actor);
         a.events++;
         if (ev.type === 'tool.end') {

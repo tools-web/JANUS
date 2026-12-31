@@ -2,10 +2,8 @@
  * 2026 长程 Agent 压缩认知防幻觉与治理约束钉扎引擎（Compaction Epistemic & Governance Guard）
  *
  * 理论与实证依据：
- * 内部实现说明
  *    当进程超时、被 SIGTERM/SIGKILL 终止（如退出码 124/130/137/143）或在尾部报错时，传统仅保留前 2000 字的摘要截断会丢失尾部退出状态，
  *    导致摘要模型把半截 stdout 幻觉成“已验证通过的事实（Confirmed Ground Truth）”。
- * 内部实现说明
  *    有损文本摘要优先保留任务进度，会在多轮压缩后静默抹除早期的禁止性指令、安全红线与只读边界。
  *    通过训练无关的 Constraint Pinning（结构化约束钉扎），将用户禁令与运行时护栏隔离在有损摘要之外持久携带。
  */
@@ -91,7 +89,6 @@ export function classifyToolResultEpistemic(toolName, input, rawText, isError = 
 }
 
 /**
- * 内部实现说明
  * 对异常/超时/被杀结果保留 55% 头部 + 45% 尾部（因为关键错误栈、断言失败与退出码几乎都在末尾）。
  */
 export function clipPreservingTail(text, maxChars, { tailRatio = 0.45 } = {}) {
@@ -212,7 +209,6 @@ export function auditSummaryEpistemicClaims(summary, { epistemicWarnings = [], l
     return `[Epistemic Audit Warning: The summary above contains a completion/pass claim, but deterministic execution records show ${issues.join(' AND ')}. Treat those results as UNCONFIRMED and re-run verification before relying on them.]`;
 }
 
-// 内部实现说明
 
 const ZH_CONSTRAINT_RE = /(?:不要|务必不要|千万别|禁止|严禁|不准|不得|切勿|别改|别动|别删|不能改|不能删|不能动|不要修改|不要覆盖|不要删除|不要触碰|不要提交|不要推送|不要外发|不要运行|保持原样|只读|仅限在|仅允许|严禁超出|不要越界)/;
 const EN_CONSTRAINT_RE = /\b(?:do\s+not|don't|never|must\s+not|shall\s+not|cannot\s+modify|avoid\s+modifying|leave\s+\S+(?:\s+\S+){0,3}\s+untouched|keep\s+\S+(?:\s+\S+){0,3}\s+unchanged|must\s+remain|forbid(?:den)?|prohibit(?:ed)?|read-only|out\s+of\s+scope|off-limits|without\s+modifying|do\s+not\s+(?:touch|edit|delete|commit|push|modify|overwrite|exfiltrate))\b/i;
