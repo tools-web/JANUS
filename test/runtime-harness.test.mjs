@@ -506,3 +506,92 @@ test('warm cache diagnostics match fresh serialization across structural, metada
     messages[3].content[0].content[156] = -1; measure(3);
     messages[0] = structuredClone(messages[0]); measure();
 });
+
+test('CLI and desktop goal commands agree on quoted checks, limits and an empty command', async () => {
+    const { parseGoalArgs, newGoal } = await import('../src/goal.js');
+    const { parseGoalArg } = await import('../desktop/renderer/src/goal.js');
+    assert.equal(parseGoalArg('').action, 'dialog');
+    assert.equal(parseGoalArgs('').action, 'show');
+    for (const cmd of ['clear', '结束', 'cancel', 'done']) {
+        assert.equal(parseGoalArg(cmd).action, 'clear');
+        assert.equal(parseGoalArgs(cmd).action, 'clear');
+    }
+    for (const args of ['测试通过 --max 5 --check "npm test"', "构建 --check='npm run build' --max=2", '用例', '--check "npm test"']) {
+        const { action, ...opts } = parseGoalArgs(args);
+        assert.equal(action, 'set');
+        assert.deepEqual(parseGoalArg(args).goal, opts);
+        assert.equal(newGoal(opts.text, opts).maxRounds, opts.maxRounds ?? 0);
+    }
+});
+
+test('goal checks run once, preserve output, reject expired passes and never settle a replacement', async () => {
+    const { newGoal, runGoalCheck } = await import('../src/goal.js');
+    const signal = new AbortController().signal;
+    const ok = { all: Buffer.from('all passed\n'), code: 0 };
+    const failed = await runGoalCheck({ run: async () => ({ ...ok, timedOut: true }) }, home, 'npm test', signal);
+    assert.equal(failed.met, false);
+    assert.equal(failed.output, 'all passed');
+    for (const cause of ['none', 'edited', 'replaced', 'stopped']) {
+        let done, runs = 0;
+        const a = fixture({ host: { run: () => { runs++; return new Promise(resolve => { done = resolve; }); } } });
+        const goal = newGoal('all checks pass', { check: 'npm test' });
+        a.setGoal(goal);
+        const first = a.pursueGoal(signal), second = a.pursueGoal(signal);
+        assert.equal(runs, 1);
+        if (cause === 'edited') a.specOracle.checkFileScope('list.js');
+        if (cause === 'replaced') a.setGoal(newGoal('second goal'));
+        if (cause === 'stopped') a.stopRequested = true;
+        done(ok);
+        await Promise.all([first, second]);
+        assert.equal(a.goal.status, cause === 'none' ? 'met' : cause === 'edited' ? 'stale' : 'active');
+        assert.equal(a.goal.rounds, 0);
+        assert.equal(a.messages.length, 0);
+        if (cause === 'edited') assert.equal(a.goal.last?.ok, false);
+        if (cause === 'replaced' || cause === 'stopped') assert.equal(goal.last, undefined);
+    }
+});
+
+test('an independent goal decision remains tool-free and cannot certify a concurrent edit', async () => {
+    const { newGoal, parseVerdict } = await import('../src/goal.js');
+    assert.equal(parseVerdict('maybe {"met":true}'), undefined);
+    const a = fixture();
+    let calls = 0;
+    a.provider.call = async request => {
+        calls++;
+        assert.deepEqual(request.tools, []);
+        assert.ok(request.noServerTools);
+        a.specOracle.checkFileScope('list.js');
+        return { usage: { input: 20, output: 5, cacheRead: 0, cacheWrite: 0 }, stopReason: 'end_turn',
+            content: [{ type: 'text', text: '{"met":true,"reason":"checked"}' }] };
+    };
+    a.setGoal(newGoal('verify the list'));
+    await a.pursueGoal(new AbortController().signal);
+    assert.equal(calls, 1);
+    assert.equal(a.goal.status, 'stale');
+    assert.equal(a.usage.output, 5);
+});
+
+test('the live goal loop still continues on failure, settles at the round limit and honors background work', async () => {
+    const { newGoal } = await import('../src/goal.js');
+    const signal = new AbortController().signal;
+    let checks = 0;
+    const a = fixture({ host: { run: async () => ({ all: Buffer.from('pending verification'), code: ++checks <= 2 ? 1 : 0 }) } });
+    a.onBackgroundDone = () => {};
+    a.hasPendingBackgroundWork = () => true;
+    a.loop = async () => 'done';
+    const start = () => a.setGoal(newGoal('run the suite', { check: 'npm test', maxRounds: 1 }));
+    start();
+    await a.pursueGoal(signal);
+    assert.equal(checks, 0);
+    a.hasPendingBackgroundWork = () => false;
+    await a.pursueGoal(signal);
+    assert.equal(checks, 2);
+    assert.equal(a.goal.status, 'exhausted');
+    assert.equal(a.goal.rounds, 1);
+    assert.equal(a.messages.at(-1).kind, 'goal');
+    assert.match(a.messages.at(-1).content[0].text, /pending verification/);
+    start();
+    await a.pursueGoal(signal);
+    assert.equal(a.goal.status, 'met');
+    assert.equal(a.goal.rounds, 0);
+});

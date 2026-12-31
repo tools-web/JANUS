@@ -1,24 +1,11 @@
 import { h, icon, iconBtn } from './dom.js';
 import { openDialog } from './ui.js';
-/** /goal 的参数：空 = 打开对话框，clear 等 = 取消，其余是目标（可以带 --check 命令、--max 轮数） */
+import { parseGoalArgs } from './goal-command.js';
+
 export function parseGoalArg(arg) {
-    let s = arg.trim();
-    if (!s) return { action: 'dialog' };
-    if (/^(clear|off|stop|cancel|清除|取消|结束)$/i.test(s)) return { action: 'clear' };
-    let check;
-    let max;
-    s = s.replace(/(?:^|\s)--check(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))/, (_m, a, b, c) => {
-        check = a ?? b ?? c;
-        return ' ';
-    });
-    s = s.replace(/(?:^|\s)--max(?:=|\s+)(\d+)/, (_m, n) => {
-        max = Number(n);
-        return ' ';
-    });
-    s = s.trim();
-    if (!s && check)
-        s = `${check} 运行通过`;
-    return { action: 'set', goal: { text: s, check, maxRounds: max } };
+    const { action, ...goal } = parseGoalArgs(arg);
+    if (action === 'set') return { action, goal };
+    return { action: action === 'show' ? 'dialog' : action };
 }
 const STATUS = { active: '进行中', paused: '已暂停', met: '已达成', exhausted: '暂停', blocked: '等你处理', stale: '待重新验收' };
 const PAUSE_REASON = { limit: '轮数上限', 'no-progress': '空转熔断', interrupted: '会话重建', 'loop-guard': '输出重复' };

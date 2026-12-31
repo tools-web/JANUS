@@ -1948,9 +1948,21 @@ export class Agent {
      * 目标模式：这一轮正常结束后检查目标——有检查命令就跑命令，没有就让模型以评估者的身份只看证据判断；
      * 没达成就把原因交回去接着做（kind: 'goal'），直到达成、轮数用完、需要你处理或者被打断。
      */
+    #goalRun;
     async pursueGoal(signal) {
-        for (;;) {
-            const g = this.goal;
+        const goal = this.goal;
+        if (!goal) return;
+        if (this.#goalRun?.goal === goal) return this.#goalRun.done;
+        const run = this.#goalRun = { goal };
+        try {
+            run.done = this.#advanceGoal(goal, signal);
+            return await run.done;
+        } finally {
+            if (this.#goalRun === run) this.#goalRun = undefined;
+        }
+    }
+    async #advanceGoal(g, signal) {
+        while (this.goal === g) {
             // 计划模式只出方案，等你批准，不追目标
             if (!g || g.status !== 'active' || signal.aborted || this.stopRequested || this.mode === 'plan')
                 return;
@@ -1967,10 +1979,17 @@ export class Agent {
                 }
                 return;
             }
-            const v = await this.checkGoal(g, signal);
+            const epoch = this.specOracle.checkEpoch;
+            const v = await this.checkGoal(g, signal, epoch);
             if (signal.aborted) return this.markInterrupted();
             // 检查失败（已经提示过），或者检查期间目标被换掉 / 取消
-            if (!v || this.goal !== g) return;
+            if (!v || this.goal !== g || g.status !== 'active' || this.stopRequested || this.mode === 'plan') return;
+            if (this.specOracle.checkEpoch !== epoch) {
+                g.status = 'stale';
+                g.last = { ok: false, summary: '验收期间工作区发生变化，请重新验收。', at: Date.now() };
+                this.ui.warn(g.last.summary);
+                return this.onGoalChange?.();
+            }
             g.last = { ok: v.met, summary: v.summary, at: Date.now() };
             let stallNote = '';
             if (!g.check && this.o.competition?.active() && !v.met && !v.blocked) {
@@ -2020,10 +2039,16 @@ export class Agent {
         }
     }
     /** 跑一次目标检查（界面上是一步「目标检查」）；检查本身出错时提示并返回 undefined */
-    async checkGoal(g, signal) {
+    async checkGoal(g, signal, epoch = this.specOracle.checkEpoch) {
         const call = { id: `goal-${Date.now().toString(36)}`, input: g.check ? { command: g.check } : { goal: g.text } };
         const t0 = Date.now();
         this.ui.toolStart('GoalCheck', g.check ?? '', call);
+        const finish = (result, content, display, isError) => {
+            if (signal.aborted || this.stopRequested) display = '已中断';
+            else if (this.goal !== g || this.specOracle.checkEpoch !== epoch) display = '结果已过期';
+            this.ui.toolEnd('GoalCheck', { content, display, isError }, Date.now() - t0, call);
+            return result;
+        };
         try {
             if (!g.check && this.o.competition?.active()) {
                 const summary = campaignSummary(this.o.competition.get());
@@ -2045,16 +2070,15 @@ export class Agent {
                 const live = new TextDecoder();
                 const r = await runGoalCheck(this.host, this.cwd, g.check, signal, d => this.ui.toolProgress(live.decode(d, { stream: true }), call));
                 const display = r.met ? '通过' : signal.aborted ? '已中断' : r.code === null ? '超时' : `未通过 · 退出码 ${r.code}`;
-                this.ui.toolEnd('GoalCheck', { content: r.output || '(no output)', isError: Boolean(signal.aborted || r.code === null), display }, Date.now() - t0, call);
-                return r;
+                return finish(r, r.output || '(no output)', display, Boolean(signal.aborted || r.code === null));
             }
             this.ui.status('检查目标是否达成');
             this.assertServiceTierBudget();
             const { verdict, usage, serviceTier } = await judgeGoal(this.provider, g, this.messages, signal, (n, ms) => this.ui.status(`检查目标 · ${Math.ceil(ms / 1000)}s 后第 ${n} 次重试`), this.serviceTier);
             addUsage(this.usage, usage);
             this.recordServiceTier(serviceTier);
-            this.ui.toolEnd('GoalCheck', { content: verdict.next ? `${verdict.summary}\n\n还要做：${verdict.next}` : verdict.summary, isError: Boolean(verdict.blocked), display: verdict.met ? '已达成' : verdict.blocked ? '需要你处理' : '未达成' }, Date.now() - t0, call);
-            return verdict;
+            return finish(verdict, verdict.next ? `${verdict.summary}\n\n还要做：${verdict.next}` : verdict.summary,
+                verdict.met ? '已达成' : verdict.blocked ? '需要你处理' : '未达成', Boolean(verdict.blocked));
         }
         catch (e) {
             const msg = signal.aborted ? 'Interrupted by user.' : String(e?.message ?? e);
