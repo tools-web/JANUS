@@ -123,7 +123,7 @@ function trajectoryTimings(TrajectoryStore) {
         errors: timings(() => recent.query({ status: 'error', limit: 160 }), 8) };
 }
 
-try {
+async function general() {
     const { TrajectoryStore } = await import('../src/deepseek-harness.js');
     const { Agent } = await import('../src/agent.js');
     const { AgentTeam } = await import('../src/agent-team.js');
@@ -151,6 +151,13 @@ try {
     const inbox = await import('../desktop/renderer/src/inbox-model.js');
     console.log(JSON.stringify({ revision, node: process.version, unit: 'ms/op', samples: 31, results,
         home: homeTimings(start, inbox), team: teamTimings(AgentTeam), trajectory: trajectoryTimings(TrajectoryStore) }, null, 2));
+}
+
+try {
+    if (process.argv.includes('--handoff')) {
+        const { measureHandoff } = await import('./bench-handoff.mjs');
+        console.log(JSON.stringify({ revision, node: process.version, ...await measureHandoff(home, timings) }, null, 2));
+    } else await general();
 } finally {
     rmSync(home, { recursive: true, force: true, maxRetries: 3 });
 }

@@ -406,3 +406,68 @@ test('a worker crossing declared files submits a review with a safe durable rece
     assert.equal(team.getTask('A').evidence, undefined);
     assert.equal(team.getTask('A').resultSummary, '');
 });
+
+test('wide joins have bounded briefs, scoped mail and paged access to the last artifact', async () => {
+    const { makeAgentTeamTool } = await import('../src/tools/agent-team.js');
+    const team = board();
+    const ids = Array.from({ length: 64 }, (_, i) => 'source-' + i);
+    team.createTeam({ tasks: [...ids.map(id => task(id)), { ...task('join', ids), description: '🔵'.repeat(4700) + 'final instruction' }] });
+    for (const id of ids) team.completeTask(id, { summary: 'report '.repeat(80), deliverables: [id + '.json'] });
+    team.sendMessage({ to: 'builder-a', taskId: 'join', content: 'important change' });
+    for (let i = 0; i < 10; i++) team.sendMessage({ to: 'builder-a', taskId: 'another', content: 'unrelated note' });
+    const brief = team.renderTaskAssignmentBrief('join', 'builder-a');
+    assert.ok(brief.length <= 6000, 'brief length ' + brief.length);
+    assert.ok(brief.isWellFormed());
+    assert.match(brief, /source-0.json/);
+    assert.match(brief, /important change/);
+    assert.match(brief, /status/);
+    assert.doesNotMatch(brief, /unrelated note/);
+    const tool = makeAgentTeamTool(team);
+    let offset = 0, text = '';
+    for (let n = 0; n < 12; n++) {
+        const { content } = await tool.run({ action: 'status', task_id: 'join', expected_version: 1, offset }, {});
+        assert.ok(content.length <= 4800 && content.isWellFormed());
+        text += content;
+        const next = content.match(/next_offset=(\d+)/);
+        if (!next) break;
+        assert.ok(+next[1] > offset);
+        offset = Number(next[1]);
+    }
+    assert.match(text, /final instruction/);
+    assert.match(text, /source-63/);
+    const detail = await tool.run({ action: 'status', task_id: 'source-63' }, {});
+    assert.match(detail.content, /source-63.json/);
+    team.updateTask('join', { title: 'Changed' });
+    await assert.rejects(tool.run({ action: 'status', task_id: 'join', expected_version: 1, offset }, {}), { code: 'CAS_CONFLICT' });
+});
+
+test('a bounded fork keeps the latest user constraint even after long tool activity', async () => {
+    const { buildSubagentForkContext } = await import('../src/deepseek-harness.js');
+    const messages = [{ role: 'user', content: [{ type: 'text', text: 'Keep keyboard shortcuts.' }] }];
+    for (let i = 0; i < 20; i++) {
+        messages.push({ role: 'assistant', content: [{ type: 'tool_use', name: 'Read', input: { value: 'private path' } }] });
+        messages.push({ role: 'user', kind: 'tool', content: [{ type: 'tool_result', content: 'private output' }] });
+    }
+    const fork = buildSubagentForkContext({ messages, notesText: 'abc'.repeat(5000), teamSummary: '📦'.repeat(4000), maxChars: 900 });
+    assert.ok(fork.length <= 900, 'fork length ' + fork.length);
+    assert.ok(fork.isWellFormed());
+    assert.match(fork, /Keep keyboard shortcuts/);
+    assert.doesNotMatch(fork, /private/);
+    assert.ok(fork.endsWith('</inherited-parent-context>'));
+});
+
+test('unlocking direct successors keeps priority and depth across structural revisions', () => {
+    const team = board();
+    team.createTeam({ tasks: [task('root'), task('mid', ['root']), task('other', ['root']), task('low', ['root'])] });
+    team.addTask(task('leaf', ['other']));
+    team.updateTask('low', { priority: 'high' });
+    team.updateTask('mid', { blockedBy: ['root', 'missing'] });
+    assert.deepEqual(team.completeTask('root').newlyUnblocked.map(t => t.id), ['low', 'other']);
+    team.addTask(task('missing'));
+    assert.deepEqual(team.completeTask('missing').newlyUnblocked.map(t => t.id), ['mid']);
+    team.deleteTask('other');
+    assert.equal(team.getTask('other'), null);
+    assert.equal(team.isTaskReady(team.getTask('leaf')), true);
+    team.addTask(task('other', ['leaf']));
+    assert.deepEqual(team.completeTask('leaf').newlyUnblocked.map(t => t.id), ['other']);
+});

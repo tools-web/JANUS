@@ -6,24 +6,10 @@ const PRESET_LIST = TEAM_PRESETS.map(p => `${p.id} (${p.name})`).join(', ');
 export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
     return {
         name: 'AgentTeam',
-        description: `Coordinate a multi-agent collaboration team with a durable Shared Task DAG (blockedBy dependencies + auto-unblock), Compare-and-Set (CAS) atomic task claiming, direct teammate mailbox, cross-review quality gates, and Ralph persistent iterative convergence loops.
-- Actions:
-  - create_team: Bootstrap a team from a preset (${PRESET_LIST}) or custom members, with a shared goal and optional initial DAG tasks array.
-  - status: Inspect roster, DAG task board (with READY flags and CAS version numbers), and unread mailbox messages.
-  - add_task / update_task: Add or update a task node with optional blocked_by dependencies (cycle-checked) and target_files (parallel write-conflict checked).
-  - retry_task / delete_task / reap_stale: Reset a failed/blocked task back to pending (bumping CAS version), remove an obsolete node while cleaning downstream blocked_by refs, or reap stale orphaned in_progress locks.
-  - add_member: Dynamically recruit a specialist teammate into the active roster with a chosen agent_type, model tier ("fast" | "inherit" | model ID), and effort.
-  - claim_task: Atomically claim a READY task with owner + expected_version (CAS optimistic lock).
-  - submit_review: Move an in_progress task into review and notify the reviewer via mailbox.
-  - complete_task: Mark a task completed and automatically report newly unblocked downstream tasks.
-  - reject_task: Return a review task to pending with revision notes sent to the original owner.
-  - fail_task: Record a blocker/failure and escalate to captain via mailbox.
-  - send_message / read_mailbox: Point-to-point or broadcast ("all") teammate messaging (info | handoff | review_request | blocker | finding).
-  - export_report: Generate a structured Markdown collaboration report (roster, DAG deliverables, mailbox, Ralph history).
-  - set_auto_advance: Enable or disable autonomous multi-wave DAG advancement (when enabled, JANUS automatically dispatches newly unblocked waves after each turn until all tasks finish or require review).
-  - ralph_init / ralph_advance: Start or advance a Ralph persistent iterative convergence loop (fresh context + structured handover + deterministic check command).
-  - dissolve_team: Close the active team once all deliverables are verified.
-- Teammates spawned via Task share this exact team board and mailbox so they can claim ready tasks, hand off findings, and request cross-reviews autonomously.`,
+        description: `Manage the shared task DAG, mailbox and Ralph loop. create_team accepts a preset (${PRESET_LIST}) or members and tasks. Add dependencies via blocked_by, declare target_files to avoid conflicting edits.
+Use status for readiness, or status with task_id for details. claim_task only READY work using expected_version. Manual workers submit_review or complete_task with deliverables. Another person accepts with complete_task or returns with reject_task. Report blockers with fail_task. retry_task releases a claim, reap_stale returns abandoned work.
+For Task(team_task_id) the runtime claims and settles the task. Assigned workers use status, send_message and read_mailbox. To require review, request submit_review and report your final result. Never duplicate the assignment.
+set_auto_advance dispatches subsequent waves. ralph_init / ralph_advance track repeated checks. export_report includes deliverables, messages and history.`,
         schema: {
             type: 'object',
             properties: {
@@ -68,7 +54,8 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                         required: ['title'],
                     },
                 },
-                task_id: { type: 'string', description: 'Task ID (e.g. "T1")' },
+                task_id: { type: 'string', description: 'Task ID. On status, read its full requirements, dependency IDs, evidence and artifacts.' },
+                offset: { type: 'integer', minimum: 0, description: 'For a long status(task_id), use next_offset and expected_version.' },
                 title: { type: 'string', description: 'Task title for add_task / update_task' },
                 description: { type: 'string', description: 'Detailed task requirements and acceptance criteria' },
                 role: { type: 'string', description: 'Target teammate role ID (e.g. architect, builder-a, reviewer)' },
@@ -176,6 +163,8 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     };
                 }
                 case 'status': {
+                    if (input.task_id) return { content: team.taskPage(input.task_id, input.expected_version, input.offset),
+                        display: `交付详情 · ${input.task_id}` };
                     const snap = team.snapshot();
                     const brief = team.renderBoardPrompt({ memberId: actor, snapshot: snap }) || 'No active collaboration team in this session yet. Call AgentTeam(action="create_team", ...) to create one.';
                     return {
@@ -331,6 +320,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                 case 'read_mailbox': {
                     const recipient = bound ? actor : input.to || actor;
                     const msgs = team.readMailbox(recipient, {
+                        taskId: bound?.task.id || input.task_id,
                         unreadOnly: input.unread_only === true,
                         markAsRead: input.mark_read !== false,
                     });

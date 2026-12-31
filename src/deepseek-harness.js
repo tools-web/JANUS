@@ -11,7 +11,7 @@ import { redactSecrets } from './redact.js';
 
 const MAX_MEM_EVENTS = 1200;
 const MAX_SUMMARY_CHARS = 320;
-const MAX_FORK_CONTEXT_CHARS = 14_000;
+const MAX_FORK_CONTEXT_CHARS = 7_500;
 
 function safeId(raw, fallback = 'session') {
     const clean = String(raw ?? '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80);
@@ -640,47 +640,41 @@ export function buildSubagentForkContext({
     readFiles = [],
     maxChars = MAX_FORK_CONTEXT_CHARS,
 } = {}) {
+    const open = '<inherited-parent-context>\nRead-only parent snapshot. Verify important details before acting.\n';
+    const close = '\n</inherited-parent-context>';
+    const room = Math.trunc(maxChars) - open.length - close.length;
+    if (!(room > 0)) return '';
     const sections = [];
-    if (teamSummary)
-        sections.push(`### Active Team Board\n${String(teamSummary).slice(0, 2400)}`);
-    if (notesText)
-        sections.push(`### Confirmed Parent Notes\n${String(notesText).slice(0, 3200)}`);
-    if (deadEndBrief)
-        sections.push(`### Known Ruled-Out Dead Ends\n${String(deadEndBrief).slice(0, 1800)}`);
-    if (readFiles?.length)
-        sections.push(`### Files Already Inspected by Parent\n${readFiles.slice(-20).map(f => `- ${f}`).join('\n')}`);
-
-    // 提取父会话最近若干轮高信号对话摘要（用户目标 + 助手关键结论 + 关键工具调用名，不塞入大段原始工具输出）
-    const turns = [];
-    const recent = (messages ?? []).slice(-14);
-    for (const m of recent) {
-        if (!m || !Array.isArray(m.content))
-            continue;
-        if (m.role === 'user' && !m.kind) {
-            const t = m.content.filter(b => b?.type === 'text').map(b => b.text).join('\n').trim();
-            if (t)
-                turns.push(`[User] ${t.slice(0, 600)}`);
-        }
-        else if (m.role === 'assistant') {
-            const t = m.content.filter(b => b?.type === 'text').map(b => b.text).join('\n').trim();
-            const calls = m.content.filter(b => b?.type === 'tool_use').map(b => b.name);
-            const parts = [];
-            if (calls.length)
-                parts.push(`tools: ${calls.slice(0, 6).join(', ')}`);
-            if (t)
-                parts.push(t.slice(0, 800));
-            if (parts.length)
-                turns.push(`[Assistant] ${parts.join(' | ')}`);
-        }
+    function include(label, text, limit) {
+        if (!text) return;
+        const value = String(text).trim();
+        if (value) sections.push(label + '\n' + (value.length <= limit ? value : value.slice(0, limit - 1) + '…'));
     }
-    if (turns.length)
-        sections.push(`### Parent Conversation Snapshot (Inherited via subagent_fork)\n${turns.slice(-8).join('\n')}`);
-
-    const joined = sections.join('\n\n').trim();
-    if (!joined)
-        return '';
-    const body = joined.length > maxChars ? `${joined.slice(0, maxChars)}\n…(truncated)` : joined;
-    return `<inherited-parent-context>\nYou were spawned with fork_context=true (subagent_fork): you inherit this read-only snapshot of the parent session so you can build directly on prior analysis without re-reading everything from scratch. Verify critical details against disk/tools before editing.\n\n${body}\n</inherited-parent-context>`;
+    // Tool-only traffic can span thousands of messages. Never lose the request behind it.
+    const textOf = m => m?.content?.filter?.(b => b?.type === 'text').map(b => b.text).join('\n').trim();
+    const user = messages?.findLast(m => m?.role === 'user' && (!m.kind || m.kind === 'steer' || m.kind === 'user')
+        && m.content?.some?.(b => b?.type === 'text' && b.text?.trim()));
+    const request = textOf(user);
+    const budget = Math.max(32, Math.min(1200, room - 24));
+    include('Latest request', request?.length > budget
+        ? request.slice(0, Math.floor(budget / 2) - 1) + '…' + request.slice(-Math.floor(budget / 2)) : request, budget);
+    include('Active team', teamSummary, 1450);
+    include('Confirmed notes', notesText, 1450);
+    include('Ruled out', deadEndBrief, 700);
+    include('Inspected files', readFiles?.slice(-12).join('\n'), 600);
+    const recent = [];
+    for (const m of messages?.slice(-14) || []) {
+        if (m === user || !Array.isArray(m?.content)) continue;
+        if (m.role === 'assistant') {
+            const calls = m.content.filter(b => b.type === 'tool_use').slice(0, 6).map(b => b.name);
+            const line = [calls.join(', '), textOf(m)].filter(Boolean).join(' | ');
+            if (line) recent.push('[Assistant] ' + clip(line, 320));
+        } else if (m.role === 'user' && !m.kind && textOf(m)) recent.push('[User] ' + clip(textOf(m), 300));
+    }
+    include('Recent turns, newest first', recent.reverse().join('\n'), 1700);
+    const body = sections.join('\n\n');
+    if (!body) return '';
+    return open + (body.length > room ? body.slice(0, room - 1) + '…' : body).toWellFormed() + close;
 }
 
 // ───────────────────────── 5. DeepSeek 专属协议与缓存收益核算 ─────────────────────────

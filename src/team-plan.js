@@ -1,35 +1,67 @@
-// One short-lived index for the board. Tasks are mutable, so no cross-edit cache.
 export const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
 
-export function analyzeTasks(tasks) {
+// The topology is stable until a task or dependency changes. Keep live state on the task.
+export function indexTasks(tasks) {
     const nodes = new Map();
     for (const task of tasks)
-        nodes.set(task.id, { task, children: [], unmet: [], degree: 0, wave: -1, depth: 0, remaining: 0 });
-    const waves = [], edges = [], ready = [], fileConflicts = [];
+        nodes.set(task.id, { task, children: [], degree: 0, wave: -1, depth: 0 });
+    const levels = [], waves = [], criticalPathIds = [], unresolvedIds = [];
     let frontier = [];
     for (const node of nodes.values()) {
-        const { task } = node;
-        for (const id of task.blockedBy || []) {
+        for (const id of node.task.blockedBy) {
             const parent = nodes.get(id);
-            const satisfied = parent?.task.status === 'completed';
-            if (!satisfied) node.unmet.push(id);
-            if (!parent) continue; // Forward references block dispatch without inventing graph nodes.
+            if (!parent) continue;
             parent.children.push(node);
             node.degree++;
-            edges.push({ from: id, to: task.id, satisfied });
         }
         if (!node.degree) frontier.push(node);
-        if (task.status === 'pending' && !node.unmet.length) ready.push(task);
     }
     while (frontier.length) {
         const wave = waves.length, next = [], taskIds = [];
-        const files = new Map();
         for (const node of frontier) {
-            const { task } = node;
             node.wave = wave;
-            taskIds.push(task.id);
-            for (const child of node.children)
-                if (--child.degree === 0) next.push(child);
+            taskIds.push(node.task.id);
+            for (const child of node.children) if (!--child.degree) next.push(child);
+        }
+        levels.push(frontier);
+        waves.push(Object.freeze({ wave, taskIds: Object.freeze(taskIds) }));
+        frontier = next;
+    }
+    for (let i = levels.length - 1; i >= 0; i--)
+        for (const node of levels[i])
+            for (const child of node.children) node.depth = Math.max(node.depth, child.depth + 1);
+    for (const node of nodes.values()) {
+        if (node.wave < 0) unresolvedIds.push(node.task.id);
+        else if (node.wave + node.depth + 1 === waves.length) criticalPathIds.push(node.task.id);
+    }
+    const structure = { waves: Object.freeze(waves), criticalPathDepth: waves.length,
+        criticalPathIds: Object.freeze(criticalPathIds), unresolvedIds: Object.freeze(unresolvedIds) };
+    return { nodes, levels, structure };
+}
+
+// Only direct successors can become ready on a completion. Unknown IDs still block.
+export function readyTasks({ nodes }, candidates = nodes.values()) {
+    const ready = [];
+    for (const node of candidates) {
+        const task = node.task;
+        if (task.status === 'pending' && task.blockedBy.every(id => nodes.get(id)?.task.status === 'completed'))
+            ready.push(node);
+    }
+    ready.sort((a, b) => (PRIORITY_RANK[a.task.priority] ?? 1) - (PRIORITY_RANK[b.task.priority] ?? 1)
+        || b.depth - a.depth || a.task.createdAt - b.task.createdAt);
+    return ready.map(node => node.task);
+}
+
+export function currentDag({ nodes, levels, structure }) {
+    const edges = [], fileConflicts = [];
+    for (const { task } of nodes.values())
+        for (const from of task.blockedBy) {
+            const parent = nodes.get(from);
+            if (parent) edges.push({ from, to: task.id, satisfied: parent.task.status === 'completed' });
+        }
+    for (const level of levels) {
+        const files = new Map();
+        for (const { task, wave } of level) {
             if (task.status === 'completed' || !task.files?.length) continue;
             for (const file of task.files) {
                 const key = file.toLowerCase();
@@ -41,28 +73,8 @@ export function analyzeTasks(tasks) {
                 }
             }
         }
-        waves.push({ wave, taskIds });
-        frontier = next;
     }
-    // Reverse topological order avoids recursion, even for very deep chains.
-    for (let i = waves.length - 1; i >= 0; i--) {
-        for (const id of waves[i].taskIds) {
-            const node = nodes.get(id);
-            for (const child of node.children) {
-                node.depth = Math.max(node.depth, 1 + child.depth);
-                if (child.task.status !== 'completed')
-                    node.remaining = Math.max(node.remaining, 1 + child.remaining);
-            }
-        }
-    }
-    const criticalPathIds = [], unresolvedIds = [];
-    for (const node of nodes.values()) {
-        if (node.wave < 0) unresolvedIds.push(node.task.id);
-        else if (node.wave + node.depth + 1 === waves.length) criticalPathIds.push(node.task.id);
-    }
-    ready.sort((a, b) => (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1)
-        || nodes.get(b.id).remaining - nodes.get(a.id).remaining || a.createdAt - b.createdAt);
-    return { nodes, ready, dag: { waves, edges, criticalPathDepth: waves.length, criticalPathIds, fileConflicts, unresolvedIds } };
+    return { ...structure, edges, fileConflicts };
 }
 
 function occupiedFiles(tasks) {
