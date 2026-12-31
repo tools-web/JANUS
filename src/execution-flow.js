@@ -139,9 +139,19 @@ export class AgentFlowMachine {
         this.visitedPhases.add(nextPhase);
     }
 
-    /**
-     * 观察一次工具调用的结果，驱动确定性状态跃迁并在触发背压护栏时返回单行尾部提醒（零前缀缓存击穿）。
-     */
+    // Shared writes invalidate a completed turn without adding fictitious parent tool calls.
+    noteEdit(file, gate = 'unverified') {
+        if (file) this.modifiedFiles.add(file);
+        const code = isCodePath(file);
+        if (code) this.codeFilesEdited.add(file);
+        this.verificationGate = gate;
+        if (code || !file) {
+            this.independentReviewDone = false;
+            this.editStreakWithoutVerify++;
+        }
+        if (this.phase === 'complete') this._transition('execute', 'workspace_changed', Date.now());
+    }
+
     observeTool({ toolName, input = {}, isError = false, domain = 'auto', now = Date.now(),
         step: cls = classifyFlowTool(toolName, input), checkGate } = {}) {
         this.totalSteps++;
@@ -152,20 +162,8 @@ export class AgentFlowMachine {
         if (cls.isEdit) {
             this.consecutiveExplores = 0;
             this.exploreStallWarned = false;
-            if (!isError) {
-                if (cls.filePath) this.modifiedFiles.add(cls.filePath);
-                const code = isCodePath(cls.filePath);
-                if (code) this.codeFilesEdited.add(cls.filePath);
-                // Every successful edit invalidates a previous green badge.
-                this.verificationGate = checkGate ?? 'unverified';
-                if (code || !cls.filePath) {
-                    this.independentReviewDone = false;
-                    this.editStreakWithoutVerify++;
-                }
-            }
-            else {
-                nextPhase = 'recovery';
-            }
+            if (isError) nextPhase = 'recovery';
+            else this.noteEdit(cls.filePath, checkGate);
         }
         else if (cls.isVerify && cls.kind !== 'shell_verify') {
             // Reviews can satisfy the independent review requirement, never a test.

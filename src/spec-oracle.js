@@ -184,12 +184,16 @@ export class SpecContractEngine {
         return this.spec;
     }
 
-    /** 文件边界检查（Scope Boundary Lock） */
-    checkFileScope(filePath) {
+    // Invalidate evidence without attributing another worker's files to this worker.
+    invalidateRevision() {
         this.#provenance = null;
         this.#passed.clear();
         this.checkEpoch++;
-        this.revision++; // Editing the same path again also invalidates the previous pass.
+        this.revision++;
+    }
+
+    checkFileScope(filePath) {
+        this.invalidateRevision();
         const rel = normRelPath(filePath, this.cwd);
         if (!rel)
             return { ok: true, drift: false, advisory: '' };

@@ -364,3 +364,55 @@ test('verification categories outlive the display window but expire on edits and
     assert.equal(spec.checkGate, 'none');
     assert.deepEqual(missing('Build passed'), ['build']);
 });
+
+test('shared edits invalidate the parent and concurrent checks, without crediting a sibling for files it never touched', async () => {
+    const edit = (agent, file, failed = false) =>
+        agent.trackOutcome({ name: 'Edit' }, { file_path: file }, { isError: failed, content: 'fixture' }, signal);
+    const signal = AbortSignal.timeout(8000);
+    const shell = { name: 'Bash', shell: true, readOnly: true, schema: { type: 'object', properties: {} },
+        run: async () => ({ content: 'ok', exitCode: 0 }) };
+    const parent = fixture({ tools: [shell] });
+    const child = fixture({ cwd: parent.cwd });
+    child.parent = parent;
+    const check = (agent, id) => agent.runTools([{ id, name: 'Bash', input: { command: 'npm test' } }], signal);
+    await check(parent, 'before');
+    parent.flow.markComplete();
+    edit(child, 'skipped.js', true);
+    assert.equal(parent.specReport().checkGate, 'passed');
+    edit(child, 'src/view.js');
+    assert.equal(parent.specReport().checkGate, 'unverified');
+    assert.equal(parent.flowReport().verificationGate, 'unverified');
+    assert.notEqual(parent.flowReport().phase, 'complete');
+    assert.equal(parent.flowReport().totalSteps, 1, 'shared edit cannot count as another local tool call');
+    assert.deepEqual([...parent.editedCode], ['src/view.js']);
+    const verifier = fixture({ cwd: parent.cwd, tools: [{ ...shell, run: async () => {
+        edit(child, 'src/table.js');
+        return { content: 'ok', exitCode: 0 };
+    } }] });
+    verifier.parent = parent;
+    await check(verifier, 'concurrent');
+    assert.equal(verifier.specReport().staleChecks, 1);
+    assert.equal(verifier.specReport().checkGate, 'unverified');
+    assert.equal(verifier.flowReport().verificationGate, 'unverified');
+    assert.equal(verifier.specReport().oraclePassed, 0);
+    assert.deepEqual([...verifier.specOracle.touchedFiles], []);
+    await check(parent, 'after');
+    assert.equal(parent.flowReport().verificationGate, 'passed');
+    assert.equal(parent.editedCode.size, 0);
+    const separate = fixture();
+    separate.parent = parent;
+    edit(separate, 'src/other.js');
+    assert.equal(parent.specReport().checkGate, 'passed');
+});
+
+test('compound conclusions require each claimed kind, including Chinese lists and item counts', () => {
+    const spec = fixture().specOracle;
+    const claims = text => spec.missingChecks(text);
+    assert.deepEqual(claims('Tests and build both passed. Type checks, lint and tests passed.'), ['test', 'build', 'types', 'lint']);
+    assert.deepEqual(claims('构建、类型检查和测试均已通过。'), ['build', 'types', 'test']);
+    assert.deepEqual(claims('8 项测试全部通过，构建未运行。'), ['test']);
+    assert.deepEqual(claims('若构建和测试都通过，就提交。If tests and build pass, ship.'), []);
+    assert.deepEqual(claims('没有测试通过的记录。构建成功，lint 未执行。'), ['build']);
+    assert.deepEqual(claims('跳过了构建，但测试已通过。'), ['test']);
+    assert.deepEqual(claims('Do not say "tests passed". 不能说测试通过。'), []);
+});

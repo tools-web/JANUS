@@ -269,17 +269,23 @@ IMPORTANT: this session read suspicious external content earlier (${taintReason}
     return msg;
 }
 // Interpret independent claims separately. A skipped build does not retract a test claim.
-const PASS_CLAIM = /\b(?:tests?|specs?|checks?|builds?|type[ -]?check(?:s|ing)?|lint)\s+(?:(?:are|have|all)\s+)*(?:passing|passed|succeeded|green)\b|\b(?:verified|confirmed)\s+(?:that\s+)?(?:it\s+works|the\s+fix|all\s+tests)\b|(?:测试|构建|编译|类型检查|静态检查|校验|验证|lint)\s*(?:均|已|全部|都|已经|成功|全数)*通过/gi;
-const QUALIFIER = /(?:\b(?:unverified|not verified|could not|did not|unable to|haven't|skipped|if|whether|assuming)\b|尚未|未能|没有|无法|如果|若|假如|未(?:运行|执行|验证|通过|测试))/i;
+const CHECK_KIND = /\b(?:tests?|specs?|checks?|builds?|type[ -]?check(?:s|ing)?|lint)\b|测试|构建|编译|类型检查|静态检查|校验|验证/gi;
+const JOIN = /(?:、|和|与|及|[,，]\s*(?:and\b)?|\band\b|&)/;
+const SUCCESS = /(?:(?:(?:are|have|all|both)\s+){0,3}(?:passing|passed|succeeded|green)\b|(?:均|已|全部|都|已经|全数){0,3}(?:成功|通过))/;
+const CONFIRM = /\b(?:verified|confirmed)\s+(?:that\s+)?(?:it\s+works|the\s+fix|all\s+tests)\b/;
+// Bound coordinated lists so a long transcript cannot create an unbounded pattern.
+const kind = `(?:${CHECK_KIND.source})`;
+const PASS_CLAIM = new RegExp(String.raw`(?:${kind}\s*${JOIN.source}\s*){0,6}${kind}\s*${SUCCESS.source}|${CONFIRM.source}`, 'gi');
+const QUALIFIER = /(?:\b(?:unverified|not verified|could not|did not|do not|unable to|haven't|skipped|if|whether|assuming)\b|尚未|未能|没有|无法|如果|若|假如|不能|未(?:运行|执行|验证|通过|测试))/i;
 export function claimedChecks(text) {
     const claims = new Set();
     const prose = String(text || '').replace(/```[\s\S]*?(?:```|$)|`[^`\n]+`/g, ' ');
     for (const match of prose.matchAll(PASS_CLAIM)) {
-        const prefix = prose.slice(Math.max(0, match.index - 50), match.index).split(/[.!?;,\n。！？；，]/).at(-1);
-        if (QUALIFIER.test(prefix)) continue;
-        const label = match[0];
-        claims.add(/test|spec|测试/i.test(label) ? 'test' : /build|构建|编译/i.test(label) ? 'build'
-            : /type|类型/i.test(label) ? 'types' : /lint/i.test(label) ? 'lint' : 'check');
+        const prefix = prose.slice(Math.max(0, match.index - 70), match.index).split(/[.!?;,\n。！？；，]|但|\bbut\b/i).at(-1);
+        if (QUALIFIER.test(prefix) || /^[?？]/.test(prose[match.index + match[0].length])) continue;
+        for (const label of match[0].match(CHECK_KIND) || ['check'])
+            claims.add(/test|spec|测试/i.test(label) ? 'test' : /build|构建|编译/i.test(label) ? 'build'
+                : /type|类型/i.test(label) ? 'types' : /lint/i.test(label) ? 'lint' : 'check');
     }
     return [...claims];
 }

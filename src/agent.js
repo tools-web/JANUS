@@ -3130,10 +3130,18 @@ export class Agent {
             }
         } else {
             this.errStreak = 0;
-            if (step.isEdit) step.advisory = this.specOracle.checkFileScope(step.filePath).advisory;
-            if (step.isEdit && isCodePath(step.filePath)) {
-                this.editedCode.add(step.filePath.split(/[\\/]/).slice(-2).join('/'));
-                this.turnEdited.add(step.filePath);
+            if (step.isEdit) {
+                const file = step.filePath;
+                const code = isCodePath(file);
+                for (let a = this; a && a.cwd === this.cwd; a = a.parent) {
+                    const { advisory } = a.specOracle.checkFileScope(file);
+                    if (advisory) step.advisory ||= advisory;
+                    if (a !== this) a.flow.noteEdit(file);
+                    if (code) {
+                        a.editedCode.add(file.split(/[\\/]/).slice(-2).join('/'));
+                        a.turnEdited.add(file);
+                    }
+                }
             }
         }
         if (step.kind === 'shell_verify') {
@@ -3467,6 +3475,10 @@ export class Agent {
             };
             let out;
             const checkEpoch = this.specOracle.checkEpoch;
+            // A concurrent peer may change the workspace without touching this worker's receipt.
+            let workspace = this;
+            if (tool.shell) while (workspace.parent && workspace.parent.cwd === this.cwd) workspace = workspace.parent;
+            const sharedEpoch = workspace.specOracle.checkEpoch;
             const spanTarget = typeof input?.command === 'string'
                 ? input.command.trim().replace(/\s+/g, ' ').slice(0, 80)
                 : String(input?.file_path ?? input?.path ?? input?.url ?? '').trim().slice(-80);
@@ -3533,6 +3545,10 @@ export class Agent {
                 if (ctfTraps.length && !out.flag) {
                     out = { ...out, flag: `防使绊子拦截：${ctfTraps.join('、')}` };
                 }
+            }
+            if (workspace.specOracle.checkEpoch !== sharedEpoch && this.specOracle.checkEpoch === checkEpoch) {
+                this.specOracle.invalidateRevision();
+                this.flow.noteEdit();
             }
             const step = this.trackOutcome(tool, input, out, signal, fullToolText, checkEpoch);
             // 2.11.0：同题并发竞速轨道在工具输出率先出现真实非占位符 Flag 时，立刻中止同组其余冗余轨道（不等本轮文字收尾）
