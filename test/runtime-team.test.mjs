@@ -950,3 +950,31 @@ test('bounded status, member and dispatch prompts match full snapshots across st
     tm.createTeam({ tasks: [task('replacement')] });
     compare();
 });
+
+test('planning names the available acceptance checks and dispatch reports the whole queue', () => {
+    const team = board();
+    team.createTeam({ tasks: Array.from({ length: 100 }, (_, i) => task('A' + i)) });
+    for (const isLocal of [true, false]) {
+        assert.match(team.buildPlanPrompt({ isLocal }), /required_checks.*test.*types.*lint.*build/);
+        const wave = team.buildWaveDispatchPrompt({ isLocal });
+        assert.equal(wave.readyCount, 100);
+        assert.ok(wave.dispatchIds.length < 100);
+    }
+});
+
+test('a saved board prompt never mixes current recipients, read marks or assignments into the old team', () => {
+    const team = board(), memberId = 'builder-a';
+    team.createTeam({ tasks: [task('A')] });
+    team.sendMessage({ from: 'captain', to: memberId, content: 'original brief' });
+    const snapshot = team.snapshot(), compact = team.snapshot({ compact: true });
+    const text = team.renderBoardPrompt({ memberId });
+    assert.match(text, /original brief/);
+    team.readMailbox(memberId, { markAsRead: true });
+    team.claimTask('A', memberId);
+    team.sendMessage({ from: 'captain', to: memberId, content: 'new brief' });
+    assert.match(team.renderBoardPrompt({ memberId }), /new brief/);
+    assert.equal(team.renderBoardPrompt({ memberId, snapshot }), text);
+    assert.doesNotMatch(team.renderBoardPrompt({ memberId, snapshot: compact }), /brief/);
+    team.createTeam({ name: 'new team', tasks: [task('A')] });
+    assert.equal(team.renderBoardPrompt({ memberId, snapshot }), text);
+});

@@ -168,7 +168,7 @@ test('2.42.0 buildWaveDispatchPrompt, renderWaveTopologyText & AgentTeam tool se
     team.addTask({ id: 'T3', title: '汇总测试', role: 'tester', blockedBy: ['T1', 'T2'] });
 
     const wave = team.buildWaveDispatchPrompt({ isLocal: false, waveNumber: 1 });
-    assert.equal(wave.ready.length, 2);
+    assert.equal(wave.readyCount, 2);
     assert.equal(wave.conflicts.length, 1);
     assert.match(wave.prompt, /同波次文件写冲突提醒/);
     assert.match(wave.prompt, /team_task_id/);

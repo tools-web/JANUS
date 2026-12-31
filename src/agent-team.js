@@ -13,7 +13,7 @@ import { PATHS } from './config.js';
 import { redactSecrets } from './redact.js';
 import { advanceRalphState, buildRalphHandover, buildRalphRoundPrompt, createRalphState } from './deepseek-harness.js';
 import { atomicWriteJson, checkpoint, MAX_MESSAGES, readBoard } from './team-store.js';
-import { checkNames, requiredChecks } from '../desktop/renderer/src/checks.js';
+import { checkNames, requiredChecks, TASK_CHECKS } from '../desktop/renderer/src/checks.js';
 
 const VALID_MSG_KINDS = new Set(['info', 'handoff', 'review_request', 'blocker', 'finding']);
 
@@ -212,6 +212,16 @@ function emptyTeamState(sid) {
 
 function mailFor(m, who) {
     return who === '*' || m.to === 'all' || m.to === who || (who === 'captain' && m.from !== 'captain');
+}
+
+function mailbox(messages, who, { taskId, unreadOnly = false, limit } = {}) {
+    const out = [], max = Math.max(1, Math.min(100, Number(limit) || 30));
+    for (let i = messages.length - 1; i >= 0 && out.length < max; i--) {
+        const m = messages[i];
+        if (taskId && m.taskId && m.taskId !== taskId) continue;
+        if (mailFor(m, who) && (!unreadOnly || !m.readBy.includes(who))) out.push(m);
+    }
+    return out.reverse();
 }
 
 function dependencies(ids) {
@@ -447,8 +457,7 @@ export class AgentTeam {
         const board = this.#forPrompt(snapshot);
         if (!board.active || !board.stats.ready) return null;
         const { dispatch, dag, find } = board;
-        const ready = snapshot ? snapshot.readyTaskIds.map(find)
-            : board.ready.map(t => ({ ...t, assigned: false, ready: true, unmetDeps: [] }));
+        const { ready: readyCount } = board.stats;
         const deferred = dispatch.deferred.filter(d => !isLocal || d.running);
         const deferredIds = deferred.map(d => d.id);
         const eligible = isLocal ? dispatch.sequentialIds : dispatch.safeBatchIds;
@@ -457,7 +466,7 @@ export class AgentTeam {
         const critical = new Set(dag.criticalPathDepth > 1 ? dag.criticalPathIds : []);
         const lines = [
             `【${board.name} · ${isLocal ? '本机顺序执行' : '本轮并行派发'}${waveNumber ? ` · 第 ${waveNumber} 波` : ''}】`,
-            `${ready.length} 项就绪，本轮仅执行以下 ${dispatchIds.length} 项，按优先级和关键路径排序。`,
+            `${readyCount} 项就绪，本轮仅执行以下 ${dispatchIds.length} 项，按优先级和关键路径排序。`,
         ];
         if (eligible.length > dispatchIds.length)
             lines.push(`其余 ${eligible.length - dispatchIds.length} 项留待后续批次，本轮不要提前认领。`);
@@ -478,7 +487,7 @@ export class AgentTeam {
             : `在同一轮为每项调用一次 Task，传入 team_task_id 和 expected_version（例如 "${dispatchIds[0]}" 和 ${find(dispatchIds[0]).version}）。系统会提供要求、上游摘要和相关消息。长任务用 AgentTeam 的 status 按 task_id 分页读取。只在需要父会话记录时启用 fork_context。核验每项交付物和测试结果，报告阻塞原因。`);
         const conflicts = deferred.map(d => ({ file: d.file, taskIds: [d.owner, d.id] }));
         const signature = dispatchIds.map(id => `${id}:v${find(id).version}`).join(',');
-        return { prompt: lines.join('\n'), ready, conflicts, safeBatchIds: dispatch.safeBatchIds.slice(), dispatchIds, deferredIds, signature };
+        return { prompt: lines.join('\n'), readyCount, conflicts, safeBatchIds: dispatch.safeBatchIds.slice(), dispatchIds, deferredIds, signature };
     }
 
     /** 2.44.0：为刚组建或空任务板的团队生成「自动拆解 DAG 并立即启动 Wave 1」队长指令 */
@@ -489,7 +498,7 @@ export class AgentTeam {
             `团队「${this.state.name}」已组建，无需重复调用 create_team。目标：${finalGoal}`,
             ...roster,
             '先核实相关文件和验收条件。按可独立交付的成果拆分，简单目标只建一项。',
-            '用 AgentTeam(action="add_task") 写明负责人 role、验收条件 description、前置任务 blocked_by 和将修改的 target_files。先排清依赖，避免并发写同一文件。安排独立复核。',
+            `用 AgentTeam(action="add_task") 声明 role、交付条件 description、依赖 blocked_by 和写入路径 target_files。用 required_checks 指定必要的验收项（${TASK_CHECKS.join(', ')}），不适用时留空。串行修改同一文件，安排独立复核。`,
             isLocal ? '本机单槽引擎，严禁并行调用多个 Task。按依赖逐项认领、执行和验证。'
                 : '本轮只为可派发项各调用一次 Task，传入 team_task_id 和 expected_version。并行处理独立工作，有依赖的任务等待前置交付。',
             autoAdvance && '已开启全自动多波次推进。遇到阻塞或需用户决定的事项，写清原因和下一步。',
@@ -1126,13 +1135,7 @@ export class AgentTeam {
 
     readMailbox(recipient = 'captain', { taskId, unreadOnly = false, limit = 30, markAsRead = false } = {}) {
         const who = String(recipient || 'captain').trim();
-        const out = [], max = Math.max(1, Math.min(100, Number(limit) || 30));
-        for (let i = this.state.messages.length - 1; i >= 0 && out.length < max; i--) {
-            const m = this.state.messages[i];
-            if (taskId && m.taskId && m.taskId !== taskId) continue;
-            if (mailFor(m, who) && (!unreadOnly || !m.readBy.includes(who))) out.push(m);
-        }
-        out.reverse();
+        const out = mailbox(this.state.messages, who, { taskId, unreadOnly, limit });
         if (markAsRead && who !== '*' && out.length) {
             let changed = false;
             for (const m of out) {
@@ -1238,7 +1241,12 @@ export class AgentTeam {
             return { ...task, assigned: this.assignments.has(task), ready: task.status === 'pending' && !unmetDeps.length, unmetDeps };
         });
         const view = { ...this.state, unsaved: this.#unsaved, tasks, stats, dag, readyTaskIds: ready.map(t => t.id), dispatch };
+        view.members = view.members.map(m => ({ ...m }));
         if (compact) { delete view.messages; delete view.ralph; }
+        else {
+            view.messages = view.messages.map(m => ({ ...m, readBy: [...m.readBy] }));
+            if (view.ralph) view.ralph = structuredClone(view.ralph);
+        }
         return view;
     }
 
@@ -1297,7 +1305,7 @@ export class AgentTeam {
                     lines.push(`- Wave ${c.wave + 1}: \`${c.file}\` 被 ${clip(c.taskIds.join(' / '), 120)} 同时声明`);
             }
         }
-        const unread = this.readMailbox(memberId, { unreadOnly: true, limit: 8 });
+        const unread = mailbox(snap.messages ?? [], String(memberId || 'captain').trim(), { unreadOnly: true, limit: 8 });
         if (unread.length) {
             lines.push('', `### 未读邮箱消息（收件人：${memberId}）`);
             for (const m of unread)
