@@ -1,5 +1,5 @@
 import { fmtTokens, h, icon } from './dom.js';
-import { phaseTrack, TIER_META, VERIFY_BADGES } from './flow-stepper.js';
+import { CHECK_LABELS, phaseTrack, TIER_META, VERIFY_BADGES } from './flow-stepper.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const COLLAPSE_KEY = 'janus.opsCockpit.collapsed.v1';
@@ -47,20 +47,22 @@ function svgGauge({ pct = 0, label = '', valueText = '', subText = '', tone = 'a
             h('small', { class: 'oc-gauge-sub' }, subText || '就绪')));
 }
 
-const CHECK_LABELS = { test: '测试', lint: '代码规范', build: '构建', types: '类型检查', check: '静态检查' };
-
 function verificationHistory(spec, gate, badge, expanded) {
     if (gate === 'none' || !(spec?.revision || spec?.oracleTotal)) return null;
     const checks = spec.recentChecks ?? [];
     const fresh = gate !== 'unverified' && spec.oracleTotal;
+    const stale = spec.staleChecks ? `${spec.staleChecks} 项结果已过期` : '';
+    const passed = spec.passedChecks?.map(key => CHECK_LABELS[key] || '检查').join('、');
     const summary = h(checks.length ? 'summary' : 'div', {
         class: `oc-evidence is-${badge.cls}`, 'data-action': 'evidence',
     }, icon(gate === 'passed' ? 'shield-check' : gate === 'failed' ? 'alert' : 'clock'),
     h('b', { role: 'status' }, spec.pendingChecks ? `${spec.pendingChecks} 项待重跑` : badge.text),
-    h('span', null, fresh ? `近期通过 ${spec.oraclePassed}/${spec.oracleTotal} 次` : '修改后尚未运行检查'),
+    h('span', null, fresh ? `近期通过 ${spec.oraclePassed}/${spec.oracleTotal} 次` : stale || '修改后尚未运行检查'),
     checks.length ? icon('down') : null);
     if (!checks.length) return summary;
     return h('details', { class: 'oc-history', open: expanded }, summary,
+        passed && h('div', { class: 'oc-proof' }, icon('check'), '当前通过 · ' + passed),
+        stale && fresh && h('div', { class: 'oc-proof' }, icon('clock'), stale + '，未计入验收'),
         h('ol', { 'aria-label': '最近的验收记录，按时间倒序' }, checks.map(run => {
             const current = run.revision === spec.revision;
             const date = new Date(run.at);
@@ -100,14 +102,16 @@ export function createOpsCockpit({ onContext, onArch, onTeam, onTrajectory } = {
         const gate = flow?.verificationGate ?? spec?.checkGate ?? 'none';
         const badge = VERIFY_BADGES[gate] ?? VERIFY_BADGES.none;
         const remPct = bg.remainingPct ?? null, cachePct = cache?.hitPct ?? null;
-        const headKey = [collapsed, Boolean(state.running), comp.tier, comp.score, comp.reasons, gate, !!flow?.totalSteps];
+        const pending = state.teamSummary?.active && state.teamSummary.review;
+        const headKey = [collapsed, pending, Boolean(state.running), comp.tier, comp.score, comp.reasons, gate, !!flow?.totalSteps];
         const sig = JSON.stringify(collapsed ? headKey : [
             headKey, flow?.phase, flow?.stageIndex, flow?.visited, flow?.modifiedFileCount,
             bg.remainingTokens, remPct, bg.reserveStatus, cachePct, cache?.cacheReadTokens,
             bs.totalBranches, bs.prunedCount, bs.backtracks, bs.verifiedBranches, bs.activeBranch?.label, bs.evaluatorRecommended,
             mem?.totalEpisodes, mem?.recallHits, mem?.verifiedRecipes, rx.lessonCount, rx.rollbackAdvisories,
             sp.totalSpans, sp.p95Ms, sp.alertCount, sp.slowest, ts, rk?.grade, rk?.highRiskCount, rk?.totalAssessed,
-            rk?.maxScore, sal?.savedTokensEst, spec?.revision, spec?.oraclePassed, spec?.oracleTotal, spec?.pendingChecks, spec?.recentChecks,
+            rk?.maxScore, sal?.savedTokensEst, spec?.revision, spec?.oraclePassed, spec?.oracleTotal, spec?.pendingChecks,
+            spec?.passedChecks, spec?.staleChecks, spec?.recentChecks,
         ]);
         if (sig === lastSig && !el.hidden)
             return;
@@ -212,12 +216,15 @@ export function createOpsCockpit({ onContext, onArch, onTeam, onTrajectory } = {
                 }));
         }
 
+        const review = pending && onTeam ? h('button', { type: 'button', class: 'oc-review', 'data-action': 'review',
+            onclick: () => onTeam('deliveries') }, icon('shield-check'), `${pending} 项交付待复核`,
+            h('span', { class: 'grow' }), '查看交接', icon('right')) : null;
         const actions = h('div', { class: 'oc-actions' }, [
             [onArch, 'flow', '架构图'], [onContext, 'pulse', '上下文'], [onTeam, 'layers', '团队'], [onTrajectory, 'chart', '轨迹'],
         ].map(([run, glyph, label]) => run && h('button', { type: 'button', 'data-action': glyph,
             class: 'oc-act' + (run === onArch ? ' is-primary' : ''), onclick: () => run() }, icon(glyph), label)));
 
-        el.replaceChildren(...[head, gauges, pipe, evidence, grid, spansEl, actions].filter(Boolean));
+        el.replaceChildren(...[head, gauges, pipe, evidence, review, grid, spansEl, actions].filter(Boolean));
         if (focused) el.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
     }
 

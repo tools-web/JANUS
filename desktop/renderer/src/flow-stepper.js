@@ -1,6 +1,3 @@
-// 2.51.0：桌面实时 Agent 执行状态机阶段流水线组件（Flow Stepper）
-// 消费后端 AgentFlowMachine.snapshot()，以极简磨砂胶囊实时呈现 5 阶段执行进度（探索 → 规划 → 实施 → 验收 → 完成）、
-// 确定性验收门禁状态与改动物件数；空会话或零步骤时自动隐藏，零视觉冗余。
 import { h, icon } from './dom.js';
 
 export const FLOW_STAGES = Object.freeze([
@@ -17,6 +14,8 @@ export const TIER_META = {
     deep_reasoning: { label: '深度推理', tone: 'accent' },
     tree_search: { label: '树搜索', tone: 'warn' },
 };
+
+export const CHECK_LABELS = { test: '测试', lint: '代码规范', build: '构建', types: '类型检查', check: '静态检查' };
 
 export const VERIFY_BADGES = {
     none: { cls: 'muted', text: '尚未验收' },

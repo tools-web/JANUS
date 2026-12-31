@@ -1,0 +1,116 @@
+const assert = require('node:assert/strict');
+
+exports.seed = async home => {
+    process.env.SOLO_HOME = home;
+    process.env.SOLO_NO_AUDIT = '1';
+    const { AgentTeam } = await import('../src/agent-team.js');
+    const { SpecContractEngine } = await import('../src/spec-oracle.js');
+    const team = new AgentTeam('20261220-102200-ax00', { home });
+    const task = (id, title, role, files, blockedBy = []) => ({ id, title, role, files, blockedBy });
+    team.createTeam({ name: 'Atlas · 列表体验升级', goal: '保留筛选位置，让长列表滚动和键盘操作更流畅。', tasks: [
+        task('T1', '约定列表数据结构', 'architect', ['src/types.ts']),
+        task('T2', '按可见范围渲染列表', 'builder-a', ['src/list.ts', 'test/list.test.ts'], ['T1']),
+        task('T3', '切换筛选后恢复阅读位置', 'builder-b', ['src/filters.ts'], ['T1']),
+        task('T4', '补齐键盘导航', 'builder-b', ['src/keys.ts'], ['T1']),
+        task('T5', '检查窄窗口下的焦点顺序', 'tester', [], ['T2']),
+        task('T6', '验证超长列表滚动', 'tester', [], ['T2', 'T3']),
+        task('T7', '更新快捷键说明', 'architect', ['docs/keys.md'], ['T1']),
+        task('T8', '比对两套主题的间距', 'reviewer', [], ['T1']),
+    ] });
+    function deliver(id, checks, result, review = false) {
+        const task = team.getTask(id), specOracle = new SpecContractEngine({ cwd: home });
+        const lease = team.beginAssignment(task, 1, task.role, review);
+        for (const file of task.files) specOracle.checkFileScope(file);
+        for (const check of checks)
+            specOracle.recordOracleRun({ command: 'npm run ' + check, check, passed: true });
+        team.finishAssignment(lease, { status: 'done', result, agent: { specOracle } });
+    }
+    deliver('T1', ['types'], '已确定行标识、可见区间和锚点的数据结构。');
+    deliver('T2', ['test', 'types', 'lint'], '滚动时仅绘制可见行和上下各 6 行。新增空列表、滚动到底部和快速切换筛选的测试，等待复核后继续验证焦点。', true);
+    deliver('T3', ['lint'], '按行标识恢复阅读位置。测试已通过。');
+    deliver('T4', ['test', 'types'], '支持 Home、End 与方向键，保留原有快捷键。');
+    deliver('T7', [], '补齐列表快捷键与滚动说明。');
+    team.claimTask('T8', 'reviewer');
+    team.failTask('T8', { reason: '缺少高对比度主题样例。' });
+};
+
+exports.check = async ({ p, action, resize, capture }) => {
+    await resize(1440, 880);
+    await p.locator('.start-row[data-session]').first().click();
+    await p.locator('.ops-cockpit').waitFor();
+    await p.locator('.oc-review').click({ timeout: 4000 });
+    await p.locator('.tw-delivery').waitFor();
+    await p.keyboard.press('Escape');
+    await p.locator('.tw-delivery').waitFor({ state: 'detached' });
+    await p.keyboard.press('Alt+t');
+    const tab = name => p.getByRole('tab', { name, exact: true });
+    const root = p.locator('.tw-delivery');
+    const detail = p.locator('.tw-receipt');
+    const note = p.getByRole('textbox', { name: '复核意见' });
+    const row = id => root.locator('[data-receipt="' + id + '"]');
+    const btn = name => root.getByRole('button', { name, exact: true });
+    const noOverflow = async () => {
+        const overflow = await p.evaluate(() => [...document.querySelectorAll('.tw-tabs,.tw-body,.tw-delivery,.tw-receipt,.tw-receipt-actions,.tw-delivery-queue')]
+            .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 2).map(el => el.className));
+        assert.deepEqual(overflow, []);
+    };
+    await tab('任务看板').press('ArrowRight');
+    await root.waitFor({ timeout: 5000 });
+    assert.equal(await tab('交接复核').getAttribute('aria-selected'), 'true');
+    assert.match(await detail.innerText(), /按可见范围渲染列表/);
+    assert.match(await detail.innerText(), /test\/list.test.ts/);
+    assert.match(await detail.innerText(), /缺少|待复核/);
+    assert.equal(await root.locator('[data-receipt]').count(), 6);
+    await noOverflow();
+    await capture('deliveries');
+    await note.fill('保留筛选后的焦点');
+    await row('T2').press('ArrowDown');
+    await detail.getByText('切换筛选后恢复阅读位置', { exact: true }).waitFor();
+    assert.equal(await note.inputValue(), '');
+    assert.match(await detail.innerText(), /缺少测试/);
+    assert.ok(await btn('确认通过').isDisabled());
+    await capture('review');
+    await note.fill('补测无匹配结果的场景');
+    await btn('下一项待复核').click({ timeout: 2200 });
+    assert.equal(await note.inputValue(), '保留筛选后的焦点');
+    await btn('下一项待复核').click();
+    assert.equal(await note.inputValue(), '补测无匹配结果的场景');
+    await action('sendMessage', { to: 'captain', content: 'fixture refresh' });
+    await p.waitForTimeout(550);
+    assert.equal(await note.inputValue(), '补测无匹配结果的场景');
+    await row('T2').click();
+    assert.equal(await note.inputValue(), '保留筛选后的焦点');
+    await detail.locator('[data-upstream="T1"]').click();
+    await p.locator('.tw-task[data-task-id=T1].is-highlight').waitFor();
+    await p.locator('.tw-task[data-task-id=T2]').getByRole('button', { name: '查看交接' }).click();
+    await root.waitFor();
+    assert.equal(await note.inputValue(), '保留筛选后的焦点');
+    await resize(540, 680);
+    await noOverflow();
+    await capture('deliveries-540');
+    await btn('返回交付列表').click();
+    await root.getByRole('searchbox').fill('filters.ts');
+    assert.equal(await root.locator('[data-receipt]').count(), 1);
+    await row('T3').click();
+    assert.equal(await btn('下一项待复核').count(), 0);
+    await noOverflow();
+    await btn('退回修改').click();
+    await p.waitForFunction(() => !document.querySelector('[data-receipt=T3]'));
+    const afterReturn = (await action('get')).team;
+    assert.equal(afterReturn.tasks.find(t => t.id === 'T3').reviewNote, '补测无匹配结果的场景');
+    await resize(1400, 880);
+    await root.getByRole('searchbox').fill('');
+    await row('T2').click();
+    await btn('确认通过').click();
+    await p.waitForFunction(() => document.querySelector('[data-receipt=T2]')?.textContent.includes('已完成'));
+    await p.getByText('T2 已通过，已解锁 T5', { exact: true }).waitFor({ timeout: 2000 });
+    const result = (await action('get')).team;
+    assert.equal(result.tasks.find(t => t.id === 'T2').reviewNote, '保留筛选后的焦点');
+    assert.deepEqual(result.readyTaskIds.sort(), ['T3','T5']);
+    await action('dissolve', 'fixture complete');
+    await detail.getByText('已解散 · 只读', { exact: false }).last().waitFor({ timeout: 3000 });
+    assert.equal(await btn('定位任务').count(), 0);
+    await p.keyboard.press('Escape');
+    await root.waitFor({ state: 'detached' });
+    console.log('OK: review queue, proof, keyboard, scoped drafts, dependency navigation, approval and return at 540/1400');
+};

@@ -7,22 +7,22 @@
    ========================================================================== */
 
 /* 内部实现说明 */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-dark="0"]) {
-    --bg: #0b0b0c; --side: #08080a; --surface: #131315; --raised: #18181b; --sunken: #0e0e10; --bubble: #18181b;
-    --hover: rgba(255, 255, 255, 0.05); --active: rgba(255, 255, 255, 0.10);
-    --line: rgba(255, 255, 255, 0.10); --line-strong: rgba(255, 255, 255, 0.15); --line-soft: rgba(255, 255, 255, 0.06);
-    --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #9898a2; --side-ink: #c4c4cc;
-    --glass: rgba(19, 19, 21, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-    --primary: #ffffff; --on-primary: #000000;
-    --code-bg: #0e0e10;
-    --shadow-sm: none;
-    --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-    --shadow-input: none;
-    --wait-soft: rgba(70, 191, 114, 0.16); --wait-ink: #87d9a4;
-    --progress-soft: rgba(70, 130, 240, 0.16); --progress-ink: #9cc0ff;
-    --ok: #46bf72; --warn: #ff8a30; --bad: #ff5c5c;
-  }
+:root[data-dark="1"] {
+  --bg: #0b0b0c; --side: #08080a; --surface: #131315; --raised: #18181b; --sunken: #0e0e10; --bubble: #18181b;
+  --hover: rgba(255, 255, 255, 0.05); --active: rgba(255, 255, 255, 0.10);
+  --line: rgba(255, 255, 255, 0.10); --line-strong: rgba(255, 255, 255, 0.15); --line-soft: rgba(255, 255, 255, 0.06);
+  --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #9898a2; --side-ink: #c4c4cc;
+  --glass: rgba(19, 19, 21, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --primary: #ffffff; --on-primary: #000000;
+  --code-bg: #0e0e10;
+  --shadow-sm: none;
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-input: none;
+  /* 装饰性领域光晕关掉；领域色（--dom）只留给小指示 */
+  /* 内部实现说明 */
+  --wait-soft: rgba(70, 191, 114, 0.16); --wait-ink: #87d9a4;
+  --progress-soft: rgba(70, 130, 240, 0.16); --progress-ink: #9cc0ff;
+  --ok: #46bf72; --warn: #ff8a30; --bad: #ff5c5c;
 }
 /* 浅色也补上同名语义 token（组件里统一引用） */
 :root {

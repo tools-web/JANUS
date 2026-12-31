@@ -488,6 +488,9 @@ test('review decisions must refer to the same team, task incarnation and display
     assert.equal(first.version, second.version);
     assert.notEqual(first.reviewId, second.reviewId);
     assert.throws(() => team.completeTask('A', { expectedVersion: first }), { code: 'CAS_CONFLICT' });
+    team.dissolveTeam();
+    for (const op of ['completeTask', 'rejectTask'])
+        assert.throws(() => team[op]('A', { expectedVersion: second }), { code: 'CAS_CONFLICT' });
     team.createTeam();
     const current = submit();
     assert.throws(() => team.rejectTask('A', { expectedVersion: { ...current, teamId: second.teamId } }), { code: 'CAS_CONFLICT' });

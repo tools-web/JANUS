@@ -10,12 +10,11 @@
   --dom-ink: var(--accent-ink);
   --dom-soft: var(--accent-soft);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-dark="0"]) {
-    --dom: #34d399;
-    --dom-ink: #6ee7b7;
-    --dom-soft: rgba(52, 211, 153, 0.12);
-  }
+
+:root[data-dark="1"] {
+  --dom: #34d399;
+  --dom-ink: #6ee7b7;
+  --dom-soft: rgba(52, 211, 153, 0.12);
 }
 
 /* 攻防安全：精致琥珀金 */
@@ -24,12 +23,10 @@
   --dom-ink: #b45309;
   --dom-soft: rgba(217, 119, 6, 0.11);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-dark="0"])[data-wmode="work"][data-wdomain="security"] {
-    --dom: #f59e0b;
-    --dom-ink: #fbbf24;
-    --dom-soft: rgba(245, 158, 11, 0.14);
-  }
+:root[data-dark="1"][data-wmode="work"][data-wdomain="security"] {
+  --dom: #f59e0b;
+  --dom-ink: #fbbf24;
+  --dom-soft: rgba(245, 158, 11, 0.14);
 }
 
 /* 电子取证：深邃紫蓝 */
@@ -38,12 +35,10 @@
   --dom-ink: #6d28d9;
   --dom-soft: rgba(124, 58, 237, 0.10);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-dark="0"])[data-wmode="work"][data-wdomain="forensics"] {
-    --dom: #a78bfa;
-    --dom-ink: #c4b5fd;
-    --dom-soft: rgba(167, 139, 250, 0.14);
-  }
+:root[data-dark="1"][data-wmode="work"][data-wdomain="forensics"] {
+  --dom: #a78bfa;
+  --dom-ink: #c4b5fd;
+  --dom-soft: rgba(167, 139, 250, 0.14);
 }
 
 /* 应急响应：告警绯红 / 珊瑚红（Blue-Team IR） */
@@ -52,12 +47,10 @@
   --dom-ink: #be123c;
   --dom-soft: rgba(225, 29, 72, 0.10);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-dark="0"])[data-wmode="work"][data-wdomain="ir"] {
-    --dom: #fb7185;
-    --dom-ink: #fda4af;
-    --dom-soft: rgba(251, 113, 133, 0.14);
-  }
+:root[data-dark="1"][data-wmode="work"][data-wdomain="ir"] {
+  --dom: #fb7185;
+  --dom-ink: #fda4af;
+  --dom-soft: rgba(251, 113, 133, 0.14);
 }
 
 /* Chat 日常助手：宁静天青 */
@@ -66,12 +59,10 @@
   --dom-ink: #0369a1;
   --dom-soft: rgba(2, 132, 199, 0.10);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-dark="0"])[data-wmode="chat"] {
-    --dom: #38bdf8;
-    --dom-ink: #7dd3fc;
-    --dom-soft: rgba(56, 189, 248, 0.13);
-  }
+:root[data-dark="1"][data-wmode="chat"] {
+  --dom: #38bdf8;
+  --dom-ink: #7dd3fc;
+  --dom-soft: rgba(56, 189, 248, 0.13);
 }
 
 .main {

@@ -660,3 +660,65 @@
   gap: 6px;
 }
 
+/* Review list and receipt share the workbench height. Only the list and detail scroll. */
+.tw-count:not(:empty) { border-radius: 6px; padding: 2px 6px; font: bold 11px var(--mono); color: var(--accent-ink); background: var(--accent-soft); }
+.tw-body > .tw-delivery {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / max(30%, 295px) minmax(0, 1fr);
+  gap: 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tw-inbox, .tw-receipt { border-radius: 14px; border: 1px solid var(--line); background: var(--surface); }
+.tw-inbox { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.tw-rline { display: flex; gap: 7px; align-items: center; color: var(--muted); flex-wrap: wrap; font-size: 12px; }
+.tw-rline strong, .tw-entry strong { color: var(--ink); font-size: 13px; }
+.tw-rline b, .tw-jump b { color: var(--accent-ink); font: 600 12px var(--mono); }
+.tw-rline .i { width: 15px; height: 15px; }
+.tw-inbox > .tw-rline { flex-wrap: nowrap; justify-content: space-between; }
+.tw-inbox > .tw-rline strong { font-size: 15px; flex: none; }
+.tw-inbox > .tw-rline span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tw-inbox .tw-search { width: 100%; height: 35px; flex: none; }
+.tw-inbox .tw-filters { justify-content: space-between; }
+.tw-inbox .tw-filters .btn { gap: 5px; padding: 0 6px; }
+.tw-delivery-queue, .tw-receipt { overflow: auto; overscroll-behavior: contain; }
+.tw-delivery-queue { flex: 1; margin: 0 -7px; padding: 4px; }
+.tw-entry, .tw-jump { padding: 12px; width: 100%; border: 1px solid transparent; border-radius: 10px; text-align: left; cursor: pointer; }
+.tw-entry { display: grid; gap: 6px; background: transparent; margin-bottom: 3px; }
+.tw-entry strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 560; }
+.tw-entry .tw-rline:last-child { color: var(--amber); }
+.tw-entry:hover, .tw-jump:hover { background: var(--hover); }
+.tw-entry[aria-current=true] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); }
+.tw-receipt { --pad: clamp(16px, 2cqi, 28px); }
+.tw-receipt .tw-back { display: none; }
+.tw-sheet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.tw-sheet > * { grid-column: 1 / -1; padding: 18px var(--pad); border-bottom: 1px solid var(--line); }
+.tw-sheet > header { background: linear-gradient(115deg, var(--accent-soft), transparent 85%); }
+.tw-sheet .tw-badge { display: inline-flex; align-items: center; gap: 3px; }
+.tw-sheet h2 { margin: 10px 0 9px; line-height: 1.4; font-size: 21px; letter-spacing: -.02em; }
+.tw-sheet p { font-size: 13px; line-height: 1.75; margin: 14px 0 0; white-space: pre-wrap; }
+.tw-sheet section { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-width: 0; }
+.tw-sheet > section:nth-child(2), .tw-sheet > section:nth-child(3) { grid-column: auto; }
+.tw-sheet > section:nth-child(2) { border-right: 1px solid var(--line); }
+.tw-sheet :is(section,footer) > .tw-rline:first-child .i { color: var(--accent-ink); }
+.tw-sheet small { color: var(--muted); font-size: 11px; }
+.tw-sheet code { white-space: pre-wrap; background: var(--sunken); border-radius: 6px; padding: 3px 7px; font: 12px/1.5 var(--mono); }
+.tw-caution { color: var(--amber); display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.tw-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr)); gap: 14px; }
+.tw-jump { padding: 9px 10px; display: flex; gap: 8px; align-items: center; background: var(--sunken); font: inherit; color: var(--ink); }
+.tw-jump span { flex: 1; }
+.tw-jump .i { color: var(--muted); width: 12px; }
+.tw-sheet footer { display: grid; gap: 10px; border-bottom: 0; }
+.tw-sheet footer .input { width: 100%; font: inherit; line-height: 1.6; resize: vertical; min-height: 66px; }
+.tw-sheet .tw-receipt-actions .btn { height: 34px; padding-inline: 16px; }
+@container workbench (max-width: 900px) {
+  .tw-sheet > section:nth-child(n) { grid-column: 1 / -1; border-right: 0; }
+}
+@container workbench (max-width: 750px) {
+  .tw-body > .tw-delivery { grid-template-columns: minmax(0, 1fr); }
+  .tw-delivery.is-detail .tw-inbox, .tw-delivery:not(.is-detail) .tw-receipt { display: none; }
+  .tw-receipt .tw-back { display: inline-flex; margin: 6px; }
+  .tw-sheet > * { padding-block: 13px; }
+}

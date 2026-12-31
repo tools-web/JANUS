@@ -1,10 +1,7 @@
-/**
- * 2.38.0：多智能体协作团队 & DeepSeek Harness 执行轨迹三标签工作台（零额外模型开销）
- * - board (/team)：预设团队一键组建 + 共享任务 DAG 四列看板 + CAS 乐观锁认领/复核/完成 + 一键派发就绪任务
- * - roster：队员花名册（角色/模型/状态）+ 点对点/广播队员邮箱
- * - trajectory (/trajectory, /ralph)：只追加 JSONL 事件轨迹回放 + DeepSeek KV 缓存节省 KPI + 一键轮次分叉 + Ralph 持久化迭代纠错 + 插件微内核开关
- */
 import { call } from './api.js';
+import { S } from './state.js';
+import { badge, button, pager } from './team-controls.js';
+import { deliveryPane } from './team-deliveries.js';
 import { boardIndex } from './team-board-model.js';
 import { h, icon } from './dom.js';
 import { confirmDialog, copyText, errorToast, openDialog, promptDialog, toast } from './ui.js';
@@ -51,29 +48,20 @@ function evTone(ev) {
     return '';
 }
 
+// A closed session releases its board. Every read still checks the live team revision.
+const boards = new WeakMap();
 let activeWorkbench = null;
 
 export function notifyTeamWorkbenchEvent(sid, kind) {
     if (activeWorkbench?.sid === sid) activeWorkbench.scheduleRefresh(kind);
 }
 
-function button(label, run, variant = '', glyph, title = label) {
-    const control = h('button', { type: 'button', class: 'btn sm ' + variant, title, 'aria-label': label,
-        onclick: async () => {
-            if (control.getAttribute('aria-busy') === 'true') return;
-            control.setAttribute('aria-busy', 'true');
-            try { await run(control); } catch (e) { errorToast(e); }
-            finally { control.removeAttribute('aria-busy'); }
-        },
-    }, glyph && icon(glyph), h('span', null, label));
-    return control;
-}
-
 export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     const sid = opts.sid || '';
     let ralphGoalDraft = String(opts.ralphGoal || '').trim();
     const onOpenSession = typeof opts.onOpenSession === 'function' ? opts.onOpenSession : null;
-    const tabs = [['board', '任务看板', 'layers'], ['roster', '队员与邮箱', 'message'], ['trajectory', '轨迹与 Ralph', 'pulse']];
+    const tabs = [['board', '任务看板', 'layers'], ['deliveries', '交接复核', 'shield-check'],
+        ['roster', '队员与邮箱', 'message'], ['trajectory', '轨迹与 Ralph', 'pulse']];
     let activeTab = tabs.some(([id]) => id === initialTab) ? initialTab : 'board';
     let loadSeq = 0, refreshTimer, closeDlg;
     const eventPageSize = 160;
@@ -83,6 +71,8 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     const compact = window.matchMedia('(max-width: 790px), (max-height: 740px)');
     const view = { filter: 'all', query: '', wave: -1, page: 0, highlight: '', collapsed: compact.matches, offsets: [] };
     const drafts = new Map();
+    const queueSize = h('b', { class: 'tw-count', 'aria-hidden': 'true' });
+    let desk = {};
     const bodyEl = h('div', { class: 'tw-body', role: 'tabpanel', oninput: e => {
         if (e.target.name) drafts.set(e.target.name, e.target.value);
     } });
@@ -93,7 +83,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         if (refreshPending) { refreshPending = false; scheduleRefresh('team'); }
     });
     const tabBtns = new Map(tabs.map(([id, label, glyph]) => [id, h('button', {
-        type: 'button', role: 'tab', class: 'tw-tab', title: label, onclick: () => switchTab(id),
+        type: 'button', role: 'tab', class: 'tw-tab', title: label, 'aria-label': label, onclick: () => switchTab(id),
         onkeydown: e => {
             const delta = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
             if (!delta) return;
@@ -101,10 +91,10 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             const current = tabs.findIndex(([key]) => key === activeTab);
             switchTab(tabs[(current + delta + tabs.length) % tabs.length][0]);
         },
-    }, icon(glyph), h('span', null, label))]));
+    }, icon(glyph), h('span', null, label), id === 'deliveries' && queueSize)]));
     const tabBar = h('div', { class: 'tw-tabs' },
         h('div', { class: 'tw-tablist', role: 'tablist', 'aria-label': '团队工作台' }, ...tabBtns.values()),
-        h('span', { class: 'grow' }), button('刷新', () => render(), 'ghost tw-icon', 'refresh'),
+        h('span', { class: 'grow' }), button('刷新', () => render(true), 'ghost tw-icon', 'refresh'),
         button('关闭', () => closeDlg(), 'ghost tw-icon', 'x'));
 
     function switchTab(next) {
@@ -117,7 +107,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         }
         tabBtns.get(next).focus({ preventScroll: true });
         bodyEl.setAttribute('aria-label', tabBtns.get(next).title);
-        void render();
+        void render(loadSeq === 0 && opts.fresh);
     }
 
     function scheduleRefresh(kind) {
@@ -133,7 +123,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         if (composing) { refreshPending = true; return; }
         const active = document.activeElement;
         const scroll = bodyEl.scrollTop;
-        const inner = ['.tw-timeline', '.tw-mailbox', '.tw-dag-waves'].map(selector => {
+        const inner = ['.tw-timeline', '.tw-mailbox', '.tw-dag-waves', '.tw-delivery-queue', '.tw-receipt'].map(selector => {
             const el = bodyEl.querySelector(selector);
             return [selector, el?.scrollLeft, el?.scrollTop];
         });
@@ -152,26 +142,31 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             if (top || left) bodyEl.querySelector(selector)?.scrollTo(left, top);
     }
 
-    async function render() {
+    async function render(fresh = false) {
         clearTimeout(refreshTimer);
         refreshTimer = null;
         const seq = ++loadSeq;
         if (!sid) return present(h('div', { class: 'empty' }, '请先打开或新建会话，再使用团队工作台。'));
         try {
             if (activeTab === 'trajectory') return await renderTrajectory(seq);
-            const data = await call('team.get', sid);
+            const owner = S.views.get(sid);
+            const previous = !fresh && boards.get(owner);
+            const data = { ...await call('team.get', sid, activeTab, previous?.revision) };
             if (seq !== loadSeq) return;
             if (composing) { refreshPending = true; return; }
+            if (data.revision && data.revision === previous?.revision) data.team = previous.team;
+            if (data.revision && owner) boards.set(owner, data);
+            if (!data.team?.active) boards.delete(owner);
             cachedTeamData = data;
             if (teamId !== data.team?.teamId) {
                 teamId = data.team?.teamId;
                 editor = null;
                 goalDraft = '';
                 drafts.clear();
+                desk = {};
                 Object.assign(view, { filter: 'all', query: '', wave: -1, page: 0, highlight: '', offsets: [] });
             }
-            if (activeTab === 'board') renderBoard(data);
-            else renderRoster(data);
+            showTeam();
         }
         catch (e) {
             if (seq !== loadSeq) return;
@@ -183,17 +178,27 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     function acceptSnapshot(result, seq) {
         if (!bodyEl.isConnected) return;
         const team = result?.team ?? result;
-        if (!team?.stats || team.teamId !== teamId || seq !== loadSeq || activeTab === 'trajectory') return render();
+        if (!team?.active || !team.stats || team.teamId !== teamId || seq !== loadSeq || activeTab === 'trajectory') return render();
         clearTimeout(refreshTimer);
         refreshTimer = null;
         cachedTeamData = { ...cachedTeamData, team };
-        if (activeTab === 'board') renderBoard(cachedTeamData);
-        else renderRoster(cachedTeamData);
+        showTeam();
+    }
+
+    function showTeam() {
+        const { team } = cachedTeamData;
+        queueSize.textContent = team?.active && team.stats?.review || '';
+        if (activeTab === 'board') return renderBoard(cachedTeamData);
+        if (activeTab === 'roster') return renderRoster(cachedTeamData);
+        const locate = id => { view.jump = id; switchTab('board'); };
+        present(deliveryPane(team, desk, { drafts, change, locate }));
     }
 
     async function change(method, ...args) {
         const seq = ++loadSeq;
-        return acceptSnapshot(await call(method, sid, ...args), seq);
+        const result = await call(method, sid, ...args);
+        await acceptSnapshot(result, seq);
+        return result;
     }
 
     async function confirmRemoval(title, message, action) {
@@ -275,7 +280,6 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     function renderBoard(data) {
         const { team, presets = [], templates = [], isLocal } = data;
         const nodes = [];
-        const badge = (text, style = '') => h('span', { class: 'tw-badge ' + style }, text);
         const start = async options => {
             await call('team.planAndRun', sid, { ...options, autoAdvance: true });
             toast('已通知队长拆解任务并启动第一批', 'ok');
@@ -402,16 +406,17 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             const actor = t.owner || 'captain';
             if (t.status === 'pending' && t.ready && !delays.get(t.id)?.running)
                 actions.push(button('认领', () => change('team.claimTask', t.id, t.role || 'captain', t.version), '', null, '按当前版本认领'));
-            if (t.status === 'in_progress') actions.push(
+            if (t.assigned) actions.push(button('停止并重置', () => confirmRemoval('停止当前执行',
+                `将停止「${t.title}」的执行并重置任务，已写入的文件会保留。`,
+                () => invoke('team.retryTask', { reason: '用户停止执行，请检查现有修改后继续。' })), 'ghost'));
+            else if (t.status === 'in_progress') actions.push(
                 button('提交复核', () => invoke('team.submitReview', { actor, summary: '工作台提交复核' })),
                 button('完成', () => invoke('team.completeTask', { actor }), 'primary', 'check'));
-            if (t.status === 'review') actions.push(
-                button('通过', () => invoke('team.completeTask', { actor: t.reviewer || 'reviewer', reviewNote: '复核通过' }), 'primary', 'check'),
-                button('退回', async () => {
-                    const reason = await promptDialog({ title: `退回返工 · ${t.id}`, message: '修改意见会发给原负责人，并在下次派发时提供。',
-                        placeholder: '请说明需补充或修改的内容', value: t.reviewNote || '', ok: '确认退回' });
-                    if (reason !== null) await invoke('team.rejectTask', { reviewer: t.reviewer || 'reviewer', reason });
-                }, 'ghost'));
+            if (['review', 'completed', 'failed', 'blocked'].includes(t.status))
+                actions.push(button('查看交接', () => {
+                    desk = { id: t.id, detail: true };
+                    switchTab('deliveries');
+                }, t.status === 'review' ? 'primary' : 'ghost', 'shield-check'));
             if (['failed', 'blocked'].includes(t.status)) actions.push(
                 button('重试', () => invoke('team.retryTask', { reason: '工作台重试' }), 'primary', 'refresh'),
                 button('转入 Ralph 纠错', () => {
@@ -486,20 +491,12 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                 ? h('div', { class: 'tw-kanban', 'data-count': sections.length }, sections)
                 : h('div', { class: 'tw-empty' }, '没有匹配的任务。更换关键词或清除筛选。'));
         }
-        function pager(page, count, step) {
-            const prev = button('上一页', () => step(-1), 'ghost tw-icon', 'left');
-            const next = button('下一页', () => step(1), 'ghost tw-icon', 'right');
-            prev.disabled = page <= 0;
-            next.disabled = page + 1 >= count;
-            return h('div', { class: 'tw-pages' }, prev, `${page + 1} / ${count}`, next);
-        }
-
         const map = h('section', { class: 'tw-dag-box' });
         function drawMap() {
             const waves = dag.waves, count = Math.ceil(waves.length / 5);
             view.page = Math.min(view.page, Math.max(0, count - 1));
             const start = view.page * 5;
-            const collapse = button(`依赖图 · ${dag.criticalPathDepth} 层 · ${dag.edges.length} 条依赖`,
+            const collapse = button(`依赖图 · ${dag.criticalPathDepth} 层 · ${dag.edgeCount ?? dag.edges.length} 条依赖`,
                 () => { view.collapsed = !view.collapsed; drawMap(); }, 'ghost', view.collapsed ? 'right' : 'down');
             collapse.setAttribute('aria-expanded', String(!view.collapsed));
             const conflicts = dag.fileConflicts || [];
@@ -531,6 +528,39 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         nodes.push(map, h('div', { class: 'tw-tools' }, filtersEl, h('span', { class: 'grow' }), resultCount,
             h('label', { class: 'tw-search' }, icon('search'), search)), board);
         present(...nodes);
+        if (view.jump) { locate(view.jump); delete view.jump; }
+    }
+
+    function memberForm() {
+        const mNameIn = h('input', { name: 'memberName', class: 'input', placeholder: '队员名称，例如列表测试员' });
+        const mRoleIn = h('input', { name: 'memberRole', class: 'input', placeholder: '职责，例如验证键盘导航和列表边界' });
+        const mAgentSel = h('select', { name: 'memberType', 'aria-label': '队员类型', class: 'input', style: 'max-width:130px' },
+            ...['worker', 'explore', 'plan', 'tester', 'reviewer', 'verifier', 'recon', 'solver', 'forensics', 'ir'].map(a => h('option', { value: a }, a)),
+        );
+        const mModelSel = h('select', { name: 'memberModel', 'aria-label': '队员模型', class: 'input', style: 'max-width:140px' },
+            h('option', { value: 'fast' }, '快速模型'),
+            h('option', { value: 'inherit' }, '跟随主模型'),
+        );
+        const resetMember = () => {
+            for (const name of ['memberName', 'memberRole', 'memberType', 'memberModel']) drafts.delete(name);
+            showAddMember = false;
+        };
+        return h('div', { class: 'tw-form' },
+                h('div', { class: 'tw-form-row' }, mNameIn, mRoleIn, mAgentSel, mModelSel),
+                h('div', { style: 'display:flex;justify-content:flex-end;gap:6px' },
+                    button('取消', () => { resetMember(); renderRoster(cachedTeamData); }, 'ghost'),
+                    button('加入花名册', async () => {
+                        const name = mNameIn.value.trim();
+                        if (!name) return toast('请输入队员名称', 'warn', 1500);
+                        const seq = ++loadSeq;
+                        const result = await call('team.addMember', sid, { name, role: mRoleIn.value.trim() || '专职协作队员',
+                            agentType: mAgentSel.value, model: mModelSel.value });
+                        resetMember();
+                        toast(`已新增队员「${name}」`, 'ok', 1600);
+                        await acceptSnapshot(result, seq);
+                    }, 'primary', 'check'),
+                ),
+            );
     }
 
     function renderRoster(data) {
@@ -568,38 +598,6 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send.click(); }
         });
 
-        const mNameIn = h('input', { name: 'memberName', class: 'input', placeholder: '队员名称，例如列表测试员' });
-        const mRoleIn = h('input', { name: 'memberRole', class: 'input', placeholder: '职责，例如验证键盘导航和列表边界' });
-        const mAgentSel = h('select', { name: 'memberType', 'aria-label': '队员类型', class: 'input', style: 'max-width:130px' },
-            ...['worker', 'explore', 'plan', 'tester', 'reviewer', 'verifier', 'recon', 'solver', 'forensics', 'ir'].map(a => h('option', { value: a }, a)),
-        );
-        const mModelSel = h('select', { name: 'memberModel', 'aria-label': '队员模型', class: 'input', style: 'max-width:140px' },
-            h('option', { value: 'fast' }, '快速模型'),
-            h('option', { value: 'inherit' }, '跟随主模型'),
-        );
-        const resetMember = () => {
-            for (const name of ['memberName', 'memberRole', 'memberType', 'memberModel']) drafts.delete(name);
-            showAddMember = false;
-        };
-        const addMemberBox = showAddMember
-            ? h('div', { class: 'tw-form' },
-                h('div', { class: 'tw-form-row' }, mNameIn, mRoleIn, mAgentSel, mModelSel),
-                h('div', { style: 'display:flex;justify-content:flex-end;gap:6px' },
-                    button('取消', () => { resetMember(); renderRoster(cachedTeamData); }, 'ghost'),
-                    button('加入花名册', async () => {
-                        const name = mNameIn.value.trim();
-                        if (!name) return toast('请输入队员名称', 'warn', 1500);
-                        const seq = ++loadSeq;
-                        const result = await call('team.addMember', sid, { name, role: mRoleIn.value.trim() || '专职协作队员',
-                            agentType: mAgentSel.value, model: mModelSel.value });
-                        resetMember();
-                        toast(`已新增队员「${name}」`, 'ok', 1600);
-                        await acceptSnapshot(result, seq);
-                    }, 'primary', 'check'),
-                ),
-            )
-            : null;
-
         function setting(m, key, title, choices) {
             const value = m[key];
             if (value && !Object.hasOwn(choices, value)) choices[value] = value;
@@ -620,7 +618,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                 button('新增队员', () => { showAddMember = !showAddMember; renderRoster(cachedTeamData);
                     bodyEl.querySelector('[name=memberName]')?.focus(); }, '', 'plus'),
             ),
-            addMemberBox,
+            showAddMember && memberForm(),
             h('div', { class: 'tw-roster', 'data-count': members.length }, ...members.map(m => {
                 const [stTxt, stCls] = MEMBER_STATUS[m.status] || MEMBER_STATUS.idle;
                 return h('div', { class: 'tw-member' },
@@ -876,7 +874,7 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
 
     function onLayout() {
         view.collapsed = compact.matches;
-        if (activeTab === 'board' && cachedTeamData) renderBoard(cachedTeamData);
+        if (activeTab === 'board' && cachedTeamData?.team?.tasks) renderBoard(cachedTeamData);
     }
     compact.addEventListener('change', onLayout);
     const modalRoot = h('div', { class: 'tw-modal' }, tabBar, bodyEl);

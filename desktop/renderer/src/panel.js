@@ -1815,7 +1815,7 @@ export class Panel {
             this.opsCockpit = createOpsCockpit({
                 onContext: () => this.hooks?.openContext?.(),
                 onArch: () => this.hooks?.openArch?.(),
-                onTeam: () => this.hooks?.openTeam?.('board'),
+                onTeam: (tab = 'board') => this.hooks?.openTeam?.(tab),
                 onTrajectory: () => this.hooks?.openTeam?.('trajectory'),
             });
             this.tasksOps = h('div', { class: 'tasks-ops-slot' }, this.opsCockpit.el);
@@ -2301,6 +2301,8 @@ export class Panel {
             ts?.active && ts.total > 0 ? h('div', { class: 'tw-progress' }, h('div', { class: 'tw-progress-fill', style: `width:${ts.progressPct || 0}%` })) : null,
             h('div', { class: 'panel-team-dock-actions' },
                 this.hooks?.openTeam ? h('button', { class: 'btn sm primary', onclick: () => this.hooks.openTeam('board') }, icon('layers'), ts?.active ? 'DAG 任务板' : '组建团队') : null,
+                ts?.review ? h('button', { class: 'btn sm', onclick: () => this.hooks?.openTeam?.('deliveries') },
+                    icon('shield-check'), `复核 ${ts.review} 项`) : null,
                 dispatchable ? h('button', { class: 'btn sm', onclick: async () => { try { const result = await call('team.dispatchReady', v.sid); toast(`已通知队长派发 ${result.count} 项任务`); } catch (e) { errorToast(e); } } }, icon('play'), `派发 (${dispatchable})`) : null,
                 dispatchable && !ts?.autoAdvance ? h('button', { class: 'btn sm', title: '开启全自动多波次推进并立即开始执行全部 DAG 波次', onclick: async () => { try { await call('team.dispatchReady', v.sid, { autoAdvance: true }); toast('已启动全自动多波次推进'); } catch (e) { errorToast(e); } } }, icon('refresh'), '全自动') : null,
                 ts?.autoAdvance ? h('button', { class: 'btn sm ghost', onclick: async () => { try { await call('team.setAutoAdvance', v.sid, false); toast('已停止全自动波次推进'); } catch (e) { errorToast(e); } } }, '停自动') : null,

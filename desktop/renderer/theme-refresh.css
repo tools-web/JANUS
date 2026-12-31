@@ -34,23 +34,11 @@
 }
 
 /* ---------- 令牌：深色（炭灰石板色，柔和层次） ---------- */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-dark="0"]) {
-    --bg: #131417; --side: #0f1013; --surface: #191b1f; --raised: #202228; --sunken: #101114;
-    --hover: rgba(255, 255, 255, 0.045); --active: rgba(255, 255, 255, 0.08); --bubble: #1e2026;
-    --ink: #eceef2; --ink-2: #cfd3dc; --muted: #a6acb9; --faint: #a1a7b5;
-    --line: rgba(255, 255, 255, 0.075); --line-strong: rgba(255, 255, 255, 0.135); --line-soft: rgba(255, 255, 255, 0.048);
-    --side-ink: #bfc4cf; --glass: rgba(25, 27, 31, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-    --accent: #3cb88a; --accent-ink: #62d4a7; --accent-soft: rgba(60, 184, 138, 0.12); --on-accent: #061912;
-    --primary: #eceef2; --on-primary: #111215;
-    --amber-soft: rgba(227, 165, 74, 0.14); --red-soft: rgba(239, 122, 102, 0.14);
-    --code-bg: #101216;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.35);
-    --shadow-input: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 32px rgba(0, 0, 0, 0.36);
-    --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07);
-    --scrim: rgba(0, 0, 0, 0.62); --sel: rgba(60, 184, 138, 0.28); --hl-com: #7a8190;
-  }
+:root[data-dark="1"] {
+  --accent: #3cb88a; --accent-ink: #62d4a7; --accent-soft: rgba(60, 184, 138, 0.12); --on-accent: #061912;
+  --amber-soft: rgba(227, 165, 74, 0.14); --red-soft: rgba(239, 122, 102, 0.14);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --scrim: rgba(0, 0, 0, 0.62); --sel: rgba(60, 184, 138, 0.28); --hl-com: #7a8190;
 }
 
 /* ---------- 侧栏：更窄、更密 ---------- */

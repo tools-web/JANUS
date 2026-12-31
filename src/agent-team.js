@@ -764,7 +764,7 @@ export class AgentTeam {
         if (!task) throw new Error(`找不到任务 "${taskId}"`);
         if (expectedVersion && typeof expectedVersion === 'object') {
             const { teamId, version, reviewId } = expectedVersion;
-            if (teamId !== this.state.teamId || reviewId !== task.reviewId || !Number.isInteger(version))
+            if (!this.active || teamId !== this.state.teamId || reviewId !== task.reviewId || !Number.isInteger(version))
                 throw Object.assign(new Error('团队或交付内容已更换，请刷新后再复核'), { code: 'CAS_CONFLICT' });
             expectedVersion = version;
         }

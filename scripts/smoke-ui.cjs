@@ -12,6 +12,7 @@ if (process.env.JANUS_SMOKE_APP_ROOT && !packaged) throw new Error('Expected an 
 const theme = process.argv.includes('--dark') ? 'dark' : 'light';
 const captures = process.argv.includes('--screenshots');
 const measure = process.argv.includes('--measure-board');
+const deliveries = process.argv.includes('--deliveries');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'janus-ui-'));
 const home = path.join(temp, 'home'), project = path.join(temp, 'Atlas');
 const env = { SOLO_HOME: home, SOLO_PREVIEW_PROFILE: '1', SOLO_NO_AUDIT: '1' };
@@ -65,9 +66,10 @@ async function measureBoard(app, page) {
         const { currentView } = await import('./src/state.js');
         const { openTeamWorkbenchModal } = await import('./src/team-workbench-modal.js');
         const sid = currentView().sid, samples = [];
-        for (let i = -2; i < 9; i++) {
+        // The old client ignores the extra arguments. Force a full read before measuring each reopen.
+        for (let i = -2; i < 9; i++) for (const fresh of [true, false]) {
             const before = performance.now();
-            const { team } = await call('team.get', sid);
+            const { team } = await call('team.get', sid, 'board');
             const ipcMs = performance.now() - before;
             if (team?.tasks?.length !== 512 || team.tasks.at(-1).title !== 'Check component 511' ||
                 team.stats.ready !== 128 || team.dag.criticalPathDepth !== 4 || document.querySelector('.tw-modal'))
@@ -86,12 +88,12 @@ async function measureBoard(app, page) {
                     clearTimeout(timer);
                     if (!card.textContent.includes('Check component 0') || !rect.height || !rect.width ||
                         rect.top >= innerHeight || rect.bottom <= 0) return reject(Error('Cannot locate first task'));
-                    resolve({ ipcMs, initialY, layoutMs, locateMs, cards: document.querySelectorAll('.tw-task').length,
+                    resolve({ fresh, ipcMs, initialY, layoutMs, locateMs, cards: document.querySelectorAll('.tw-task').length,
                         elements: document.querySelectorAll('.tw-modal *').length });
                 });
                 observer.observe(document.body, { childList: true, subtree: true });
                 const start = performance.now();
-                close = openTeamWorkbenchModal('board', { sid });
+                close = openTeamWorkbenchModal('board', { sid, fresh });
             });
             if (i >= 0) samples.push(sample);
             close();
@@ -103,6 +105,7 @@ async function measureBoard(app, page) {
 
 async function check() {
     seed();
+    if (deliveries) await require('./smoke-deliveries.cjs').seed(home);
     if (measure) {
         process.env.SOLO_HOME = home;
         process.env.SOLO_NO_AUDIT = '1';
@@ -121,12 +124,18 @@ async function check() {
         p.on('pageerror', error => errors.push(error.message));
         // Playwright's screenshot can wait forever for a hidden Chromium frame.
         async function capture(label) {
+            const hasFixtureIdentity = await p.evaluate(() => document.querySelector('.rail-avatar')?.textContent === 'AL');
+            assert.ok(hasFixtureIdentity, 'Never capture the system account');
+            await p.waitForTimeout(180);
             const pixels = await app.evaluate(async ({ BrowserWindow }) => {
                 const wc = BrowserWindow.getAllWindows()[0].webContents;
                 wc.setBackgroundThrottling(false);
+                const grab = () => wc.capturePage(undefined, { stayHidden: true, stayAwake: true });
+                // Hidden windows may serve the previous frame on the first request.
+                await grab();
                 wc.invalidate();
-                await new Promise(resolve => setTimeout(resolve, 280));
-                const image = await wc.capturePage(undefined, { stayHidden: true, stayAwake: true });
+                await new Promise(resolve => setTimeout(resolve, 320));
+                const image = await grab();
                 return image.toPNG({ scaleFactor: 1 }).toString('base64');
             });
             assert.ok(pixels.length > 1000);
@@ -138,10 +147,56 @@ async function check() {
         const profile = await p.evaluate(async () => (await import('./src/state.js')).S.boot.dataDir);
         assert.equal(path.resolve(profile), path.resolve(home));
         assert.equal(await p.locator('.start-row[data-session]').count(), 4);
+        // Apply fixture identity before the first compositor resize.
+        await p.evaluate(async () => {
+            const { S } = await import('./src/state.js');
+            S.boot.user = 'Alex';
+            const greeting = document.querySelector('.start-head h1');
+            greeting.textContent = greeting.textContent.split('，')[0] + '，Alex';
+            document.querySelector('.rail-avatar').textContent = 'AL';
+            document.querySelector('.start-compose textarea').focus();
+        });
+        await app.evaluate(({ BrowserWindow }) => {
+            const win = BrowserWindow.getAllWindows()[0];
+            win.webContents.setBackgroundThrottling(false);
+            win.unmaximize();
+            win.setMinimumSize(400, 400);
+        });
+        const palette = await p.evaluate(() => {
+            const root = document.documentElement, initial = root.dataset.dark;
+            const bg = () => getComputedStyle(root).getPropertyValue('--bg').trim();
+            const actual = bg();
+            root.dataset.dark = '0';
+            const light = bg();
+            root.dataset.dark = '1';
+            const dark = bg();
+            root.dataset.dark = initial;
+            return { initial, actual, light, dark, media: matchMedia('(prefers-color-scheme: dark)').matches };
+        });
+        assert.equal(palette.initial, theme === 'dark' ? '1' : '0');
+        assert.notEqual(palette.light, palette.dark, JSON.stringify(palette));
+        assert.equal(palette.actual, palette[theme]);
+        assert.equal(palette.dark, '#090b12', JSON.stringify(palette));
+        if (process.argv.includes('--theme')) { console.log(palette); return; }
         if (measure) {
             const report = await measureBoard(app, p);
             assert.deepEqual(errors, []);
             console.log(JSON.stringify(report));
+            return;
+        }
+        const action = (name, ...args) => p.evaluate(async ([name, args]) => {
+            const { call } = await import('./src/api.js');
+            const { currentView } = await import('./src/state.js');
+            return call('team.' + name, currentView().sid, ...args);
+        }, [name, args]);
+        const resize = async (w, h) => {
+            await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [w, h]);
+            await p.waitForFunction(w => Math.abs(innerWidth - w) < 4, w, { polling: 50 });
+            await p.waitForTimeout(360);
+        };
+        if (deliveries) {
+            await require('./smoke-deliveries.cjs').check({ p, action, resize, capture: captures ? capture : async () => {} });
+            assert.deepEqual(errors, []);
             return;
         }
         const clipped = await p.evaluate(async () => {
@@ -180,25 +235,8 @@ async function check() {
             return problems.slice(0, 12);
         });
         assert.deepEqual(clipped, []);
-        // Apply fixture identity before the first compositor resize.
-        await p.evaluate(async () => {
-            const { S } = await import('./src/state.js');
-            S.boot.user = 'Alex';
-            const greeting = document.querySelector('.start-head h1');
-            greeting.textContent = greeting.textContent.split('，')[0] + '，Alex';
-            document.querySelector('.rail-avatar').textContent = 'AL';
-            document.querySelector('.start-compose textarea').focus();
-        });
         for (const [width, height] of [[1440, 920], [1024, 760], [720, 760], [540, 720], [1280, 850]]) {
-            await app.evaluate(({ BrowserWindow }, [w, h]) => {
-                const win = BrowserWindow.getAllWindows()[0];
-                win.webContents.setBackgroundThrottling(false);
-                win.unmaximize();
-                win.setMinimumSize(400, 400);
-                win.setContentSize(w, h);
-            }, [width, height]);
-            await p.waitForFunction(w => Math.abs(innerWidth - w) < 4, width, { polling: 50 });
-            await p.waitForTimeout(320);
+            await resize(width, height);
             const measured = await p.evaluate(() => {
                 const box = selector => document.querySelector(selector);
                 const bounds = selector => box(selector).getBoundingClientRect();
@@ -274,6 +312,8 @@ async function check() {
                 const passed = gate !== 'failed';
                 state.agentOps.specOracle = {
                     revision: gate === 'unverified' ? 3 : 2, oracleTotal: 3, oraclePassed: passed ? 2 : 1,
+                    staleChecks: gate === 'unverified' ? 2 : 0,
+                    passedChecks: gate === 'passed' ? ['types', 'test'] : gate === 'failed' ? ['types'] : [],
                     pendingChecks: passed ? 0 : 1, recentChecks: [
                         { check: 'test', at: Date.now(), revision: 2, passed },
                         { check: 'types', at: Date.now() - 6000, revision: 2, passed: true },
@@ -293,6 +333,7 @@ async function check() {
         await replay('passed');
         await toggle.click();
         assert.match(await evidence.innerText(), /验收通过/);
+        assert.match(await p.locator('.oc-history').innerText(), /当前通过.*类型检查.*测试/);
         assert.match(await rows.first().textContent(), /测试当前修改通过/);
         assert.match(await rows.last().textContent(), /测试此前版本失败/);
         assert.ok(await rows.evaluateAll(items => items.length === 3 && items.every(el => el.scrollWidth <= el.clientWidth + 1)));
@@ -304,18 +345,14 @@ async function check() {
             await capture('session');
         }
         await replay('unverified');
-        assert.match(await evidence.innerText(), /修改后尚未运行检查/);
+        assert.match(await evidence.innerText(), /2 项结果已过期/);
+        assert.doesNotMatch(await p.locator('.oc-history').innerText(), /当前通过/);
         assert.match(await rows.first().textContent(), /测试此前版本/);
-        const action = (name, ...args) => p.evaluate(async ([name, args]) => {
-            const { call } = await import('./src/api.js');
-            const { currentView } = await import('./src/state.js');
-            return call('team.' + name, currentView().sid, ...args);
-        }, [name, args]);
-        const resize = async (w, h) => {
-            await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [w, h]);
-            await p.waitForFunction(w => Math.abs(innerWidth - w) < 4, w, { polling: 50 });
-            await p.waitForTimeout(360);
-        };
+        if (process.argv.includes('--checks')) {
+            assert.deepEqual(errors, []);
+            console.log('OK: verification history, passing categories, stale checks and keyboard navigation');
+            return;
+        }
         const task = (id, title, role, file, blockedBy = [], priority = 'normal') =>
             ({ id, title, role, files: file ? [file] : [], blockedBy, priority });
         const board = {
@@ -394,6 +431,7 @@ async function check() {
         await confirm.waitFor({ state: 'hidden' });
         await card('T6').waitFor();
         await p.locator('.tw-tab').first().press('ArrowRight');
+        await p.getByRole('tab', { name: '交接复核' }).press('ArrowRight');
         const mail = p.locator('[name=mail]');
         await mail.fill('请先核对列表边界。');
         await action('sendMessage', { from: 'tester', to: 'captain', content: '已核对最后一屏' });
@@ -412,7 +450,7 @@ async function check() {
         assert.equal(await mail.inputValue(), '');
         await noClipping();
         if (captures) { await p.locator('.toast').last().waitFor({ state: 'detached' }); await resize(1390, 880); await capture('roster'); }
-        await p.locator('.tw-tab').nth(1).press('ArrowRight');
+        await p.getByRole('tab', { name: '队员与邮箱' }).press('ArrowRight');
         const firstSeq = p.locator('.tw-ev-seq').first();
         await firstSeq.waitFor();
         const latest = Number((await firstSeq.innerText()).slice(1));
@@ -439,7 +477,7 @@ async function check() {
         assert.equal(await firstSeq.innerText(), '#350');
         await resize(540, 680);
         await noClipping();
-        await p.locator('.tw-tab').nth(1).click();
+        await p.getByRole('tab', { name: '队员与邮箱' }).click();
         await effort.waitFor();
         assert.equal(await effort.inputValue(), 'xhigh');
         await noClipping();
