@@ -1,4 +1,4 @@
-// 2.11.0：Prompt Cache 分层断层根因追踪器与 TTL-Aware 空闲微压缩判定（零 LLM 调用，零原文留存）。
+// 2.11.0：Prompt Cache 分层断层根因追踪器与 TTL-Aware 空闲微压缩判定（零 LLM 调用，诊断快照不含原文）。
 //   model -> effort -> systemBase -> tools (逐工具指纹，精确定位增删改工具名) -> systemSuffix -> message prefix head -> TTL
 // 1. 每次请求前用 12 位 SHA-256 摘要对比上一轮，精确归因静默缓存击穿；
 // 2. 云端会话闲置超过 ephemeral cache TTL（默认 5m，可配置 '1h'）时，上游缓存已自然失效，
@@ -40,63 +40,83 @@ function fingerprintTools(tools = []) {
     return { hash: h.digest('hex').slice(0, 12), map };
 }
 
-function diffToolMaps(prevMap, nextMap) {
-    const added = [];
-    const removed = [];
-    const changed = [];
-    for (const [k, v] of nextMap) {
-        if (!prevMap.has(k))
-            added.push(k);
-        else if (prevMap.get(k) !== v)
-            changed.push(k);
+function diffToolMaps(prev, next) {
+    const added = [], removed = [], changed = [];
+    for (const [name, hash] of next) {
+        if (!prev.has(name)) added.push(name);
+        else if (prev.get(name) !== hash) changed.push(name);
     }
-    for (const k of prevMap.keys()) {
-        if (!nextMap.has(k))
-            removed.push(k);
-    }
-    let reordered = false;
-    if (!added.length && !removed.length && !changed.length && prevMap.size === nextMap.size) {
-        const prevKeys = [...prevMap.keys()];
-        const nextKeys = [...nextMap.keys()];
-        reordered = prevKeys.some((k, idx) => k !== nextKeys[idx]);
-    }
+    for (const name of prev.keys()) if (!next.has(name)) removed.push(name);
     const parts = [];
-    if (added.length)
-        parts.push(`+${added.slice(0, 4).join(',')}${added.length > 4 ? `…(${added.length})` : ''}`);
-    if (removed.length)
-        parts.push(`-${removed.slice(0, 4).join(',')}${removed.length > 4 ? `…(${removed.length})` : ''}`);
-    if (changed.length)
-        parts.push(`~${changed.slice(0, 4).join(',')}${changed.length > 4 ? `…(${changed.length})` : ''}`);
-    if (reordered)
-        parts.push('reordered');
-    return { added, removed, changed, reordered, text: parts.join(' ') };
+    for (const [tag, list] of [['+', added], ['-', removed], ['~', changed]]) {
+        if (list.length) parts.push(tag + list.slice(0, 4).join(',') + (list.length > 4 ? '…(' + list.length + ')' : ''));
+    }
+    const order = prev.keys();
+    const reordered = !parts.length && Array.from(next.keys()).some(key => key !== order.next().value);
+    if (reordered) parts.push('reordered');
+    return { reordered, text: parts.join(' ') };
 }
 
-// Compare one vector of per-message digests. Large strings (images, long
-// observations) are immutable. Reuse a digest only while the original owner
-// and value match. Keep references weakly keyed for one pass, never in a
-// snapshot, event, or persistent store. In-place nested edits remain visible.
+// Keep one weakly keyed generation outside all snapshots. Compare primitive
+// values, keys, order and nesting, since identity misses in-place edits.
+const MAX_FIELDS = 64;
+function digestLongString(key, value) {
+    if (typeof value !== 'string') return value;
+    if (value.length >= 4096) return '\0' + value.length + ':' + shortHash(value);
+    return value.startsWith('\0') ? '\0' + value : value;
+}
+
+const OPEN_LIST = Symbol(), OPEN_RECORD = Symbol(), END = Symbol();
 function fingerprintMessages(messages, previous, next) {
-    function field(key, value) {
-        if (typeof value !== 'string') return value;
-        if (value.length < 4096) return value.startsWith('\0') ? '\0' + value : value;
-        const cached = previous.get(this);
-        const entry = cached?.value === value ? cached : { value, hash: shortHash(value) };
-        next.set(this, entry);
-        return `\0${value.length}:${entry.hash}`;
-    }
-    // Keep JSON's fast path for ordinary messages. Large strings and the
-    // reserved marker take the replacer path even in nested tool results.
-    function special(v) {
-        if (typeof v === 'string') return v.length >= 4096 || v.startsWith('\0');
-        if (Array.isArray(v)) return v.some(special);
-        if (v && typeof v === 'object') for (const k in v) if (special(v[k])) return true;
-        return false;
+    // Limit both deep records and total retained fields. Use plain serialization
+    // for larger/custom data. The scratch vector is shared for just this pass.
+    let budget = 192 * 1024, count, special;
+    const fields = [];
+    function collect(value) {
+        if (count >= MAX_FIELDS) return false;
+        if (value == null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') {
+            if (typeof value === 'string' && (value.length >= 4096 || value.startsWith('\0'))) special = true;
+            fields[count++] = value;
+            return true;
+        }
+        if (typeof value !== 'object' || typeof value.toJSON === 'function') return false;
+        if (Array.isArray(value)) {
+            fields[count++] = OPEN_LIST;
+            for (let i = 0; i < value.length; i++) if (!collect(value[i])) return false;
+        } else {
+            const proto = Object.getPrototypeOf(value);
+            if (proto !== Object.prototype && proto !== null) return false;
+            fields[count++] = OPEN_RECORD;
+            for (const key in value) if (Object.hasOwn(value, key)) {
+                fields[count++] = key;
+                if (!collect(value[key])) return false;
+            }
+        }
+        fields[count++] = END;
+        return true;
     }
     return messages.map(m => {
-        const content = m?.content;
-        const payload = [m?.role, m?.kind, typeof content === 'string' ? field.call(m, '', content) : content];
-        return shortHash(JSON.stringify(payload, typeof content === 'object' && special(content) ? field : undefined));
+        const { role, kind, content } = m ?? {};
+        count = 0;
+        special = false;
+        const simple = m && typeof m === 'object'
+            && collect(role) && collect(kind) && collect(content) && count <= MAX_FIELDS;
+        const small = simple && count <= budget;
+        if (small) {
+            budget -= count;
+            const old = previous.get(m);
+            if (old?.fields.length === count) {
+                let i = 0;
+                while (i < count && old.fields[i] === fields[i]) i++;
+                if (i === count) {
+                    next.set(m, old);
+                    return old.hash;
+                }
+            }
+        }
+        const hash = shortHash(JSON.stringify([role, kind, content], simple && !special ? undefined : digestLongString));
+        if (small) next.set(m, { fields: fields.slice(0, count), hash });
+        return hash;
     });
 }
 
@@ -118,7 +138,7 @@ export function describeCacheCauses(causes = [], details = []) {
 }
 
 export class PromptCacheTracker {
-    #largeFields = new WeakMap();
+    #messageFields = new WeakMap();
     prev = null;
     lastResponseAt = 0;
     lastCacheRead = 0;
@@ -154,8 +174,8 @@ export class PromptCacheTracker {
         this.ttlMs = ttl;
         const msgArr = Array.isArray(messages) ? messages : [];
         const next = new WeakMap();
-        const msgHashes = fingerprintMessages(msgArr, this.#largeFields, next);
-        this.#largeFields = next;
+        const msgHashes = fingerprintMessages(msgArr, this.#messageFields, next);
+        this.#messageFields = next;
         const tf = fingerprintTools(tools);
         const snap = {
             model: String(model || ''),

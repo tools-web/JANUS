@@ -474,3 +474,35 @@ test('trajectory replay waits for successful results on the current revision, in
     assert.deepEqual(replay(check, done('t')), []);
     assert.deepEqual(analyzeSessionTrajectory({ messages: [edit, done('e', { is_error: true })] }).tools.unverifiedEdits, []);
 });
+
+test('warm cache diagnostics match fresh serialization across structural, metadata, and nested edits', () => {
+    const tracker = new PromptCacheTracker();
+    let dynamic = 0;
+    const body = { a: ['x', { text: 'private-payload', size: 2 }], b: 'foo' };
+    const messages = [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: [{ type: 'tool_use', name: 'Write', input: body }] },
+        { role: 'user', content: [{ toJSON: () => ({ dynamic }) }] },
+        { role: 'user', content: [{ type: 'tool_result', content: Array.from({ length: 200 }, (_, i) => i) }] },
+    ];
+    const measure = (index = -1) => {
+        const pending = tracker.beforeRequest({ messages });
+        assert.equal(pending.firstDivergedIndex, index);
+        assert.deepEqual(pending.snap.msgHashes, new PromptCacheTracker().beforeRequest({ messages }).snap.msgHashes);
+        assert.doesNotMatch(JSON.stringify([tracker, pending]), /private-payload/);
+        tracker.afterResponse({ cacheRead: 2048 }, pending);
+    };
+    measure();
+    messages[0].content = ['a']; measure(0);
+    messages[0].role = 'assistant'; measure(0);
+    messages[0].kind = 'team'; measure(0);
+    const saved = body.a;
+    delete body.a; body.a = saved; measure(1);
+    body.a = { 0: 'x', 1: saved[1] }; measure(1);
+    body.a = [saved, []]; measure(1);
+    body.a = [[...saved, []]]; measure(1);
+    saved[1].size++; measure(1);
+    dynamic++; measure(2);
+    messages[3].content[0].content[156] = -1; measure(3);
+    messages[0] = structuredClone(messages[0]); measure();
+});
