@@ -2386,19 +2386,6 @@ export class Manager {
         action(team);
         return team.snapshot();
     }
-    addTeamTask(id, task) { return this.changeTeam(id, t => t.addTask(task)); }
-    updateTeamTask(id, taskId, patch, expectedVersion) {
-        return this.changeTeam(id, t => t.updateTask(taskId, patch, { expectedVersion }));
-    }
-    claimTeamTask(id, taskId, owner, version) {
-        return this.changeTeam(id, t => t.claimTask(taskId, owner, version));
-    }
-    submitTeamReview(id, taskId, opts) { return this.changeTeam(id, t => t.submitForReview(taskId, opts)); }
-    rejectTeamTask(id, taskId, opts) { return this.changeTeam(id, t => t.rejectTask(taskId, opts)); }
-    retryTeamTask(id, taskId, opts) { return this.changeTeam(id, t => t.retryTask(taskId, opts)); }
-    deleteTeamTask(id, taskId, version) { return this.changeTeam(id, t => t.deleteTask(taskId, version)); }
-    addTeamMember(id, member) { return this.changeTeam(id, t => t.addMember(member)); }
-
     async completeTeamTask(id, taskId, opts = {}) {
         const { agent: { team } } = await this.ensure(id);
         const { newlyUnblocked } = team.completeTask(taskId, opts);

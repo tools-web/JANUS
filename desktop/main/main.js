@@ -880,6 +880,13 @@ async function start() {
         wfListCache.set(key, { at: now, list });
         return list;
     };
+    // Keep the wire arity explicit even when the target has private optional arguments.
+    // Only the functions listed here can be forwarded. Receiver names never come from IPC.
+    const forward = (count, method) => (...args) => {
+        args.length = count;
+        return method.apply(manager, args);
+    };
+    const changeTeam = update => (id, ...args) => manager.changeTeam(id, team => update(team, ...args));
     const api = {
         'session.visible': sid => {
             if (sid !== null && (typeof sid !== 'string' || !sid || sid.length > 1024)) throw new Error('无效会话位置');
@@ -1017,7 +1024,7 @@ async function start() {
             lastOpenedSession = id;
             return manager.open(id);
         },
-        'session.markPreview': mark => manager.previewMark(mark),
+        'session.markPreview': forward(1, manager.previewMark),
         'session.peek': id => {
             lastOpenedSession = id;
             return manager.peek(id);
@@ -1195,11 +1202,11 @@ async function start() {
         'ocr.review.list': id => manager.ocrReview(id, 'list'),
         'ocr.review.read': (id, input) => manager.ocrReview(id, 'read', input),
         'ocr.review.save': (id, input) => manager.ocrReview(id, 'save', input),
-        'session.rename': (id, title) => manager.rename(id, title),
+        'session.rename': forward(2, manager.rename),
         'session.remove': (id, revision = '') => held.removeSession(id, revision, () => manager.remove(id)),
-        'session.archive': (id, on) => manager.archive(id, on),
-        'session.pin': (id, on) => manager.pin(id, on),
-        'session.fork': (id, ts) => manager.fork(id, ts),
+        'session.archive': forward(2, manager.archive),
+        'session.pin': forward(2, manager.pin),
+        'session.fork': forward(2, manager.fork),
         'session.export': async (id) => {
             const md = await manager.exportMarkdown(id);
             const r = await dialog.showSaveDialog(win, {
@@ -1488,8 +1495,8 @@ async function start() {
             fs.writeFileSync(indexPath, Buffer.from(indexMd, 'utf8'));
             return { dir: outDir, indexPath, count: written.length, files: written };
         },
-        'session.markdown': id => manager.exportMarkdown(id),
-        'session.search': q => manager.search(q),
+        'session.markdown': forward(1, manager.exportMarkdown),
+        'session.search': forward(1, manager.search),
         'chat.send': async (id, text, atts) => {
             // 内置提示词命令（/review、/commit、/init）、自定义命令、点名使用的 Skill（/名字、$名字）在这里展开；
             // 界面上显示用户原本输入的内容
@@ -1544,44 +1551,44 @@ async function start() {
         // 运行中插话：/命令 和 Skill 不在这里展开（它们是新的一轮任务），交给界面按普通消息排队
         'chat.steer': (id, text, atts) => (/^[/$][\w.-]+/.test(text) ? false : manager.steer(id, text, atts)),
         'chat.stop': (id, force) => manager.stop(id, { force: Boolean(force) }),
-        'chat.stopAgent': (id, callId) => manager.stopAgent(id, callId),
-        'chat.stopBackground': id => manager.stopBackgroundAll(id),
-        'subagent.list': id => manager.listSubagents(id),
-        'subagent.history': (id, ref, fallback) => manager.subagentHistory(id, ref, fallback),
-        'subagent.send': (id, ref, text, opts) => manager.chatSubagent(id, ref, text, opts),
-        'subagent.stop': (id, ref) => manager.stopAgent(id, ref),
-        'subagent.sync': (id, ref, mode, fallback) => manager.syncSubagent(id, ref, mode, fallback),
-        'subagent.syncAll': (id, mode) => manager.syncAllSubagents(id, mode),
-        'subagent.markdown': (id, ref, fallback) => manager.subagentMarkdown(id, ref, fallback),
+        'chat.stopAgent': forward(2, manager.stopAgent),
+        'chat.stopBackground': forward(1, manager.stopBackgroundAll),
+        'subagent.list': forward(1, manager.listSubagents),
+        'subagent.history': forward(3, manager.subagentHistory),
+        'subagent.send': forward(4, manager.chatSubagent),
+        'subagent.stop': forward(2, manager.stopAgent),
+        'subagent.sync': forward(4, manager.syncSubagent),
+        'subagent.syncAll': forward(2, manager.syncAllSubagents),
+        'subagent.markdown': forward(3, manager.subagentMarkdown),
         'team.presets': () => TEAM_PRESETS,
-        'team.templates': () => manager.listTeamTemplates(),
-        'team.saveTemplate': (id, opts) => manager.saveTeamTemplate(id, opts),
-        'team.deleteTemplate': tplId => manager.deleteTeamTemplate(tplId),
-        'team.get': (id, tab, revision) => manager.getTeam(id, tab, revision),
-        'team.create': (id, opts) => manager.createTeam(id, opts),
-        'team.addTask': (id, task) => manager.addTeamTask(id, task),
-        'team.updateTask': (id, taskId, patch, expectedVersion) => manager.updateTeamTask(id, taskId, patch, expectedVersion),
-        'team.claimTask': (id, taskId, owner, expectedVersion) => manager.claimTeamTask(id, taskId, owner, expectedVersion),
-        'team.submitReview': (id, taskId, opts) => manager.submitTeamReview(id, taskId, opts),
-        'team.completeTask': (id, taskId, opts) => manager.completeTeamTask(id, taskId, opts),
-        'team.rejectTask': (id, taskId, opts) => manager.rejectTeamTask(id, taskId, opts),
-        'team.retryTask': (id, taskId, opts) => manager.retryTeamTask(id, taskId, opts),
-        'team.deleteTask': (id, taskId, version) => manager.deleteTeamTask(id, taskId, version),
-        'team.addMember': (id, member) => manager.addTeamMember(id, member),
-        'team.updateMember': (id, memberId, patch) => manager.updateTeamMember(id, memberId, patch),
-        'team.exportReport': id => manager.exportTeamReport(id),
-        'team.sendMessage': (id, msg) => manager.sendTeamMessage(id, msg),
-        'team.setAutoAdvance': (id, enabled, opts) => manager.setTeamAutoAdvance(id, enabled, opts),
-        'team.planAndRun': (id, opts) => manager.planAndRunTeam(id, opts),
-        'team.dispatchReady': (id, opts) => manager.dispatchReadyTeamTasks(id, opts),
-        'team.dissolve': (id, reason) => manager.dissolveTeam(id, reason),
-        'trajectory.query': (id, filter) => manager.queryTrajectory(id, filter),
-        'trajectory.export': (id, format) => manager.exportTrajectory(id, format),
-        'trajectory.togglePlugin': (id, pluginId, enabled) => manager.toggleHarnessPlugin(id, pluginId, enabled),
-        'trajectory.forkTurn': (id, turnIndex) => manager.forkFromTurn(id, turnIndex),
-        'ralph.start': (id, opts) => manager.startRalph(id, opts),
-        'ralph.stop': (id, reason) => manager.stopRalph(id, reason),
-        'session.deliverables': id => manager.sessionDeliverables(id),
+        'team.templates': forward(0, manager.listTeamTemplates),
+        'team.saveTemplate': forward(2, manager.saveTeamTemplate),
+        'team.deleteTemplate': forward(1, manager.deleteTeamTemplate),
+        'team.get': forward(3, manager.getTeam),
+        'team.create': forward(2, manager.createTeam),
+        'team.addTask': changeTeam((team, task) => team.addTask(task)),
+        'team.updateTask': changeTeam((team, taskId, patch, expectedVersion) => team.updateTask(taskId, patch, { expectedVersion })),
+        'team.claimTask': changeTeam((team, taskId, owner, expectedVersion) => team.claimTask(taskId, owner, expectedVersion)),
+        'team.submitReview': changeTeam((team, taskId, opts) => team.submitForReview(taskId, opts)),
+        'team.completeTask': forward(3, manager.completeTeamTask),
+        'team.rejectTask': changeTeam((team, taskId, opts) => team.rejectTask(taskId, opts)),
+        'team.retryTask': changeTeam((team, taskId, opts) => team.retryTask(taskId, opts)),
+        'team.deleteTask': changeTeam((team, taskId, version) => team.deleteTask(taskId, version)),
+        'team.addMember': changeTeam((team, member) => team.addMember(member)),
+        'team.updateMember': forward(3, manager.updateTeamMember),
+        'team.exportReport': forward(1, manager.exportTeamReport),
+        'team.sendMessage': forward(2, manager.sendTeamMessage),
+        'team.setAutoAdvance': forward(3, manager.setTeamAutoAdvance),
+        'team.planAndRun': forward(2, manager.planAndRunTeam),
+        'team.dispatchReady': forward(2, manager.dispatchReadyTeamTasks),
+        'team.dissolve': forward(2, manager.dissolveTeam),
+        'trajectory.query': forward(2, manager.queryTrajectory),
+        'trajectory.export': forward(2, manager.exportTrajectory),
+        'trajectory.togglePlugin': forward(3, manager.toggleHarnessPlugin),
+        'trajectory.forkTurn': forward(2, manager.forkFromTurn),
+        'ralph.start': forward(2, manager.startRalph),
+        'ralph.stop': forward(2, manager.stopRalph),
+        'session.deliverables': forward(1, manager.sessionDeliverables),
         'session.interrupted': ({ cwd = '', maxAgeHours = 72, limit = 6 } = {}) => {
             const safeHours = Math.max(1, Math.min(720, Number(maxAgeHours) || 72));
             const safeLimit = Math.max(1, Math.min(12, Math.floor(Number(limit) || 6)));
@@ -1653,27 +1660,27 @@ async function start() {
             const dir = memoryDir(parsed.cwd);
             return { removed: removeInstinct(dir, String(id || '')) };
         },
-        'chat.permission': (id, pid, answer) => manager.answerPermission(id, pid, answer),
-        'chat.answer': (id, qid, text) => manager.answerQuestion(id, qid, text),
+        'chat.permission': forward(3, manager.answerPermission),
+        'chat.answer': forward(3, manager.answerQuestion),
         // 0.99.7：你碰了提问卡片 → 这一次不再自动继续
-        'chat.questionSnooze': (id, qid) => manager.snoozeQuestion(id, qid),
+        'chat.questionSnooze': forward(2, manager.snoozeQuestion),
         // 0.99.9：发送前润色草稿（id 为空 = 首页还没开会话）
-        'chat.enhance': (id, text, loc) => manager.enhancePrompt(id, text, loc),
-        'chat.enhanceCancel': (id, loc) => manager.cancelEnhance(id, loc),
-        'chat.rewind': (id, ts, restore) => manager.rewind(id, ts, restore),
-        'chat.compact': (id, focus) => manager.compact(id, focus),
-        'chat.pruneTools': id => manager.pruneTools(id),
-        'chat.continueNew': (id, focus) => manager.continueInNewSession(id, focus),
-        'chat.learn': (id, name) => manager.learn(id, name),
-        'chat.context': id => manager.contextInfo(id),
-        'chat.compactTo': (id, ts) => manager.compactTo(id, ts),
-        'chat.goal': (id, goal) => manager.setGoal(id, goal),
-        'chat.approvePlan': (id, itemId, mode) => manager.approvePlan(id, itemId, mode),
-        'chat.revisePlan': (id, itemId) => manager.revisePlan(id, itemId),
-        'chat.options': (id, o) => manager.setOptions(id, o),
-        'chat.changes': id => manager.changes(id),
-        'chat.revertFile': (id, file) => manager.revertFile(id, file),
-        'chat.retry': id => manager.retry(id),
+        'chat.enhance': forward(3, manager.enhancePrompt),
+        'chat.enhanceCancel': forward(2, manager.cancelEnhance),
+        'chat.rewind': forward(3, manager.rewind),
+        'chat.compact': forward(2, manager.compact),
+        'chat.pruneTools': forward(1, manager.pruneTools),
+        'chat.continueNew': forward(2, manager.continueInNewSession),
+        'chat.learn': forward(2, manager.learn),
+        'chat.context': forward(1, manager.contextInfo),
+        'chat.compactTo': forward(2, manager.compactTo),
+        'chat.goal': forward(2, manager.setGoal),
+        'chat.approvePlan': forward(3, manager.approvePlan),
+        'chat.revisePlan': forward(2, manager.revisePlan),
+        'chat.options': forward(2, manager.setOptions),
+        'chat.changes': forward(1, manager.changes),
+        'chat.revertFile': forward(2, manager.revertFile),
+        'chat.retry': forward(1, manager.retry),
         'git.status': loc => {
             const { host: h, cwd } = host(loc);
             return gitStatus(h, cwd);
@@ -1888,10 +1895,10 @@ async function start() {
             setPrefs(rememberProject(prefs, loc));
             return sid;
         },
-        'workflows.stop': sid => manager.stopWorkflow(sid),
-        'workflows.pauseAfterStep': (sid, expected, enabled) => manager.pauseAfterStep(sid, expected, enabled),
-        'workflows.endCheckpoint': (sid, expected) => manager.endCheckpoint(sid, expected),
-        'workflows.resume': (sid, opts) => manager.resumeWorkflow(sid, opts),
+        'workflows.stop': forward(1, manager.stopWorkflow),
+        'workflows.pauseAfterStep': forward(3, manager.pauseAfterStep),
+        'workflows.endCheckpoint': forward(2, manager.endCheckpoint),
+        'workflows.resume': forward(2, manager.resumeWorkflow),
         'skills.list': loc => listSkills(loc),
         'skills.create': (name, desc) => {
             const f = createSkill(name, desc);
