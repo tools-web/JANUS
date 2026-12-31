@@ -53,46 +53,34 @@ export const VERIFY_DEBT_THRESHOLD = 6;
 export const EXPLORE_STALL_THRESHOLD = 14;
 export const INDEPENDENT_REVIEW_FILE_THRESHOLD = 3;
 
+// A turn can attach advisories to its classification. Return a fresh record per call.
+function step(phase, kind, filePath = '') {
+    return { phase, kind, isVerify: phase === 'verify', isEdit: kind === 'edit',
+        isIndependentVerifier: kind === 'subagent_verify', filePath };
+}
+
 /** 确定性判定一次工具调用对应的执行状态机阶段 */
 export function classifyFlowTool(toolName, input = {}, result = {}) {
     const name = String(toolName ?? '').trim();
-    if (!name)
-        return { phase: 'explore', kind: 'other', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '' };
-    if (EDIT_TOOLS.has(name)) {
-        const fp = String(input?.file_path ?? input?.path ?? input?.notebook_path ?? '').trim();
-        return { phase: 'execute', kind: 'edit', isVerify: false, isEdit: true, isIndependentVerifier: false, filePath: fp };
-    }
-    if (VERIFY_TOOLS.has(name)) {
-        return { phase: 'verify', kind: 'verify', isVerify: true, isEdit: false, isIndependentVerifier: false, filePath: '' };
-    }
-    if (PLAN_TOOLS.has(name)) {
-        return { phase: 'plan', kind: 'plan', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '' };
-    }
-    if (EXPLORE_TOOLS.has(name)) {
-        return { phase: 'explore', kind: 'read', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '' };
-    }
+    if (!name) return step('explore', 'other');
+    if (EDIT_TOOLS.has(name)) return step('execute', 'edit', String(input?.file_path ?? input?.path ?? input?.notebook_path ?? '').trim());
+    if (VERIFY_TOOLS.has(name)) return step('verify', 'verify');
+    if (PLAN_TOOLS.has(name)) return step('plan', 'plan');
+    if (EXPLORE_TOOLS.has(name)) return step('explore', 'read');
     if (name === 'Task') {
         const sub = String(input?.subagent_type ?? input?.agent ?? '').trim();
-        if (VERIFIER_SUBAGENT_RE.test(sub)) {
-            return { phase: 'verify', kind: 'subagent_verify', isVerify: true, isEdit: false, isIndependentVerifier: true, filePath: '' };
-        }
-        if (EXPLORE_SUBAGENT_RE.test(sub)) {
-            return { phase: 'explore', kind: 'subagent_explore', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '' };
-        }
-        return { phase: 'execute', kind: 'subagent_exec', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '' };
+        if (VERIFIER_SUBAGENT_RE.test(sub)) return step('verify', 'subagent_verify');
+        if (EXPLORE_SUBAGENT_RE.test(sub)) return step('explore', 'subagent_explore');
+        return step('execute', 'subagent_exec');
     }
-    if (SHELL_TOOLS.has(name)) {
-        const cmd = String(input?.command ?? '').trim();
-        const check = !input.run_in_background && !result.background && !result.pending && checkType(cmd);
-        if (check) {
-            return { phase: 'verify', kind: 'shell_verify', check, isVerify: true, isEdit: false, isIndependentVerifier: false, filePath: '', command: cmd.slice(0, 140) };
-        }
-        if (READONLY_SHELL_RE.test(cmd)) {
-            return { phase: 'explore', kind: 'shell_read', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '', command: cmd.slice(0, 140) };
-        }
-        return { phase: 'execute', kind: 'shell_exec', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '', command: cmd.slice(0, 140) };
-    }
-    return { phase: 'execute', kind: 'tool', isVerify: false, isEdit: false, isIndependentVerifier: false, filePath: '' };
+    if (!SHELL_TOOLS.has(name)) return step('execute', 'tool');
+    const cmd = String(input?.command ?? '').trim();
+    const check = !input?.run_in_background && !result?.background && !result?.pending && checkType(cmd);
+    const action = check ? step('verify', 'shell_verify')
+        : READONLY_SHELL_RE.test(cmd) ? step('explore', 'shell_read') : step('execute', 'shell_exec');
+    if (check) action.check = check;
+    action.command = cmd.slice(0, 140);
+    return action;
 }
 
 export class AgentFlowMachine {

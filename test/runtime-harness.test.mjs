@@ -450,3 +450,27 @@ test('Studio receives only measured turn deltas on request and no raw usage hist
     assert.equal(recent().length, 20);
     assert.equal(Object.hasOwn(a.agentOpsSnapshot().budget, 'recentTokens'), false);
 });
+
+test('trajectory replay waits for successful results on the current revision, including archived calls', async () => {
+    const { analyzeSessionTrajectory } = await import('../src/trajectory-doctor.js');
+    const use = (id, name, input) => ({ role: 'assistant', content: [{ type: 'tool_use', id, name, input }] });
+    const done = (id, extra) => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done', ...extra }] });
+    const run = (command, id = 't', extra) => use(id, 'Bash', { command, ...extra });
+    const edit = use('e', 'Edit', { file_path: 'lib/pane.js' });
+    const check = run('npm test');
+    const replay = (...messages) => analyzeSessionTrajectory({ archived: [edit], messages: [done('e'), ...messages] }).tools.unverifiedEdits;
+    const owed = ['lib/pane.js'];
+    assert.deepEqual(replay(check), owed);
+    for (const props of [{ is_error: true }, { exitCode: 1 }, { content: 'Exit code 1' }, { pending: true }, { background: true }])
+        assert.deepEqual(replay(check, done('t', props)), owed);
+    for (const attempt of [run('echo npm test'), run('npm test --if-present'), run('npm test', 't', { run_in_background: true }),
+        use('t', 'Task', { subagent_type: 'reviewer' })])
+        assert.deepEqual(replay(attempt, done('t')), owed);
+    const failure = done('t', { is_error: true });
+    assert.deepEqual(replay(check, failure, run('npm run lint', 'l'), done('l')), owed);
+    assert.deepEqual(replay(check, failure, run('npm run test', 't2'), done('t2')), []);
+    assert.deepEqual(replay(check, use('m', 'MultiEdit', { file_path: 'lib/index.ts' }), done('m'), done('t')),
+        [...owed, 'lib/index.ts']);
+    assert.deepEqual(replay(check, done('t')), []);
+    assert.deepEqual(analyzeSessionTrajectory({ messages: [edit, done('e', { is_error: true })] }).tools.unverifiedEdits, []);
+});

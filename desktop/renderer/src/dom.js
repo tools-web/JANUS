@@ -129,7 +129,7 @@ const PATHS = {
 export function svg(tag, attrs, ...children) {
     const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
     for (const name in attrs) el.setAttribute(name, attrs[name]);
-    if (children.length) el.append(...children);
+    for (const child of children) el.appendChild(child);
     return el;
 }
 export function icon(name, cls = '') {

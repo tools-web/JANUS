@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { claimedChecks } from './harness.js';
+import { TASK_CHECKS } from '../desktop/renderer/src/checks.js';
 
 export const A2A_PROTOCOL_VERSION = 'janus-a2a/1.0';
 const VALID_A2A_STATES = new Set(['submitted', 'working', 'input_required', 'completed', 'failed']);
@@ -253,7 +254,7 @@ export class SpecContractEngine {
         const key = createHash('sha256').update(cmd.replace(/^(npm|pnpm|yarn|bun)(?:\.cmd)?\s+(?:run\s+)?(?=(?:test|build|lint|check|typecheck)(?=[:\s]|$))/, '$1 ')).digest('hex');
         const run = {
             revision: this.revision,
-            check: ['test', 'build', 'types', 'lint'].includes(check) ? check : 'check',
+            check: TASK_CHECKS.includes(check) ? check : 'check',
             command: cmd.slice(0, 120),
             passed: Boolean(passed),
             summary: String(summary || '').trim().slice(0, 140),

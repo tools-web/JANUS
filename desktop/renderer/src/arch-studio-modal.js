@@ -115,7 +115,8 @@ function topology(nodes, index, mark, remember) {
             box('insp-metrics', n.metrics.map(([key, value]) => box('im', h('span', null, key), h('strong', { class: 'mono' }, value ?? '—')))));
     }
     choose(index);
-    return tile(null, 'JANUS 运行时架构', mark, box('canvas', graph, box('node-grid', controls)), inspector);
+    return tile(null, 'JANUS 运行时架构', mark,
+        h('div', { class: 'as-canvas', role: 'group', 'aria-label': '运行时节点' }, graph, box('node-grid', controls)), inspector);
 }
 
 function branches(bs, spec) {
