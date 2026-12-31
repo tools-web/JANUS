@@ -81,7 +81,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                 effort: { type: 'string', enum: ['off', 'low', 'medium', 'high', 'xhigh', 'max'], description: 'Reasoning effort level for add_member' },
                 priority: { type: 'string', enum: ['high', 'normal', 'low'] },
                 owner: { type: 'string', description: 'Claimant member ID or sub-agent role' },
-                expected_version: { type: 'integer', description: 'Expected CAS version number for atomic claim_task / update_task' },
+                expected_version: { type: 'integer', description: 'Current task version for a change, claim, review, completion or deletion' },
                 summary: { type: 'string', description: 'Outcome summary or handover notes' },
                 deliverables: { type: 'array', items: { type: 'string' }, description: 'List of produced file paths or verified artifacts' },
                 reviewer: { type: 'string', description: 'Target reviewer member ID for submit_review' },
@@ -159,7 +159,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                         autoAdvance: input.auto_advance === true,
                         maxAutoWaves: input.max_waves || 10,
                     });
-                    const brief = team.renderBoardPrompt({ memberId: actor });
+                    const brief = team.renderBoardPrompt({ memberId: actor, snapshot: snap });
                     return {
                         content: `Team "${snap.name}" (${snap.teamId}) created with ${snap.members.length} members and ${snap.tasks.length} tasks (${snap.stats.ready} ready).\n\n${brief}${localNote}`,
                         display: `${snap.name} · ${snap.members.length} 人 / ${snap.tasks.length} 任务`,
@@ -167,7 +167,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                 }
                 case 'status': {
                     const snap = team.snapshot();
-                    const brief = team.renderBoardPrompt({ memberId: actor }) || 'No active collaboration team in this session yet. Call AgentTeam(action="create_team", ...) to create one.';
+                    const brief = team.renderBoardPrompt({ memberId: actor, snapshot: snap }) || 'No active collaboration team in this session yet. Call AgentTeam(action="create_team", ...) to create one.';
                     return {
                         content: `${brief}${localNote}`,
                         display: snap.active ? `${snap.stats.completed}/${snap.stats.total} 完成 · ${snap.stats.ready} 就绪` : '未组建团队',
@@ -224,14 +224,14 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     };
                 }
                 case 'retry_task': {
-                    const task = team.retryTask(input.task_id, { reason: input.reason || input.summary || '' });
+                    const task = team.retryTask(input.task_id, { expectedVersion: input.expected_version, reason: input.reason || input.summary || '' });
                     return {
                         content: `Reset task [${task.id} v${task.version}] "${task.title}" to pending (ready=${team.isTaskReady(task)}).`,
                         display: `已重置 ${task.id} 为待就绪`,
                     };
                 }
                 case 'delete_task': {
-                    const removed = team.deleteTask(input.task_id);
+                    const removed = team.deleteTask(input.task_id, input.expected_version);
                     return {
                         content: `Deleted task [${removed.id}] "${removed.title}" and cleaned any dangling downstream blocked_by references.`,
                         display: `已删除节点 ${removed.id}`,
@@ -259,7 +259,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     };
                 }
                 case 'submit_review': {
-                    const task = team.submitForReview(input.task_id, {
+                    const task = team.submitForReview(input.task_id, { expectedVersion: input.expected_version,
                         actor,
                         summary: input.summary,
                         deliverables: input.deliverables,
@@ -271,7 +271,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     };
                 }
                 case 'complete_task': {
-                    const { task, newlyUnblocked } = team.completeTask(input.task_id, {
+                    const { task, newlyUnblocked } = team.completeTask(input.task_id, { expectedVersion: input.expected_version,
                         actor,
                         summary: input.summary,
                         deliverables: input.deliverables,
@@ -286,7 +286,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     };
                 }
                 case 'reject_task': {
-                    const task = team.rejectTask(input.task_id, {
+                    const task = team.rejectTask(input.task_id, { expectedVersion: input.expected_version,
                         reviewer: actor,
                         reason: input.reason || input.summary || '需要按复核意见修改',
                     });
@@ -296,7 +296,7 @@ export function makeAgentTeamTool(getTeam, { isLocal = () => false } = {}) {
                     };
                 }
                 case 'fail_task': {
-                    const task = team.failTask(input.task_id, {
+                    const task = team.failTask(input.task_id, { expectedVersion: input.expected_version,
                         actor,
                         reason: input.reason || input.summary || '执行失败',
                     });

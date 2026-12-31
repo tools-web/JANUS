@@ -1,6 +1,6 @@
 // Offline CPU benchmark. No model calls, user profiles or host tools.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,8 +84,49 @@ function homeTimings(start, inbox) {
     return filters;
 }
 
+function teamTimings(AgentTeam) {
+    const tasks = Array.from({ length: 512 }, (_, i) => ({
+        id: 'T' + i, title: 'Check component ' + i, files: ['ui/' + (i % 236) + '.js'],
+        blockedBy: i % 4 ? ['T' + (i - 1)] : [],
+    }));
+    const team = new AgentTeam('bench', { persist: false });
+    let events = 0;
+    const stop = team.subscribe(() => events++);
+    const create = () => team.createTeam({ tasks: tasks.slice(0, 48) });
+    const build = timings(create, 1);
+    events = 0;
+    create();
+    stop();
+    const board = team.createTeam({ tasks });
+    assert.equal(board.stats.ready, 128);
+    assert.equal(board.dag.criticalPathDepth, 4);
+    assert.equal(team.buildWaveDispatchPrompt().safeBatchIds.length, 59);
+    return { build48: build, eventsPerBuild: events, tasks: tasks.length,
+        snapshot: timings(() => team.snapshot(), 1), ready: timings(() => team.getReadyTasks(), 1),
+        dispatch: timings(() => team.buildWaveDispatchPrompt(), 1),
+        boardPrompt: timings(() => team.renderBoardPrompt(), 1) };
+}
+
+function trajectoryTimings(TrajectoryStore) {
+    const store = new TrajectoryStore('bench');
+    store.append({ type: 'test' });
+    const lines = Array.from({ length: 8192 }, (_, i) => JSON.stringify({ seq: i + 1, type: 'tool.end',
+        actor: 'worker-' + i % 5, status: i % 10 ? 'ok' : 'error', summary: 'Read component ' + i + ' · 数据行'.repeat(8) }));
+    writeFileSync(store.filePath, lines.join('\n'), 'utf8');
+    const open = () => new TrajectoryStore('bench');
+    const recent = open();
+    assert.equal(recent.events.length, 1200);
+    assert.equal(recent.events[0].seq, 6993);
+    assert.equal(recent.query({ status: 'error' }).total, 120);
+    return { events: lines.length, open: timings(open, 1),
+        query: timings(() => recent.query({ limit: 160 }), 8),
+        errors: timings(() => recent.query({ status: 'error', limit: 160 }), 8) };
+}
+
 try {
+    const { TrajectoryStore } = await import('../src/deepseek-harness.js');
     const { Agent } = await import('../src/agent.js');
+    const { AgentTeam } = await import('../src/agent-team.js');
     const start = await import('../desktop/renderer/src/start-model.js');
     const results = [];
     for (const [messages, tools, repeat] of [[32, 12, 40], [1024, 64, 3], [8192, 192, 1]]) {
@@ -109,7 +150,7 @@ try {
     // Allow the same benchmark to run on the previous version.
     const inbox = await import('../desktop/renderer/src/inbox-model.js');
     console.log(JSON.stringify({ revision, node: process.version, unit: 'ms/op', samples: 31, results,
-        home: homeTimings(start, inbox) }, null, 2));
+        home: homeTimings(start, inbox), team: teamTimings(AgentTeam), trajectory: trajectoryTimings(TrajectoryStore) }, null, 2));
 } finally {
     rmSync(home, { recursive: true, force: true, maxRetries: 3 });
 }

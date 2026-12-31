@@ -55,8 +55,12 @@ export function releaseHistory() {
         count.textContent = matches.length ? shown + ' / ' + matches.length + ' 个版本' : '没有匹配的版本';
     }
     function filter() {
-        const q = search.value.trim().toLowerCase();
+        const q = search.value.trim().toLowerCase().replace(/^v(?=\d+\.\d+\.\d+$)/, '');
         matches = q ? releases.filter(r => r.search.includes(q)) : releases;
+        if (/^\d+\.\d+\.\d+$/.test(q)) {
+            const index = matches.findIndex(r => r.title.match(/^\d+\.\d+\.\d+/)?.[0] === q);
+            if (index > 0) matches.unshift(...matches.splice(index, 1));
+        }
         list.replaceChildren();
         shown = 0;
         next();

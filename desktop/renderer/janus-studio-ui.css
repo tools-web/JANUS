@@ -524,8 +524,7 @@
   .jfs-lead span, .jfs-chip { display: none; }
   .jfs-node { padding: 2px 5px; }
 }
-.goal-bar,
-.q-edit {
+.goal-bar {
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   box-shadow: var(--studio-card-edge);
@@ -1405,8 +1404,7 @@
   border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
   box-shadow: 0 0 12px -2px color-mix(in srgb, var(--accent) 40%, transparent);
 }
-.dialog,
-.settings {
+.dialog {
   border-radius: 16px !important;
   background: var(--glass) !important;
   backdrop-filter: blur(22px) saturate(145%);
@@ -1449,21 +1447,6 @@
   backdrop-filter: blur(14px) saturate(130%);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
   border-bottom: 1px solid var(--line);
-}
-.panel .ptabs {
-  padding: 2px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--sunken) 80%, transparent);
-  border: 1px solid var(--line-soft);
-}
-.panel .ptab {
-  border-radius: 7px;
-  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
-}
-.panel .ptab.on {
-  background: var(--raised);
-  color: var(--ink);
-  box-shadow: var(--studio-elev);
 }
 .wf-card,
 .bd-row {
@@ -2494,27 +2477,12 @@
   .as-node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* 设置弹窗（.settings）与工作流库（.wf-card）全站液态玻璃精修 */
+/* Keep project text behind the settings window out of the form. */
 .settings {
   border-radius: 18px !important;
   border: 1px solid var(--line-strong) !important;
-  background: var(--glass) !important;
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 4%, var(--bg)), var(--bg) 60%) !important;
   box-shadow: 0 32px 84px rgba(0, 0, 0, 0.52), var(--studio-card-edge) !important;
-}
-.settings .s-nav {
-  background: color-mix(in srgb, var(--side) 84%, transparent);
-  border-right: 1px solid var(--line-soft);
-}
-.settings .s-item {
-  border-radius: 9px;
-  transition: background 120ms ease, color 120ms ease;
-}
-.settings .s-item.on {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent) 7%, transparent));
-  color: var(--ink);
-  box-shadow: inset 2.5px 0 0 var(--accent);
 }
 .settings .card {
   border-radius: 13px;

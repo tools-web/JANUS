@@ -126,17 +126,6 @@
   padding-inline: 12px 8px;
   gap: 5px;
 }
-.brand-name {
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-}
-.brand-ver {
-  font-size: 9.5px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  opacity: 0.78;
-}
 .side-top .ws-mode-btn {
   padding: 0 7px;
 }
@@ -151,10 +140,6 @@
   width: 35px;
   height: 35px;
   border-radius: 10px;
-}
-.side-ext-bar {
-  border-radius: 10px;
-  padding: 3px;
 }
 .sidebar .srow {
   height: 32px;

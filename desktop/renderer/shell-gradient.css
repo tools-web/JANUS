@@ -22,7 +22,6 @@
 .panel-rail .rail-top { background: var(--side); }
 .rail-btn { width: 52px; height: 52px; display: flex; flex-direction: column; justify-content: center; gap: 4px; color: var(--muted); }
 .rail-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 1.2; }
-.rail-badge { right: 1px; top: 1px; max-width: 38px; overflow: hidden; text-overflow: ellipsis; }
 .rail-btn[hidden] { display: none; }
 .layout.panel-open .panel-rail { display: none; }
 .workbench-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--bg); overflow: visible; }

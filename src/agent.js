@@ -30,6 +30,7 @@ import { SaliencePrunerStats, pruneToolOutputBySalience } from './salience-prune
 import { SpecContractEngine } from './spec-oracle.js';
 import { TrajectoryStore, buildSubagentForkContext, createDefaultHarnessKernel, estimateDeepSeekCacheSavings, isDeepSeekProfile, parseRalphHandoverFields } from './deepseek-harness.js';
 import { AgentTeam } from './agent-team.js';
+import { SubagentSlots } from './subagent-slots.js';
 import { emptyNotes, notesFromMessages, renderNotes, replayNoteCalls, ruledOut } from './notes.js';
 import { emptyTrace, liveTraces, replayTraceCalls, traceCleanupReminder, traceFromMessages } from './trace.js';
 import { coerceInputToSchema, validateInput, invalidInputMessage, recordToolError, toolRules } from './validate.js';
@@ -75,8 +76,6 @@ const NO_SPILL = new Set(['Read', 'Task', 'Skill', 'TodoWrite', 'AskUserQuestion
 /** 最多记住几个已结束的子 agent（用来续用；已结束子 agent 的核验证据与简报摘要另存于 subArtifacts，不受此淘汰影响） */
 const KEEP_SUBAGENTS = 24;
 /** 同时运行的子 agent 上限（前台并行 + 后台），多出来的排队，免得一次派太多触发限流 */
-/** 在线模型同时运行的子 agent 默认上限（配置 maxParallelAgents 可调高或设为 'unlimited'；本地模型始终禁并发） */
-const MAX_PARALLEL_SUBAGENTS = 16;
 /** 回复输出到一半断线时，这一轮最多自动重连几次（超过就交回给用户） */
 const MAX_MID_RETRIES = 6;
 /** 1.1.3：子 Agent 因网络 / 服务端一时不通失败后，冷却后从断点自动接着做的次数和基础等待（第 n 次约 n × 30 秒，随机错开） */
@@ -375,10 +374,18 @@ export class Agent {
     allowBackground;
     /** 同一个调用反复出现时提醒 / 停下 */
     loopGuard = new LoopGuard();
-    /** 正在运行的子 agent 数和排队等待的（只在主 agent 上用）；subRunningLocal 是其中跑在本机模型上的 */
-    subRunning = 0;
-    subRunningLocal = 0;
-    subWaiters = [];
+    subSlots;
+    get subRunning() { return this.subSlots?.running ?? 0; }
+    get subRunningLocal() { return Number(!!this.subSlots?.localBusy); }
+    get subWaiters() { return this.subSlots ? [...this.subSlots.local, ...this.subSlots.cloud] : []; }
+
+    acquireSubagent(sub, local, signal) {
+        this.subSlots ??= new SubagentSlots();
+        const permit = this.subSlots.acquire(local, signal, this.o.maxParallelAgents);
+        if (typeof permit === 'function') return permit;
+        try { sub.ui.status(local && this.subSlots.localBusy ? '排队等待本机模型…' : '排队等待可用名额…'); } catch { }
+        return permit;
+    }
     /** 已经检查过有没有说明文件的子目录；新发现的说明在下一步交给模型 */
     instrDirs = new Set();
     instrNotes = [];
@@ -590,7 +597,7 @@ export class Agent {
             this.team.subscribe((ev, snap) => {
                 this.recordHarnessEvent(ev);
                 try { this.onTeamEvent?.(ev, snap); } catch { }
-            });
+            }, { withSnapshot: this.onTeamEvent?.length > 1 });
         }
         this.allow = o.allow ?? [];
         this.deny = o.deny ?? [];
@@ -1934,7 +1941,6 @@ export class Agent {
      */
     async pursueTeam(signal) {
         let lastSignature = '';
-        let stalledWaves = 0;
         for (;;) {
             const tm = this.team;
             if (!tm?.active || !tm.state?.autoAdvance || signal.aborted || this.stopRequested || this.mode === 'plan')
@@ -1955,7 +1961,7 @@ export class Agent {
             if (snap.stats.inProgress > 0)
                 return;
             const onLocal = isLocalRuntime(this.provider?.r);
-            const nextWave = tm.buildWaveDispatchPrompt({ isLocal: onLocal, waveNumber: (tm.state.autoWaveCount || 0) + 1 });
+            const nextWave = tm.buildWaveDispatchPrompt({ snapshot: snap, isLocal: onLocal, waveNumber: (tm.state.autoWaveCount || 0) + 1 });
             if (!nextWave) {
                 tm.setAutoAdvance(false);
                 if (snap.stats.total > 0 && snap.stats.completed === snap.stats.total) {
@@ -1971,20 +1977,18 @@ export class Agent {
                 else if (snap.stats.failed > 0) {
                     this.ui.warn(`当前有 ${snap.stats.failed} 项任务失败/阻塞，全自动波次推进已暂停等待重试或介入。`);
                 }
+                else if (snap.stats.waitingDeps) {
+                    const stalled = snap.tasks.find(t => t.status === 'pending' && t.unmetDeps?.length);
+                    this.ui.warn(`自动推进已暂停。${stalled.id} 仍在等待 ${stalled.unmetDeps.slice(0, 5).join('、')}，请核对前置任务。`);
+                }
                 return;
             }
             if (nextWave.signature === lastSignature) {
-                stalledWaves++;
-                if (stalledWaves >= 1) {
-                    tm.setAutoAdvance(false);
-                    this.ui.warn(`全自动波次推进检测到就绪队列停滞（${nextWave.ready.map(t => t.id).join(', ')} 未发生状态推进），已自动停止防空转。`);
-                    return;
-                }
+                tm.setAutoAdvance(false);
+                this.ui.warn(`自动推进已停滞，${nextWave.dispatchIds.join(', ')} 未发生变化，已暂停以避免空转。`);
+                return;
             }
-            else {
-                stalledWaves = 0;
-                lastSignature = nextWave.signature;
-            }
+            lastSignature = nextWave.signature;
             const limit = Math.max(1, Number(tm.state.maxAutoWaves) || 10);
             if ((tm.state.autoWaveCount || 0) >= limit) {
                 tm.setAutoAdvance(false);
@@ -1993,13 +1997,13 @@ export class Agent {
             }
             tm.state.autoWaveCount = (tm.state.autoWaveCount || 0) + 1;
             tm._save?.();
-            tm._emit?.('team.autowave.next', `自动推进第 ${tm.state.autoWaveCount}/${limit} 波：${nextWave.ready.map(t => t.id).join(', ')}`, {
+            tm._emit?.('team.autowave.next', `自动推进第 ${tm.state.autoWaveCount}/${limit} 波：${nextWave.dispatchIds.join(', ')}`, {
                 wave: tm.state.autoWaveCount,
-                taskIds: nextWave.ready.map(t => t.id),
+                taskIds: nextWave.dispatchIds,
             });
             // 进入下一波次前重置单轮保护计数，保持长程多波次不误触单轮限制
             this.beginRound();
-            this.ui.info(`多智能体团队自动推进第 ${tm.state.autoWaveCount}/${limit} 波（就绪：${nextWave.ready.map(t => t.id).join(', ')}）…`);
+            this.ui.info(`多智能体团队自动推进第 ${tm.state.autoWaveCount}/${limit} 波（就绪：${nextWave.dispatchIds.join(', ')}）…`);
             this.messages.push({ role: 'user', kind: 'team', ts: Date.now(), content: [{ type: 'text', text: nextWave.prompt }] });
             const nextEnd = await this.loop(signal);
             if (nextEnd !== 'done' && nextEnd !== 'goal_continue')
@@ -4537,6 +4541,30 @@ export class Agent {
      * 派出（或续用）一个子 agent。前台：等它做完、返回报告；后台：立刻返回，做完后把报告作为通知交给模型
      * （主 agent 在运行就在下一步带上，空闲就由 onBackgroundDone 开始新的一轮）。
      */
+    restoreSubagent(sub, previous, assignment) {
+        sub.messages = previous.messages;
+        sub.archived = previous.archived ?? [];
+        sub.readState = previous.readState;
+        sub.readHashes = previous.readHashes;
+        sub.readCache = previous.readCache;
+        if (assignment) {
+            sub.specOracle = previous.specOracle;
+            sub.editedCode = previous.editedCode;
+        }
+    }
+
+    syncTeamAssignment(entry) {
+        if (!entry.assignment) return;
+        delete entry.assignment.controller;
+        try {
+            entry.teamSyncNote = this.root.team?.finishAssignment(entry.assignment, entry) || '';
+        }
+        catch (error) {
+            entry.teamSyncNote = `\n\n[AgentTeam 写回失败，${error.message}]`;
+        }
+        if (entry.status !== 'awaiting_user') delete entry.assignment;
+    }
+
     async runSubagent(req, signal, call) {
         if (!this.o.makeSubagent)
             throw new Error('Sub-agents are not available here');
@@ -4563,17 +4591,18 @@ export class Agent {
             throw new Error(`Sub-agent ${prev.id} is still running in the background. Wait for its notification instead of resuming it.`);
         if (signal?.aborted)
             throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-        const teamTaskId = typeof req.teamTaskId === 'string' && req.teamTaskId.trim() ? req.teamTaskId.trim() : '';
-        let boundTeamTask = null;
-        let boundTeamMember = null;
-        if (teamTaskId && this.root.team) {
-            boundTeamTask = this.root.team.getTask(teamTaskId);
-            if (!boundTeamTask)
-                throw new Error(`AgentTeam 共享任务板上找不到任务 "${teamTaskId}"`);
-            boundTeamMember = this.root.team.state.members.find(m =>
-                m.id === boundTeamTask.role || m.name === boundTeamTask.role || (boundTeamTask.agentType && m.agentType === boundTeamTask.agentType)
-            ) || null;
-        }
+        const team = this.root.team;
+        const resumed = prev?.status === 'awaiting_user' ? prev.assignment : null;
+        const teamTaskId = String(req.teamTaskId || '').trim() || resumed?.task.id;
+        const boundTeamTask = teamTaskId && team?.getTask(teamTaskId);
+        if (teamTaskId && !boundTeamTask)
+            throw new Error(`AgentTeam 共享任务板上找不到任务 "${teamTaskId}"`);
+        if (resumed && (boundTeamTask !== resumed.task || !team.currentAssignment(resumed)))
+            throw new Error('原任务已变更，请按最新分工重新派发');
+        const teamVersion = boundTeamTask?.version;
+        if (boundTeamTask && req.expectedVersion != null && Number(req.expectedVersion) !== teamVersion)
+            throw Object.assign(new Error(`任务 ${teamTaskId} 已更新至 v${teamVersion}，请重新读取分工。`), { code: 'CAS_CONFLICT' });
+        const boundTeamMember = boundTeamTask && team.memberForTask(boundTeamTask);
         let type = prev?.type ?? (req.agentType || boundTeamTask?.agentType || boundTeamMember?.agentType || recovered?.type || undefined);
         // 2.6.60：CTF 题型自动识别与专家角色纠偏（按标题显式类别 + 本地附件魔数/源码特征修正误派，如 Crypto 误派取证员、Pwn 误派杂项手）
         let correctedFrom = '';
@@ -4666,11 +4695,7 @@ export class Agent {
             throw new Error(LOCAL_NO_SUBAGENTS);
         if (prev) {
             // 续用：接着它原来的对话（读过的文件、查到的东西都还在）
-            sub.messages = prev.agent.messages;
-            sub.archived = prev.agent.archived ?? [];
-            sub.readState = prev.agent.readState;
-            sub.readHashes = prev.agent.readHashes;
-            sub.readCache = prev.agent.readCache;
+            this.restoreSubagent(sub, prev.agent, resumed);
         }
         sub.parent = this;
         sub.roleLabel = type ?? 'agent';
@@ -4685,15 +4710,10 @@ export class Agent {
             ? `[Recovered context from earlier sub-agent ${recovered.id} (its full message array was evicted from active RAM, so its preserved summary and findings are provided below):\n${recovered.summary}\n]\n\nContinue from these findings:\n${req.prompt}`
             : req.prompt;
         let teamAssignmentBlock = '';
-        if (teamTaskId && this.root.team) {
-            const existingTask = this.root.team.getTask(teamTaskId);
-            if (!existingTask)
-                throw new Error(`AgentTeam 共享任务板上找不到任务 "${teamTaskId}"`);
-            const claimant = boundTeamMember?.id || existingTask.role || type || id;
-            if (existingTask.status === 'pending') {
-                this.root.team.claimTask(teamTaskId, claimant, existingTask.version);
-            }
-            teamAssignmentBlock = this.root.team.renderTaskAssignmentBrief(teamTaskId, claimant);
+        if (boundTeamTask) {
+            const claimant = boundTeamTask.owner || boundTeamMember?.id || boundTeamTask.role || type || id;
+            entry.assignment = resumed || team.beginAssignment(boundTeamTask, teamVersion, claimant, req.teamRequireReview === true);
+            teamAssignmentBlock = team.renderTaskAssignmentBrief(teamTaskId, claimant);
         }
         // 内部实现说明
         // 随首条消息带上；续用时不带（它已经有上下文了，也不用再占一份）
@@ -4703,7 +4723,7 @@ export class Agent {
                 messages: this.messages,
                 notesText: renderNotes(this.root.notesState()),
                 deadEndBrief: this.root.deadEnds.formatSubagentBrief(),
-                teamSummary: this.root.team?.active ? this.root.team.renderBoardPrompt({ memberId: type || 'teammate' }) : '',
+                teamSummary: !teamAssignmentBlock && team?.active ? team.renderBoardPrompt({ memberId: type || 'teammate' }) : '',
                 readFiles: [...(this.readState?.keys?.() ?? [])],
             })
             : '';
@@ -4801,6 +4821,7 @@ export class Agent {
         const ac = new AbortController();
         sub.abort = ac;
         entry.abort = ac;
+        if (entry.assignment) entry.assignment.controller = ac;
         const raceReg = req.raceGroup
             ? this.root.raceCoordinator.register(req.raceGroup, {
                 id,
@@ -4822,36 +4843,13 @@ export class Agent {
         // 几个子 agent 交替发请求会冲掉 KV 前缀缓存，每一步都要整段重算，反而更慢
         const onLocalEngine = isLocalRuntime(sub.provider?.r);
         const run = async () => {
-            let acquired = false;
+            let release;
             let warnTimer, urgentTimer, hardTimer;
             try {
-                // 在线模型支持高并发（默认 16，可设为 'unlimited' 不限）；任何落在本机引擎上的子 Agent 严格锁定为 1（严禁本机并发）
-                const cfgMax = typeof this.o.maxParallelAgents === 'function' ? this.o.maxParallelAgents() : this.o.maxParallelAgents;
-                const maxAll = cfgMax === 'unlimited' || cfgMax === Infinity
-                    ? Infinity
-                    : Number(cfgMax) > 0 ? Math.floor(Number(cfgMax)) : MAX_PARALLEL_SUBAGENTS;
-                const localCap = () => 1;
-                const localFull = () => onLocalEngine && this.subRunningLocal >= localCap();
-                while ((this.subRunning >= maxAll || localFull()) && !ac.signal.aborted) {
-                    sub.ui.status(localFull() ? '排队等待本机模型（一次跑一个子 Agent，保住缓存会更快）' : '排队等待（同时运行的子 Agent 已达上限）');
-                    await new Promise(r => {
-                        const wake = () => {
-                            const i = this.subWaiters.indexOf(wake);
-                            if (i >= 0)
-                                this.subWaiters.splice(i, 1);
-                            ac.signal.removeEventListener('abort', wake);
-                            r();
-                        };
-                        this.subWaiters.push(wake);
-                        ac.signal.addEventListener('abort', wake, { once: true });
-                    });
-                }
-                if (ac.signal.aborted)
-                    throw new Error('aborted');
-                acquired = true;
-                this.subRunning++;
-                if (onLocalEngine)
-                    this.subRunningLocal++;
+                const permit = this.acquireSubagent(sub, onLocalEngine, ac.signal);
+                release = typeof permit === 'function' ? permit : await permit;
+                ac.signal.throwIfAborted();
+                if (permit !== release) sub.ui.status(null);
                 // 0.99.54：后台批量派发子 Agent（如一次派 10 个做题子 Agent）时错峰启动（间隔 260~380ms），消除同毫秒并发 TLS 握手冲击系统代理连接池
                 if (background && !onLocalEngine && !ac.signal.aborted) {
                     const now = Date.now();
@@ -4905,6 +4903,8 @@ export class Agent {
                 // 1.1.3：网络 / 服务端一时不通（代理抖动、TLS 断流、服务过载）导致子 Agent 自己的重连用完而失败时，
                 // 冷却一会儿（带随机错开，别让一批子 Agent 同时冲上去）从断点接着做，最多两次 —— 以前直接判失败，
                 // 一次一两分钟的网络抖动就让同时跑的一批子 Agent 全挂（用户截图 10 个挂 9 个），只能手动续跑
+                if (entry.assignment && !this.root.team?.currentAssignment(entry.assignment))
+                    throw new Error('排队期间任务已变更，已取消旧分工');
                 const loopResuming = async () => {
                     for (let attempt = 0;; attempt++) {
                         try {
@@ -4992,14 +4992,7 @@ export class Agent {
                 clearTimeout(warnTimer);
                 clearTimeout(urgentTimer);
                 clearTimeout(hardTimer);
-                if (acquired) {
-                    this.subRunning--;
-                    if (onLocalEngine)
-                        this.subRunningLocal--;
-                    // 本机与云端的上限不同，由等待者各自重新检查。
-                    for (const wake of this.subWaiters.splice(0))
-                        wake();
-                }
+                release?.();
                 entry.abort = sub.abort = undefined;
                 entry.liveStatus = null;
                 subSink.flush();
@@ -5028,36 +5021,7 @@ export class Agent {
                 entry.lastToolTail = latestSubagentToolTail(sub.messages);
                 if (sub.turnChanges?.size && sub.turnChanges !== this.turnChanges)
                     entry.salvagedFiles = [...sub.turnChanges.keys()].slice(0, 12);
-                // 2.40.0：若子代理绑定了 AgentTeam DAG 任务（team_task_id）且仍处于 in_progress，自动同步完成/复核/失败并回告新解锁的下游就绪任务
-                entry.teamSyncNote = '';
-                if (teamTaskId && this.root.team) {
-                    const curTask = this.root.team.getTask(teamTaskId);
-                    if (curTask && curTask.status === 'in_progress') {
-                        const actor = curTask.owner || curTask.role || entry.type || id;
-                        try {
-                            if (entry.status === 'done') {
-                                const summary = String(entry.result || '').replace(/\s+/g, ' ').trim().slice(0, 500) || `子代理 ${entry.type} 已完成`;
-                                const deliverables = entry.salvagedFiles?.length ? entry.salvagedFiles : [];
-                                if (req.teamRequireReview === true) {
-                                    this.root.team.submitForReview(teamTaskId, { actor, summary, deliverables, reviewer: 'reviewer' });
-                                    entry.teamSyncNote = `\n\n[AgentTeam Auto-Sync: Task ${teamTaskId} moved to review · review_request posted to team mailbox]`;
-                                }
-                                else {
-                                    const { newlyUnblocked } = this.root.team.completeTask(teamTaskId, { actor, summary, deliverables });
-                                    const unblockedTxt = newlyUnblocked.length
-                                        ? ` · newly unblocked READY tasks: ${newlyUnblocked.map(t => `${t.id} (v${t.version}, ${t.role}/${t.agentType}: ${t.title})`).join('; ')}`
-                                        : '';
-                                    entry.teamSyncNote = `\n\n[AgentTeam Auto-Sync: Task ${teamTaskId} completed${unblockedTxt}]`;
-                                }
-                            }
-                            else if (['failed', 'timeout', 'blocked'].includes(entry.status)) {
-                                this.root.team.failTask(teamTaskId, { actor, reason: entry.error || `sub-agent ${entry.status}` });
-                                entry.teamSyncNote = `\n\n[AgentTeam Auto-Sync: Task ${teamTaskId} marked failed (${entry.status}) · blocker alert sent to captain]`;
-                            }
-                        }
-                        catch { }
-                    }
-                }
+                this.syncTeamAssignment(entry);
                 this._recordSubArtifact(entry, sub);
                 const art = this.subArtifacts.get(entry.id);
                 if (art?.flags?.length)
@@ -5104,7 +5068,7 @@ export class Agent {
             }
             if (entry.status === 'stopped') {
                 return {
-                    text: entry.result || '(This sub-agent was stopped individually by the user. Continue using results from any other sub-agents or try a different approach.)',
+                    text: entry.teamSyncNote?.trim() || entry.result || '(This sub-agent was stopped. Continue with other independent work.)',
                     agentId: id,
                     status: 'stopped',
                 };
@@ -5192,65 +5156,37 @@ export class Agent {
         try { this.onSubagentEvent(ev); } catch { }
     }
     _createSubEventSink(entry) {
-        let curText = null;
-        let curThink = null;
+        let current;
         let streamIds = [];
         const tools = new Map();
-        const closeText = () => {
-            if (!curText)
-                return;
-            curText.done = true;
-            this._emitSubEvent({ kind: 'patch', agentId: entry.id, callId: entry.callId, itemId: curText.id, patch: { done: true, text: curText.text } });
-            curText = null;
-        };
-        const closeThink = () => {
-            if (!curThink)
-                return;
-            curThink.done = true;
-            this._emitSubEvent({ kind: 'patch', agentId: entry.id, callId: entry.callId, itemId: curThink.id, patch: { done: true, text: curThink.text } });
-            curThink = null;
+        const emit = event => this._emitSubEvent({ ...event, agentId: entry.id, callId: entry.callId });
+        const close = () => {
+            if (!current) return;
+            current.done = true;
+            emit({ kind: 'patch', itemId: current.id, patch: { done: true, text: current.text } });
+            current = null;
         };
         const flush = () => {
-            closeThink();
-            closeText();
+            close();
             streamIds = [];
         };
-        const handle = (ev) => {
-            if (!ev || typeof ev !== 'object')
-                return;
-            switch (ev.type) {
-                case 'text': {
-                    const d = String(ev.delta ?? '');
-                    if (!d) return;
-                    if (!curText) {
-                        closeThink();
-                        curText = appendSubChatEntry(entry, { id: nextSubChatId('sa'), kind: 'assistant', text: '', done: false });
-                        if (curText) {
-                            streamIds.push(curText.id);
-                            this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...curText } });
-                        }
-                    }
-                    if (curText) {
-                        curText.text = (curText.text || '') + d;
-                        this._emitSubEvent({ kind: 'delta', agentId: entry.id, callId: entry.callId, itemId: curText.id, field: 'text', delta: d });
-                    }
-                    break;
-                }
+        const handle = ev => {
+            switch (ev?.type) {
+                case 'text':
                 case 'thinking': {
-                    const d = String(ev.delta ?? '');
-                    if (!d) return;
-                    if (!curThink) {
-                        closeText();
-                        curThink = appendSubChatEntry(entry, { id: nextSubChatId('st'), kind: 'thinking', text: '', done: false });
-                        if (curThink) {
-                            streamIds.push(curThink.id);
-                            this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...curThink } });
-                        }
+                    const delta = String(ev.delta ?? '');
+                    if (!delta) return;
+                    const kind = ev.type === 'text' ? 'assistant' : 'thinking';
+                    if (current?.kind !== kind) {
+                        close();
+                        const id = nextSubChatId(kind === 'assistant' ? 'sa' : 'st');
+                        current = appendSubChatEntry(entry, { id, kind, text: '', done: false });
+                        if (!current) return;
+                        streamIds.push(id);
+                        emit({ kind: 'item', item: { ...current } });
                     }
-                    if (curThink) {
-                        curThink.text = (curThink.text || '') + d;
-                        this._emitSubEvent({ kind: 'delta', agentId: entry.id, callId: entry.callId, itemId: curThink.id, field: 'text', delta: d });
-                    }
+                    current.text = (current.text || '') + delta;
+                    emit({ kind: 'delta', itemId: current.id, field: 'text', delta });
                     break;
                 }
                 case 'endStream':
@@ -5261,7 +5197,7 @@ export class Agent {
                     flush();
                     if (drop.size && Array.isArray(entry.chatLog)) {
                         entry.chatLog = entry.chatLog.filter(it => !drop.has(it.id));
-                        this._emitSubEvent({ kind: 'reset', agentId: entry.id, callId: entry.callId });
+                        emit({ kind: 'reset' });
                     }
                     break;
                 }
@@ -5280,7 +5216,7 @@ export class Agent {
                     });
                     if (row) {
                         tools.set(tid, row);
-                        this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...row } });
+                        emit({ kind: 'item', item: { ...row } });
                     }
                     break;
                 }
@@ -5296,25 +5232,23 @@ export class Agent {
                     row.display = String(out.display ?? '').slice(0, 240);
                     row.output = rawOut.length > 4000 ? `${rawOut.slice(0, 2600)}\n…\n${rawOut.slice(-1200)}` : rawOut;
                     row.ms = Number.isFinite(ev.ms) ? Math.max(0, Math.round(ev.ms)) : undefined;
-                    this._emitSubEvent({
-                        kind: 'patch',
-                        agentId: entry.id,
-                        callId: entry.callId,
-                        itemId: row.id,
+                    emit({
+                        kind: 'patch', itemId: row.id,
                         patch: { status: row.status, display: row.display, output: row.output, ms: row.ms },
                     });
                     break;
                 }
                 case 'status': {
+                    if ((ev.text || null) === entry.liveStatus) return;
                     entry.liveStatus = ev.text || null;
-                    this._emitSubEvent({ kind: 'meta', agentId: entry.id, callId: entry.callId, meta: this._subagentMeta(entry) });
+                    emit({ kind: 'meta', meta: this._subagentMeta(entry) });
                     break;
                 }
                 case 'notice': {
                     if (ev.level === 'warn' || ev.level === 'error') {
                         const row = appendSubChatEntry(entry, { kind: 'notice', level: ev.level, text: String(ev.text ?? '') });
                         if (row)
-                            this._emitSubEvent({ kind: 'item', agentId: entry.id, callId: entry.callId, item: { ...row } });
+                            emit({ kind: 'item', item: { ...row } });
                     }
                     break;
                 }
@@ -5326,7 +5260,7 @@ export class Agent {
         const clean = String(text ?? '').trim();
         if (!clean)
             return;
-        const last = [...(entry.chatLog ?? [])].reverse().find(it => it.kind === 'assistant');
+        const last = entry.chatLog?.findLast(it => it.kind === 'assistant');
         if (last && String(last.text ?? '').trim() === clean) {
             last.done = true;
             return;
@@ -5555,6 +5489,8 @@ export class Agent {
                     finished: entry?.finished ?? artifact?.finished ?? Date.now(),
                 });
         const prevAgent = entry?.agent ?? null;
+        if (entry?.assignment && !this.root.team?.currentAssignment(entry.assignment))
+            throw new Error('原任务已变更，请按最新分工重新派发');
         const target = entry ?? {
             id,
             callId,
@@ -5577,6 +5513,7 @@ export class Agent {
         };
         // 同步占位 running + AbortController，防止连点两次同时启动两个 loop() 竞态写 messages
         const ac = new AbortController();
+        const previousStatus = target.status;
         target.status = 'running';
         target.timedOut = false;
         target.userStopped = false;
@@ -5589,24 +5526,20 @@ export class Agent {
         const subSink = this._createSubEventSink(target);
         let sub;
         try {
-            sub = this.o.makeSubagent({ description, agentType: type, parentId: callId, onSubEvent: subSink.handle });
+            const member = target.assignment && this.root.team.memberForTask(target.assignment.task);
+            sub = this.o.makeSubagent({ description, agentType: type, parentId: callId, onSubEvent: subSink.handle,
+                ...(member?.model && member.model !== 'inherit' ? { model: member.model } : {}),
+                ...(member?.effort ? { effort: member.effort } : {}) });
+            if (isLocalRuntime(this.provider.r) && isLocalRuntime(sub.provider?.r)) throw new Error(LOCAL_NO_SUBAGENTS);
         }
         catch (err) {
-            target.status = prevAgent ? 'done' : (artifact?.status || 'failed');
+            target.status = previousStatus;
             target.abort = undefined;
             throw err;
         }
-        if (isLocalRuntime(this.provider.r) && isLocalRuntime(sub.provider?.r)) {
-            target.status = prevAgent ? 'done' : (artifact?.status || 'done');
-            target.abort = undefined;
-            throw new Error(LOCAL_NO_SUBAGENTS);
-        }
+        if (target.assignment) target.assignment.controller = ac;
         if (prevAgent) {
-            sub.messages = prevAgent.messages;
-            sub.archived = prevAgent.archived ?? [];
-            sub.readState = prevAgent.readState;
-            sub.readHashes = prevAgent.readHashes;
-            sub.readCache = prevAgent.readCache;
+            this.restoreSubagent(sub, prevAgent, target.assignment);
         }
         else if (recovered?.summary) {
             sub.messages.push({
@@ -5655,34 +5588,13 @@ export class Agent {
         const onLocalEngine = isLocalRuntime(sub.provider?.r);
         const turnStarted = Date.now();
         const runDirect = async () => {
-            let acquired = false;
+            let release;
             let hardTimer;
             try {
-                const cfgMax = typeof this.o.maxParallelAgents === 'function' ? this.o.maxParallelAgents() : this.o.maxParallelAgents;
-                const maxAll = cfgMax === 'unlimited' || cfgMax === Infinity
-                    ? Infinity
-                    : Number(cfgMax) > 0 ? Math.floor(Number(cfgMax)) : MAX_PARALLEL_SUBAGENTS;
-                const localFull = () => onLocalEngine && this.subRunningLocal >= 1;
-                while ((this.subRunning >= maxAll || localFull()) && !ac.signal.aborted) {
-                    sub.ui.status(localFull() ? '排队等待本机模型…' : '排队等待并发槽位…');
-                    await new Promise(r => {
-                        const wake = () => {
-                            const i = this.subWaiters.indexOf(wake);
-                            if (i >= 0) this.subWaiters.splice(i, 1);
-                            ac.signal.removeEventListener('abort', wake);
-                            r();
-                        };
-                        this.subWaiters.push(wake);
-                        ac.signal.addEventListener('abort', wake, { once: true });
-                    });
-                }
-                if (ac.signal.aborted)
-                    throw new Error('aborted');
-                sub.ui.status(null);
-                acquired = true;
-                this.subRunning++;
-                if (onLocalEngine)
-                    this.subRunningLocal++;
+                const permit = this.acquireSubagent(sub, onLocalEngine, ac.signal);
+                release = typeof permit === 'function' ? permit : await permit;
+                ac.signal.throwIfAborted();
+                if (permit !== release) sub.ui.status(null);
                 const rawTimeout = opts.timeoutMs !== undefined
                     ? opts.timeoutMs
                     : (typeof this.o.subagentTimeoutMs === 'function' ? this.o.subagentTimeoutMs() : this.o.subagentTimeoutMs);
@@ -5694,6 +5606,8 @@ export class Agent {
                     }, timeoutMs);
                     hardTimer.unref?.();
                 }
+                if (target.assignment && !this.root.team?.currentAssignment(target.assignment))
+                    throw new Error('排队期间任务已变更，已取消旧分工');
                 const outcome = await sub.loop(ac.signal);
                 target.status = target.timedOut
                     ? 'timeout'
@@ -5715,12 +5629,7 @@ export class Agent {
             }
             finally {
                 clearTimeout(hardTimer);
-                if (acquired) {
-                    this.subRunning--;
-                    if (onLocalEngine) this.subRunningLocal--;
-                    for (const wake of this.subWaiters.splice(0))
-                        wake();
-                }
+                release?.();
                 target.abort = sub.abort = undefined;
                 target.liveStatus = null;
                 subSink.flush();
@@ -5750,6 +5659,7 @@ export class Agent {
                         void this.recordAfterState?.(cp, [...changes.keys()])?.catch?.(() => { });
                     }
                 }
+                this.syncTeamAssignment(target);
                 target.lastToolTail = latestSubagentToolTail(sub.messages);
                 target.pendingSync = true;
                 this._recordSubArtifact(target, sub);

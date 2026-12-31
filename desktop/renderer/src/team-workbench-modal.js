@@ -5,8 +5,9 @@
  * - trajectory (/trajectory, /ralph)：只追加 JSONL 事件轨迹回放 + DeepSeek KV 缓存节省 KPI + 一键轮次分叉 + Ralph 持久化迭代纠错 + 插件微内核开关
  */
 import { call } from './api.js';
+import { boardIndex } from './team-board-model.js';
 import { h, icon } from './dom.js';
-import { copyText, errorToast, openDialog, promptDialog, toast } from './ui.js';
+import { confirmDialog, copyText, errorToast, openDialog, promptDialog, toast } from './ui.js';
 
 function downloadTextFile(filename, text, mime = 'text/markdown;charset=utf-8') {
     const blob = new Blob([String(text ?? '')], { type: mime });
@@ -52,779 +53,575 @@ function evTone(ev) {
 
 let activeWorkbench = null;
 
-/** 外部收到实时 team / trajectory 事件时，如果工作台已打开且指向同一会话则轻量刷新 */
 export function notifyTeamWorkbenchEvent(sid, kind) {
-    if (activeWorkbench && activeWorkbench.sid === sid)
-        activeWorkbench.scheduleRefresh(kind);
+    if (activeWorkbench?.sid === sid) activeWorkbench.scheduleRefresh(kind);
+}
+
+function button(label, run, variant = '', glyph, title = label) {
+    const control = h('button', { type: 'button', class: 'btn sm ' + variant, title, 'aria-label': label,
+        onclick: async () => {
+            if (control.getAttribute('aria-busy') === 'true') return;
+            control.setAttribute('aria-busy', 'true');
+            try { await run(control); } catch (e) { errorToast(e); }
+            finally { control.removeAttribute('aria-busy'); }
+        },
+    }, glyph && icon(glyph), h('span', null, label));
+    return control;
 }
 
 export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
     const sid = opts.sid || '';
     let ralphGoalDraft = String(opts.ralphGoal || '').trim();
     const onOpenSession = typeof opts.onOpenSession === 'function' ? opts.onOpenSession : null;
-    let activeTab = ['board', 'roster', 'trajectory'].includes(initialTab) ? initialTab : 'board';
-    let loadSeq = 0;
-    let refreshTimer = null;
-    let closeDlg = null;
-
-    // 轨迹筛选状态
-    let trajType = 'all';
-    let trajSearch = '';
-    let mailFilter = 'all';
-    let showAddTask = false;
-    let showAddMember = false;
-    let editingTaskId = '';
-    let highlightTaskId = '';
-    let cachedTeamData = null;
-
-    const tabs = [
-        { id: 'board', label: '共享任务板 · DAG', icon: 'layers' },
-        { id: 'roster', label: '队员花名册 & 邮箱', icon: 'message' },
-        { id: 'trajectory', label: '执行轨迹 · Ralph · 内核', icon: 'pulse' },
-    ];
-    const tabBtns = new Map();
-    const tabBar = h('div', { class: 'tw-tabs', role: 'tablist' },
-        ...tabs.map(t => {
-            const b = h('button', {
-                type: 'button',
-                role: 'tab',
-                class: `tw-tab${t.id === activeTab ? ' on' : ''}`,
-                'aria-selected': String(t.id === activeTab),
-                onclick: () => switchTab(t.id),
-            }, icon(t.icon), h('span', null, t.label));
-            tabBtns.set(t.id, b);
-            return b;
-        }),
-        h('span', { class: 'grow' }),
-        h('button', {
-            type: 'button',
-            class: 'btn sm ghost',
-            title: '刷新数据',
-            onclick: () => void render(),
-        }, icon('refresh'), '刷新'),
-    );
-    const bodyEl = h('div', { class: 'tw-body' });
+    const tabs = [['board', '任务看板', 'layers'], ['roster', '队员与邮箱', 'message'], ['trajectory', '轨迹与 Ralph', 'pulse']];
+    let activeTab = tabs.some(([id]) => id === initialTab) ? initialTab : 'board';
+    let loadSeq = 0, refreshTimer, closeDlg;
+    const eventPageSize = 160;
+    let eventOffset = 0, throughSeq = 0, resetTimeline = false;
+    let trajType = 'all', trajSearch = '', mailFilter = 'all', showAddMember = false;
+    let editor = null, teamId, goalDraft = '', cachedTeamData, mailing = false;
+    const compact = window.matchMedia('(max-width: 790px), (max-height: 740px)');
+    const view = { filter: 'all', query: '', wave: -1, page: 0, highlight: '', collapsed: compact.matches, offsets: [] };
+    const drafts = new Map();
+    const bodyEl = h('div', { class: 'tw-body', role: 'tabpanel', oninput: e => {
+        if (e.target.name) drafts.set(e.target.name, e.target.value);
+    } });
+    let composing = false, refreshPending = false;
+    bodyEl.addEventListener('compositionstart', () => { composing = true; });
+    bodyEl.addEventListener('compositionend', () => {
+        composing = false;
+        if (refreshPending) { refreshPending = false; scheduleRefresh('team'); }
+    });
+    const tabBtns = new Map(tabs.map(([id, label, glyph]) => [id, h('button', {
+        type: 'button', role: 'tab', class: 'tw-tab', title: label, onclick: () => switchTab(id),
+        onkeydown: e => {
+            const delta = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+            if (!delta) return;
+            e.preventDefault();
+            const current = tabs.findIndex(([key]) => key === activeTab);
+            switchTab(tabs[(current + delta + tabs.length) % tabs.length][0]);
+        },
+    }, icon(glyph), h('span', null, label))]));
+    const tabBar = h('div', { class: 'tw-tabs' },
+        h('div', { class: 'tw-tablist', role: 'tablist', 'aria-label': '团队工作台' }, ...tabBtns.values()),
+        h('span', { class: 'grow' }), button('刷新', () => render(), 'ghost tw-icon', 'refresh'),
+        button('关闭', () => closeDlg(), 'ghost tw-icon', 'x'));
 
     function switchTab(next) {
+        if (next !== activeTab) bodyEl.scrollTop = 0;
         activeTab = next;
         for (const [id, b] of tabBtns) {
-            const on = id === next;
-            b.classList.toggle('on', on);
-            b.setAttribute('aria-selected', String(on));
+            b.classList.toggle('on', id === next);
+            b.setAttribute('aria-selected', String(id === next));
+            b.tabIndex = id === next ? 0 : -1;
         }
+        tabBtns.get(next).focus({ preventScroll: true });
+        bodyEl.setAttribute('aria-label', tabBtns.get(next).title);
         void render();
     }
 
-    function scheduleRefresh() {
-        if (refreshTimer) return;
+    function scheduleRefresh(kind) {
+        if (refreshTimer || (kind === 'trajectory' && (activeTab !== 'trajectory' || eventOffset))) return;
         refreshTimer = setTimeout(() => {
             refreshTimer = null;
             if (bodyEl.isConnected) void render();
         }, 260);
     }
 
-    async function render() {
-        if (!sid) {
-            bodyEl.replaceChildren(h('div', { class: 'empty', style: 'padding:28px;text-align:center' },
-                '请先打开或新建一条会话，再使用多智能体协作团队与执行轨迹工作台。'));
-            return;
+    // Retain the original editor and its CAS version. Never apply old text to a newer version silently.
+    function present(...nodes) {
+        if (composing) { refreshPending = true; return; }
+        const active = document.activeElement;
+        const scroll = bodyEl.scrollTop;
+        const inner = ['.tw-timeline', '.tw-mailbox', '.tw-dag-waves'].map(selector => {
+            const el = bodyEl.querySelector(selector);
+            return [selector, el?.scrollLeft, el?.scrollTop];
+        });
+        const focus = bodyEl.contains(active) && (active.name || active.dataset.focus);
+        const start = active.selectionStart, end = active.selectionEnd;
+        bodyEl.replaceChildren(...nodes.filter(Boolean));
+        for (const el of bodyEl.querySelectorAll('[name]'))
+            if (drafts.has(el.name)) el.value = drafts.get(el.name);
+        if (focus) {
+            const target = [...bodyEl.querySelectorAll('[name],[data-focus]')].find(el => (el.name || el.dataset.focus) === focus);
+            target?.focus({ preventScroll: true });
+            if (start != null) target?.setSelectionRange(start, end);
         }
+        bodyEl.scrollTop = scroll;
+        for (const [selector, left, top] of inner)
+            if (top || left) bodyEl.querySelector(selector)?.scrollTo(left, top);
+    }
+
+    async function render() {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
         const seq = ++loadSeq;
+        if (!sid) return present(h('div', { class: 'empty' }, '请先打开或新建会话，再使用团队工作台。'));
         try {
-            if (activeTab === 'board')
-                await renderBoard(seq);
-            else if (activeTab === 'roster')
-                await renderRoster(seq);
-            else
-                await renderTrajectory(seq);
+            if (activeTab === 'trajectory') return await renderTrajectory(seq);
+            const data = await call('team.get', sid);
+            if (seq !== loadSeq) return;
+            if (composing) { refreshPending = true; return; }
+            cachedTeamData = data;
+            if (teamId !== data.team?.teamId) {
+                teamId = data.team?.teamId;
+                editor = null;
+                goalDraft = '';
+                drafts.clear();
+                Object.assign(view, { filter: 'all', query: '', wave: -1, page: 0, highlight: '', offsets: [] });
+            }
+            if (activeTab === 'board') renderBoard(data);
+            else renderRoster(data);
         }
         catch (e) {
-            if (seq === loadSeq) {
-                bodyEl.replaceChildren(h('div', { class: 'notice warn' }, icon('alert'), h('span', null, String(e?.message ?? e))));
-            }
+            if (seq !== loadSeq) return;
+            if (bodyEl.childElementCount) errorToast(e);
+            else present(h('div', { class: 'notice warn' }, icon('alert'), String(e?.message ?? e)));
         }
     }
 
-    async function renderBoard(seq) {
-        const data = await call('team.get', sid);
-        if (seq !== loadSeq) return;
-        cachedTeamData = data;
-        const team = data?.team;
-        const presets = Array.isArray(data?.presets) ? data.presets : [];
-        const templates = Array.isArray(data?.templates) ? data.templates : [];
-        const isLocal = Boolean(data?.isLocal);
-        const nodes = [];
+    function acceptSnapshot(result, seq) {
+        if (!bodyEl.isConnected) return;
+        const team = result?.team ?? result;
+        if (!team?.stats || team.teamId !== teamId || seq !== loadSeq || activeTab === 'trajectory') return render();
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+        cachedTeamData = { ...cachedTeamData, team };
+        if (activeTab === 'board') renderBoard(cachedTeamData);
+        else renderRoster(cachedTeamData);
+    }
 
-        if (!team?.active) {
-            const goalInput = h('input', {
-                class: 'input',
-                placeholder: '输入团队总目标（可选，例如：为当前项目构建认证中间件、测试与文档）',
-                style: 'width:100%',
-            });
-            nodes.push(
-                h('div', { class: 'tw-banner' },
-                    h('div', { class: 'tw-banner-meta' },
-                        h('div', { class: 'tw-banner-title' },
-                            icon('layers'),
-                            '一键组建多智能体协作团队',
-                            isLocal ? h('span', { class: 'tw-badge warn' }, '本机单槽模式 · 顺序执行') : h('span', { class: 'tw-badge ok' }, '云端并行就绪'),
-                        ),
-                        h('div', { class: 'tw-banner-goal' },
-                            '选择预设拓扑或复用已保存的自定义团队模板：队长负责拆解 DAG 依赖与复核，队员通过乐观锁 CAS 原子认领就绪任务并在邮箱内直接交接。'),
-                        h('div', { style: 'margin-top:6px' }, goalInput),
-                    ),
-                ),
-                h('div', { class: 'tw-presets' }, ...presets.map(p =>
-                    h('div', { class: 'tw-preset-card' },
-                        h('h4', null, p.name, h('span', { class: 'tw-badge info' }, `${p.members.length} 名队员`)),
-                        h('p', null, p.description),
-                        h('div', { class: 'tw-preset-roles' }, ...p.members.map(m =>
-                            h('span', { class: 'tw-badge' }, `${m.name} (${m.agentType})`),
-                        )),
-                        h('div', { style: 'margin-top:4px;display:flex;justify-content:flex-end;gap:6px' },
-                            h('button', {
-                                type: 'button',
-                                class: 'btn sm ghost',
-                                title: '仅创建空团队花名册，后续手动编排 DAG 任务',
-                                onclick: async () => {
-                                    try {
-                                        await call('team.create', sid, {
-                                            preset: p.id,
-                                            name: p.name,
-                                            goal: goalInput.value.trim(),
-                                        });
-                                        toast(`已组建团队「${p.name}」`, 'ok', 2000);
-                                        await render();
-                                    }
-                                    catch (e) { errorToast(e); }
-                                },
-                            }, '仅建空团'),
-                            h('button', {
-                                type: 'button',
-                                class: 'btn sm primary',
-                                title: '一键组建团队、开启全自动多波次，并让队长立即自动拆解 DAG 与启动 Wave 1',
-                                onclick: async () => {
-                                    try {
-                                        await call('team.planAndRun', sid, {
-                                            preset: p.id,
-                                            name: p.name,
-                                            goal: goalInput.value.trim(),
-                                            autoAdvance: true,
-                                            forceCreate: true,
-                                        });
-                                        toast(`已组建「${p.name}」并启动 AI 自动拆解 DAG`, 'ok', 2400);
-                                        closeDlg?.();
-                                    }
-                                    catch (e) { errorToast(e); }
-                                },
-                            }, icon('play'), '⚡ 组建并自动拆解启动'),
-                        ),
-                    ),
-                )),
-            );
-            if (templates.length) {
-                nodes.push(
-                    h('div', { style: 'font-size:12px;font-weight:600;color:var(--ink);margin-top:4px' }, `我的自定义团队模板（${templates.length} 套）`),
-                    h('div', { class: 'tw-presets' }, ...templates.map(tpl =>
-                        h('div', { class: 'tw-preset-card' },
-                            h('h4', null,
-                                tpl.name,
-                                h('span', { class: 'tw-badge purple' }, `${tpl.members.length} 队员`),
-                                tpl.tasks?.length ? h('span', { class: 'tw-badge ok' }, `${tpl.tasks.length} DAG 蓝图`) : null,
-                            ),
-                            h('p', null, tpl.description || '自定义花名册与 DAG 蓝图模板'),
-                            h('div', { class: 'tw-preset-roles' }, ...(tpl.members || []).map(m =>
-                                h('span', { class: 'tw-badge' }, `${m.name} · ${m.model === 'fast' ? '⚡fast' : m.model}`),
-                            )),
-                            h('div', { style: 'margin-top:4px;display:flex;justify-content:flex-end;gap:6px' },
-                                h('button', {
-                                    type: 'button',
-                                    class: 'btn sm ghost',
-                                    onclick: async () => {
-                                        try {
-                                            await call('team.deleteTemplate', tpl.id);
-                                            toast(`已删除模板「${tpl.name}」`, 'info', 1600);
-                                            await render();
-                                        }
-                                        catch (e) { errorToast(e); }
-                                    },
-                                }, icon('x'), '删除'),
-                                h('button', {
-                                    type: 'button',
-                                    class: 'btn sm primary',
-                                    onclick: async () => {
-                                        try {
-                                            await call('team.create', sid, {
-                                                preset: tpl.preset || 'custom',
-                                                name: tpl.name,
-                                                goal: goalInput.value.trim() || tpl.description || '',
-                                                members: tpl.members,
-                                                tasks: tpl.tasks || [],
-                                                autoAdvance: Boolean(tpl.autoAdvance),
-                                            });
-                                            toast(`已按模板「${tpl.name}」组建团队`, 'ok', 2000);
-                                            await render();
-                                        }
-                                        catch (e) { errorToast(e); }
-                                    },
-                                }, icon('play'), '从模板组建'),
-                            ),
-                        ),
-                    )),
-                );
-            }
-            bodyEl.replaceChildren(...nodes);
+    async function change(method, ...args) {
+        const seq = ++loadSeq;
+        return acceptSnapshot(await call(method, sid, ...args), seq);
+    }
+
+    async function confirmRemoval(title, message, action) {
+        if (await confirmDialog({ title, message, danger: true, defaultCancel: true, ok: '确认' })) await action();
+    }
+
+    function editTask(team, original) {
+        if (editor) {
+            editor.querySelector('input')?.focus();
+            toast('请先保存或取消正在编辑的任务。', 'info');
             return;
         }
-
-        const st = team.stats || {};
-        nodes.push(
-            h('div', { class: 'tw-banner' },
-                h('div', { class: 'tw-banner-meta' },
-                    h('div', { class: 'tw-banner-title' },
-                        icon('layers'),
-                        h('span', null, team.name || '协作团队'),
-                        h('span', { class: 'tw-badge info' }, team.preset || 'custom'),
-                        h('span', { class: 'tw-badge ok' }, `${st.completed || 0}/${st.total || 0} 完成 · ${st.progressPct || 0}%`),
-                        st.ready ? h('span', { class: 'tw-badge ok' }, `${st.ready} 就绪`) : null,
-                        team.autoAdvance ? h('span', { class: 'tw-badge purple' }, `⚡ 全自动波次 (${team.autoWaveCount || 0}/${team.maxAutoWaves || 10})`) : null,
-                        isLocal ? h('span', { class: 'tw-badge warn' }, '本机单槽顺序执行') : null,
-                    ),
-                    team.goal ? h('div', { class: 'tw-banner-goal' }, `总目标：${team.goal}`) : null,
-                    h('div', { class: 'tw-progress' }, h('div', { class: 'tw-progress-fill', style: `width:${st.progressPct || 0}%` })),
-                ),
-                h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' },
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm',
-                        onclick: () => { showAddTask = !showAddTask; editingTaskId = ''; void renderBoard(seq); },
-                    }, icon('plus'), '新增任务'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm primary',
-                        disabled: !st.ready,
-                        title: st.ready ? `立即让队长派发本波次 ${st.ready} 项就绪任务` : '当前没有就绪任务',
-                        onclick: async () => {
-                            try {
-                                await call('team.dispatchReady', sid);
-                                toast(`已通知队长派发 ${st.ready} 项就绪任务`, 'ok', 2200);
-                                closeDlg?.();
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('play'), `派发就绪任务 (${st.ready || 0})`),
-                    st.ready
-                        ? h('button', {
-                            type: 'button',
-                            class: 'btn sm',
-                            title: '开启全自动波次推进并立即派发，每波完成后自动解锁并执行下一波直至全部完成或待复核',
-                            onclick: async () => {
-                                try {
-                                    await call('team.dispatchReady', sid, { autoAdvance: true });
-                                    toast('已开启全自动多波次推进并派发当前波次', 'ok', 2400);
-                                    closeDlg?.();
-                                }
-                                catch (e) { errorToast(e); }
-                            },
-                        }, icon('refresh'), '全自动跑完')
-                        : null,
-                    h('button', {
-                        type: 'button',
-                        class: `btn sm ${team.autoAdvance ? 'primary' : 'ghost'}`,
-                        title: team.autoAdvance ? '点击关闭全自动多波次推进' : '开启后，每轮完成都会自动继续派发新解锁的 READY 波次',
-                        onclick: async () => {
-                            try {
-                                await call('team.setAutoAdvance', sid, !team.autoAdvance, { resetCount: !team.autoAdvance });
-                                toast(!team.autoAdvance ? '已开启全自动波次推进' : '已关闭全自动波次推进', 'info', 1800);
-                                await render();
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, team.autoAdvance ? '停自动波次' : '自动波次:关'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm ghost',
-                        title: '将当前团队花名册（含模型/力度分层）与 DAG 蓝图保存为可跨会话复用的模板',
-                        onclick: async () => {
-                            const tplName = await promptDialog({
-                                title: '保存为自定义团队模板',
-                                message: '输入模板名称（将保存当前花名册、Pro/Flash 模型分层与任务 DAG 蓝图）：',
-                                placeholder: '例如：Go 微服务并发研发小队',
-                                value: team.name || '',
-                                ok: '保存模板',
-                            });
-                            if (!tplName || !tplName.trim()) return;
-                            try {
-                                await call('team.saveTemplate', sid, { name: tplName.trim(), includeTasks: true });
-                                toast(`已保存团队模板「${tplName.trim()}」`, 'ok', 2000);
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('layers'), '存为模板'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm ghost',
-                        title: '复制完整团队协作战报（Markdown）',
-                        onclick: async () => {
-                            try {
-                                const exp = await call('team.exportReport', sid);
-                                await copyText(exp.content);
-                                toast('已复制多智能体团队战报（Markdown）', 'ok', 1800);
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('copy'), '复制战报'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm ghost',
-                        title: '下载团队协作战报为本地 .md 文件',
-                        onclick: async () => {
-                            try {
-                                const exp = await call('team.exportReport', sid);
-                                downloadTextFile(exp.filename || 'team-report.md', exp.content, 'text/markdown;charset=utf-8');
-                                toast(`已下载 ${exp.filename || 'team-report.md'}`, 'ok', 1800);
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('download'), '下载 .md'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm ghost',
-                        onclick: async () => {
-                            try {
-                                await call('team.dissolve', sid, '用户在工作台手动解散');
-                                toast('协作团队已解散', 'info', 1800);
-                                await render();
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('x'), '解散'),
-                ),
-            ),
-        );
-
-        if (showAddTask) {
-            const titleIn = h('input', { class: 'input', placeholder: '任务标题（必填），如：实现 JWT 刷新中间件' });
-            const roleSel = h('select', { class: 'input' },
-                ...(team.members || []).map(m => h('option', { value: m.id }, `${m.name} (${m.agentType})`)),
-            );
-            const prioSel = h('select', { class: 'input' },
-                h('option', { value: 'high' }, '高优先级'),
-                h('option', { value: 'normal', selected: true }, '普通优先级'),
-                h('option', { value: 'low' }, '低优先级'),
-            );
-            const depsIn = h('input', { class: 'input mono', placeholder: '前置依赖任务 ID（逗号分隔，如 T1,T2）' });
-            const filesIn = h('input', { class: 'input mono', placeholder: '目标改动文件（逗号分隔，可选，用于同波次写冲突检测）' });
-            const descIn = h('input', { class: 'input', placeholder: '详细要求与验收标准（可选）', style: 'width:100%' });
-            nodes.push(
-                h('div', { class: 'tw-form' },
-                    h('div', { class: 'tw-form-row' }, titleIn, roleSel, prioSel),
-                    h('div', { class: 'tw-form-row' }, depsIn, filesIn),
-                    h('div', { class: 'tw-form-row' }, descIn),
-                    h('div', { style: 'display:flex;justify-content:flex-end;gap:6px' },
-                        h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { showAddTask = false; void renderBoard(seq); } }, '取消'),
-                        h('button', {
-                            type: 'button',
-                            class: 'btn sm primary',
-                            onclick: async () => {
-                                const title = titleIn.value.trim();
-                                if (!title) { toast('请填写任务标题', 'warn', 1600); return; }
-                                const m = (team.members || []).find(x => x.id === roleSel.value);
-                                const blockedBy = depsIn.value.split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
-                                const files = filesIn.value.split(/[,\n]+/).map(x => x.trim()).filter(Boolean);
-                                try {
-                                    await call('team.addTask', sid, {
-                                        title,
-                                        description: descIn.value.trim(),
-                                        role: m?.id || roleSel.value,
-                                        agentType: m?.agentType || 'worker',
-                                        priority: prioSel.value,
-                                        blockedBy,
-                                        files,
-                                    });
-                                    showAddTask = false;
-                                    toast('任务节点已加入 DAG', 'ok', 1600);
-                                    await render();
-                                }
-                                catch (e) { errorToast(e); }
-                            },
-                        }, icon('check'), '加入任务 DAG'),
-                    ),
-                ),
-            );
+        const input = (key, placeholder, value = '') => h('input', {
+            class: 'input', 'data-focus': 'editor-' + key, placeholder, value, 'aria-label': placeholder,
+        });
+        const title = input('title', '任务标题', original?.title);
+        title.required = true;
+        title.maxLength = 160;
+        const select = (name, options, value) => h('select', { class: 'input', 'aria-label': name, 'data-focus': name },
+            ...options.map(([id, label]) => h('option', { value: id, selected: id === value }, label)));
+        const role = select('负责人', team.members.map(m => [m.id, m.name + ' · ' + m.agentType]), original?.role);
+        const priority = select('优先级', [['high', '高'], ['normal', '普通'], ['low', '低']], original?.priority || 'normal');
+        const deps = input('deps', '如 T1, T2', original?.blockedBy?.join(', '));
+        const files = input('files', '相对路径，用逗号分隔', original?.files?.join(', '));
+        const detail = h('textarea', { class: 'input', 'data-focus': 'editor-detail', rows: 2,
+            placeholder: '详细要求与验收标准' }, original?.description || '');
+        function close() {
+            editor = null;
+            renderBoard(cachedTeamData);
         }
-
-        const tasks = Array.isArray(team.tasks) ? team.tasks : [];
-        if (!tasks.length && !showAddTask) {
-            const quickGoalIn = h('input', {
-                class: 'input',
-                value: team.goal || '',
-                placeholder: '输入团队总目标，让队长自动摸清项目、拆解无冲突 DAG 并直接启动 Wave 1…',
-            });
-            nodes.push(
-                h('div', { class: 'tw-form', style: 'border-color:rgba(59,130,246,0.35)' },
-                    h('div', { style: 'font-size:12px;font-weight:600;color:var(--ink)' }, '⚡ 任务板尚未拆解 · 一键让队长自动拆解 DAG 并启动'),
-                    h('div', { class: 'tw-form-row' },
-                        quickGoalIn,
-                        h('button', {
-                            type: 'button',
-                            class: 'btn sm primary',
-                            onclick: async () => {
-                                try {
-                                    await call('team.planAndRun', sid, {
-                                        goal: quickGoalIn.value.trim() || team.goal || '',
-                                        autoAdvance: true,
-                                    });
-                                    toast('已通知队长自动拆解 DAG 并启动 Wave 1', 'ok', 2200);
-                                    closeDlg?.();
-                                }
-                                catch (e) { errorToast(e); }
-                            },
-                        }, icon('play'), '自动拆解并启动'),
-                    ),
-                ),
-            );
-        }
-        const dag = team.dag;
-        if (dag?.waves?.length && tasks.length) {
-            const byId = new Map(tasks.map(t => [t.id, t]));
-            const waveChildren = [];
-            dag.waves.forEach((w, wIdx) => {
-                if (wIdx > 0)
-                    waveChildren.push(h('div', { class: 'tw-dag-arrow', 'aria-hidden': 'true' }, '→'));
-                waveChildren.push(
-                    h('div', { class: 'tw-dag-wave' },
-                        h('div', { class: 'tw-dag-wave-lbl' }, `Wave ${wIdx + 1}（并行层）`),
-                        ...(w.taskIds || []).map(tid => {
-                            const t = byId.get(tid);
-                            if (!t) return null;
-                            const cls = t.ready ? 'is-ready' : `is-${t.status}`;
-                            const stBadge = t.status === 'completed' ? '✓' : t.ready ? 'READY' : t.status === 'in_progress' ? '执行中' : t.status === 'review' ? '复核' : t.status === 'failed' ? '阻塞' : '待依赖';
-                            return h('button', {
-                                type: 'button',
-                                class: `tw-dag-node clickable ${cls}`,
-                                style: 'text-align:left',
-                                title: `${t.id} ${t.title}${t.blockedBy?.length ? ` · 依赖 ${t.blockedBy.join(',')}` : ''}（点击定位到下方任务卡）`,
-                                onclick: () => {
-                                    highlightTaskId = t.id;
-                                    const el = bodyEl.querySelector(`.tw-task[data-task-id="${t.id}"]`);
-                                    bodyEl.querySelectorAll('.tw-task.is-highlight').forEach(n => n.classList.remove('is-highlight'));
-                                    if (el) {
-                                        el.classList.add('is-highlight');
-                                        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                    }
-                                },
-                            },
-                                h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:4px' },
-                                    h('b', { class: 'mono', style: 'font-size:11px;color:var(--ink)' }, t.id),
-                                    h('span', { class: 'tw-task-ver' }, stBadge),
-                                ),
-                                h('div', { style: 'color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px' }, t.title),
-                            );
-                        }),
-                    ),
-                );
-            });
-            const conflicts = Array.isArray(dag.fileConflicts) ? dag.fileConflicts : [];
-            nodes.push(
-                h('div', { class: 'tw-dag-box' },
-                    h('div', { class: 'tw-dag-head' },
-                        h('span', null, `DAG 依赖波次拓扑（关键路径 ${dag.criticalPathDepth} 层 · ${dag.edges?.length || 0} 条依赖边）`),
-                        conflicts.length
-                            ? h('span', { class: 'tw-badge warn' }, `⚠ ${conflicts.length} 处同波次写冲突`)
-                            : h('span', { class: 'tw-badge info' }, '同层可并行'),
-                    ),
-                    conflicts.length
-                        ? h('div', { class: 'tw-conflict-bar' },
-                            icon('alert'),
-                            h('span', null, `同波次目标文件重叠（建议加 blockedBy 串行化）：${conflicts.slice(0, 3).map(c => `Wave ${c.wave + 1} ${c.file} (${c.taskIds.join(' / ')})`).join('；')}`),
-                        )
-                        : null,
-                    h('div', { class: 'tw-dag-waves' }, ...waveChildren),
-                ),
-            );
-        }
-        const cols = [
-            { title: '待就绪 / 可认领', items: tasks.filter(t => t.status === 'pending') },
-            { title: '执行中', items: tasks.filter(t => t.status === 'in_progress') },
-            { title: '交叉复核', items: tasks.filter(t => t.status === 'review') },
-            { title: '已完成 / 阻塞', items: tasks.filter(t => ['completed', 'failed', 'blocked'].includes(t.status)) },
-        ];
-
-        const renderTaskCard = (t) => {
-            const acts = [];
-            if (t.status === 'pending' && t.ready) {
-                acts.push(h('button', {
-                    type: 'button',
-                    class: 'btn sm',
-                    onclick: async () => {
-                        try {
-                            await call('team.claimTask', sid, t.id, t.role || 'captain', t.version);
-                            await render();
-                        }
-                        catch (e) { errorToast(e); }
-                    },
-                }, '认领 (CAS)'));
-            }
-            if (t.status === 'in_progress') {
-                acts.push(
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm',
-                        onclick: async () => {
-                            try { await call('team.submitReview', sid, t.id, { actor: t.owner || 'captain', summary: '工作台提交复核' }); await render(); }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, '提交复核'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm primary',
-                        onclick: async () => {
-                            try { await call('team.completeTask', sid, t.id, { actor: t.owner || 'captain' }); await render(); }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, '完成'),
-                );
-            }
-            if (t.status === 'review') {
-                acts.push(
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm primary',
-                        onclick: async () => {
-                            try { await call('team.completeTask', sid, t.id, { actor: 'reviewer', reviewNote: '复核通过' }); await render(); }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, '放行通过'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm ghost',
-                        onclick: async () => {
-                            const reason = await promptDialog({
-                                title: `退回返工 · ${t.id}`,
-                                message: `填写发给 ${t.owner || t.role || '队员'} 的具体修改意见（将在下次派发时自动注入上下文）：`,
-                                placeholder: '例如：缺少空令牌边界单测，请补充并通过 npm test',
-                                value: t.reviewNote || '',
-                                ok: '确认退回',
-                            });
-                            if (reason === null) return;
-                            try {
-                                await call('team.rejectTask', sid, t.id, { reviewer: 'reviewer', reason: reason.trim() || '需补充修订' });
-                                toast(`已退回 ${t.id} 并邮件通知原负责人`, 'info', 1800);
-                                await render();
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, '退回'),
-                );
-            }
-            if (t.status === 'failed' || t.status === 'blocked') {
-                acts.push(
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm primary',
-                        onclick: async () => {
-                            try { await call('team.retryTask', sid, t.id, { reason: '工作台一键重置重试' }); toast(`已重置 ${t.id} 为待就绪`, 'ok', 1600); await render(); }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('refresh'), '重试'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm',
-                        title: '携带当前任务的报错原因一键转入 Ralph 持久化迭代纠错',
-                        onclick: () => {
-                            ralphGoalDraft = `修复团队任务 [${t.id}] ${t.title}${t.resultSummary ? `（失败原因：${t.resultSummary.slice(0, 120)}）` : ''}`;
-                            switchTab('trajectory');
-                        },
-                    }, '🔁 转入 Ralph 纠错'),
-                );
-            }
-            if (t.status === 'pending' || t.status === 'failed' || t.status === 'blocked') {
-                acts.push(
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm ghost',
-                        title: '内联编辑该任务标题、依赖、目标文件与角色（CAS 版本校验）',
-                        onclick: () => { editingTaskId = editingTaskId === t.id ? '' : t.id; void renderBoard(seq); },
-                    }, editingTaskId === t.id ? '收起编辑' : '编辑'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm ghost',
-                        title: '删除该任务节点并自动清理下游依赖',
-                        onclick: async () => {
-                            try { await call('team.deleteTask', sid, t.id); toast(`已删除任务 ${t.id}`, 'info', 1500); await render(); }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('x'), '删除'),
-                );
-            }
-            let editForm = null;
-            if (editingTaskId === t.id) {
-                const eTitle = h('input', { class: 'input', value: t.title || '', placeholder: '任务标题' });
-                const eRole = h('select', { class: 'input' },
-                    ...(team.members || []).map(m => h('option', { value: m.id, selected: m.id === t.role }, `${m.name} (${m.agentType})`)),
-                );
-                const ePrio = h('select', { class: 'input' },
-                    ...[['high', '高'], ['normal', '中'], ['low', '低']].map(([pv, pl]) => h('option', { value: pv, selected: pv === t.priority }, pl)),
-                );
-                const eDeps = h('input', { class: 'input mono', value: (t.blockedBy || []).join(', '), placeholder: '前置依赖（逗号分隔，如 T1,T2）' });
-                const eFiles = h('input', { class: 'input mono', value: (t.files || []).join(', '), placeholder: '目标改动文件（逗号分隔）' });
-                const eDesc = h('input', { class: 'input', value: t.description || '', placeholder: '详细要求与验收标准' });
-                editForm = h('div', { class: 'tw-form', style: 'margin-top:6px;padding:8px' },
-                    h('div', { class: 'tw-form-row' }, eTitle, eRole, ePrio),
-                    h('div', { class: 'tw-form-row' }, eDeps, eFiles),
-                    h('div', { class: 'tw-form-row' }, eDesc),
-                    h('div', { style: 'display:flex;justify-content:flex-end;gap:6px' },
-                        h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { editingTaskId = ''; void renderBoard(seq); } }, '取消'),
-                        h('button', {
-                            type: 'button',
-                            class: 'btn sm primary',
-                            onclick: async () => {
-                                const title = eTitle.value.trim();
-                                if (!title) { toast('任务标题不能为空', 'warn', 1500); return; }
-                                const m = (team.members || []).find(x => x.id === eRole.value);
-                                const blockedBy = eDeps.value.split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
-                                const files = eFiles.value.split(/[,\n]+/).map(x => x.trim()).filter(Boolean);
-                                try {
-                                    await call('team.updateTask', sid, t.id, {
-                                        title,
-                                        description: eDesc.value.trim(),
-                                        role: m?.id || eRole.value,
-                                        agentType: m?.agentType || t.agentType,
-                                        priority: ePrio.value,
-                                        blockedBy,
-                                        files,
-                                    }, t.version);
-                                    editingTaskId = '';
-                                    toast(`已更新任务 ${t.id}`, 'ok', 1600);
-                                    await render();
-                                }
-                                catch (e) { errorToast(e); }
-                            },
-                        }, icon('check'), '保存 (CAS)'),
-                    ),
-                );
-            }
-            return h('div', { class: `tw-task${t.ready ? ' is-ready' : ''}${t.status === 'failed' ? ' is-failed' : ''}${highlightTaskId === t.id ? ' is-highlight' : ''}`, 'data-task-id': t.id },
-                h('div', { class: 'tw-task-top' },
-                    h('span', { class: 'tw-task-id' }, t.id),
-                    h('span', { class: 'tw-task-ver' }, `v${t.version}`),
-                    t.ready ? h('span', { class: 'tw-badge ok' }, 'READY') : null,
-                    t.status === 'completed' ? h('span', { class: 'tw-badge ok' }, '✓') : null,
-                    t.status === 'failed' ? h('span', { class: 'tw-badge err' }, '阻塞/失败') : null,
-                    h('span', { class: 'tw-badge' }, t.role || t.agentType),
-                ),
-                h('div', { class: 'tw-task-title' }, t.title),
-                t.description ? h('div', { class: 'tw-task-desc' }, t.description.slice(0, 120)) : null,
-                t.owner ? h('div', { class: 'tw-task-desc' }, `负责人：${t.owner}`) : null,
-                t.reviewNote ? h('div', { class: 'tw-task-desc', style: 'color:var(--warn, #f59e0b)' }, `复核意见：${t.reviewNote.slice(0, 120)}`) : null,
-                t.resultSummary ? h('div', { class: 'tw-task-desc' }, `摘要：${t.resultSummary.slice(0, 120)}`) : null,
-                t.files?.length ? h('div', { class: 'tw-task-deps' }, ...t.files.slice(0, 4).map(f =>
-                    h('span', { class: 'tw-badge mono', title: `目标文件：${f}` }, f.split('/').slice(-2).join('/')),
-                )) : null,
-                t.deliverables?.length ? h('div', { class: 'tw-task-deps' }, ...t.deliverables.slice(0, 4).map(f =>
-                    h('span', { class: 'tw-badge ok mono', title: `已交付：${f}` }, `✓ ${String(f).split(/[\\/]/).slice(-2).join('/')}`),
-                )) : null,
-                t.blockedBy?.length ? h('div', { class: 'tw-task-deps' }, ...t.blockedBy.map(dep =>
-                    h('span', { class: `tw-badge ${(t.unmetDeps || []).includes(dep) ? 'warn' : 'ok'}` }, `依赖 ${dep}`),
-                )) : null,
-                acts.length ? h('div', { class: 'tw-task-actions' }, ...acts) : null,
-                editForm,
-            );
+        const save = async () => {
+            if (!title.value.trim()) { title.focus(); toast('请输入任务标题', 'warn'); return; }
+            const spec = { title: title.value.trim(), role: role.value, priority: priority.value,
+                agentType: team.members.find(m => m.id === role.value)?.agentType || original?.agentType || 'worker',
+                blockedBy: deps.value.split(/[,\s]+/).filter(Boolean),
+                files: files.value.split(/[,\n]+/).map(s => s.trim()).filter(Boolean), description: detail.value.trim() };
+            const seq = ++loadSeq, savedEditor = editor;
+            const updated = original ? await call('team.updateTask', sid, original.id, spec, original.version)
+                : await call('team.addTask', sid, spec);
+            if (editor !== savedEditor) return render();
+            editor = null;
+            view.highlight = original?.id || updated.tasks.at(-1)?.id;
+            Object.assign(view, { filter: 'all', wave: -1, query: '', offsets: [] });
+            toast(original ? '任务已更新' : '已添加任务', 'ok', 1600);
+            await acceptSnapshot(updated, seq);
         };
-
-        nodes.push(
-            h('div', { class: 'tw-kanban' }, ...cols.map(col =>
-                h('section', { class: 'tw-col' },
-                    h('div', { class: 'tw-col-head' }, h('span', null, col.title), h('span', { class: 'tw-badge' }, String(col.items.length))),
-                    ...(col.items.length ? col.items.map(renderTaskCard) : [h('div', { class: 'tw-task-desc', style: 'padding:12px 4px;text-align:center' }, '暂无任务')]),
-                ),
-            )),
-        );
-        bodyEl.replaceChildren(...nodes);
+        const field = (label, node) => h('label', null, label, node);
+        const saveBtn = button('保存任务', save, 'primary', 'check');
+        const conflict = h('div', { class: 'tw-conflict-note', role: 'status', hidden: true });
+        const reload = button('载入新版', async () => {
+            if (!await confirmDialog({ title: '载入新版任务', message: '将放弃当前草稿，使用任务板上的最新内容。', defaultCancel: true })) return;
+            const current = cachedTeamData.team;
+            const next = current.tasks.find(t => t.id === original.id);
+            if (!next) return close();
+            editor = null;
+            editTask(current, next);
+        }, 'ghost', 'refresh');
+        editor = h('div', { class: 'tw-form tw-editor' },
+            h('strong', null, original ? `编辑 ${original.id} · v${original.version}` : '新增任务'),
+            h('div', { class: 'tw-form-row' }, field('标题', title), field('负责人', role), field('优先级', priority)),
+            h('div', { class: 'tw-form-row' }, field('前置任务', deps), field('目标文件', files)),
+            field('验收条件', detail),
+            conflict, h('div', { class: 'tw-actions' }, button('取消', close, 'ghost'), saveBtn));
+        editor.checkVersion = index => {
+            if (!original) return;
+            const current = index.get(original.id);
+            if (current?.version === original.version) return;
+            saveBtn.disabled = true;
+            conflict.hidden = false;
+            conflict.replaceChildren(current ? `此任务已更新至 v${current.version}。草稿已保留，请先复制需要的内容。`
+                : '此任务已删除。草稿已保留，请复制需要的内容后取消编辑。');
+            if (current && ['pending', 'failed', 'blocked'].includes(current.status)) conflict.append(reload);
+        };
+        renderBoard(cachedTeamData);
+        title.focus({ preventScroll: true });
+        editor.scrollIntoView({ block: 'nearest' });
     }
 
-    async function renderRoster(seq) {
-        const data = cachedTeamData || await call('team.get', sid);
-        const fresh = await call('team.get', sid);
-        if (seq !== loadSeq) return;
-        cachedTeamData = fresh || data;
-        const team = cachedTeamData?.team;
+    function renderBoard(data) {
+        const { team, presets = [], templates = [], isLocal } = data;
+        const nodes = [];
+        const badge = (text, style = '') => h('span', { class: 'tw-badge ' + style }, text);
+        const start = async options => {
+            await call('team.planAndRun', sid, { ...options, autoAdvance: true });
+            toast('已通知队长拆解任务并启动第一批', 'ok');
+            closeDlg();
+        };
+        const goal = () => h('input', { class: 'input', 'aria-label': '团队总目标', 'data-focus': 'team-goal',
+            placeholder: '输入团队目标，例如优化列表滚动并补齐测试', value: goalDraft || team?.goal || '',
+            oninput: e => { goalDraft = e.target.value; } });
         if (!team?.active) {
-            bodyEl.replaceChildren(h('div', { class: 'empty', style: 'padding:28px;text-align:center' },
-                '当前会话尚未组建协作团队。请先在「共享任务板」选择预设一键组建。'));
+            const goalInput = goal();
+            const card = (p, custom) => {
+                const spec = () => ({ preset: custom ? p.preset || 'custom' : p.id, name: p.name,
+                    goal: goalInput.value.trim() || (custom ? p.description : '') });
+                const create = () => change('team.create', custom ? {
+                    ...spec(), members: p.members, tasks: p.tasks || [], autoAdvance: Boolean(p.autoAdvance),
+                } : spec());
+                const remove = () => confirmRemoval('删除团队模板', `删除「${p.name}」后将无法再用它组建团队。`,
+                    async () => { await call('team.deleteTemplate', p.id); await render(); });
+                return h('section', { class: 'tw-preset-card' },
+                    h('h4', null, p.name, badge(`${p.members.length} 位队员`, 'info')),
+                    h('p', null, p.description || '自定义团队模板'),
+                    h('div', { class: 'tw-preset-roles' }, ...p.members.map(m => badge(`${m.name} · ${custom ? m.model : m.agentType}`)),
+                        custom && p.tasks?.length ? badge(`${p.tasks.length} 项任务`, 'ok') : null),
+                    h('div', { class: 'tw-actions' }, custom
+                        ? [button('删除', remove, 'ghost', 'trash'), button('从模板组建', create, 'primary', 'play')]
+                        : [button('仅建团队', create, 'ghost'), button('组建并自动拆解启动', () => start({ ...spec(), forceCreate: true }), 'primary', 'play')]));
+            };
+            return present(h('section', { class: 'tw-banner' },
+                h('div', { class: 'tw-banner-meta' },
+                    h('div', { class: 'tw-banner-title' }, icon('layers'), '组建协作团队', badge(isLocal ? '本机顺序执行' : '可并行执行', 'info')),
+                    h('div', { class: 'tw-banner-goal' }, '选择分工方式，或复用保存的团队模板。队长会根据目标拆解任务、安排依赖和复核。'),
+                    goalInput)),
+                h('div', { class: 'tw-presets' }, presets.map(p => card(p, false))),
+                templates.length ? h('strong', null, `我的模板 · ${templates.length}`) : null,
+                templates.length ? h('div', { class: 'tw-presets' }, templates.map(p => card(p, true))) : null);
+        }
+
+        const { stats, tasks, dag } = team;
+        const { byId, members, eligible, delays, critical, filters, columns } = boardIndex(team, isLocal);
+        const dispatch = async autoAdvance => {
+            const res = await call('team.dispatchReady', sid, { autoAdvance });
+            toast(`已通知队长${isLocal ? '顺序执行' : '派发'} ${res.count} 项任务`, 'ok');
+            closeDlg();
+        };
+        const saveTemplate = async () => {
+            const name = await promptDialog({ title: '保存为团队模板', message: '保存花名册、模型设置和任务依赖，供其他会话复用。',
+                placeholder: '模板名称', value: team.name, ok: '保存' });
+            if (!name?.trim()) return;
+            await call('team.saveTemplate', sid, { name: name.trim(), includeTasks: true });
+            toast('团队模板已保存', 'ok');
+        };
+        const exportReport = async download => {
+            const file = await call('team.exportReport', sid);
+            if (download) downloadTextFile(file.filename || 'team-report.md', file.content);
+            else await copyText(file.content);
+            toast(download ? '团队报告已下载' : '团队报告已复制', 'ok');
+        };
+        const launch = button(`${isLocal ? '顺序执行' : '派发'} ${eligible.size} 项`, () => dispatch(false), 'primary', 'play',
+            eligible.size ? `本轮执行 ${[...eligible].slice(0, 8).join('、')}` : '暂无可执行任务，请检查依赖和目标文件');
+        launch.disabled = !eligible.size;
+        nodes.push(h('section', { class: 'tw-banner tw-overview' },
+            h('div', { class: 'tw-banner-meta' },
+                h('div', { class: 'tw-banner-title' }, team.name, badge(`${team.members.length} 位队员`),
+                    badge(isLocal ? '本机顺序执行' : '并行团队', 'info'),
+                    team.autoAdvance && badge(`自动 · 第 ${team.autoWaveCount}/${team.maxAutoWaves} 波`, 'purple')),
+                team.goal && h('div', { class: 'tw-banner-goal' }, team.goal)),
+            h('div', { class: 'tw-meter' },
+                h('div', null, h('span', null, `已完成 ${stats.completed} / ${stats.total}`), h('strong', null, `${stats.progressPct}%`)),
+                h('div', { class: 'tw-progress', role: 'progressbar', 'aria-label': '团队进度', 'aria-valuenow': stats.progressPct },
+                    h('div', { class: 'tw-progress-fill', style: `width:${stats.progressPct}%` }))),
+            h('div', { class: 'tw-actions tw-command' }, launch,
+                eligible.size > 0 && button('连续派发', () => dispatch(true), '', 'refresh', '全自动跑完可执行批次，遇到复核或阻塞时暂停'),
+                button('新增任务', () => editTask(team), '', 'plus'),
+                button(team.autoAdvance ? '暂停自动推进' : '开启自动推进',
+                    () => change('team.setAutoAdvance', !team.autoAdvance, { resetCount: !team.autoAdvance }), 'ghost', 'zap'),
+                h('span', { class: 'grow' }),
+                button('存为模板', saveTemplate, 'ghost', 'layers'),
+                button('复制报告', () => exportReport(false), 'ghost', 'copy'),
+                button('下载报告', () => exportReport(true), 'ghost', 'download'),
+                button('解散', () => confirmRemoval('解散团队', `将停止「${team.name}」的团队调度。`,
+                    () => change('team.dissolve', '用户在工作台手动解散')), 'ghost', 'x'))));
+        if (editor) { editor.checkVersion(byId); nodes.push(editor); }
+        if (!tasks.length) {
+            const target = goal();
+            return present(...nodes, !editor && h('section', { class: 'tw-form' }, h('strong', null, '第一步 · 拆解团队目标'),
+                h('div', { class: 'tw-form-row' }, target,
+                    button('自动拆解并启动', () => start({ goal: target.value.trim() }), 'primary', 'play'))));
+        }
+
+        const cardMap = new Map();
+        const pageSize = 8;
+        const board = h('div', { class: 'tw-results' });
+        const search = h('input', { type: 'search', placeholder: '搜索任务、队员或文件', value: view.query,
+            'aria-label': '搜索任务、队员或文件', 'data-focus': 'board-search',
+            oninput: () => { view.query = search.value; view.offsets = []; draw(); } });
+        const filtersEl = h('div', { class: 'tw-filters', role: 'group', 'aria-label': '任务筛选' });
+        function filter(id, wave = -1) {
+            Object.assign(view, { filter: id, wave, highlight: '', offsets: [] });
+            draw();
+        }
+        function locate(id) {
+            if (!byId.has(id)) return;
+            view.highlight = id;
+            if (!cardMap.has(id)) {
+                view.query = search.value = '';
+                Object.assign(view, { filter: 'all', wave: -1, offsets: [] });
+                draw(id);
+            }
+            for (const [key, card] of cardMap) card.classList.toggle('is-highlight', key === id);
+            const card = cardMap.get(id);
+            card?.focus({ preventScroll: true });
+            card?.scrollIntoView({ block: 'center' });
+        }
+        const status = t => {
+            if (delays.has(t.id)) return ['等文件', 'warn'];
+            if (eligible.has(t.id)) return ['可执行', 'ok'];
+            if (t.status === 'pending' && t.unmetDeps?.some(id => !byId.has(id))) return ['缺少依赖', 'err'];
+            return { pending: ['等依赖', ''], in_progress: ['执行中', 'info'], review: ['待复核', 'purple'],
+                completed: ['已完成', 'ok'], blocked: ['受阻', 'err'], failed: ['失败', 'err'] }[t.status] || [t.status, ''];
+        };
+        function taskCard(t) {
+            const actions = [];
+            const invoke = (action, options) => change(action, t.id, { ...options, expectedVersion: t.version });
+            const actor = t.owner || 'captain';
+            if (t.status === 'pending' && t.ready && !delays.get(t.id)?.running)
+                actions.push(button('认领', () => change('team.claimTask', t.id, t.role || 'captain', t.version), '', null, '按当前版本认领'));
+            if (t.status === 'in_progress') actions.push(
+                button('提交复核', () => invoke('team.submitReview', { actor, summary: '工作台提交复核' })),
+                button('完成', () => invoke('team.completeTask', { actor }), 'primary', 'check'));
+            if (t.status === 'review') actions.push(
+                button('通过', () => invoke('team.completeTask', { actor: t.reviewer || 'reviewer', reviewNote: '复核通过' }), 'primary', 'check'),
+                button('退回', async () => {
+                    const reason = await promptDialog({ title: `退回返工 · ${t.id}`, message: '修改意见会发给原负责人，并在下次派发时提供。',
+                        placeholder: '请说明需补充或修改的内容', value: t.reviewNote || '', ok: '确认退回' });
+                    if (reason !== null) await invoke('team.rejectTask', { reviewer: t.reviewer || 'reviewer', reason });
+                }, 'ghost'));
+            if (['failed', 'blocked'].includes(t.status)) actions.push(
+                button('重试', () => invoke('team.retryTask', { reason: '工作台重试' }), 'primary', 'refresh'),
+                button('转入 Ralph 纠错', () => {
+                    ralphGoalDraft = `修复团队任务 [${t.id}] ${t.title} ${t.resultSummary?.slice(0, 120) || ''}`;
+                    drafts.delete('ralphGoal');
+                    switchTab('trajectory');
+                }));
+            if (['pending', 'failed', 'blocked'].includes(t.status)) actions.push(
+                button('编辑', () => editTask(team, t), 'ghost', 'edit'),
+                button('删除', () => confirmRemoval(`删除任务 ${t.id}`, `将删除「${t.title}」，同时移除下游任务对它的依赖。`,
+                    () => change('team.deleteTask', t.id, t.version)), 'ghost tw-icon', 'trash', '删除任务并清理下游依赖'));
+            const delay = delays.get(t.id);
+            const paths = (files, done) => files?.length ? h('div', { class: 'tw-task-deps' },
+                ...files.map(f => h('span', { class: 'tw-path', title: f }, icon(done ? 'check' : 'file'),
+                    h('span', null, String(f).split(/[\\/]/).slice(-2).join('/'))))) : null;
+            const note = (text, kind = '') => text && h('div', { class: 'tw-task-desc ' + kind }, text);
+            const owner = t.owner || t.role || t.agentType;
+            const card = h('article', { class: `tw-task is-${t.status}${eligible.has(t.id) ? ' is-ready' : ''}${delay ? ' is-delayed' : ''}${view.highlight === t.id ? ' is-highlight' : ''}`,
+                'data-task-id': t.id, tabindex: -1, 'aria-label': `${t.id} ${t.title}` },
+                h('div', { class: 'tw-task-top' }, h('b', { class: 'tw-task-id' }, t.id), h('span', { class: 'tw-task-ver' }, `v${t.version}`),
+                    critical.has(t.id) && h('span', { class: 'tw-star', title: '关键路径', 'aria-label': '关键路径' }, icon('star')),
+                    h('span', { class: 'grow' }), badge(...status(t))),
+                h('div', { class: 'tw-task-title' }, t.title), note(t.description),
+                h('div', { class: 'tw-by' }, icon('user'), members.get(owner) || owner,
+                    t.priority !== 'normal' && badge(t.priority === 'high' ? '高优先' : '低优先', t.priority === 'high' ? 'warn' : '')),
+                delay && button(`等待 ${delay.owner} 释放 ${delay.file}`, () => locate(delay.owner), 'ghost tw-wait', 'clock'),
+                note(t.reviewNote, 'tw-feedback'), note(t.resultSummary),
+                t.verification && !t.resultSummary?.includes(t.verification) && note(t.verification, 'tw-verified'),
+                paths(t.files, false), paths(t.deliverables, true),
+                t.blockedBy?.length ? h('div', { class: 'tw-task-deps' }, icon('link'), ...t.blockedBy.map(id =>
+                    byId.has(id) ? button(id, () => locate(id), 'ghost tw-dep', null, byId.get(id).title)
+                        : badge(`缺少 ${id}`, 'err'))) : null,
+                actions.length ? h('div', { class: 'tw-task-actions' }, actions) : null);
+            cardMap.set(t.id, card);
+            return card;
+        }
+
+        const chips = filters.map(f => {
+            const chip = button(f.label, () => filter(f.id), 'ghost tw-chip');
+            chip.append(h('b', null, f.items.size));
+            chip.dataset.filter = f.id;
+            return chip;
+        });
+        const reset = button('清除筛选', () => { search.value = view.query = ''; filter('all'); }, 'ghost', 'x');
+        const scope = h('span', { class: 'tw-scope' });
+        filtersEl.append(...chips, scope, reset);
+        const resultCount = h('span', { class: 'tw-task-desc', role: 'status' });
+        function draw(jump) {
+            cardMap.clear();
+            const cols = columns(view.filter, view.query, view.wave);
+            const total = cols.reduce((n, items) => n + items.length, 0);
+            const filtered = view.filter !== 'all' || view.wave >= 0 || !!view.query;
+            for (const b of chips) b.setAttribute('aria-pressed', String(view.wave < 0 && b.dataset.filter === view.filter));
+            reset.hidden = !filtered;
+            scope.textContent = view.wave < 0 ? '' : `第 ${view.wave + 1} 层`;
+            resultCount.textContent = filtered ? `匹配 ${total} 项` : '';
+            const titles = ['待执行', '执行中', '交叉复核', '已完成与受阻'];
+            const sections = cols.map((items, i) => {
+                if (filtered && !items.length) return null;
+                const pages = Math.ceil(items.length / pageSize);
+                const hit = jump ? items.findIndex(t => t.id === jump) : -1;
+                const page = hit < 0 ? Math.min(view.offsets[i] || 0, Math.max(0, pages - 1)) : Math.floor(hit / pageSize);
+                view.offsets[i] = page;
+                const step = delta => { view.offsets[i] += delta; draw(); };
+                return h('section', { class: 'tw-col', 'data-stage': i },
+                    h('div', { class: 'tw-col-head' }, h('span', null, titles[i]), badge(items.length),
+                        pages > 1 && pager(page, pages, step)),
+                    items.length ? items.slice(page * pageSize, (page + 1) * pageSize).map(taskCard)
+                        : h('div', { class: 'tw-empty' }, '暂无任务'));
+            }).filter(Boolean);
+            board.replaceChildren(sections.length
+                ? h('div', { class: 'tw-kanban', 'data-count': sections.length }, sections)
+                : h('div', { class: 'tw-empty' }, '没有匹配的任务。更换关键词或清除筛选。'));
+        }
+        function pager(page, count, step) {
+            const prev = button('上一页', () => step(-1), 'ghost tw-icon', 'left');
+            const next = button('下一页', () => step(1), 'ghost tw-icon', 'right');
+            prev.disabled = page <= 0;
+            next.disabled = page + 1 >= count;
+            return h('div', { class: 'tw-pages' }, prev, `${page + 1} / ${count}`, next);
+        }
+
+        const map = h('section', { class: 'tw-dag-box' });
+        function drawMap() {
+            const waves = dag.waves, count = Math.ceil(waves.length / 5);
+            view.page = Math.min(view.page, Math.max(0, count - 1));
+            const start = view.page * 5;
+            const collapse = button(`依赖图 · ${dag.criticalPathDepth} 层 · ${dag.edges.length} 条依赖`,
+                () => { view.collapsed = !view.collapsed; drawMap(); }, 'ghost', view.collapsed ? 'right' : 'down');
+            collapse.setAttribute('aria-expanded', String(!view.collapsed));
+            const conflicts = dag.fileConflicts || [];
+            map.replaceChildren(h('div', { class: 'tw-dag-head' }, collapse,
+                conflicts.length ? h('span', { class: 'tw-conflict-bar', title: conflicts.slice(0, 12).map(c => `${c.file} · ${c.taskIds.join(' / ')}`).join('\n') },
+                    icon('alert'), `${conflicts.length} 处文件重叠`) : null,
+                h('span', { class: 'grow' }),
+                h('span', { class: 'tw-map-hint' }, '按已声明的文件判断 · 点击节点定位'),
+                count > 1 && pager(view.page, count, d => { view.page += d; drawMap(); })));
+            if (view.collapsed) return;
+            const strip = h('div', { class: 'tw-dag-waves' });
+            for (const w of waves.slice(start, start + 5)) {
+                const wave = button(`第 ${w.wave + 1} 层 · ${w.taskIds.length} 项`, () => filter('all', w.wave), 'ghost tw-dag-wave-lbl');
+                const nodes = w.taskIds.slice(0, 4).map(id => {
+                    const t = byId.get(id), [text, tone] = status(t);
+                    const b = button(t.title, () => locate(id), 'ghost tw-dag-node ' + tone, null, `${id} · ${t.title} · ${text}`);
+                    b.prepend(h('b', null, id));
+                    b.append(h('small', null, text));
+                    b.dataset.node = id;
+                    return b;
+                });
+                if (w.taskIds.length > 4) nodes.push(button(`查看全部 ${w.taskIds.length} 项`, () => wave.click(), 'ghost'));
+                strip.append(h('div', { class: 'tw-dag-wave' }, wave, nodes));
+            }
+            map.append(strip);
+        }
+        drawMap();
+        draw();
+        nodes.push(map, h('div', { class: 'tw-tools' }, filtersEl, h('span', { class: 'grow' }), resultCount,
+            h('label', { class: 'tw-search' }, icon('search'), search)), board);
+        present(...nodes);
+    }
+
+    function renderRoster(data) {
+        const team = data.team;
+        if (!team?.active) {
+            present(h('div', { class: 'empty', style: 'padding:28px;text-align:center' },
+                '请先在「任务看板」选择预设组建团队。'));
             return;
         }
         const members = team.members || [];
         const allMsgs = team.messages || [];
         const shownMsgs = mailFilter === 'all' ? allMsgs : allMsgs.filter(m => m.kind === mailFilter);
 
-        const toSel = h('select', { class: 'input', style: 'max-width:160px' },
+        const toSel = h('select', { name: 'recipient', 'aria-label': '收件人', class: 'input', style: 'max-width:160px' },
             h('option', { value: 'all' }, '广播全体 (all)'),
             h('option', { value: 'captain' }, '队长 (captain)'),
             ...members.map(m => h('option', { value: m.id }, `${m.name} (${m.id})`)),
         );
-        const kindSel = h('select', { class: 'input', style: 'max-width:130px' },
+        const kindSel = h('select', { name: 'kind', 'aria-label': '消息类型', class: 'input', style: 'max-width:130px' },
             ...Object.entries(MSG_KIND_LABEL).map(([k, lbl]) => h('option', { value: k }, lbl)),
         );
-        const msgInput = h('input', { class: 'input', placeholder: '输入发给队员或队长的交接 / 指示消息…' });
-        const doSend = async () => {
-            const content = msgInput.value.trim();
-            if (!content) return;
+        const msgInput = h('input', { name: 'mail', class: 'input', placeholder: '输入发给队员或队长的交接 / 指示消息…' });
+        const send = button('发送', async () => {
+            const sent = msgInput.value, content = sent.trim();
+            if (!content || mailing) return;
+            const seq = ++loadSeq;
+            mailing = true;
             try {
-                await call('team.sendMessage', sid, { from: 'captain', to: toSel.value, kind: kindSel.value, content });
-                msgInput.value = '';
-                await render();
-            }
-            catch (e) { errorToast(e); }
-        };
-        msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); void doSend(); } });
+                const result = await call('team.sendMessage', sid, { from: 'captain', to: toSel.value, kind: kindSel.value, content });
+                if (drafts.get('mail') === sent) drafts.delete('mail');
+                await acceptSnapshot(result, seq);
+            } finally { mailing = false; }
+        }, 'primary', 'send');
+        msgInput.addEventListener('keydown', e => {
+            if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send.click(); }
+        });
 
-        const mNameIn = h('input', { class: 'input', placeholder: '队员名称（如：安全测试员）' });
-        const mRoleIn = h('input', { class: 'input', placeholder: '职责描述（如：接口越权与边界压测）' });
-        const mAgentSel = h('select', { class: 'input', style: 'max-width:130px' },
+        const mNameIn = h('input', { name: 'memberName', class: 'input', placeholder: '队员名称，例如列表测试员' });
+        const mRoleIn = h('input', { name: 'memberRole', class: 'input', placeholder: '职责，例如验证键盘导航和列表边界' });
+        const mAgentSel = h('select', { name: 'memberType', 'aria-label': '队员类型', class: 'input', style: 'max-width:130px' },
             ...['worker', 'explore', 'plan', 'tester', 'reviewer', 'verifier', 'recon', 'solver', 'forensics', 'ir'].map(a => h('option', { value: a }, a)),
         );
-        const mModelSel = h('select', { class: 'input', style: 'max-width:140px' },
-            h('option', { value: 'fast' }, '快模型分层 (fast)'),
-            h('option', { value: 'inherit' }, '与主模型一致 (inherit)'),
+        const mModelSel = h('select', { name: 'memberModel', 'aria-label': '队员模型', class: 'input', style: 'max-width:140px' },
+            h('option', { value: 'fast' }, '快速模型'),
+            h('option', { value: 'inherit' }, '跟随主模型'),
         );
+        const resetMember = () => {
+            for (const name of ['memberName', 'memberRole', 'memberType', 'memberModel']) drafts.delete(name);
+            showAddMember = false;
+        };
         const addMemberBox = showAddMember
             ? h('div', { class: 'tw-form' },
                 h('div', { class: 'tw-form-row' }, mNameIn, mRoleIn, mAgentSel, mModelSel),
                 h('div', { style: 'display:flex;justify-content:flex-end;gap:6px' },
-                    h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { showAddMember = false; void renderRoster(seq); } }, '取消'),
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm primary',
-                        onclick: async () => {
-                            const name = mNameIn.value.trim();
-                            if (!name) { toast('请输入队员名称', 'warn', 1500); return; }
-                            try {
-                                await call('team.addMember', sid, {
-                                    name,
-                                    role: mRoleIn.value.trim() || '专职协作队员',
-                                    agentType: mAgentSel.value,
-                                    model: mModelSel.value,
-                                });
-                                showAddMember = false;
-                                toast(`已新增队员「${name}」`, 'ok', 1600);
-                                await render();
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('check'), '加入花名册'),
+                    button('取消', () => { resetMember(); renderRoster(cachedTeamData); }, 'ghost'),
+                    button('加入花名册', async () => {
+                        const name = mNameIn.value.trim();
+                        if (!name) return toast('请输入队员名称', 'warn', 1500);
+                        const seq = ++loadSeq;
+                        const result = await call('team.addMember', sid, { name, role: mRoleIn.value.trim() || '专职协作队员',
+                            agentType: mAgentSel.value, model: mModelSel.value });
+                        resetMember();
+                        toast(`已新增队员「${name}」`, 'ok', 1600);
+                        await acceptSnapshot(result, seq);
+                    }, 'primary', 'check'),
                 ),
             )
             : null;
 
-        bodyEl.replaceChildren(
+        function setting(m, key, title, choices) {
+            const value = m[key];
+            if (value && !Object.hasOwn(choices, value)) choices[value] = value;
+            const control = h('select', { class: 'input', 'aria-label': m.name + '的' + title, 'data-focus': key + '-' + m.id,
+                title: title + '，下次派发时生效', onchange: async () => {
+                    control.disabled = true;
+                    try { await change('team.updateMember', m.id, { [key]: control.value }); }
+                    catch (e) { control.value = value; errorToast(e); }
+                    finally { control.disabled = false; }
+                },
+            }, Object.entries(choices).map(([id, text]) => h('option', { value: id, selected: value === id }, text)));
+            return h('label', null, title, control);
+        }
+
+        present(
             h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px' },
                 h('b', { style: 'font-size:12.5px;color:var(--ink)' }, `团队花名册（${members.length} 名队员）`),
-                h('button', { type: 'button', class: 'btn sm', onclick: () => { showAddMember = !showAddMember; void renderRoster(seq); } }, icon('plus'), '新增队员'),
+                button('新增队员', () => { showAddMember = !showAddMember; renderRoster(cachedTeamData);
+                    bodyEl.querySelector('[name=memberName]')?.focus(); }, '', 'plus'),
             ),
             addMemberBox,
-            h('div', { class: 'tw-roster' }, ...members.map(m => {
+            h('div', { class: 'tw-roster', 'data-count': members.length }, ...members.map(m => {
                 const [stTxt, stCls] = MEMBER_STATUS[m.status] || MEMBER_STATUS.idle;
                 return h('div', { class: 'tw-member' },
                     h('div', { class: 'tw-member-head' },
@@ -834,49 +631,18 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     h('div', { class: 'tw-member-role' }, m.role),
                     h('div', { class: 'tw-preset-roles' },
                         h('span', { class: 'tw-badge' }, m.agentType),
-                        h('button', {
-                            type: 'button',
-                            class: 'tw-badge info tw-chip-btn',
-                            title: '点击切换模型层级（fast 快模型分层 ↔ inherit 旗舰主模型）',
-                            onclick: async () => {
-                                const nextModel = m.model === 'fast' ? 'inherit' : 'fast';
-                                try {
-                                    await call('team.updateMember', sid, m.id, { model: nextModel });
-                                    toast(`队员「${m.name}」已切换为 ${nextModel === 'fast' ? '快模型分层 (fast)' : '旗舰主模型 (inherit)'}`, 'ok', 1600);
-                                    await render();
-                                }
-                                catch (e) { errorToast(e); }
-                            },
-                        }, m.model === 'fast' ? '⚡ 快模型分层' : `★ ${m.model}`),
-                        h('button', {
-                            type: 'button',
-                            class: 'tw-badge tw-chip-btn',
-                            title: '点击循环切换思考力度（low → medium → high）',
-                            onclick: async () => {
-                                const order = ['low', 'medium', 'high'];
-                                const nextEff = order[(order.indexOf(m.effort) + 1) % order.length];
-                                try {
-                                    await call('team.updateMember', sid, m.id, { effort: nextEff });
-                                    toast(`队员「${m.name}」思考力度已设为 ${nextEff}`, 'ok', 1500);
-                                    await render();
-                                }
-                                catch (e) { errorToast(e); }
-                            },
-                        }, `力度:${m.effort || 'medium'}`),
                         h('span', { class: 'tw-badge ok' }, `已完成 ${m.completedCount || 0}`),
                         m.currentTaskId ? h('span', { class: 'tw-badge purple' }, m.currentTaskId) : null,
                     ),
+                    h('div', { class: 'tw-settings' },
+                        setting(m, 'model', '模型', { fast: '快速模型', inherit: '跟随主模型' }),
+                        setting(m, 'effort', '思考力度', { off: '关闭', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' })),
                 );
             })),
-            h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' },
-                h('b', { style: 'font-size:12.5px;color:var(--ink)' }, `队员邮箱（${allMsgs.length} 条）`),
+            h('div', { class: 'tw-event-row' },
+                h('b', null, `队员邮箱 · ${shownMsgs.length} / ${allMsgs.length}`),
                 ...[['all', '全部'], ...Object.entries(MSG_KIND_LABEL)].map(([k, lbl]) =>
-                    h('button', {
-                        type: 'button',
-                        class: `btn sm ${mailFilter === k ? 'primary' : 'ghost'}`,
-                        onclick: () => { mailFilter = k; void renderRoster(seq); },
-                    }, lbl),
-                ),
+                    button(lbl, () => { mailFilter = k; renderRoster(cachedTeamData); }, mailFilter === k ? 'primary' : 'ghost')),
             ),
             h('div', { class: 'tw-mailbox' },
                 ...(shownMsgs.length
@@ -892,22 +658,36 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                             h('div', { style: 'color:var(--ink-2);line-height:1.45;white-space:pre-wrap' }, m.content),
                         ),
                     )
-                    : [h('div', { class: 'tw-task-desc', style: 'text-align:center;padding:18px' }, '邮箱暂无消息；队长与队员在任务交接、复核或受阻时会自动互通。')]),
+                    : [h('div', { class: 'tw-task-desc', style: 'text-align:center;padding:18px' }, '当前筛选下暂无消息。任务交接、复核和受阻时会自动通知相关队员。')]),
             ),
             h('div', { class: 'tw-form' },
-                h('div', { class: 'tw-form-row' }, toSel, kindSel, msgInput, h('button', { type: 'button', class: 'btn sm primary', onclick: () => void doSend() }, icon('send'), '发送')),
+                h('div', { class: 'tw-form-row' }, toSel, kindSel, msgInput, send),
             ),
         );
     }
 
+    function eventPage(offset = 0, anchor = 0) {
+        eventOffset = Math.max(0, offset);
+        throughSeq = eventOffset ? anchor : 0;
+        resetTimeline = true;
+        return render();
+    }
+
+    async function exportEvents(format, copy = false) {
+        const { content, filename, mime } = await call('trajectory.export', sid, format);
+        if (copy) await copyText(content);
+        else downloadTextFile(filename, content, mime + ';charset=utf-8');
+        toast(copy ? '已复制 Markdown 执行轨迹报告' : '已下载 ' + filename, 'ok', 1800);
+    }
+
     async function renderTrajectory(seq) {
         const res = await call('trajectory.query', sid, {
-            type: trajType === 'all' ? '' : trajType,
+            type: trajType === 'error' ? '' : trajType,
             status: trajType === 'error' ? 'error' : '',
-            search: trajSearch,
-            limit: 160,
+            search: trajSearch, newestFirst: true, throughSeq, offset: eventOffset, limit: eventPageSize,
         });
         if (seq !== loadSeq) return;
+        if (eventOffset && !res.items.length) return eventPage();
         const st = res?.stats || {};
         const cs = res?.cacheSavings || {};
         const cd = res?.cacheDiag || null;
@@ -916,38 +696,22 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
         const plugins = Array.isArray(res?.plugins) ? res.plugins : [];
         const items = Array.isArray(res?.items) ? res.items : [];
 
+        const kpi = (label, value, note) => h('div', { class: 'tw-kpi' },
+            h('span', { class: 'tw-kpi-lbl' }, label), h('span', { class: 'tw-kpi-val' }, value),
+            h('span', { class: 'tw-kpi-sub' }, note));
         const kpis = h('div', { class: 'tw-kpis' },
-            h('div', { class: 'tw-kpi' },
-                h('span', { class: 'tw-kpi-lbl' }, '前缀缓存命中率'),
-                h('span', { class: 'tw-kpi-val' }, cs.totalInputTokens > 0 ? `${cs.hitPct}%` : (st.avgCacheHitPct != null ? `${st.avgCacheHitPct}%` : '—')),
-                h('span', { class: 'tw-kpi-sub' }, cs.savedUsd > 0 ? `估算节省 $${cs.savedUsd.toFixed(4)}` : (res?.isDeepSeek ? 'DeepSeek KV Cache' : 'Prefix Cache')),
-            ),
-            h('div', { class: 'tw-kpi' },
-                h('span', { class: 'tw-kpi-lbl' }, '模型调用 / 轨迹事件'),
-                h('span', { class: 'tw-kpi-val' }, `${st.llmCalls || 0} / ${st.totalEvents || 0}`),
-                h('span', { class: 'tw-kpi-sub' }, res?.model || '—'),
-            ),
-            h('div', { class: 'tw-kpi' },
-                h('span', { class: 'tw-kpi-lbl' }, '工具执行 / 错误'),
-                h('span', { class: 'tw-kpi-val' }, `${st.toolCalls || 0} / ${st.toolErrors || 0}`),
-                h('span', { class: 'tw-kpi-sub' }, 'Append-Only JSONL'),
-            ),
-            h('div', { class: 'tw-kpi' },
-                h('span', { class: 'tw-kpi-lbl' }, '子代理 / 团队事件'),
-                h('span', { class: 'tw-kpi-val' }, `${st.subagents || 0} / ${st.teamEvents || 0}`),
-                h('span', { class: 'tw-kpi-sub' }, '含 subagent_fork'),
-            ),
-            h('div', { class: 'tw-kpi' },
-                h('span', { class: 'tw-kpi-lbl' }, 'Ralph 迭代状态'),
-                h('span', { class: 'tw-kpi-val' }, ralph ? `${ralph.round}/${ralph.maxRounds}` : '未启动'),
-                h('span', { class: 'tw-kpi-sub' }, ralph ? ({ active: '收敛迭代中', converged: '已收敛通过 ✓', exhausted: '已达上限', stopped: '已停止' }[ralph.status] || ralph.status) : '全新上下文闭环'),
-            ),
+            kpi('前缀缓存命中率', cs.totalInputTokens > 0 ? cs.hitPct + '%' : (st.avgCacheHitPct != null ? st.avgCacheHitPct + '%' : '—'),
+                cs.savedUsd > 0 ? `估算节省 $${cs.savedUsd.toFixed(4)}` : (res.isDeepSeek ? 'DeepSeek KV Cache' : 'Prefix Cache')),
+            kpi('模型调用 / 轨迹事件', `${st.llmCalls || 0} / ${st.totalEvents || 0}`, res.model || '—'),
+            kpi('工具执行 / 错误', `${st.toolCalls || 0} / ${st.toolErrors || 0}`, '当前轨迹窗口'),
+            kpi('子代理 / 团队事件', `${st.subagents || 0} / ${st.teamEvents || 0}`, '含上下文分叉'),
+            kpi('Ralph 迭代状态', ralph ? `${ralph.round}/${ralph.maxRounds}` : '未启动',
+                ralph ? ({ active: '迭代中', converged: '已收敛通过', exhausted: '已达上限', stopped: '已停止' }[ralph.status] || ralph.status) : '每轮使用新上下文'),
         );
 
-        // Ralph 迭代纠错控制区
-        const rGoalIn = h('input', { class: 'input', value: ralphGoalDraft, placeholder: '固定总目标（例：修复所有失败单测直至 npm test 退出码为 0）' });
-        const rCmdIn = h('input', { class: 'input mono', placeholder: '确定性验收命令（可选，如 npm test）', style: 'max-width:210px' });
-        const rMaxIn = h('input', { class: 'input mono', type: 'number', value: '5', min: '1', max: '15', style: 'max-width:74px', title: '最大迭代轮次' });
+        const rGoalIn = h('input', { name: 'ralphGoal', 'aria-label': '迭代目标', class: 'input', value: ralphGoalDraft, placeholder: '固定总目标（例：修复所有失败单测直至 npm test 退出码为 0）' });
+        const rCmdIn = h('input', { name: 'ralphCommand', 'aria-label': '验收命令', class: 'input mono', placeholder: '确定性验收命令（可选，如 npm test）', style: 'max-width:210px' });
+        const rMaxIn = h('input', { name: 'ralphRounds', class: 'input mono', type: 'number', value: '5', min: '1', max: '15', style: 'min-width:64px;max-width:74px', title: '最大迭代轮次', 'aria-label': '最大迭代轮次' });
         const ralphCard = ralph && ralph.status === 'active'
             ? h('div', { class: 'tw-banner' },
                 h('div', { class: 'tw-banner-meta' },
@@ -958,97 +722,62 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     ralph.checkCommand ? h('div', { class: 'tw-banner-goal mono' }, `验收命令：${ralph.checkCommand}`) : null,
                     ralph.deadEnds?.length ? h('div', { class: 'tw-preset-roles', style: 'margin-top:4px' }, ...ralph.deadEnds.slice(-4).map(d => h('span', { class: 'tw-badge err' }, `✗ ${d.slice(0, 48)}`))) : null,
                 ),
-                h('button', {
-                    type: 'button',
-                    class: 'btn sm ghost',
-                    onclick: async () => {
-                        try { await call('ralph.stop', sid, '用户在工作台停止'); toast('已停止 Ralph 迭代循环', 'info', 1800); await render(); }
-                        catch (e) { errorToast(e); }
-                    },
-                }, icon('stop'), '停止 Ralph'),
+                button('停止 Ralph', async () => {
+                    await call('ralph.stop', sid, '用户在工作台停止');
+                    toast('已停止 Ralph 迭代循环', 'info', 1800);
+                    await render();
+                }, 'ghost', 'stop'),
             )
             : h('div', { class: 'tw-form' },
-                h('div', { style: 'font-size:12px;font-weight:600;color:var(--ink)' }, 'Ralph 持久化迭代纠错（固定目标 + 每轮全新干净上下文 + 结构化交接简报）'),
-                h('div', { class: 'tw-form-row' },
-                    rGoalIn, rCmdIn, rMaxIn,
-                    h('button', {
-                        type: 'button',
-                        class: 'btn sm primary',
-                        onclick: async () => {
-                            const g = rGoalIn.value.trim();
-                            if (!g) { toast('请填写 Ralph 迭代目标', 'warn', 1600); return; }
-                            try {
-                                await call('ralph.start', sid, {
-                                    goal: g,
-                                    checkCommand: rCmdIn.value.trim(),
-                                    maxRounds: Number(rMaxIn.value) || 5,
-                                    autoRun: true,
-                                });
-                                toast('已启动 Ralph 迭代纠错第 1 轮', 'ok', 2000);
-                                closeDlg?.();
-                            }
-                            catch (e) { errorToast(e); }
-                        },
-                    }, icon('play'), '启动 Ralph'),
+                h('b', null, 'Ralph 迭代纠错 · 每轮根据交接简报重新执行，按验收结果决定是否继续'),
+                h('div', { class: 'tw-form-row' }, rGoalIn, rCmdIn, rMaxIn,
+                    button('启动 Ralph', async () => {
+                        const goal = rGoalIn.value.trim();
+                        if (!goal) return toast('请填写 Ralph 迭代目标', 'warn', 1600);
+                        if (!rMaxIn.reportValidity()) return;
+                        await call('ralph.start', sid, { goal, checkCommand: rCmdIn.value.trim(),
+                            maxRounds: Number(rMaxIn.value) || 5, autoRun: true });
+                        toast('已启动 Ralph 迭代纠错第 1 轮', 'ok', 2000);
+                        closeDlg?.();
+                    }, 'primary', 'play'),
                 ),
             );
 
-        // 过滤栏与导出按钮
-        const searchIn = h('input', { class: 'input', value: trajSearch, placeholder: '筛选轨迹摘要 / 工具名 / 角色…', style: 'max-width:220px' });
-        searchIn.addEventListener('change', () => { trajSearch = searchIn.value.trim(); void renderTrajectory(seq); });
+        const searchIn = h('input', { name: 'searchEvents', type: 'search', class: 'input', value: trajSearch,
+            placeholder: '搜索摘要、工具或角色', 'aria-label': '搜索轨迹', style: 'max-width:220px',
+            oninput: e => {
+                if (e.isComposing) return;
+                trajSearch = e.target.value.trim();
+                clearTimeout(refreshTimer);
+                refreshTimer = setTimeout(() => void eventPage(), 160);
+            },
+        });
         const filterChips = [
             ['all', '全部'], ['llm', '模型'], ['tool', '工具'], ['subagent', '子代理'], ['team', '团队'], ['ralph', 'Ralph'], ['cache', '缓存断层'], ['error', '仅错误'],
         ];
-        const filterBar = h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' },
-            ...filterChips.map(([k, lbl]) => h('button', {
-                type: 'button',
-                class: `btn sm ${trajType === k ? 'primary' : 'ghost'}`,
-                onclick: () => { trajType = k; void renderTrajectory(seq); },
-            }, lbl)),
-            searchIn,
+        const filterBar = h('div', { class: 'tw-event-row' },
+            ...filterChips.map(([k, lbl]) => {
+                const chip = button(lbl, () => { trajType = k; return eventPage(); }, trajType === k ? 'primary' : 'ghost');
+                chip.setAttribute('aria-pressed', String(trajType === k));
+                return chip;
+            }), searchIn,
+        );
+        const count = items.length ? `${eventOffset + 1}–${eventOffset + items.length} / ${res.total}` : '0';
+        const pager = h('div', { class: 'tw-event-row' },
+            h('span', { class: 'tw-task-desc', role: 'status' }, (eventOffset ? '历史 · ' : '最新 · ') + count),
+            eventOffset ? button('回到最新', () => eventPage(), 'ghost', 'refresh') : null,
+            eventOffset > eventPageSize ? button('较新', () => eventPage(eventOffset - eventPageSize, throughSeq), 'ghost') : null,
+            eventOffset + items.length < res.total
+                ? button('较早', () => eventPage(eventOffset + eventPageSize, res.throughSeq), 'ghost') : null,
             h('span', { class: 'grow' }),
-            h('button', {
-                type: 'button',
-                class: 'btn sm ghost',
-                onclick: async () => {
-                    try {
-                        const exp = await call('trajectory.export', sid, 'markdown');
-                        await copyText(exp.content);
-                        toast('已复制 Markdown 执行轨迹报告', 'ok', 1800);
-                    }
-                    catch (e) { errorToast(e); }
-                },
-            }, icon('copy'), '复制 MD'),
-            h('button', {
-                type: 'button',
-                class: 'btn sm ghost',
-                title: '下载执行轨迹报告为本地 .md 文件',
-                onclick: async () => {
-                    try {
-                        const exp = await call('trajectory.export', sid, 'markdown');
-                        downloadTextFile(exp.filename || 'trajectory.md', exp.content, 'text/markdown;charset=utf-8');
-                        toast(`已下载 ${exp.filename || 'trajectory.md'}`, 'ok', 1800);
-                    }
-                    catch (e) { errorToast(e); }
-                },
-            }, icon('download'), '下载 MD'),
-            h('button', {
-                type: 'button',
-                class: 'btn sm ghost',
-                onclick: async () => {
-                    try {
-                        const exp = await call('trajectory.export', sid, 'jsonl');
-                        downloadTextFile(exp.filename || 'trajectory.jsonl', exp.content, 'application/x-ndjson;charset=utf-8');
-                        toast(`已下载 ${exp.filename || 'trajectory.jsonl'}`, 'ok', 1800);
-                    }
-                    catch (e) { errorToast(e); }
-                },
-            }, icon('code'), '下载 JSONL'),
+            button('复制 MD', () => exportEvents('markdown', true), 'ghost', 'copy', '复制当前轨迹窗口的完整报告'),
+            button('下载 MD', () => exportEvents('markdown'), 'ghost', 'download', '下载当前轨迹窗口的完整报告'),
+            button('下载 JSONL', () => exportEvents('jsonl'), 'ghost', 'code', '下载当前轨迹窗口的全部事件'),
         );
 
         const timeline = h('div', { class: 'tw-timeline' },
             ...(items.length
-                ? [...items].reverse().map(ev =>
+                ? items.map(ev =>
                     h('div', { class: 'tw-ev' },
                         h('span', { class: 'tw-ev-seq' }, `#${ev.seq}`),
                         h('span', { class: 'tw-ev-time' }, fmtClock(ev.ts)),
@@ -1057,21 +786,12 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                         h('span', { class: 'tw-ev-sum', title: ev.summary }, ev.summary),
                         ev.ms != null ? h('span', { class: 'tw-task-ver' }, `${ev.ms}ms`) : null,
                         ev.type === 'turn.start' && Number.isInteger(ev.turnIndex)
-                            ? h('button', {
-                                type: 'button',
-                                class: 'btn sm ghost',
-                                title: '从这一轮分叉出一条新会话，尝试另一条解法路径',
-                                onclick: async () => {
-                                    try {
-                                        const forked = await call('trajectory.forkTurn', sid, ev.turnIndex);
-                                        toast('已从该轮分叉创建新会话', 'ok', 1800);
-                                        closeDlg?.();
-                                        if (forked?.id && onOpenSession)
-                                            onOpenSession(forked.id);
-                                    }
-                                    catch (e) { errorToast(e); }
-                                },
-                            }, '分叉')
+                            ? button('分叉', async () => {
+                                const forked = await call('trajectory.forkTurn', sid, ev.turnIndex);
+                                toast('已从该轮分叉创建新会话', 'ok', 1800);
+                                closeDlg?.();
+                                if (forked?.id) onOpenSession?.(forked.id);
+                            }, 'ghost', null, '从这一轮分叉出新会话')
                             : null,
                     ),
                 )
@@ -1080,24 +800,17 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
 
         const pluginBox = plugins.length
             ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
-                h('b', { style: 'font-size:12px;color:var(--muted)' }, `DeepSeek Harness 可逆插件微内核（${plugins.length} 个已注册模块）`),
+                h('b', { style: 'font-size:12px;color:var(--muted)' }, `运行插件 · ${plugins.length} 个模块`),
                 h('div', { class: 'tw-plugins' }, ...plugins.map(p =>
                     h('div', { class: 'tw-plugin' },
                         h('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0' },
                             h('b', { style: 'font-size:12px;color:var(--ink)' }, p.name),
                             h('small', { style: 'font-size:11px;color:var(--muted)' }, `触发 ${p.calls} 次 · 错误 ${p.errors}`),
                         ),
-                        h('button', {
-                            type: 'button',
-                            class: `btn sm ${p.enabled ? 'primary' : 'ghost'}`,
-                            onclick: async () => {
-                                try {
-                                    await call('trajectory.togglePlugin', sid, p.id, !p.enabled);
-                                    await renderTrajectory(seq);
-                                }
-                                catch (e) { errorToast(e); }
-                            },
-                        }, p.enabled ? '已启用' : '已停用'),
+                        button(p.enabled ? '已启用' : '已停用', async () => {
+                            await call('trajectory.togglePlugin', sid, p.id, !p.enabled);
+                            await render();
+                        }, p.enabled ? 'primary' : 'ghost', null, (p.enabled ? '停用 ' : '启用 ') + p.name),
                     ),
                 )),
             )
@@ -1137,16 +850,16 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
                     : null,
                 an.tools?.length
                     ? h('div', { class: 'tw-an-block' },
-                        h('div', { class: 'tw-an-head' }, h('b', null, '工具耗时 & 错误率 Top 5')),
+                        h('div', { class: 'tw-an-head' }, h('b', null, '工具耗时 & 错误率 Top 5'), h('span', { class: 'tw-task-ver' }, '按累计耗时排序')),
                         h('div', { class: 'tw-preset-roles' }, ...an.tools.slice(0, 5).map(t =>
-                            h('span', { class: `tw-badge ${t.errors > 0 ? 'warn' : ''}`, title: `平均 ${t.avgMs}ms · 峰值 ${t.maxMs}ms · 累计 ${t.totalMs}ms` },
-                                `${t.name} ×${t.calls} · ${t.avgMs}ms${t.errors ? ` (${t.errors}错)` : ''}`),
+                            h('span', { class: `tw-badge ${t.errors > 0 ? 'warn' : ''}`, title: `平均 ${t.avgMs}ms · 峰值 ${t.maxMs}ms · 失败 ${t.errors} 次` },
+                                `${t.name} ×${t.calls} · ${t.totalMs}ms · 错误率 ${t.errorPct}%`),
                         )),
                     )
                     : null,
                 an.actors?.length > 1
                     ? h('div', { class: 'tw-an-block' },
-                        h('div', { class: 'tw-an-head' }, h('b', null, '执行体分布（Captain / 队员）')),
+                        h('div', { class: 'tw-an-head' }, h('b', null, '队长与队员的执行记录')),
                         h('div', { class: 'tw-preset-roles' }, ...an.actors.slice(0, 6).map(a =>
                             h('span', { class: 'tw-badge info' },
                                 `${a.actor}: ${a.events}事件${a.toolCalls ? `/${a.toolCalls}工具` : ''}${a.cacheHitPct != null ? ` · ${a.cacheHitPct}%缓存` : ''}`),
@@ -1156,21 +869,29 @@ export function openTeamWorkbenchModal(initialTab = 'board', opts = {}) {
             )
             : null;
 
-        bodyEl.replaceChildren(kpis, cacheDiagCard, analyticsCard, ralphCard, filterBar, timeline, pluginBox);
+        present(kpis, cacheDiagCard, analyticsCard, ralphCard, filterBar, pager, timeline, pluginBox);
+        if (resetTimeline) timeline.scrollTop = 0;
+        resetTimeline = false;
     }
 
+    function onLayout() {
+        view.collapsed = compact.matches;
+        if (activeTab === 'board' && cachedTeamData) renderBoard(cachedTeamData);
+    }
+    compact.addEventListener('change', onLayout);
     const modalRoot = h('div', { class: 'tw-modal' }, tabBar, bodyEl);
-    activeWorkbench = { sid, scheduleRefresh };
+    const owner = activeWorkbench = { sid, scheduleRefresh };
     closeDlg = openDialog({
-        title: '多智能体协作团队 & DeepSeek Harness 工作台',
-        message: '共享任务 DAG · 乐观锁 CAS 认领 · 队员邮箱 · Append-Only 执行轨迹 · Ralph 持久化迭代',
-        wide: true,
+        title: h('span', { class: 'tw-heading' }, icon('layers'), '团队工作台'),
+        wide: true, containKeys: true,
         body: modalRoot,
         onClose: () => {
+            compact.removeEventListener('change', onLayout);
             if (refreshTimer) clearTimeout(refreshTimer);
-            if (activeWorkbench?.sid === sid) activeWorkbench = null;
+            loadSeq++;
+            if (activeWorkbench === owner) activeWorkbench = null;
         },
     });
-    void render();
+    switchTab(activeTab);
     return closeDlg;
 }

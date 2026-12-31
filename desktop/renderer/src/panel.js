@@ -2287,6 +2287,7 @@ export class Panel {
         const v = currentView();
         const sub = this.processSubbar('agents');
         const ts = v?.state?.teamSummary;
+        const dispatchable = ts?.dispatchable ?? ts?.ready ?? 0;
         const teamDock = h('div', { class: 'panel-team-dock' },
             h('div', { class: 'panel-team-dock-head' },
                 icon('layers'),
@@ -2300,8 +2301,8 @@ export class Panel {
             ts?.active && ts.total > 0 ? h('div', { class: 'tw-progress' }, h('div', { class: 'tw-progress-fill', style: `width:${ts.progressPct || 0}%` })) : null,
             h('div', { class: 'panel-team-dock-actions' },
                 this.hooks?.openTeam ? h('button', { class: 'btn sm primary', onclick: () => this.hooks.openTeam('board') }, icon('layers'), ts?.active ? 'DAG 任务板' : '组建团队') : null,
-                ts?.ready ? h('button', { class: 'btn sm', onclick: async () => { try { await call('team.dispatchReady', v.sid); toast(`已派发 ${ts.ready} 项就绪任务`); } catch (e) { errorToast(e); } } }, icon('play'), `派发 (${ts.ready})`) : null,
-                ts?.ready && !ts?.autoAdvance ? h('button', { class: 'btn sm', title: '开启全自动多波次推进并立即开始执行全部 DAG 波次', onclick: async () => { try { await call('team.dispatchReady', v.sid, { autoAdvance: true }); toast('已启动全自动多波次推进'); } catch (e) { errorToast(e); } } }, icon('refresh'), '全自动') : null,
+                dispatchable ? h('button', { class: 'btn sm', onclick: async () => { try { const result = await call('team.dispatchReady', v.sid); toast(`已通知队长派发 ${result.count} 项任务`); } catch (e) { errorToast(e); } } }, icon('play'), `派发 (${dispatchable})`) : null,
+                dispatchable && !ts?.autoAdvance ? h('button', { class: 'btn sm', title: '开启全自动多波次推进并立即开始执行全部 DAG 波次', onclick: async () => { try { await call('team.dispatchReady', v.sid, { autoAdvance: true }); toast('已启动全自动多波次推进'); } catch (e) { errorToast(e); } } }, icon('refresh'), '全自动') : null,
                 ts?.autoAdvance ? h('button', { class: 'btn sm ghost', onclick: async () => { try { await call('team.setAutoAdvance', v.sid, false); toast('已停止全自动波次推进'); } catch (e) { errorToast(e); } } }, '停自动') : null,
                 this.hooks?.openTeam ? h('button', { class: 'btn sm ghost', onclick: () => this.hooks.openTeam('trajectory') }, icon('pulse'), '轨迹 / Ralph') : null,
             ),

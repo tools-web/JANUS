@@ -7,18 +7,39 @@
 // - 内置 Ralph 持久化迭代纠错状态托管 + 原子 JSON 持久化（~/.solo/teams/<sid>.json）
 import fs from 'node:fs';
 import path from 'node:path';
+import { analyzeTasks, planDispatch, PRIORITY_RANK, runningBlocker } from './team-plan.js';
 import { PATHS } from './config.js';
 import { redactSecrets } from './redact.js';
 import { advanceRalphState, buildRalphHandover, buildRalphRoundPrompt, createRalphState } from './deepseek-harness.js';
 
 const MAX_MESSAGES = 300;
-const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
 const VALID_STATUSES = new Set(['pending', 'in_progress', 'review', 'completed', 'blocked', 'failed']);
 const VALID_MSG_KINDS = new Set(['info', 'handoff', 'review_request', 'blocker', 'finding']);
 
 function safeId(raw, fallback = 'session') {
     const clean = String(raw ?? '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80);
     return clean || fallback;
+}
+
+// These identifiers only live in board JSON. Keep Chinese labels distinct, including equal-length names.
+function labelId(value) {
+    return String(value).trim().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_.-]/gu, '_').slice(0, 80);
+}
+
+const EFFORT = /^(?:off|low|medium|high|xhigh|max)$/;
+function roster(members, defaultModel, now) {
+    const ids = new Set();
+    return members.map((m, i) => {
+        const id = labelId(m.id || '') || `member-${i + 1}`;
+        if (ids.has(id)) throw new Error(`队员 ID "${id}" 已存在`);
+        ids.add(id);
+        return {
+            id, name: clip(m.name || m.id || `队员 ${i + 1}`, 40), role: clip(m.role || '专职协作队员', 120),
+            agentType: String(m.agentType || 'worker').trim(), model: String(m.model || defaultModel).trim(),
+            effort: EFFORT.test(m.effort) ? String(m.effort) : 'medium',
+            ...(now ? { status: 'idle', currentTaskId: null, completedCount: 0, lastActiveAt: now } : {}),
+        };
+    });
 }
 
 function clip(s, max = 300) {
@@ -32,14 +53,14 @@ function normalizeTargetFiles(files) {
     const seen = new Set();
     const out = [];
     for (const raw of files) {
-        const clean = String(raw ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
-        if (!clean)
-            continue;
+        const name = String(raw ?? '').trim().replace(/\\/g, '/');
+        if (!name) continue;
+        const clean = path.posix.normalize(name).slice(0, 180);
         const key = clean.toLowerCase();
         if (seen.has(key))
             continue;
         seen.add(key);
-        out.push(clean.slice(0, 180));
+        out.push(clean);
         if (out.length >= 20)
             break;
     }
@@ -49,8 +70,14 @@ function normalizeTargetFiles(files) {
 function atomicWriteJson(filePath, obj) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
-    fs.renameSync(tmp, filePath);
+    try {
+        fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+        fs.renameSync(tmp, filePath);
+    }
+    catch (err) {
+        try { fs.unlinkSync(tmp); } catch { }
+        throw err;
+    }
 }
 
 export const TEAM_PRESETS = [
@@ -144,15 +171,8 @@ export function saveTeamTemplate(tpl = {}, home = PATHS.home) {
     const cleanName = redactSecrets(clip(tpl.name || '', 60)).text;
     if (!cleanName)
         throw new Error('团队模板名称不能为空');
-    const cleanId = safeId(tpl.id || cleanName.toLowerCase().replace(/\s+/g, '-'), `tpl-${Date.now().toString(36)}`);
-    const members = (Array.isArray(tpl.members) ? tpl.members : []).slice(0, 16).map((m, idx) => ({
-        id: safeId(m.id || `member-${idx + 1}`, `member-${idx + 1}`),
-        name: clip(m.name || m.id || `队员 ${idx + 1}`, 40),
-        role: clip(m.role || '专职协作队员', 120),
-        agentType: String(m.agentType || 'worker').trim(),
-        model: String(m.model || 'fast').trim(),
-        effort: /^(?:off|low|medium|high|xhigh|max)$/.test(String(m.effort || '')) ? String(m.effort) : 'medium',
-    }));
+    const cleanId = labelId(tpl.id || cleanName.toLowerCase()) || `tpl-${Date.now().toString(36)}`;
+    const members = roster(Array.isArray(tpl.members) ? tpl.members.slice(0, 16) : [], 'fast');
     if (!members.length)
         throw new Error('团队模板至少需要 1 名队员');
     const tasks = (Array.isArray(tpl.tasks) ? tpl.tasks : []).slice(0, 40).map((t, idx) => ({
@@ -161,9 +181,9 @@ export function saveTeamTemplate(tpl = {}, home = PATHS.home) {
         description: redactSecrets(String(t.description || '').slice(0, 600)).text,
         role: String(t.role || members[0].id).trim(),
         agentType: String(t.agentType || 'worker').trim(),
-        blockedBy: Array.isArray(t.blockedBy) ? [...new Set(t.blockedBy.map(x => String(x).trim()).filter(Boolean))] : [],
+        blockedBy: dependencies(t.blockedBy),
         files: normalizeTargetFiles(t.files),
-        priority: PRIORITY_RANK[t.priority] != null ? t.priority : 'normal',
+        priority: Object.hasOwn(PRIORITY_RANK, t.priority) ? t.priority : 'normal',
     }));
     const entry = {
         id: cleanId,
@@ -215,12 +235,58 @@ function emptyTeamState(sid) {
     };
 }
 
+function mailFor(m, who) {
+    return who === '*' || m.to === 'all' || m.to === who || (who === 'captain' && m.from !== 'captain');
+}
+
+function dependencies(ids) {
+    return [...new Set((Array.isArray(ids) ? ids : []).map(x => String(x).trim()).filter(Boolean))];
+}
+
+function memberFor(members, role, type) {
+    return members.find(m => m.id === role) ?? members.find(m => m.name === role)
+        ?? (type ? members.find(m => m.agentType === type) : undefined);
+}
+
+function buildTasks(specs, members, existing = []) {
+    const ids = new Set(existing.map(t => t.id));
+    let next = 1;
+    function reserve(id) {
+        const match = /^T(\d+)$/i.exec(id);
+        if (match) next = Math.max(next, Number(match[1]) + 1);
+    }
+    for (const id of ids) reserve(id);
+    return specs.map(spec => {
+        const id = String(spec.id || '').trim() || `T${next}`;
+        if (ids.has(id)) throw new Error(`任务 ID "${id}" 已存在`);
+        reserve(id);
+        ids.add(id);
+        const title = clip(spec.title, 160);
+        if (!title) throw new Error('任务标题（title）不能为空');
+        const member = memberFor(members, spec.role, spec.agentType);
+        const now = Date.now();
+        return {
+            id, title, description: String(spec.description ?? '').trim(),
+            role: String(spec.role || member?.id || 'builder-a'),
+            agentType: String(spec.agentType || member?.agentType || 'worker'),
+            priority: Object.hasOwn(PRIORITY_RANK, spec.priority) ? spec.priority : 'normal',
+            blockedBy: dependencies(spec.blockedBy),
+            files: normalizeTargetFiles(Array.isArray(spec.targetFiles) ? spec.targetFiles : spec.files),
+            status: 'pending', owner: null, version: 1,
+            resultSummary: '', deliverables: [], reviewNote: '', reviewer: null,
+            createdAt: now, updatedAt: now, startedAt: null, finishedAt: null,
+        };
+    });
+}
+
 export class AgentTeam {
     sid;
     filePath;
     persist;
     state;
-    listeners = new Set();
+    listeners = new Map();
+    assignments = new WeakMap();
+    #counts;
 
     constructor(sid, { home = PATHS.home, persist = true, preload = true } = {}) {
         this.sid = safeId(sid);
@@ -242,7 +308,7 @@ export class AgentTeam {
                     ...parsed,
                     sid: this.sid,
                     members: Array.isArray(parsed.members) ? parsed.members : [],
-                    tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+                    tasks: Array.isArray(parsed.tasks) ? parsed.tasks.map(t => ({ ...t, files: normalizeTargetFiles(t.files) })) : [],
                     messages: Array.isArray(parsed.messages) ? parsed.messages : [],
                 };
             }
@@ -251,6 +317,7 @@ export class AgentTeam {
     }
 
     _save() {
+        this.#counts = undefined;
         this.state.updatedAt = Date.now();
         if (!this.persist)
             return;
@@ -260,14 +327,14 @@ export class AgentTeam {
         catch { }
     }
 
-    subscribe(fn) {
+    subscribe(fn, { withSnapshot = true } = {}) {
         if (typeof fn !== 'function')
             return () => { };
-        this.listeners.add(fn);
+        this.listeners.set(fn, withSnapshot);
         return () => this.listeners.delete(fn);
     }
 
-    _emit(type, summary, data = {}, actor = 'captain', status = 'ok') {
+    _emit(type, summary, data = {}, actor = 'captain', status = 'ok', snapshot) {
         const ev = {
             type,
             actor,
@@ -276,8 +343,8 @@ export class AgentTeam {
             ts: Date.now(),
             data,
         };
-        for (const fn of this.listeners) {
-            try { fn(ev, this.snapshot()); } catch { }
+        for (const [fn, withSnapshot] of this.listeners) {
+            try { fn(ev, withSnapshot ? (snapshot ??= this.snapshot()) : undefined); } catch { }
         }
         return ev;
     }
@@ -292,20 +359,9 @@ export class AgentTeam {
         const rawMembers = Array.isArray(members) && members.length
             ? members
             : (p?.members ?? TEAM_PRESETS[0].members);
-        const normalizedMembers = rawMembers.map((m, idx) => ({
-            id: safeId(m.id || `member-${idx + 1}`, `member-${idx + 1}`),
-            name: String(m.name || m.id || `队员 ${idx + 1}`),
-            role: String(m.role || '通用协作队员'),
-            agentType: String(m.agentType || 'worker'),
-            model: String(m.model || 'inherit'),
-            effort: String(m.effort || 'medium'),
-            status: 'idle',
-            currentTaskId: null,
-            completedCount: 0,
-            lastActiveAt: now,
-        }));
+        const normalizedMembers = roster(rawMembers, 'inherit', now);
         const teamId = `team-${Math.random().toString(36).slice(2, 8)}`;
-        this.state = {
+        const draft = {
             ...emptyTeamState(this.sid),
             active: true,
             teamId,
@@ -319,21 +375,22 @@ export class AgentTeam {
             createdAt: now,
             updatedAt: now,
             members: normalizedMembers,
-            tasks: [],
+            tasks: buildTasks(Array.isArray(tasks) ? tasks : [], normalizedMembers),
             messages: [],
             ralph: this.state.ralph,
         };
-        this._save();
-        this._emit('team.created', `组建协作团队「${this.state.name}」（${normalizedMembers.length} 名队员）`, {
-            teamId,
-            preset: this.state.preset,
-            memberCount: normalizedMembers.length,
-        });
-        if (Array.isArray(tasks) && tasks.length) {
-            for (const t of tasks)
-                this.addTask(t);
-        }
-        return this.snapshot();
+        // Publish only a complete, valid board. A failed import preserves the current team.
+        const plan = analyzeTasks(draft.tasks);
+        if (plan.dag.unresolvedIds.length)
+            throw new Error(`任务存在依赖环，受影响的任务有 ${plan.dag.unresolvedIds.slice(0, 8).join(', ')}`);
+        if (this.persist) atomicWriteJson(this.filePath, draft);
+        for (const t of this.state.tasks) this._invalidateAssignment(t);
+        this.state = draft;
+        const snapshot = this.snapshot(plan);
+        this._emit('team.created', `组建协作团队「${draft.name}」（${normalizedMembers.length} 名队员，${draft.tasks.length} 项任务）`, {
+            teamId, preset: draft.preset, memberCount: normalizedMembers.length, taskCount: draft.tasks.length,
+        }, 'captain', 'ok', snapshot);
+        return snapshot;
     }
 
     dissolveTeam(reason = '') {
@@ -341,6 +398,7 @@ export class AgentTeam {
             return this.snapshot();
         this.state.active = false;
         this.state.autoAdvance = false;
+        for (const t of this.state.tasks) this._invalidateAssignment(t);
         for (const m of this.state.members) {
             if (m.status === 'working' || m.status === 'reviewing')
                 m.status = 'idle';
@@ -366,65 +424,52 @@ export class AgentTeam {
         return this.snapshot();
     }
 
-    /** 2.42.0 + 2.47.0：生成单波次就绪任务派发提示词（关键路径优先 + 自动列出无写冲突可执行子集） */
-    buildWaveDispatchPrompt({ isLocal = false, waveNumber = 0 } = {}) {
-        const ready = this.getReadyTasks();
-        if (!ready.length)
-            return null;
-        const readyIds = new Set(ready.map(t => t.id));
-        const dag = this.computeDagWaves();
-        const cpSet = new Set(dag.criticalPathIds || []);
-        const conflicts = (dag.fileConflicts || []).filter(c => c.taskIds.some(tid => readyIds.has(tid)));
-        // 计算无写冲突的最大优先可执行子集（按优先级与关键路径顺序贪心保留，避免并发改同一文件）
-        const claimedFiles = new Set();
-        const safeBatchIds = [];
-        const deferredIds = [];
-        for (const t of ready) {
-            const files = (t.files || []).map(f => f.toLowerCase());
-            if (files.length && files.some(f => claimedFiles.has(f))) {
-                deferredIds.push(t.id);
-                continue;
-            }
-            for (const f of files)
-                claimedFiles.add(f);
-            safeBatchIds.push(t.id);
+    buildWaveDispatchPrompt({ isLocal = false, waveNumber = 0, snapshot = this.snapshot() } = {}) {
+        if (!snapshot.active || !snapshot.stats.ready) return null;
+        const { dispatch, dag, readyTaskIds } = snapshot;
+        const byId = new Map(snapshot.tasks.map(t => [t.id, t]));
+        const ready = readyTaskIds.map(id => byId.get(id));
+        const deferred = dispatch.deferred.filter(d => !isLocal || d.running);
+        const deferredIds = deferred.map(d => d.id);
+        const dispatchIds = isLocal ? dispatch.sequentialIds : dispatch.safeBatchIds;
+        if (!dispatchIds.length) return null;
+        const critical = new Set(dag.criticalPathDepth > 1 ? dag.criticalPathIds : []);
+        const lines = [
+            `【${snapshot.name} · ${isLocal ? '本机顺序执行' : '本轮并行派发'}${waveNumber ? ` · 第 ${waveNumber} 波` : ''}】`,
+            `${ready.length} 项就绪，本轮仅执行以下 ${dispatchIds.length} 项，按优先级和关键路径排序。`,
+        ];
+        for (const id of dispatchIds) {
+            const t = byId.get(id);
+            const files = t.files?.length ? ` · files=${t.files.join(',')}` : '';
+            const detail = t.description ? ` · ${isLocal ? t.description : clip(t.description, 240)}` : '';
+            lines.push(`- [${id} v${t.version}] ${t.role}/${t.agentType} · ${t.priority}${files}${critical.has(id) ? ' ★关键路径' : ''} · ${t.title}${detail}`);
         }
-        const taskLines = ready.map(t => {
-            const fls = t.files?.length ? ` · files=${t.files.join(',')}` : '';
-            const cpTag = cpSet.has(t.id) && (dag.criticalPathDepth || 0) > 1 ? ' ★关键路径' : '';
-            return `- [${t.id} v${t.version}] (${t.role}/${t.agentType}, priority=${t.priority}${fls}${cpTag}) ${t.title}${t.description ? `：${t.description}` : ''}`;
-        }).join('\n');
-        const conflictWarn = conflicts.length
-            ? `\n\n⚠ **同波次文件写冲突提醒**：${conflicts.map(c => `\`${c.file}\` 被 ${c.taskIds.join(' / ')} 同时声明`).join('；')}。请勿并发改写同一文件——建议本轮先安全并行派发 \`${safeBatchIds.join(', ')}\`${deferredIds.length ? `，将 \`${deferredIds.join(', ')}\` 顺延至下一波或补充 \`blocked_by\` 串行化` : ''}。`
-            : '';
-        const waveTag = waveNumber > 0 ? ` · 第 ${waveNumber} 波自动推进` : '';
-        const prompt = isLocal
-            ? `【多智能体团队任务板推进（本机单槽顺序执行${waveTag}）】\n当前就绪任务（已按优先级与关键路径排序）：\n${taskLines}${conflictWarn}\n\n请按顺序逐项使用 \`AgentTeam(action="claim_task")\` 认领并亲自完成（本地单槽引擎不并发派发子 Agent），每项完成后调用 \`AgentTeam(action="complete_task")\` 解锁下游依赖。`
-            : `【多智能体协作团队 · 并行派发全部就绪任务${waveTag}】\n当前共享任务板「${this.state.name || '协作团队'}」有 ${ready.length} 项就绪（READY）任务（已按优先级与关键路径排序）：\n${taskLines}${conflictWarn}\n\n请作为队长（Captain）：\n1. 在**同一轮回复**中并发调用 \`Task\` 并为每个无写冲突的就绪任务直接传入 \`team_task_id\`（例如 \`team_task_id: "${safeBatchIds[0] || ready[0].id}"\`），系统将自动按花名册分层（Pro/Flash）完成 CAS 原子认领、注入上游依赖产出与未读邮箱、并在完成后自动标记完成并汇报新解锁的下游任务；\n2. 严禁让并行队员同时编辑同一个文件；需要复用父会话分析时设置 \`fork_context: true\`；\n3. 本波次完成后如解锁新波次 READY 任务，继续推进直至全部 DAG 任务完成验收。`;
-        const signature = ready.map(t => `${t.id}:v${t.version}`).join(',');
-        return { prompt, ready, conflicts, safeBatchIds, deferredIds, signature };
+        if (deferred.length) {
+            lines.push('同波次文件写冲突提醒（含在途任务），以下任务须等待文件释放。');
+            for (const d of deferred.slice(0, 8))
+                lines.push(`- ${d.id} 等待 ${d.owner} 释放 ${d.file}`);
+        }
+        lines.push(isLocal
+            ? '逐项用 AgentTeam(action="claim_task") 认领，核验后用 complete_task 提交变更、交付物和验证结果。本机不并发。'
+            : `在同一轮为每项调用一次 Task，传入 team_task_id 和 expected_version（例如 "${dispatchIds[0]}" 和 ${byId.get(dispatchIds[0]).version}）。系统会注入完整要求、上游产出和未读消息。只在需要父会话记录时启用 fork_context。核验每项交付物和测试结果，报告阻塞原因。`);
+        const conflicts = deferred.map(d => ({ file: d.file, taskIds: [d.owner, d.id] }));
+        const signature = dispatchIds.map(id => `${id}:v${byId.get(id).version}`).join(',');
+        return { prompt: lines.join('\n'), ready, conflicts, safeBatchIds: dispatch.safeBatchIds, dispatchIds, deferredIds, signature };
     }
 
     /** 2.44.0：为刚组建或空任务板的团队生成「自动拆解 DAG 并立即启动 Wave 1」队长指令 */
     buildPlanPrompt({ goal = '', isLocal = false, autoAdvance = true } = {}) {
         const finalGoal = String(goal || this.state.goal || '').trim() || '结合当前工作区推进核心开发、验证与复核闭环';
-        const rosterLines = (this.state.members || []).map(m =>
-            `- \`${m.id}\`（${m.name} · agentType=\`${m.agentType}\` · 模型层级=\`${m.model}\` · 力度=\`${m.effort}\`）：${m.role}`
-        ).join('\n');
-        const execNote = isLocal
-            ? '当前为本机单槽引擎：拆解完 DAG 后，按拓扑顺序**逐项**认领并亲自完成（严禁并行调用多个 Task）。'
-            : `拆解完 DAG 后**不要停下来等确认**：立即在同一轮回复中并发调用 \`Task\` 并传入 \`team_task_id\` 启动全部 Wave 1 就绪任务（系统将自动按花名册分层 Pro/Flash 认领与回报下游解锁${autoAdvance ? '，并已开启全自动多波次推进' : ''}）。`;
-        return `【多智能体协作团队 · 自动拆解 DAG 并立即启动】
-团队名称：${this.state.name || '多智能体协作团队'}（预设：${this.state.preset || 'custom'}）
-总目标：${finalGoal}
-
-可用队员花名册（已建团就绪，无需重复调用 create_team）：
-${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
-
-请作为队长（Captain）按以下 3 步流畅执行：
-1. 先用只读工具（RepoMap / Glob / Grep / Read）快速摸清当前工作区结构与相关文件（避免盲猜路径）；
-2. 连续调用 \`AgentTeam(action="add_task", ...)\` 将总目标拆分为 3–6 个职责清晰、粒度适中的任务节点（写明 \`role\`、\`agent_type\`、\`blocked_by\` 依赖与 \`target_files\` 改动文件列表——**同一并行波次内严禁重叠 \`target_files\`**，并把测试/交叉审查作为最后波次）；
-3. ${execNote}`;
+        const roster = this.state.members.map(m => `- ${m.id} · ${m.name} (${m.agentType}, ${m.model}/${m.effort}) · ${m.role}`);
+        return [
+            `团队「${this.state.name}」已组建，无需重复调用 create_team。目标：${finalGoal}`,
+            ...roster,
+            '先核实相关文件和验收条件。按可独立交付的成果拆分，简单目标只建一项。',
+            '用 AgentTeam(action="add_task") 写明负责人 role、验收条件 description、前置任务 blocked_by 和将修改的 target_files。先排清依赖，避免并发写同一文件。安排独立复核。',
+            isLocal ? '本机单槽引擎，严禁并行调用多个 Task。按依赖逐项认领、执行和验证。'
+                : '本轮只为可派发项各调用一次 Task，传入 team_task_id 和 expected_version。并行处理独立工作，有依赖的任务等待前置交付。',
+            autoAdvance && '已开启全自动多波次推进。遇到阻塞或需用户决定的事项，写清原因和下一步。',
+        ].filter(Boolean).join('\n');
     }
 
     /** 2.42.0：生成文本版 DAG 波次拓扑图（用于 CLI /team waves 与纯文本汇报） */
@@ -454,7 +499,7 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
     }
 
     setMemberStatus(memberId, patch = {}) {
-        const m = this.state.members.find(x => x.id === memberId || x.name === memberId);
+        const m = memberFor(this.state.members, memberId);
         if (!m)
             return null;
         let metaChanged = false;
@@ -466,7 +511,7 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
             m.model = String(patch.model).trim();
             metaChanged = true;
         }
-        if (patch.effort && /^(?:off|low|medium|high|xhigh|max)$/.test(String(patch.effort).trim())) {
+        if (patch.effort && EFFORT.test(String(patch.effort).trim())) {
             m.effort = String(patch.effort).trim();
             metaChanged = true;
         }
@@ -499,39 +544,105 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         const cleanName = String(name || id || '').trim();
         if (!cleanName)
             throw new Error('队员名称不能为空');
-        const cleanId = safeId(id || cleanName.toLowerCase().replace(/\s+/g, '-'), `member-${this.state.members.length + 1}`);
-        if (this.state.members.some(m => m.id === cleanId))
-            throw new Error(`队员 ID "${cleanId}" 已存在`);
-        const member = {
-            id: cleanId,
-            name: clip(cleanName, 40),
-            role: clip(role || '专职协作队员', 120),
-            agentType: String(agentType || 'worker').trim(),
-            model: String(model || 'fast').trim(),
-            effort: String(effort || 'medium').trim(),
-            status: 'idle',
-            currentTaskId: null,
-            completedCount: 0,
-            lastActiveAt: Date.now(),
-        };
+        const [member] = roster([{ id: id || cleanName.toLowerCase(), name: cleanName, role, agentType, model, effort }], 'fast', Date.now());
+        if (this.state.members.some(m => m.id === member.id))
+            throw new Error(`队员 ID "${member.id}" 已存在`);
         this.state.members.push(member);
         this._save();
         this._emit('team.member.added', `新增队员 ${member.name} (${member.id}/${member.agentType})`, { memberId: member.id, agentType: member.agentType });
         return member;
     }
 
-    _nextTaskId() {
-        let max = 0;
-        for (const t of this.state.tasks) {
-            const m = /^T(\d+)$/i.exec(t.id);
-            if (m)
-                max = Math.max(max, Number(m[1]));
+    memberForTask(task) {
+        return memberFor(this.state.members, task.owner || task.role, task.agentType);
+    }
+
+    _invalidateAssignment(task) {
+        const lease = this.assignments.get(task);
+        if (!lease) return;
+        this.assignments.delete(task);
+        lease.controller?.abort();
+    }
+
+    _transition(task, status, now = Date.now()) {
+        this._invalidateAssignment(task);
+        task.status = status;
+        task.updatedAt = now;
+        task.version++;
+        if (status === 'pending') {
+            task.owner = task.reviewer = task.startedAt = task.finishedAt = null;
+            delete task.verification;
         }
-        return `T${max + 1}`;
+        if (status !== 'in_progress') this._releaseMembers(task, status === 'failed' ? 'blocked' : 'idle');
+    }
+
+    _releaseMembers(task, status = 'idle') {
+        for (const m of this.state.members) {
+            if (m.currentTaskId !== task.id) continue;
+            const mine = id => id === m.id || id === m.name;
+            const next = this.state.tasks.find(t => t !== task && t.status === 'in_progress' && mine(t.owner))
+                ?? this.state.tasks.find(t => t !== task && t.status === 'review' && mine(t.reviewer));
+            m.status = next ? next.status === 'review' ? 'reviewing' : 'working' : status;
+            m.currentTaskId = next?.id ?? null;
+            m.lastActiveAt = Date.now();
+        }
+    }
+
+    // One live child per claim. Task identity also protects a deleted and recreated ID.
+    beginAssignment(task, version, actor, requireReview) {
+        if (!this.active || task !== this.getTask(task.id) || task.version !== version)
+            throw new Error(`任务 ${task.id} 已变更，请刷新任务板`);
+        if (task.status === 'pending') this.claimTask(task.id, actor, version);
+        if (task.status !== 'in_progress' || this.assignments.get(task)?.version === task.version)
+            throw Object.assign(new Error(`任务 ${task.id} 已有执行者或不可派发`), { code: 'TASK_NOT_CLAIMABLE' });
+        const lease = { task, version: task.version, owner: task.owner, requireReview };
+        this.assignments.set(task, lease);
+        return lease;
+    }
+
+    currentAssignment(lease) {
+        const { task } = lease;
+        return this.active && this.assignments.get(task) === lease && task === this.getTask(task.id)
+            && task.status === 'in_progress' && task.owner === lease.owner && task.version === lease.version;
+    }
+
+    finishAssignment(lease, entry) {
+        const id = lease.task.id;
+        const note = message => `\n\n[AgentTeam Auto-Sync: Task ${id} ${message}]`;
+        if (!this.currentAssignment(lease)) return note('已变更，未写回旧结果');
+        if (entry.status === 'awaiting_user') return '';
+        this.assignments.delete(lease.task);
+        const actor = lease.owner;
+        if (entry.status === 'stopped' || entry.status === 'race_cancelled') {
+            if (entry.status === 'stopped') this.state.autoAdvance = false;
+            this.retryTask(id);
+            return note('已停止并释放任务');
+        }
+        if (entry.status !== 'done') {
+            this.failTask(id, { actor, reason: entry.error || `sub-agent ${entry.status}` });
+            return note(`marked failed (${entry.status}) · blocker alert sent to captain`);
+        }
+        const summary = clip(String(entry.result || '').replace(/\s+/g, ' '), 500);
+        const oracle = entry.agent?.specOracle;
+        const gate = oracle?.checkGate;
+        const reason = oracle?.lastFailure ? '仍有检查失败，需重跑失败项'
+            : gate === 'unverified' && (entry.agent.editedCode?.size || oracle.oracleRuns?.length) ? '修改后尚未复测'
+            : !summary ? '缺少交付说明' : '';
+        const deliverables = [...(oracle?.touchedFiles || []), ...(entry.salvagedFiles || [])];
+        const report = { actor, summary: reason ? `${reason}。${summary}` : summary, deliverables };
+        lease.task.verification = reason || (gate === 'passed' ? '已执行的检查通过' : '');
+        if (lease.requireReview || reason) {
+            this.submitForReview(id, report);
+            return note(`moved to review · ${reason || 'review_request posted to team mailbox'}`);
+        }
+        const { newlyUnblocked } = this.completeTask(id, report);
+        const ready = newlyUnblocked.map(t => `${t.id} (v${t.version}, ${t.role}/${t.agentType}: ${t.title})`);
+        return note(ready.length ? `completed · newly unblocked READY tasks: ${ready.join('; ')}` : 'completed');
     }
 
     wouldCreateCycle(taskId, blockedBy = []) {
-        const deps = (Array.isArray(blockedBy) ? blockedBy : []).map(x => String(x).trim()).filter(Boolean);
+        const deps = dependencies(blockedBy);
+        if (!deps.length) return false;
         if (deps.includes(taskId))
             return true;
         const byId = new Map(this.state.tasks.map(t => [t.id, t]));
@@ -554,42 +665,15 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         return false;
     }
 
-    addTask({ id, title, description = '', role = '', agentType = '', blockedBy = [], priority = 'normal', files = [], targetFiles } = {}) {
-        const cleanTitle = String(title ?? '').trim();
-        if (!cleanTitle)
-            throw new Error('任务标题（title）不能为空');
-        if (!this.state.active) {
-            this.createTeam({ name: '协同任务团队', preset: 'fullstack-dev' });
+    addTask(spec = {}) {
+        if (!this.active) {
+            this.createTeam({ name: '协同任务团队', preset: 'fullstack-dev', tasks: [spec] });
+            return this.state.tasks[0];
         }
-        const taskId = String(id || '').trim() || this._nextTaskId();
-        if (this.state.tasks.some(t => t.id === taskId))
-            throw new Error(`任务 ID "${taskId}" 已存在`);
-        const deps = [...new Set((Array.isArray(blockedBy) ? blockedBy : []).map(x => String(x).trim()).filter(Boolean))];
-        if (this.wouldCreateCycle(taskId, deps))
-            throw new Error(`任务 "${taskId}" 的 blockedBy (${deps.join(', ')}) 会造成依赖环`);
-        const memberMatch = this.state.members.find(m => m.id === role || m.name === role || m.agentType === agentType);
-        const now = Date.now();
-        const task = {
-            id: taskId,
-            title: clip(cleanTitle, 160),
-            description: String(description ?? '').trim(),
-            role: String(role || memberMatch?.id || 'builder-a'),
-            agentType: String(agentType || memberMatch?.agentType || 'worker'),
-            priority: PRIORITY_RANK[priority] != null ? priority : 'normal',
-            status: 'pending',
-            blockedBy: deps,
-            files: normalizeTargetFiles(Array.isArray(targetFiles) ? targetFiles : files),
-            owner: null,
-            version: 1,
-            resultSummary: '',
-            deliverables: [],
-            reviewNote: '',
-            reviewer: null,
-            createdAt: now,
-            updatedAt: now,
-            startedAt: null,
-            finishedAt: null,
-        };
+        const [task] = buildTasks([spec], this.state.members, this.state.tasks);
+        const deps = task.blockedBy;
+        if (this.wouldCreateCycle(task.id, deps))
+            throw new Error(`任务 "${task.id}" 的 blockedBy (${deps.join(', ')}) 会造成依赖环`);
         this.state.tasks.push(task);
         this._save();
         this._emit('team.task.added', `新增任务 [${task.id}] ${task.title}${deps.length ? ` (依赖 ${deps.join(', ')})` : ''}`, {
@@ -602,62 +686,16 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
     }
 
     getTask(taskId) {
-        return this.state.tasks.find(t => t.id === String(taskId || '').trim()) ?? null;
+        const id = String(taskId || '').trim();
+        return this.state.tasks.find(t => t.id === id) ?? null;
     }
 
     isTaskReady(task) {
-        if (!task || task.status !== 'pending')
-            return false;
-        if (!task.blockedBy?.length)
-            return true;
-        const byId = new Map(this.state.tasks.map(t => [t.id, t]));
-        return task.blockedBy.every(depId => byId.get(depId)?.status === 'completed');
-    }
-
-    /** 2.47.0：计算每个任务向下游展开的最长剩余依赖链深度（关键路径优先排序依据） */
-    _downstreamDepths() {
-        const tasks = this.state.tasks || [];
-        const byId = new Map(tasks.map(t => [t.id, t]));
-        const children = new Map(tasks.map(t => [t.id, []]));
-        for (const t of tasks) {
-            for (const dep of t.blockedBy || []) {
-                if (byId.has(dep))
-                    children.get(dep).push(t.id);
-            }
-        }
-        const memo = new Map();
-        const visiting = new Set();
-        const depthOf = (id) => {
-            if (memo.has(id))
-                return memo.get(id);
-            if (visiting.has(id))
-                return 0;
-            visiting.add(id);
-            let best = 0;
-            for (const cid of children.get(id) || []) {
-                const ct = byId.get(cid);
-                if (!ct || ct.status === 'completed')
-                    continue;
-                best = Math.max(best, 1 + depthOf(cid));
-            }
-            visiting.delete(id);
-            memo.set(id, best);
-            return best;
-        };
-        for (const t of tasks)
-            depthOf(t.id);
-        return memo;
+        return task?.status === 'pending' && !this.getBlockedReasons(task).length;
     }
 
     getReadyTasks() {
-        const ready = this.state.tasks.filter(t => this.isTaskReady(t));
-        if (ready.length <= 1)
-            return ready;
-        const depths = this._downstreamDepths();
-        return ready.sort((a, b) =>
-            (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1)
-            || (depths.get(b.id) || 0) - (depths.get(a.id) || 0)
-            || a.createdAt - b.createdAt);
+        return analyzeTasks(this.state.tasks).ready;
     }
 
     /** 2.47.0：自动回收长时间无心跳的孤儿 in_progress 任务，防止子 Agent 崩溃后永久锁死下游 DAG */
@@ -665,22 +703,13 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         const cutoff = Math.max(1_000, Number(staleMs) || 20 * 60_000);
         const reaped = [];
         for (const t of this.state.tasks || []) {
-            if (t.status !== 'in_progress')
+            if (t.status !== 'in_progress' || this.assignments.get(t)?.version === t.version)
                 continue;
             const lastBeat = t.updatedAt || t.startedAt || 0;
             if (!lastBeat || now - lastBeat < cutoff)
                 continue;
             const prevOwner = t.owner || 'unknown';
-            t.status = 'pending';
-            t.owner = null;
-            t.version += 1;
-            t.updatedAt = now;
-            const m = this.state.members.find(x => x.currentTaskId === t.id);
-            if (m) {
-                m.status = 'idle';
-                m.currentTaskId = null;
-                m.lastActiveAt = now;
-            }
+            this._transition(t, 'pending', now);
             reaped.push({ taskId: t.id, title: t.title, prevOwner, idleMs: now - lastBeat });
             this.sendMessage({
                 from: 'system',
@@ -695,8 +724,6 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
                 idleMs: now - lastBeat,
             }, 'system', 'warn');
         }
-        if (reaped.length)
-            this._save();
         return reaped;
     }
 
@@ -707,18 +734,20 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         return task.blockedBy.filter(depId => byId.get(depId)?.status !== 'completed');
     }
 
-    updateTask(taskId, patch = {}, { expectedVersion } = {}) {
+    _checkedTask(taskId, expectedVersion) {
         const task = this.getTask(taskId);
-        if (!task)
-            throw new Error(`找不到任务 "${taskId}"`);
+        if (!task) throw new Error(`找不到任务 "${taskId}"`);
         if (expectedVersion != null && task.version !== Number(expectedVersion)) {
-            const err = new Error(`CAS 版本冲突：任务 ${task.id} 当前版本为 v${task.version}（归属 ${task.owner || '未认领'}），预期 v${expectedVersion}`);
-            err.code = 'CAS_CONFLICT';
-            err.currentVersion = task.version;
-            throw err;
+            const err = new Error(`CAS 版本冲突，任务 ${task.id} 已更新至 v${task.version}，当前操作基于 v${expectedVersion}。请刷新后重试。`);
+            throw Object.assign(err, { code: 'CAS_CONFLICT', currentVersion: task.version });
         }
+        return task;
+    }
+
+    updateTask(taskId, patch = {}, { expectedVersion } = {}) {
+        const task = this._checkedTask(taskId, expectedVersion);
         if (patch.blockedBy !== undefined) {
-            const deps = [...new Set((Array.isArray(patch.blockedBy) ? patch.blockedBy : []).map(x => String(x).trim()).filter(Boolean))];
+            const deps = dependencies(patch.blockedBy);
             if (this.wouldCreateCycle(task.id, deps))
                 throw new Error(`更新任务 "${task.id}" 的 blockedBy 会产生依赖环`);
             task.blockedBy = deps;
@@ -731,14 +760,13 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
             task.role = String(patch.role).trim();
         if (patch.agentType !== undefined && String(patch.agentType).trim())
             task.agentType = String(patch.agentType).trim();
-        if (patch.priority !== undefined && PRIORITY_RANK[patch.priority] != null)
+        if (Object.hasOwn(PRIORITY_RANK, patch.priority))
             task.priority = patch.priority;
         if (patch.files !== undefined || patch.targetFiles !== undefined)
             task.files = normalizeTargetFiles(patch.targetFiles ?? patch.files);
-        if (patch.status !== undefined && VALID_STATUSES.has(patch.status))
-            task.status = patch.status;
-        task.version += 1;
-        task.updatedAt = Date.now();
+        const active = task.status === 'in_progress' && this.assignments.get(task)?.version === task.version;
+        const status = VALID_STATUSES.has(patch.status) ? patch.status : task.status;
+        this._transition(task, active && status === 'in_progress' ? 'pending' : status);
         this._save();
         this._emit('team.task.updated', `更新任务 [${task.id}] → ${task.status} (v${task.version})`, { taskId: task.id, status: task.status, version: task.version });
         return task;
@@ -746,18 +774,9 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
 
     /** 乐观锁 CAS 原子认领任务：避免多队员并发争抢同一任务 */
     claimTask(taskId, owner, expectedVersion) {
-        const task = this.getTask(taskId);
-        if (!task)
-            throw new Error(`找不到任务 "${taskId}"`);
+        const task = this._checkedTask(taskId, expectedVersion);
         const cleanOwner = String(owner || '').trim();
-        if (!cleanOwner)
-            throw new Error('认领任务必须提供 owner（执行体 ID 或角色名）');
-        if (expectedVersion != null && task.version !== Number(expectedVersion)) {
-            const err = new Error(`CAS 认领冲突：任务 ${task.id} 已被更新至 v${task.version}（当前状态 ${task.status}，归属 ${task.owner || '无'}），请重新读取任务板后再认领。`);
-            err.code = 'CAS_CONFLICT';
-            err.currentVersion = task.version;
-            throw err;
-        }
+        if (!cleanOwner) throw new Error('认领任务必须提供 owner（执行体 ID 或角色名）');
         if (task.status !== 'pending') {
             const err = new Error(`任务 ${task.id} 当前状态为 "${task.status}"（归属 ${task.owner || '无'}），不可重复认领。`);
             err.code = 'TASK_NOT_CLAIMABLE';
@@ -769,13 +788,15 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
             err.code = 'TASK_BLOCKED';
             throw err;
         }
+        const blocker = runningBlocker(task, this.state.tasks);
+        if (blocker)
+            throw Object.assign(new Error(`任务 ${task.id} 等待 ${blocker.owner} 释放 ${blocker.file}`), { code: 'FILE_BUSY', blocker });
         const now = Date.now();
+        delete task.verification;
         task.owner = cleanOwner;
-        task.status = 'in_progress';
-        task.version += 1;
-        task.startedAt = task.startedAt || now;
-        task.updatedAt = now;
-        const member = this.state.members.find(m => m.id === cleanOwner || m.name === cleanOwner);
+        this._transition(task, 'in_progress', now);
+        task.startedAt = now;
+        const member = memberFor(this.state.members, cleanOwner);
         if (member) {
             member.status = 'working';
             member.currentTaskId = task.id;
@@ -790,33 +811,29 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         return task;
     }
 
-    submitForReview(taskId, { actor = '', summary = '', deliverables = [], reviewer = 'reviewer' } = {}) {
-        const task = this.getTask(taskId);
-        if (!task)
-            throw new Error(`找不到任务 "${taskId}"`);
+    _recordResult(task, summary, deliverables) {
+        if (summary) task.resultSummary = clip(summary, 600);
+        if (Array.isArray(deliverables) && deliverables.length)
+            task.deliverables = [...new Set([...(task.deliverables || []), ...deliverables.map(String).filter(Boolean)])].slice(0, 20);
+    }
+
+    submitForReview(taskId, { actor = '', summary = '', deliverables = [], reviewer = 'reviewer', expectedVersion } = {}) {
+        const task = this._checkedTask(taskId, expectedVersion);
         const who = String(actor || task.owner || 'captain').trim();
         const now = Date.now();
-        task.status = 'review';
-        task.resultSummary = clip(summary || task.resultSummary || '已提交待复核', 600);
-        if (Array.isArray(deliverables) && deliverables.length)
-            task.deliverables = [...new Set([...task.deliverables, ...deliverables.map(String).filter(Boolean)])].slice(0, 20);
+        this._recordResult(task, summary || task.resultSummary || '已提交待复核', deliverables);
         task.reviewer = String(reviewer || 'reviewer').trim();
-        task.version += 1;
-        task.updatedAt = now;
-        const member = this.state.members.find(m => m.id === who || m.name === who);
-        if (member) {
-            member.status = 'idle';
-            if (member.currentTaskId === task.id)
-                member.currentTaskId = null;
-            member.lastActiveAt = now;
-        }
-        const revMember = this.state.members.find(m => m.id === task.reviewer || m.agentType === 'reviewer' || m.agentType === 'verifier');
+        this._transition(task, 'review', now);
+        const independent = this.state.members.filter(m => ![m.id, m.name].includes(who));
+        const revMember = memberFor(independent, task.reviewer, 'reviewer')
+            ?? independent.find(m => m.agentType === 'verifier');
+        if (revMember) task.reviewer = revMember.id;
+        else if (task.reviewer === who) task.reviewer = 'captain';
         if (revMember) {
             revMember.status = 'reviewing';
             revMember.currentTaskId = task.id;
             revMember.lastActiveAt = now;
         }
-        this._save();
         this.sendMessage({
             from: who,
             to: revMember?.id || task.reviewer || 'captain',
@@ -832,38 +849,18 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         return task;
     }
 
-    completeTask(taskId, { actor = '', summary = '', deliverables = [], reviewNote = '' } = {}) {
-        const task = this.getTask(taskId);
-        if (!task)
-            throw new Error(`找不到任务 "${taskId}"`);
-        const beforeReady = new Set(this.getReadyTasks().map(t => t.id));
+    completeTask(taskId, { actor = '', summary = '', deliverables = [], reviewNote = '', expectedVersion } = {}) {
+        const task = this._checkedTask(taskId, expectedVersion);
+        if (task.status === 'completed') return { task, newlyUnblocked: [] };
         const who = String(actor || task.owner || 'captain').trim();
         const now = Date.now();
-        task.status = 'completed';
-        if (summary)
-            task.resultSummary = clip(summary, 600);
-        if (reviewNote)
-            task.reviewNote = clip(reviewNote, 400);
-        if (Array.isArray(deliverables) && deliverables.length)
-            task.deliverables = [...new Set([...task.deliverables, ...deliverables.map(String).filter(Boolean)])].slice(0, 20);
-        task.version += 1;
+        this._recordResult(task, summary, deliverables);
+        if (reviewNote) task.reviewNote = clip(reviewNote, 400);
+        this._transition(task, 'completed', now);
         task.finishedAt = now;
-        task.updatedAt = now;
-        const ownerMember = this.state.members.find(m => m.id === task.owner || m.name === task.owner);
-        if (ownerMember) {
-            ownerMember.completedCount = (ownerMember.completedCount || 0) + 1;
-            ownerMember.status = 'idle';
-            if (ownerMember.currentTaskId === task.id)
-                ownerMember.currentTaskId = null;
-            ownerMember.lastActiveAt = now;
-        }
-        const revMember = task.reviewer ? this.state.members.find(m => m.id === task.reviewer && m.currentTaskId === task.id) : null;
-        if (revMember) {
-            revMember.status = 'idle';
-            revMember.currentTaskId = null;
-            revMember.lastActiveAt = now;
-        }
-        const newlyUnblocked = this.getReadyTasks().filter(t => !beforeReady.has(t.id) && t.id !== task.id);
+        const ownerMember = memberFor(this.state.members, task.owner);
+        if (ownerMember) ownerMember.completedCount = (ownerMember.completedCount || 0) + 1;
+        const newlyUnblocked = this.getReadyTasks().filter(t => t.blockedBy.includes(task.id));
         this._save();
         this._emit('team.task.completed', `完成任务 [${task.id}] ${task.title}${newlyUnblocked.length ? ` · 解锁下游 ${newlyUnblocked.map(t => t.id).join(', ')}` : ''}`, {
             taskId: task.id,
@@ -874,24 +871,11 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         return { task, newlyUnblocked };
     }
 
-    rejectTask(taskId, { reviewer = 'reviewer', reason = '' } = {}) {
-        const task = this.getTask(taskId);
-        if (!task)
-            throw new Error(`找不到任务 "${taskId}"`);
-        const now = Date.now();
+    rejectTask(taskId, { reviewer = 'reviewer', reason = '', expectedVersion } = {}) {
+        const task = this._checkedTask(taskId, expectedVersion);
         const prevOwner = task.owner;
-        task.status = 'pending';
-        task.owner = null;
         task.reviewNote = clip(reason || '复核未通过，需返工修订', 400);
-        task.version += 1;
-        task.updatedAt = now;
-        for (const m of this.state.members) {
-            if (m.currentTaskId === task.id) {
-                m.status = 'idle';
-                m.currentTaskId = null;
-            }
-        }
-        this._save();
+        this._transition(task, 'pending');
         this.sendMessage({
             from: reviewer,
             to: prevOwner || 'captain',
@@ -907,22 +891,11 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         return task;
     }
 
-    failTask(taskId, { actor = '', reason = '' } = {}) {
-        const task = this.getTask(taskId);
-        if (!task)
-            throw new Error(`找不到任务 "${taskId}"`);
+    failTask(taskId, { actor = '', reason = '', expectedVersion } = {}) {
+        const task = this._checkedTask(taskId, expectedVersion);
         const who = String(actor || task.owner || 'captain').trim();
-        task.status = 'failed';
         task.resultSummary = clip(reason || '任务执行失败', 500);
-        task.version += 1;
-        task.updatedAt = Date.now();
-        for (const m of this.state.members) {
-            if (m.currentTaskId === task.id) {
-                m.status = 'blocked';
-                m.currentTaskId = null;
-            }
-        }
-        this._save();
+        this._transition(task, 'failed');
         this.sendMessage({
             from: who,
             to: 'captain',
@@ -935,45 +908,30 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
     }
 
     /** 2.40.0：一键重置失败/阻塞任务为 pending，方便重新认领与派发 */
-    retryTask(taskId, { reason = '' } = {}) {
-        const task = this.getTask(taskId);
-        if (!task)
-            throw new Error(`找不到任务 "${taskId}"`);
+    retryTask(taskId, { reason = '', expectedVersion } = {}) {
+        const task = this._checkedTask(taskId, expectedVersion);
         if (task.status === 'completed')
             throw new Error(`任务 "${task.id}" 已完成，无需重试`);
-        task.status = 'pending';
-        task.owner = null;
-        if (reason)
-            task.reviewNote = clip(reason, 300);
-        task.version += 1;
-        task.updatedAt = Date.now();
-        for (const m of this.state.members) {
-            if (m.currentTaskId === task.id) {
-                m.status = 'idle';
-                m.currentTaskId = null;
-            }
-        }
+        if (reason) task.reviewNote = clip(reason, 300);
+        this._transition(task, 'pending');
         this._save();
         this._emit('team.task.retried', `重置任务 [${task.id}] 为待就绪（v${task.version}）`, { taskId: task.id, version: task.version });
         return task;
     }
 
     /** 2.40.0：删除未完成的任务节点并清理下游悬空依赖 */
-    deleteTask(taskId) {
-        const idx = this.state.tasks.findIndex(t => t.id === String(taskId || '').trim());
-        if (idx < 0)
-            throw new Error(`找不到任务 "${taskId}"`);
-        const [removed] = this.state.tasks.splice(idx, 1);
+    deleteTask(taskId, expectedVersion) {
+        const removed = this._checkedTask(taskId, expectedVersion);
+        this._invalidateAssignment(removed);
+        this.state.tasks.splice(this.state.tasks.indexOf(removed), 1);
         for (const t of this.state.tasks) {
-            if (Array.isArray(t.blockedBy) && t.blockedBy.includes(removed.id))
+            if (t.blockedBy?.includes(removed.id)) {
                 t.blockedBy = t.blockedBy.filter(d => d !== removed.id);
-        }
-        for (const m of this.state.members) {
-            if (m.currentTaskId === removed.id) {
-                m.status = 'idle';
-                m.currentTaskId = null;
+                if (this.assignments.get(t)?.version === t.version) this._transition(t, 'pending');
+                else { t.updatedAt = Date.now(); t.version++; }
             }
         }
+        this._releaseMembers(removed);
         this._save();
         this._emit('team.task.deleted', `删除任务节点 [${removed.id}] ${removed.title}`, { taskId: removed.id });
         return removed;
@@ -989,8 +947,8 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
             `<team-task-assignment task_id="${task.id}" version="v${task.version}" role="${task.role}">`,
             `Assigned DAG Task: [${task.id}] ${task.title}`,
         ];
-        if (task.description)
-            lines.push(`Requirements: ${task.description}`);
+        if (this.state.goal) lines.push(`Team objective: ${clip(this.state.goal, 320)}`);
+        if (task.description) lines.push(`Requirements: ${task.description}`);
         if (task.files?.length)
             lines.push(`Assigned Target Files (own exclusively; avoid editing files outside scope without coordinating): ${task.files.join(', ')}`);
         if (task.reviewNote)
@@ -1010,7 +968,7 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         if (unread.length) {
             lines.push('', `Unread Mailbox Messages for ${who}:`, ...unread.map(m => `- [${m.kind}] ${m.from} → ${m.to}: ${clip(m.content, 200)}`));
         }
-        lines.push('', 'When finished, summarize your concrete changes, verified files, and findings clearly. You may also call AgentTeam(action="send_message") to hand off notes to downstream teammates.', '</team-task-assignment>');
+        lines.push('', 'Report deliverables, checks actually run on the latest edits, and unresolved issues. Use AgentTeam(action="send_message") for handoffs. The team records the final status.', '</team-task-assignment>');
         return lines.join('\n');
     }
 
@@ -1035,7 +993,7 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
             '| --- | --- | --- | --- | --- | --- | --- |',
             ...snap.tasks.map(t => {
                 const deliv = t.deliverables?.length ? ` (${t.deliverables.join(', ')})` : '';
-                const sum = `${t.resultSummary || '—'}${deliv}`.replace(/\|/g, '\\|');
+                const sum = `${t.resultSummary || '—'}${deliv}${t.verification && !t.resultSummary.includes(t.verification) ? ` · ${t.verification}` : ''}`.replace(/\|/g, '\\|');
                 return `| \`${t.id}\` | ${t.ready ? 'READY' : t.status} | v${t.version} | ${t.title.replace(/\|/g, '\\|')} | ${t.owner || '—'} | ${t.blockedBy?.join(', ') || '—'} | ${sum} |`;
             }),
         ];
@@ -1057,14 +1015,7 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
 
     /** 2.43.0：将当前活跃团队（自定义花名册、分层模型/力度与可选 DAG 蓝图）导出为可复用模板对象 */
     exportAsTemplate({ id, name, description = '', includeTasks = true } = {}) {
-        const members = (this.state.members || []).map(m => ({
-            id: m.id,
-            name: m.name,
-            role: m.role,
-            agentType: m.agentType,
-            model: m.model,
-            effort: m.effort,
-        }));
+        const members = roster(this.state.members, 'inherit');
         const tasks = includeTasks
             ? (this.state.tasks || []).map(t => ({
                 id: t.id,
@@ -1118,11 +1069,7 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
 
     readMailbox(recipient = 'captain', { unreadOnly = false, limit = 30, markAsRead = false } = {}) {
         const who = String(recipient || 'captain').trim();
-        let list = this.state.messages.filter(m =>
-            who === '*' || m.to === 'all' || m.to === who || (who === 'captain' && m.from !== 'captain')
-        );
-        if (unreadOnly)
-            list = list.filter(m => !m.readBy.includes(who));
+        const list = this.state.messages.filter(m => mailFor(m, who) && (!unreadOnly || !m.readBy.includes(who)));
         const out = list.slice(-Math.max(1, Math.min(100, Number(limit) || 30)));
         if (markAsRead && who !== '*' && out.length) {
             let changed = false;
@@ -1184,137 +1131,49 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         return this.state.ralph;
     }
 
-    /** 2.39.0：计算共享任务板 DAG 拓扑波次（Wave 0 → Wave 1 → ...）与关键路径深度 */
     computeDagWaves() {
-        const tasks = this.state.tasks || [];
-        if (!tasks.length)
-            return { waves: [], edges: [], criticalPathDepth: 0 };
-        const byId = new Map(tasks.map(t => [t.id, t]));
-        const inDeg = new Map();
-        const children = new Map();
-        const edges = [];
-        for (const t of tasks) {
-            inDeg.set(t.id, 0);
-            children.set(t.id, []);
-        }
-        for (const t of tasks) {
-            for (const dep of t.blockedBy || []) {
-                if (!byId.has(dep))
-                    continue;
-                inDeg.set(t.id, (inDeg.get(t.id) || 0) + 1);
-                children.get(dep).push(t.id);
-                edges.push({ from: dep, to: t.id, satisfied: byId.get(dep)?.status === 'completed' });
+        return analyzeTasks(this.state.tasks).dag;
+    }
+
+    snapshot({ nodes, ready, dag } = analyzeTasks(this.state.tasks)) {
+        const stats = {
+            total: nodes.size, ready: ready.length, waitingDeps: 0, inProgress: 0, review: 0,
+            completed: 0, failed: 0, progressPct: 0, unreadForCaptain: 0,
+        };
+        const tasks = this.state.tasks.map(task => {
+            const unmetDeps = nodes.get(task.id).unmet;
+            switch (task.status) {
+                case 'pending': if (unmetDeps.length) stats.waitingDeps++; break;
+                case 'in_progress': stats.inProgress++; break;
+                case 'review': stats.review++; break;
+                case 'completed': stats.completed++; break;
+                case 'failed': case 'blocked': stats.failed++; break;
             }
-        }
-        const waves = [];
-        let frontier = tasks.filter(t => (inDeg.get(t.id) || 0) === 0).map(t => t.id);
-        const placed = new Set();
-        while (frontier.length) {
-            const waveIdx = waves.length;
-            const waveTaskIds = [...frontier];
-            waves.push({
-                wave: waveIdx,
-                taskIds: waveTaskIds,
-            });
-            for (const id of waveTaskIds)
-                placed.add(id);
-            const next = [];
-            for (const id of waveTaskIds) {
-                for (const cid of children.get(id) || []) {
-                    const rem = (inDeg.get(cid) || 1) - 1;
-                    inDeg.set(cid, rem);
-                    if (rem === 0 && !placed.has(cid))
-                        next.push(cid);
-                }
-            }
-            frontier = next;
-        }
-        const remaining = tasks.filter(t => !placed.has(t.id)).map(t => t.id);
-        if (remaining.length)
-            waves.push({ wave: waves.length, taskIds: remaining });
-        // 2.47.0：计算每个节点所处最长链深度并标出全局关键路径节点集合
-        const waveOf = new Map();
-        for (const w of waves) {
-            for (const tid of w.taskIds)
-                waveOf.set(tid, w.wave);
-        }
-        const tailDepth = new Map();
-        for (let wi = waves.length - 1; wi >= 0; wi--) {
-            for (const tid of waves[wi].taskIds) {
-                let best = 0;
-                for (const cid of children.get(tid) || [])
-                    best = Math.max(best, 1 + (tailDepth.get(cid) || 0));
-                tailDepth.set(tid, best);
-            }
-        }
-        const criticalPathIds = waves.length > 0
-            ? tasks.filter(t => (waveOf.get(t.id) || 0) + (tailDepth.get(t.id) || 0) + 1 === waves.length).map(t => t.id)
-            : [];
-        // 2.41.0：检测同一并行波次内尚未完成的任务是否声明了重叠目标文件（并发写冲突预警）
-        const fileConflicts = [];
-        for (const w of waves) {
-            const fileMap = new Map();
-            for (const tid of w.taskIds) {
-                const t = byId.get(tid);
-                if (!t || t.status === 'completed' || !t.files?.length)
-                    continue;
-                for (const fp of t.files) {
-                    const key = fp.toLowerCase();
-                    if (!fileMap.has(key))
-                        fileMap.set(key, { file: fp, taskIds: [] });
-                    fileMap.get(key).taskIds.push(tid);
-                }
-            }
-            for (const entry of fileMap.values()) {
-                if (entry.taskIds.length > 1)
-                    fileConflicts.push({ wave: w.wave, file: entry.file, taskIds: entry.taskIds });
-            }
-        }
+            return { ...task, ready: task.status === 'pending' && !unmetDeps.length, unmetDeps };
+        });
+        if (stats.total) stats.progressPct = Math.round(stats.completed / stats.total * 100);
+        for (const m of this.state.messages)
+            if (mailFor(m, 'captain') && !m.readBy.includes('captain')) stats.unreadForCaptain++;
+        const dispatch = planDispatch(tasks, ready);
+        this.#counts = { ...stats, fileConflicts: dag.fileConflicts.length,
+            parallel: dispatch.safeBatchIds.length, sequential: dispatch.sequentialIds.length };
+        return { ...this.state, tasks, stats, dag, readyTaskIds: ready.map(t => t.id), dispatch };
+    }
+
+    // Session events need only a few numbers. Never retain the graph or the full snapshot.
+    summary(isLocal = false) {
+        const { active, name, preset, members, tasks, autoAdvance, autoWaveCount, maxAutoWaves, ralph } = this.state;
+        if (!active && !tasks.length && !ralph) return;
+        if (!this.#counts) this.snapshot();
+        const { parallel, sequential, ...counts } = this.#counts;
         return {
-            waves,
-            edges,
-            criticalPathDepth: waves.length,
-            criticalPathIds,
-            fileConflicts,
+            active, name, preset, memberCount: members.length, autoAdvance, autoWaveCount, maxAutoWaves, ...counts,
+            dispatchable: active ? (isLocal ? sequential : parallel) : 0,
+            ralph: ralph && { id: ralph.id, goal: ralph.goal, round: ralph.round, maxRounds: ralph.maxRounds, status: ralph.status },
         };
     }
 
-    snapshot() {
-        const readyIds = new Set(this.getReadyTasks().map(t => t.id));
-        const tasks = this.state.tasks.map(t => ({
-            ...t,
-            ready: readyIds.has(t.id),
-            unmetDeps: this.getBlockedReasons(t),
-        }));
-        const total = tasks.length;
-        const completed = tasks.filter(t => t.status === 'completed').length;
-        const inProgress = tasks.filter(t => t.status === 'in_progress').length;
-        const review = tasks.filter(t => t.status === 'review').length;
-        const failed = tasks.filter(t => t.status === 'failed' || t.status === 'blocked').length;
-        const ready = readyIds.size;
-        const waitingDeps = tasks.filter(t => t.status === 'pending' && !readyIds.has(t.id)).length;
-        const unreadForCaptain = this.readMailbox('captain', { unreadOnly: true }).length;
-        return {
-            ...this.state,
-            tasks,
-            readyTaskIds: [...readyIds],
-            dag: this.computeDagWaves(),
-            stats: {
-                total,
-                ready,
-                waitingDeps,
-                inProgress,
-                review,
-                completed,
-                failed,
-                progressPct: total > 0 ? Math.round((completed / total) * 100) : 0,
-                unreadForCaptain,
-            },
-        };
-    }
-
-    renderBoardPrompt({ memberId = 'captain', maxTasks = 24 } = {}) {
-        const snap = this.snapshot();
+    renderBoardPrompt({ memberId = 'captain', maxTasks = 24, snapshot: snap = this.snapshot() } = {}) {
         if (!snap.active && !snap.tasks.length && !snap.ralph)
             return '';
         const lines = [];
@@ -1326,13 +1185,22 @@ ${rosterLines || '- builder-a (worker) / reviewer (reviewer)'}
         }
         if (snap.tasks.length) {
             lines.push('', '### 共享任务 DAG（CAS 认领需附 expected_version）');
-            for (const t of snap.tasks.slice(0, maxTasks)) {
-                const tag = t.ready ? 'READY' : t.status.toUpperCase();
+            const pending = new Set(snap.dispatch.deferred.map(d => d.id));
+            const byId = new Map(snap.tasks.map(t => [t.id, t]));
+            const visible = new Set([...snap.dispatch.safeBatchIds, ...byId.keys()]);
+            let shown = 0;
+            for (const id of visible) {
+                if (shown++ >= maxTasks) break;
+                const t = byId.get(id);
+                const tag = pending.has(id) ? 'WAIT_FILE' : t.ready ? 'READY' : t.status.toUpperCase();
                 const deps = t.blockedBy.length ? ` deps=[${t.blockedBy.join(',')}]` : '';
                 const own = t.owner ? ` owner=${t.owner}` : '';
                 const fls = t.files?.length ? ` files=[${t.files.slice(0, 4).join(',')}]` : '';
                 lines.push(`- [${t.id} v${t.version}] (${tag}, role=${t.role}/${t.agentType}${own}${deps}${fls}) ${t.title}${t.resultSummary ? ` — ${clip(t.resultSummary, 100)}` : ''}`);
             }
+            if (snap.tasks.length > maxTasks) lines.push(`另有 ${snap.tasks.length - maxTasks} 项，可在任务板查看。`);
+            for (const d of snap.dispatch.deferred.slice(0, 6))
+                lines.push(`- ${d.id} 等待 ${d.owner} 释放 ${d.file}`);
             if (snap.dag?.fileConflicts?.length) {
                 lines.push('', '### ⚠ 同波次文件写冲突预警（请勿并发修改同一文件，建议加 blockedBy 串行化）');
                 for (const c of snap.dag.fileConflicts.slice(0, 6))

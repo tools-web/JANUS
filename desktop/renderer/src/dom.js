@@ -280,10 +280,6 @@ export function enter(el, kind = 'rise', delay = 0) {
     const frames = kind === 'fade' ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }];
     el.animate(frames, { duration: kind === 'fade' ? 220 : 360, delay, easing: EASE_OUT, fill: 'backwards' });
 }
-/** 一组元素依次进场（错开 step 毫秒，最多错开 max 个） */
-export function enterEach(els, step = 40, max = 8) {
-    [...els].forEach((el, i) => enter(el, 'rise', Math.min(i, max) * step));
-}
 /** 退场：加 .leaving 播放淡出（样式表里定义），播完再移除；减少动效时直接移除 */
 export function dismiss(el, ms = 170) {
     if (!el?.isConnected)

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { PATHS, PRESETS, activeProviderName, allProfiles, loadConfig, localSubagentPolicy, modelFamily, needsSetup, parseModelSpec, readJSON, resolveProfile, resolveSecret, writeJSON, } from '../../src/config.js';
 import { isServiceUnavailable } from '../../src/context.js';
 import { BUILTIN_MCP, McpClient } from '../../src/mcp.js';
+import { parseMcpImport } from '../renderer/src/mcp-import.js';
 import { listModels, presetModelsFor } from '../../src/probe.js';
 import { createLocalCheckRegistry, inspectLocalProvider, isLoopbackURL, isManagedLocalIntegration, localIntegrationLabel, localProviderEndpoints } from '../../src/local-provider.js';
 import { StrataLauncher, detectStrata } from '../../src/strata-launcher.js';
@@ -249,6 +250,7 @@ export function configView(cfg = loadConfig()) {
         builtinMcp: BUILTIN_MCP.map(b => ({
             name: b.name, label: b.label, description: b.description, source: b.source,
             enabled: cfg.builtinMcp?.[b.name]?.enabled ?? b.defaultOn,
+            ...(b.name === 'github-local' && { repo: cfg.builtinMcp?.[b.name]?.env?.JANUS_GITHUB_REPO ?? '' }),
             env: (b.env ?? []).map(e => ({ ...e, hasValue: Boolean(cfg.builtinMcp?.[b.name]?.env?.[e.key]) })),
         })),
         webSearch: { provider: cfg.webSearch?.provider ?? 'auto', hasKey: Boolean(cfg.webSearch?.apiKey), keyHint: mask(resolveSecret(cfg.webSearch?.apiKey)), zhipuAvailable: Boolean(zhipuKey(cfg)) },
@@ -1121,6 +1123,43 @@ function withKey(cfg, key) {
     if (key.env)
         out.env = { ...cfg.env, [key.env]: value };
     return out;
+}
+// Look up metadata only. Neither server URLs nor packages are fetched here.
+export async function searchMcpRegistry(query, request = fetch) {
+    if (typeof query !== 'string' || !/^[\p{L}\d][\p{L}\d ._-]{1,47}$/u.test(query)
+        || /(?:gh[pousr]_|github_pat_|sk-|[a-z\d_-]{32})/i.test(query))
+        return { error: '请输入 2 至 48 个字符的公开插件名，别填网址或密钥。' };
+    try {
+        const url = new URL('https://registry.modelcontextprotocol.io/v0.1/servers');
+        url.search = new URLSearchParams({ search: query, version: 'latest', limit: '32' });
+        const r = await request(url, { redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(8000) });
+        if (!r.ok) { await r.body?.cancel(); return { error: r.status === 429 ? '查询频繁，请稍后再试。' : '注册表暂不可用。' }; }
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of r.body) {
+            if ((size += chunk.byteLength) > 1048576) throw new Error();
+            chunks.push(chunk);
+        }
+        const { servers } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const entries = [];
+        for (const item of servers.slice(0, 32)) {
+            const server = item?.server, meta = item?._meta?.['io.modelcontextprotocol.registry/official'];
+            if (meta?.status !== 'active' || meta.isLatest === false || !/^[a-z\d.-]+\/[\w.-]{1,64}$/i.test(server?.name)) continue;
+            try {
+                const cfg = parseMcpImport(JSON.stringify({ name: server.name, remotes: server.remotes }));
+                const [name, remote] = Object.entries(cfg)[0];
+                entries.push({ name, cfg: remote, label: server.name, desc: new URL(remote.url).hostname });
+            } catch { /* user input, local launch or unsupported transport required */ }
+        }
+        return { entries };
+    } catch { return { error: '无法读取 MCP 注册表，仍可使用本地推荐或导入 JSON。' }; }
+}
+
+export function importMcpServers(text) {
+    const raw = readJSON(PATHS.config, {});
+    const incoming = parseMcpImport(text, [...BUILTIN_MCP.map(b => b.name), ...Object.keys(raw.mcpServers ?? {})]);
+    raw.mcpServers = { ...raw.mcpServers, ...incoming };
+    writeJSON(PATHS.config, raw);
 }
 export function addMcpServer(name, cfg, key) {
     const n = name.trim().replace(/[^\w-]+/g, '-');

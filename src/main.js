@@ -23,7 +23,7 @@ import { Input, makeCompleter } from './ui/input.js';
 import { PrintUI, TerminalUI, c } from './ui/term.js';
 import { diagnoseDeepSeekCache } from './deepseek-harness.js';
 import { isLocalRuntime } from './local-provider.js';
-const VERSION = '2.58.0';
+const VERSION = '2.59.0';
 /** /tries：让主 agent 并行试 N 条路再核验结果。 */
 function triesPrompt(n, task) {
     return `请对下面的任务并行试解 ${n} 条不同的路，再核验结果，不要只走一条路：
@@ -811,14 +811,13 @@ async function main() {
                 }
                 if (sub === 'dispatch' || sub === 'run') {
                     const auto = parts.includes('--auto');
-                    if (auto)
-                        agent.team.setAutoAdvance(true, { resetCount: true });
                     const w = agent.team.buildWaveDispatchPrompt({ isLocal: isLocalRuntime(agent.provider.r) });
                     if (!w) {
-                        say(c.dim('当前共享任务板没有处于就绪（READY）状态的待派发任务。'));
+                        say(c.dim('当前无可派发任务，请检查依赖关系和正在编辑的文件。'));
                         return;
                     }
-                    say(c.green(`✓ 准备派发 ${w.ready.length} 项就绪任务（${w.ready.map(t => t.id).join(', ')}）${auto ? ' · 已开启全自动多波次推进' : ''}`));
+                    if (auto) agent.team.setAutoAdvance(true, { resetCount: true });
+                    say(c.green(`✓ 准备派发 ${w.dispatchIds.length} 项就绪任务（${w.dispatchIds.join(', ')}）${auto ? ' · 已开启全自动多波次推进' : ''}`));
                     return w.prompt;
                 }
                 if (sub === 'dissolve' || sub === 'stop') {

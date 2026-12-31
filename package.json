@@ -11,7 +11,7 @@
     "verify": "npm run test:agent && npm run bench && npm run size"
   },
   "productName": "JANUS",
-  "version": "2.58.0",
+  "version": "2.59.0",
   "type": "module",
   "main": "desktop/main/bootstrap.js",
   "license": "SEE LICENSE IN LICENSE",

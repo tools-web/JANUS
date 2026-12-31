@@ -14,7 +14,7 @@
   --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #9898a2; --side-ink: #c4c4cc;
   --glass: rgba(19, 19, 21, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --primary: #ffffff; --on-primary: #000000;
-  --code-bg: #0e0e10; --splash-ink: #ededef;
+  --code-bg: #0e0e10;
   --shadow-sm: none;
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   --shadow-input: none;
@@ -32,7 +32,7 @@
     --ink: #ededef; --ink-2: #d4d4d8; --muted: #a1a1aa; --faint: #9898a2; --side-ink: #c4c4cc;
     --glass: rgba(19, 19, 21, 0.94); --edge: inset 0 1px 0 rgba(255, 255, 255, 0.04);
     --primary: #ffffff; --on-primary: #000000;
-    --code-bg: #0e0e10; --splash-ink: #ededef;
+    --code-bg: #0e0e10;
     --shadow-sm: none;
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
     --shadow-input: none;

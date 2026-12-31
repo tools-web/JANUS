@@ -1152,6 +1152,11 @@ export async function connectMcp(servers, trusted = () => false, o = {}) {
 }
 export const BUILTIN_MCP = [
     {
+        name: 'github-local', label: 'GitHub 仓库', defaultOn: false,
+        description: '复用本机 gh 登录，只读查看指定仓库的概况、Issue、PR、提交与发布。',
+        source: 'JANUS · GitHub CLI',
+    },
+    {
         name: 'time', label: '时间与时区', defaultOn: false,
         description: '读取本机系统时间，或将带日期与 UTC 偏移的绝对时间转换到指定时区。使用本机 Intl 时区数据，不联网校时。',
         source: 'JANUS 独立实现（JavaScript Intl，无外部依赖）',
@@ -1209,7 +1214,8 @@ export function builtinMcpConfigs(cfg) {
         out[b.name] = {
             command: process.execPath,
             args: [script],
-            env: { ELECTRON_RUN_AS_NODE: '1', SOLO_HOME: PATHS.home, ...st?.env },
+            env: { ELECTRON_RUN_AS_NODE: '1', SOLO_HOME: PATHS.home, ...st?.env,
+                ...(b.name === 'github-local' && { JANUS_GITHUB_REPO: st?.env?.JANUS_GITHUB_REPO ?? '' }) },
         };
     }
     return out;

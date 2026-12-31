@@ -134,17 +134,6 @@
 
 /* ---------- 2. 侧边栏：清晰命令中心导航、快捷能力条与会话筛选 ---------- */
 .side-top { padding-inline: 12px 8px; gap: 8px; }
-.brand-ver {
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--faint);
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--hover);
-  letter-spacing: 0.01em;
-}
-.brand-ver:empty { display: none; }
-
 .side-nav { padding: 4px 10px 8px; gap: 8px; }
 
 .side-act-row { display: flex; align-items: center; gap: 6px; }
@@ -190,26 +179,6 @@
 .nav-search-btn .i { width: 15px; height: 15px; }
 .nav-search-btn:hover { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
 
-.side-nav-group { display: flex; flex-direction: column; gap: 2px; }
-.side-nav-group .nav-item {
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 8px;
-  font-size: 12.8px;
-  color: var(--side-ink);
-  gap: 9px;
-}
-.side-nav-group .nav-item .i { width: 15px; height: 15px; color: var(--faint); transition: color var(--t-fast); }
-.side-nav-group .nav-item:hover { background: var(--hover); color: var(--ink); }
-.side-nav-group .nav-item:hover .i { color: var(--ink-2); }
-.side-nav-group .nav-item.on {
-  background: var(--active);
-  color: var(--ink);
-  font-weight: 560;
-  box-shadow: inset 2.5px 0 0 var(--accent);
-}
-.side-nav-group .nav-item.on .i { color: var(--accent-ink); }
-.side-nav-group .nav-item .nl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-badge {
   font-family: var(--mono);
   font-size: 10.5px;
@@ -220,39 +189,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 侧栏能力直达条：MCP / Skills / 子 Agent / 更多 */
-.side-ext-bar {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 9px;
-  border: 1px solid var(--line-soft);
-  background: var(--sunken);
-}
-.ext-chip {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 25px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 11.3px;
-  font-weight: 520;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  white-space: nowrap;
-  transition: background var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
-}
-.ext-chip .i { width: 12.5px; height: 12.5px; flex: none; opacity: 0.78; }
-.ext-chip:hover { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
-.ext-chip:hover .i { opacity: 1; color: var(--accent-ink); }
-.ext-chip.icon-only { flex: none; width: 24px; padding: 0; }
-
 /* 会话列表控制条（筛选 + 显式分组切换） */
 .side-sec-bar {
   display: flex;
@@ -261,28 +197,6 @@
   padding: 6px 10px 5px;
   border-top: 1px solid var(--line-soft);
   flex: none;
-}
-.side-sec-lbl {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--faint);
-  padding-left: 2px;
-}
-.side-sec-lbl em {
-  font-style: normal;
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
-  padding: 0 5px;
-  height: 16px;
-  line-height: 16px;
-  border-radius: 999px;
-  background: var(--hover);
-  color: var(--muted);
 }
 .side-filters {
   display: inline-flex;
@@ -340,14 +254,6 @@
 .side-update .su-a { margin-left: auto; flex: none; font-size: 11.5px; opacity: 0.8; }
 
 .side-foot { padding: 7px 10px 9px; border-top: 1px solid var(--line-soft); }
-.side-foot-row { display: flex; align-items: center; gap: 2px; }
-.side-foot-row .me { flex: 1; min-width: 0; padding: 4px 6px; border-radius: 8px; gap: 8px; }
-.side-foot-row .me .avatar { width: 26px; height: 26px; font-size: 10.5px; border-radius: 7px; }
-.side-foot-row .me .who b { font-size: 12.5px; line-height: 1.25; }
-.side-foot-row .me .who small { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
-.side-foot-btn { width: 28px; height: 28px; border-radius: 7px; color: var(--muted); flex: none; }
-.side-foot-btn .i { width: 14.5px; height: 14.5px; }
-.side-foot-btn:hover { background: var(--hover); color: var(--ink); }
 
 /* ---------- 3. 右侧可拖拽工作台：防截断分段标签 + 过程一键子栏 ---------- */
 .sidebar { position: relative; }

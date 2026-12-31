@@ -44,7 +44,7 @@ import { makeWslAnalyzeTool } from '../../src/tools/wsl.js';
 import { ASK_NO_ANSWER } from '../../src/tools/agent.js';
 import { OcrReviewService } from '../../src/ocr-review.js';
 import { TEAM_PRESETS, deleteTeamTemplate, listTeamTemplates, saveTeamTemplate } from '../../src/agent-team.js';
-import { analyzeTrajectory, diagnoseDeepSeekCache, estimateDeepSeekCacheSavings, isDeepSeekProfile, synthesizeTrajectoryFromMessages } from '../../src/deepseek-harness.js';
+import { analyzeTrajectory, estimateDeepSeekCacheSavings, isDeepSeekProfile, synthesizeTrajectoryFromMessages } from '../../src/deepseek-harness.js';
 import { deleteCheckpoints, loadCheckpoints, saveCheckpoints } from './store.js';
 import { clearCandidates, continuationMessage, evictOldToolImages, slimArchivedToolResults, extractHandoffContext, extractPinnedConstraints, lastTodos, summaryOf, userWords } from '../../src/context.js';
 import { notesFromMessages, renderNotes } from '../../src/notes.js';
@@ -1115,7 +1115,7 @@ export class Manager {
                 this.emitState(live);
             },
         };
-        live.rt = await createRuntime({ cwd: live.cwd, cfg: this.cfg, providerName: name, model, mode, serviceTier: selection.serviceTier, ui: live.ui, interactive: live.interactive, desktopCommands: live.interactive && live.host.kind === 'local', mcpClients: clients, host: live.host, extraTools: extra?.tools, backgroundAgents: true, sessionId: live.id, competition, workspaceMode: () => this.hooks.workspaceMode?.() ?? 'work', workDomain: () => this.hooks.workDomain?.() ?? 'auto', securityScope: () => this.hooks.securityScope?.() ?? '', budget: () => (live.data.runBudgetTokens ? { tokens: live.data.runBudgetTokens } : undefined), onTeamEvent: (ev, snap) => { this.hooks.emit({ type: 'team', sid: live.id, event: ev, team: snap }); this.emitState(live); }, onTrajectoryEvent: (ev) => { this.hooks.emit({ type: 'trajectory', sid: live.id, event: ev }); } });
+        live.rt = await createRuntime({ cwd: live.cwd, cfg: this.cfg, providerName: name, model, mode, serviceTier: selection.serviceTier, ui: live.ui, interactive: live.interactive, desktopCommands: live.interactive && live.host.kind === 'local', mcpClients: clients, host: live.host, extraTools: extra?.tools, backgroundAgents: true, sessionId: live.id, competition, workspaceMode: () => this.hooks.workspaceMode?.() ?? 'work', workDomain: () => this.hooks.workDomain?.() ?? 'auto', securityScope: () => this.hooks.securityScope?.() ?? '', budget: () => (live.data.runBudgetTokens ? { tokens: live.data.runBudgetTokens } : undefined), onTeamEvent: ev => { this.hooks.emit({ type: 'team', sid: live.id, event: ev }); this.emitState(live); }, onTrajectoryEvent: (ev) => { this.hooks.emit({ type: 'trajectory', sid: live.id, event: ev }); } });
         Object.assign(live.agent, selection);
         live.rt.hooks.getSessionId = () => live.id;
         live.agent.onBackgroundDone = () => this.backgroundDone(live);
@@ -1336,30 +1336,7 @@ export class Manager {
             trace: l.trace,
             activeTopics: [...(a.subagents?.values?.() ?? [])].filter(e => e.status === 'running' && e.challengeTopic).map(e => ({ topic: e.challengeTopic, agent: e.type })),
             subagentsSummary: a.subagentsSummary?.() ?? undefined,
-            teamSummary: (() => {
-                const tm = a.team;
-                if (!tm || (!tm.active && !tm.state?.tasks?.length && !tm.state?.ralph))
-                    return undefined;
-                const snap = tm.snapshot();
-                return {
-                    active: Boolean(snap.active),
-                    name: snap.name,
-                    preset: snap.preset,
-                    memberCount: snap.members.length,
-                    autoAdvance: Boolean(snap.autoAdvance),
-                    autoWaveCount: snap.autoWaveCount || 0,
-                    maxAutoWaves: snap.maxAutoWaves || 10,
-                    fileConflicts: snap.dag?.fileConflicts?.length || 0,
-                    ...snap.stats,
-                    ralph: snap.ralph ? {
-                        id: snap.ralph.id,
-                        goal: snap.ralph.goal,
-                        round: snap.ralph.round,
-                        maxRounds: snap.ralph.maxRounds,
-                        status: snap.ralph.status,
-                    } : null,
-                };
-            })(),
+            teamSummary: a.team?.summary(isLocalRuntime(a.provider.r)),
             cacheSavings: a.lastCacheSavings ?? (isDeepSeekProfile(a.provider.r) && (a.usage.input || a.usage.cacheRead)
                 ? { ...estimateDeepSeekCacheSavings(a.usage, a.provider.r.model), model: a.provider.r.model, isDeepSeek: true }
                 : undefined),
@@ -2528,66 +2505,32 @@ export class Manager {
     }
     async createTeam(id, opts = {}) {
         const l = await this.ensure(id);
-        const snap = l.agent.team.createTeam({
-            ...opts,
-            captainModel: l.agent.provider.r.model,
-        });
-        this.emitState(l);
-        return snap;
+        return l.agent.team.createTeam({ ...opts, captainModel: l.agent.provider.r.model });
     }
-    async addTeamTask(id, task = {}) {
-        const l = await this.ensure(id);
-        l.agent.team.addTask(task);
-        this.emitState(l);
-        return l.agent.team.snapshot();
+
+    // Team mutations emit their own live state event through onTeamEvent.
+    async changeTeam(id, action) {
+        const { agent: { team } } = await this.ensure(id);
+        action(team);
+        return team.snapshot();
     }
-    async updateTeamTask(id, taskId, patch = {}, expectedVersion) {
-        const l = await this.ensure(id);
-        l.agent.team.updateTask(taskId, patch, { expectedVersion });
-        this.emitState(l);
-        return l.agent.team.snapshot();
+    addTeamTask(id, task) { return this.changeTeam(id, t => t.addTask(task)); }
+    updateTeamTask(id, taskId, patch, expectedVersion) {
+        return this.changeTeam(id, t => t.updateTask(taskId, patch, { expectedVersion }));
     }
-    async claimTeamTask(id, taskId, owner, expectedVersion) {
-        const l = await this.ensure(id);
-        l.agent.team.claimTask(taskId, owner, expectedVersion);
-        this.emitState(l);
-        return l.agent.team.snapshot();
+    claimTeamTask(id, taskId, owner, version) {
+        return this.changeTeam(id, t => t.claimTask(taskId, owner, version));
     }
-    async submitTeamReview(id, taskId, opts = {}) {
-        const l = await this.ensure(id);
-        l.agent.team.submitForReview(taskId, opts);
-        this.emitState(l);
-        return l.agent.team.snapshot();
-    }
+    submitTeamReview(id, taskId, opts) { return this.changeTeam(id, t => t.submitForReview(taskId, opts)); }
+    rejectTeamTask(id, taskId, opts) { return this.changeTeam(id, t => t.rejectTask(taskId, opts)); }
+    retryTeamTask(id, taskId, opts) { return this.changeTeam(id, t => t.retryTask(taskId, opts)); }
+    deleteTeamTask(id, taskId, version) { return this.changeTeam(id, t => t.deleteTask(taskId, version)); }
+    addTeamMember(id, member) { return this.changeTeam(id, t => t.addMember(member)); }
+
     async completeTeamTask(id, taskId, opts = {}) {
-        const l = await this.ensure(id);
-        const res = l.agent.team.completeTask(taskId, opts);
-        this.emitState(l);
-        return { team: l.agent.team.snapshot(), newlyUnblocked: res.newlyUnblocked };
-    }
-    async rejectTeamTask(id, taskId, opts = {}) {
-        const l = await this.ensure(id);
-        l.agent.team.rejectTask(taskId, opts);
-        this.emitState(l);
-        return l.agent.team.snapshot();
-    }
-    async retryTeamTask(id, taskId, opts = {}) {
-        const l = await this.ensure(id);
-        l.agent.team.retryTask(taskId, opts);
-        this.emitState(l);
-        return l.agent.team.snapshot();
-    }
-    async deleteTeamTask(id, taskId) {
-        const l = await this.ensure(id);
-        l.agent.team.deleteTask(taskId);
-        this.emitState(l);
-        return l.agent.team.snapshot();
-    }
-    async addTeamMember(id, member = {}) {
-        const l = await this.ensure(id);
-        l.agent.team.addMember(member);
-        this.emitState(l);
-        return l.agent.team.snapshot();
+        const { agent: { team } } = await this.ensure(id);
+        const { newlyUnblocked } = team.completeTask(taskId, opts);
+        return { team: team.snapshot(), newlyUnblocked };
     }
     async updateTeamMember(id, memberId, patch = {}) {
         const l = await this.ensure(id);
@@ -2608,20 +2551,15 @@ export class Manager {
     async sendTeamMessage(id, msg = {}) {
         const l = await this.ensure(id);
         const sent = l.agent.team.sendMessage(msg);
-        this.emitState(l);
         return { message: sent, team: l.agent.team.snapshot() };
     }
     async dissolveTeam(id, reason = '') {
         const l = await this.ensure(id);
-        const snap = l.agent.team.dissolveTeam(reason);
-        this.emitState(l);
-        return snap;
+        return l.agent.team.dissolveTeam(reason);
     }
     async setTeamAutoAdvance(id, enabled, opts = {}) {
         const l = await this.ensure(id);
-        const snap = l.agent.team.setAutoAdvance(enabled, opts);
-        this.emitState(l);
-        return snap;
+        return l.agent.team.setAutoAdvance(enabled, opts);
     }
     /** 2.44.0：一键组建团队（如尚未组建）并让队长自动拆解 DAG 依赖且立即启动 Wave 1 */
     async planAndRunTeam(id, opts = {}) {
@@ -2669,49 +2607,49 @@ export class Manager {
         const l = await this.ensure(id);
         const team = l.agent.team;
         const onLocal = isLocalRuntime(l.agent.provider.r);
-        if (opts?.autoAdvance === true)
-            team.setAutoAdvance(true, { resetCount: true, ...(opts.maxWaves ? { maxWaves: opts.maxWaves } : {}) });
         const wave = team.buildWaveDispatchPrompt({ isLocal: onLocal });
         if (!wave)
-            throw new Error('当前共享任务板没有处于就绪（READY）状态的待派发任务');
+            throw new Error('当前无可派发任务，请检查依赖关系和正在编辑的文件。');
+        if (opts?.autoAdvance === true)
+            team.setAutoAdvance(true, { resetCount: true, ...(opts.maxWaves ? { maxWaves: opts.maxWaves } : {}) });
         this.emitState(l);
         if (this.isBusy(l)) {
             const steered = await this.steer(id, wave.prompt, []);
             if (!steered)
                 l.agent.pendingNotes.push(wave.prompt);
-            return { ok: true, count: wave.ready.length, autoAdvance: Boolean(team.state.autoAdvance), steered: Boolean(steered) };
+            return { ok: true, count: wave.dispatchIds.length, autoAdvance: Boolean(team.state.autoAdvance), steered: Boolean(steered) };
         }
         await this.send(id, wave.prompt, [], {
-            display: `${opts?.autoAdvance ? '全自动多波次推进团队任务' : '派发团队就绪任务'}（${wave.ready.map(t => t.id).join(', ')}）`,
+            display: `${opts?.autoAdvance ? '全自动多波次推进团队任务' : '派发团队就绪任务'}（${wave.dispatchIds.join(', ')}）`,
         });
-        return { ok: true, count: wave.ready.length, autoAdvance: Boolean(team.state.autoAdvance), steered: false };
+        return { ok: true, count: wave.dispatchIds.length, autoAdvance: Boolean(team.state.autoAdvance), steered: false };
+    }
+    trajectoryFor({ agent: a, id }) {
+        if (a.trajectory && (a.trajectory.events.length || !(a.messages.length || a.archived?.length))) return a.trajectory;
+        return synthesizeTrajectoryFromMessages(id, [...(a.archived ?? []), ...a.messages], a.usage);
     }
     async queryTrajectory(id, filter = {}) {
         const l = await this.ensure(id);
-        const a = l.agent;
-        let store = a.trajectory;
-        if (!store || (!store.events.length && (a.messages.length || a.archived?.length))) {
-            store = synthesizeTrajectoryFromMessages(l.id, [...(a.archived ?? []), ...(a.messages ?? [])], a.usage);
+        const a = l.agent, model = a.provider.r.model;
+        const store = this.trajectoryFor(l);
+        // Keep one analytics result per live session. IPC clones the result for the renderer.
+        const last = store.events.at(-1);
+        if (!l.trajectoryInfo || l.trajectoryInfo.last !== last || l.trajectoryInfo.model !== model) {
+            const { cacheDiag, ...analytics } = analyzeTrajectory(store.events, model ?? '');
+            l.trajectoryInfo = { last, model, cacheDiag, analytics };
         }
-        const res = store.query(filter);
+        const { cacheDiag, analytics } = l.trajectoryInfo;
         return {
-            ...res,
+            ...store.query(filter), model, cacheDiag, analytics,
             plugins: a.getHarnessPlugins(),
             ralph: a.team?.state?.ralph ?? null,
-            cacheSavings: a.lastCacheSavings ?? estimateDeepSeekCacheSavings(a.usage, a.provider.r.model),
-            cacheDiag: diagnoseDeepSeekCache(store.events, a.provider.r.model),
-            analytics: analyzeTrajectory(store.events),
+            cacheSavings: a.lastCacheSavings ?? estimateDeepSeekCacheSavings(a.usage, model),
             isDeepSeek: isDeepSeekProfile(a.provider.r),
-            model: a.provider.r.model,
         };
     }
     async exportTrajectory(id, format = 'markdown') {
         const l = await this.ensure(id);
-        const a = l.agent;
-        let store = a.trajectory;
-        if (!store || (!store.events.length && (a.messages.length || a.archived?.length))) {
-            store = synthesizeTrajectoryFromMessages(l.id, [...(a.archived ?? []), ...(a.messages ?? [])], a.usage);
-        }
+        const store = this.trajectoryFor(l);
         const isJsonl = String(format).toLowerCase() === 'jsonl';
         return {
             filename: `trajectory-${l.id}.${isJsonl ? 'jsonl' : 'md'}`,

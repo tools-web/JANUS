@@ -41,7 +41,7 @@ import { Manager } from './manager.js';
 import { BUILTIN_SCENARIOS, listPlannerTemplates, savePlannerTemplate, removePlannerTemplate } from '../../src/fgs-templates.js';
 import { createWorktree, diffForMessage, gitCommitAll, gitFileDiff, gitStatus } from './git.js';
 import { loadPrefs, prefsRecovery, rememberProject, savePrefs } from './store.js';
-import { BUILTIN_PROMPTS, refreshModelCache, addMcpServer, appendMemory, attachmentsFromPaths, configView, newLocalMode, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
+import { BUILTIN_PROMPTS, refreshModelCache, searchMcpRegistry, importMcpServers, addMcpServer, appendMemory, attachmentsFromPaths, configView, newLocalMode, createSkill, generateSkillFromWork, harnessAdvice, polishChallengeWriteup, writeSkill, modelsFor, skillInvocation, probeProfile, testMcp, testWebSearch, customCommand, diagnostics, generateAgent, generateWorkflow, optimizeWorkflow, getMemory, killAllTerminals, killTerminal, listAgents, listCommands, listSkills, removeAgent, runTerminal, saveAgent, saveConfigInput, saveMemory, searchFiles, terminalHost, testProfile, usageStats, listDir, previewFile, } from './services.js';
 import { loadRuns, loadWorkflows } from '../../src/workflow.js';
 import { removeWorkflowEdit, saveWorkflowEdit } from './workflow-edits.js';
 import { workflowRunSummaries } from '../renderer/src/workflow-history.js';
@@ -90,6 +90,7 @@ import { capabilitySummary, refreshCapabilitySnapshot } from '../../src/capabili
 import { CTF_PERSONA_VERSION, buildCtfPersonaPrompt } from '../../src/ctf-persona.js';
 import { exportCrsSarifFile, summarizeCrsLedger } from '../../src/crs-ledger.js';
 import { BUILTIN_MCP } from '../../src/mcp.js';
+import { readGitHub } from '../../mcp/github-client.mjs';
 import { restoreWindowBounds } from './window-bounds.js';
 import { checkLocalProfile, cancelLocalProfileCheck, cancelLocalProfileChecks, strataDetect, strataStatus, startStrata, stopStrata, basaltDetect, basaltStatus, startBasalt, stopBasalt, basaltSnapshot } from './services.js';
 import { LOCAL_CONTEXT_ESTIMATE, isManagedLocalIntegration, setLocalEngineStarter } from '../../src/local-provider.js';
@@ -98,7 +99,7 @@ import { buildAiWriteupPrompt, buildBatchWriteupIndexMarkdown, buildChallengeWri
 import { auditNotesBlindspots } from '../../src/notes.js';
 import { addKbEntry, auditGraph, getKbEntry, getReasoningOverview, listGraphCapabilities, listGraphFindings, listKbEntries, listKbTags, recordKbFeedback, renderCommanderHandover, searchKb } from '../../mcp/sapper-kb-lib.mjs';
 import { runLocalToolProbe } from '../../src/local-tool-probe.js';
-const VERSION = '2.58.0';
+const VERSION = '2.59.0';
 /** 2.8.0：双层抗 AI 渗透防御本机回环代理句柄与工作区自适应 WAF 状态路径 */
 let deceptionProxy = null;
 let deceptionProxyWafLoc = null;
@@ -1564,7 +1565,7 @@ async function start() {
         'team.completeTask': (id, taskId, opts) => manager.completeTeamTask(id, taskId, opts),
         'team.rejectTask': (id, taskId, opts) => manager.rejectTeamTask(id, taskId, opts),
         'team.retryTask': (id, taskId, opts) => manager.retryTeamTask(id, taskId, opts),
-        'team.deleteTask': (id, taskId) => manager.deleteTeamTask(id, taskId),
+        'team.deleteTask': (id, taskId, version) => manager.deleteTeamTask(id, taskId, version),
         'team.addMember': (id, member) => manager.addTeamMember(id, member),
         'team.updateMember': (id, memberId, patch) => manager.updateTeamMember(id, memberId, patch),
         'team.exportReport': id => manager.exportTeamReport(id),
@@ -1750,6 +1751,14 @@ async function start() {
         'basalt.stop': () => stopBasalt(ev => emit({ type: 'basalt.launch', ...ev })),
         'websearch.test': q => testWebSearch(q),
         'mcp.test': (c, key) => testMcp(c, key),
+        'mcp.githubCheck': async slug => {
+            try {
+                const result = await readGitHub(slug);
+                return { repo: result.full_name, private: result.private };
+            } catch (e) { return { error: e.message }; }
+        },
+        'mcp.registry': query => searchMcpRegistry(query),
+        'mcp.import': text => { importMcpServers(text); reload(); },
         'mcp.add': (name, c, key) => {
             addMcpServer(name, c, key);
             reload();

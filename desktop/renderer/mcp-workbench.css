@@ -22,3 +22,25 @@
   .mcp-server-row > .btn, .mcp-server-row > .icon-btn { flex-shrink: 0; }
   .mcp-workbench-search { flex-basis: 100%; }
 }
+
+.mcp-toolbar { justify-content: space-between; margin: 16px 0 12px; }
+.mcp-switch { min-width: 0; }
+.mcp-github {
+  display: grid; gap: 9px; padding: 15px 16px; margin-bottom: 16px;
+  background: linear-gradient(112deg, var(--accent-soft), var(--surface) 80%);
+  border: 1px solid var(--line-strong); border-radius: 14px;
+  color: var(--ink-2); font-size: 12.5px; line-height: 1.55;
+}
+.mcp-github strong { color: var(--ink); font-size: 15px; }
+.mcp-github [role=status] { margin-left: auto; overflow-wrap: anywhere; color: var(--muted); }
+.mcp-github .input { flex: 1 1 185px; min-width: 0; background: var(--bg); }
+.mcp-github :focus-visible, .mcp-market :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mcp-market .mcp-catalog { grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); margin: 12px 0; }
+.mcp-market .mcard { gap: 8px; padding: 14px; }
+.mcp-market .mcard .foot { flex-wrap: wrap; gap: 5px; }
+.mcp-market .foot .hint { margin-right: auto; }
+.mcp-preview { display: grid; gap: 8px; max-height: 45vh; overflow: auto; }
+.mcp-preview code { display: block; color: var(--accent-ink); overflow-wrap: anywhere; }
+
+.mcp-market-info { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.mcp-market .mcard { min-width: 0; overflow-wrap: anywhere; }

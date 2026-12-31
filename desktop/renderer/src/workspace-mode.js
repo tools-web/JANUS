@@ -267,7 +267,7 @@ export const WORK_MCP_NAMES = new Set([
     'sqlite',
     'forensics',
     'deepwiki',
-    'github',
+    'github', 'github-local', 'ms-learn',
     'zread',
     'playwright',
 ]);

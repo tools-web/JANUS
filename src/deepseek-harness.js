@@ -56,12 +56,18 @@ export function trajectoryFilePath(sid, home = PATHS.home) {
     return path.join(trajectoriesDir(home), `${safeId(sid)}.jsonl`);
 }
 
+// Older producers sometimes stored the failure flag only in tool result data.
+const toolFailed = ev => ev.status === 'error' || ev.data?.isError === true;
+const tokens = value => Number.isFinite(+value) && +value > 0 ? +value : 0;
+
 export class TrajectoryStore {
     sid;
     filePath;
     events = [];
     seq = 0;
     listeners = new Set();
+    #stats;
+    #needsNewline = false;
     persist;
 
     constructor(sid, { home = PATHS.home, persist = true, preload = true } = {}) {
@@ -73,29 +79,44 @@ export class TrajectoryStore {
     }
 
     _loadExisting() {
+        // Decode whole JSONL lines only. A UTF-8 character can straddle two I/O blocks.
+        let fd;
         try {
-            if (!fs.existsSync(this.filePath))
-                return;
-            const raw = fs.readFileSync(this.filePath, 'utf8');
-            const lines = raw.split(/\r?\n/).filter(Boolean);
-            for (const line of lines) {
-                try {
-                    const ev = JSON.parse(line);
-                    if (ev && typeof ev === 'object' && typeof ev.type === 'string') {
-                        const n = Number(ev.seq) || (this.seq + 1);
-                        if (n > this.seq)
-                            this.seq = n;
-                        this.events.push(ev);
-                    }
+            fd = fs.openSync(this.filePath, 'r');
+            let pos = fs.fstatSync(fd).size;
+            const end = pos;
+            let tail = Buffer.alloc(0);
+            while (pos && this.events.length < MAX_MEM_EVENTS) {
+                const chunk = Buffer.allocUnsafe(Math.min(pos, 128 * 1024));
+                pos -= chunk.length;
+                if (fs.readSync(fd, chunk, 0, chunk.length, pos) !== chunk.length) break;
+                if (pos + chunk.length === end) this.#needsNewline = chunk.at(-1) !== 10;
+                // Skip an oversized or corrupt line up to its preceding newline.
+                const block = tail === null ? chunk.subarray(0, chunk.lastIndexOf(10) + 1)
+                    : tail.length ? Buffer.concat([chunk, tail]) : chunk;
+                const start = pos ? block.indexOf(10) : 0;
+                if (start < 0) {
+                    tail = tail !== null && block.length <= 4 * 1024 * 1024 ? block : null;
+                    continue;
                 }
-                catch {
-                    // 忽略意外断电导致的尾部半行，保持只追加日志可恢复
+                tail = block.subarray(0, start);
+                const lines = block.toString('utf8', start).split('\n');
+                for (let i = lines.length - 1; i >= 0 && this.events.length < MAX_MEM_EVENTS; i--) {
+                    if (!lines[i].trim()) continue;
+                    try {
+                        const ev = JSON.parse(lines[i]);
+                        if (typeof ev?.type !== 'string') continue;
+                        if (ev.type === 'tool.end' && toolFailed(ev)) ev.status = 'error';
+                        this.events.push(ev);
+                    } catch { /* Interrupted append. Keep earlier complete records. */ }
                 }
             }
-            if (this.events.length > MAX_MEM_EVENTS)
-                this.events = this.events.slice(-MAX_MEM_EVENTS);
         }
-        catch { }
+        catch { /* First use or unreadable store. */ }
+        finally { if (fd !== undefined) fs.closeSync(fd); }
+        for (const ev of this.events.reverse()) {
+            this.seq = ev.seq = Math.max(this.seq + 1, Number.isSafeInteger(ev.seq) ? ev.seq : 0);
+        }
     }
 
     subscribe(fn) {
@@ -115,18 +136,26 @@ export class TrajectoryStore {
             type,
             actor,
             summary,
-            ...(event.status ? { status: String(event.status) } : {}),
+            ...(type === 'tool.end' && toolFailed(event) ? { status: 'error' }
+                : event.status ? { status: String(event.status) } : {}),
             ...(Number.isInteger(event.turnIndex) && event.turnIndex >= 0 ? { turnIndex: event.turnIndex } : {}),
             ...(Number.isFinite(event.ms) && event.ms >= 0 ? { ms: Math.round(event.ms) } : {}),
             ...(event.data ? { data: sanitizeData(event.data) } : {}),
         };
+        this.#stats = null;
         this.events.push(entry);
         if (this.events.length > MAX_MEM_EVENTS)
             this.events.shift();
         if (this.persist) {
             try {
-                fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-                fs.appendFileSync(this.filePath, JSON.stringify(entry) + '\n', 'utf8');
+                const line = (this.#needsNewline ? '\n' : '') + JSON.stringify(entry) + '\n';
+                try { fs.appendFileSync(this.filePath, line); }
+                catch (e) {
+                    if (e.code !== 'ENOENT') throw e;
+                    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+                    fs.appendFileSync(this.filePath, line);
+                }
+                this.#needsNewline = false;
             }
             catch { }
         }
@@ -136,85 +165,48 @@ export class TrajectoryStore {
         return entry;
     }
 
-    query({ type = '', actor = '', status = '', search = '', limit = 200, offset = 0 } = {}) {
-        const typeLow = String(type || '').trim().toLowerCase();
-        const actorLow = String(actor || '').trim().toLowerCase();
-        const statusLow = String(status || '').trim().toLowerCase();
-        const q = String(search || '').trim().toLowerCase();
-        const filtered = this.events.filter(ev => {
-            if (typeLow && typeLow !== 'all' && !ev.type.toLowerCase().startsWith(typeLow))
-                return false;
-            if (actorLow && actorLow !== 'all' && ev.actor.toLowerCase() !== actorLow)
-                return false;
-            if (statusLow && statusLow !== 'all' && String(ev.status || '').toLowerCase() !== statusLow)
-                return false;
-            if (q && !ev.summary.toLowerCase().includes(q) && !ev.type.toLowerCase().includes(q) && !ev.actor.toLowerCase().includes(q))
-                return false;
-            return true;
-        });
-        const total = filtered.length;
-        const start = Math.max(0, Number(offset) || 0);
-        const cap = Math.max(1, Math.min(500, Number(limit) || 200));
-        const items = filtered.slice(start, start + cap);
-        return {
-            sid: this.sid,
-            total,
-            totalAll: this.events.length,
-            stats: this.stats(),
-            items,
-        };
+    query({ type, actor, status, search, limit = 200, offset = 0, newestFirst = false, throughSeq } = {}) {
+        const lower = value => String(value ?? '').trim().toLowerCase();
+        const [kind, who, state] = [type, actor, status].map(lower).map(v => v === 'all' ? '' : v);
+        const q = lower(search);
+        const last = Math.min(Number(throughSeq) || this.seq, this.seq);
+        const rows = !kind && !who && !state && !q && last === this.seq ? this.events : this.events.filter(ev =>
+            ev.seq <= last && (!kind || lower(ev.type).startsWith(kind))
+            && (!who || lower(ev.actor) === who) && (!state || lower(ev.status) === state)
+            && (!q || lower(ev.summary).includes(q) || lower(ev.type).includes(q) || lower(ev.actor).includes(q)));
+        const total = rows.length;
+        const start = Math.max(0, Math.floor(Number(offset) || 0));
+        const cap = Math.max(1, Math.min(500, Math.floor(Number(limit) || 200)));
+        const end = Math.max(0, total - start);
+        const items = newestFirst ? rows.slice(Math.max(0, end - cap), end).reverse() : rows.slice(start, start + cap);
+        return { sid: this.sid, total, totalAll: this.events.length, throughSeq: last, stats: this.stats(), items };
     }
 
     stats() {
-        let llmCalls = 0;
-        let toolCalls = 0;
-        let toolErrors = 0;
-        let subagents = 0;
-        let teamEvents = 0;
-        let ralphRounds = 0;
-        let totalInput = 0;
-        let totalCacheRead = 0;
-        let totalOutput = 0;
+        const stats = this.#stats ??= this._computeStats();
+        return { ...stats, actors: [...stats.actors] };
+    }
+
+    _computeStats() {
         const actors = new Set();
+        const totals = { totalEvents: this.events.length, llmCalls: 0, toolCalls: 0, toolErrors: 0,
+            subagents: 0, teamEvents: 0, ralphRounds: 0, totalInput: 0, totalCacheRead: 0, totalOutput: 0 };
         for (const ev of this.events) {
             actors.add(ev.actor);
             if (ev.type === 'llm.response') {
-                llmCalls++;
-                totalInput += Number(ev.data?.inputTokens || 0);
-                totalCacheRead += Number(ev.data?.cacheReadTokens || 0);
-                totalOutput += Number(ev.data?.outputTokens || 0);
-            }
-            else if (ev.type === 'tool.end') {
-                toolCalls++;
-                if (ev.status === 'error')
-                    toolErrors++;
-            }
-            else if (ev.type === 'subagent.spawn' || ev.type === 'subagent.fork') {
-                subagents++;
-            }
-            else if (ev.type.startsWith('team.')) {
-                teamEvents++;
-            }
-            else if (ev.type === 'ralph.round') {
-                ralphRounds++;
-            }
+                totals.llmCalls++;
+                totals.totalInput += tokens(ev.data?.inputTokens);
+                totals.totalCacheRead += tokens(ev.data?.cacheReadTokens);
+                totals.totalOutput += tokens(ev.data?.outputTokens);
+            } else if (ev.type === 'tool.end') {
+                totals.toolCalls++;
+                if (toolFailed(ev)) totals.toolErrors++;
+            } else if (ev.type === 'subagent.spawn' || ev.type === 'subagent.fork') totals.subagents++;
+            else if (ev.type.startsWith('team.')) totals.teamEvents++;
+            else if (ev.type === 'ralph.round') totals.ralphRounds++;
         }
-        const denom = totalInput + totalCacheRead;
-        const avgCacheHitPct = denom > 0 ? Math.round((totalCacheRead / denom) * 100) : null;
-        return {
-            totalEvents: this.events.length,
-            llmCalls,
-            toolCalls,
-            toolErrors,
-            subagents,
-            teamEvents,
-            ralphRounds,
-            totalInput,
-            totalCacheRead,
-            totalOutput,
-            avgCacheHitPct,
-            actors: [...actors],
-        };
+        const denom = totals.totalInput + totals.totalCacheRead;
+        return { ...totals, avgCacheHitPct: denom ? Math.round(totals.totalCacheRead / denom * 100) : null, actors: [...actors] };
     }
 
     analyze() {
@@ -728,31 +720,31 @@ export function estimateDeepSeekCacheSavings(usage = {}, model = 'deepseek-chat'
 
 /** 2.39.0：DeepSeek 前缀缓存健康度与断层诊断（纯函数，零额外开销） */
 export function diagnoseDeepSeekCache(events = [], model = '') {
-    const responses = (Array.isArray(events) ? events : []).filter(e => e?.type === 'llm.response' && e.data);
-    let totalIn = 0;
-    let totalCache = 0;
-    let totalSavedUsd = 0;
-    let cacheDrops = 0;
-    let prevHitPct = null;
-    let latestHitPct = null;
+    const counters = cacheCounters();
+    for (const ev of Array.isArray(events) ? events : [])
+        if (ev?.type === 'llm.response' && ev.data) trackCache(counters, ev, model);
+    return cacheReport(counters);
+}
 
-    for (const ev of responses) {
-        const inp = Math.max(0, Number(ev.data.inputTokens || 0));
-        const cr = Math.max(0, Number(ev.data.cacheReadTokens || 0));
-        const sum = inp + cr;
-        if (sum <= 0)
-            continue;
-        totalIn += inp;
-        totalCache += cr;
-        const pct = Math.round((cr / sum) * 100);
-        if (prevHitPct != null && prevHitPct >= 50 && pct <= prevHitPct - 30)
-            cacheDrops++;
-        prevHitPct = pct;
-        latestHitPct = pct;
-        const sav = estimateDeepSeekCacheSavings({ input: inp, cacheRead: cr }, ev.data.model || model);
-        totalSavedUsd += sav.savedUsd;
-    }
+const cacheCounters = () => ({ calls: 0, totalIn: 0, totalCache: 0, totalSavedUsd: 0, cacheDrops: 0, latestHitPct: null });
 
+function trackCache(c, ev, model, trend) {
+    if (!ev.data) return;
+    c.calls++;
+    const input = tokens(ev.data.inputTokens), cacheRead = tokens(ev.data.cacheReadTokens);
+    if (!input && !cacheRead) return;
+    c.totalIn += input;
+    c.totalCache += cacheRead;
+    const hitPct = Math.round(cacheRead / (input + cacheRead) * 100);
+    const drop = c.latestHitPct >= 50 && hitPct <= c.latestHitPct - 30;
+    if (drop) c.cacheDrops++;
+    c.latestHitPct = hitPct;
+    if (model !== undefined && cacheRead)
+        c.totalSavedUsd += estimateDeepSeekCacheSavings({ input, cacheRead }, ev.data.model || model).savedUsd;
+    if (trend) trend.push({ seq: ev.seq || trend.length + 1, hitPct, model: String(ev.data.model || ''), drop });
+}
+
+function cacheReport({ calls, totalIn, totalCache, latestHitPct, cacheDrops, totalSavedUsd }) {
     const grandTotal = totalIn + totalCache;
     const overallHitPct = grandTotal > 0 ? Math.round((totalCache / grandTotal) * 100) : null;
     const grade = overallHitPct == null ? 'none' : overallHitPct >= 75 ? 'excellent' : overallHitPct >= 45 ? 'good' : 'cold';
@@ -763,13 +755,13 @@ export function diagnoseDeepSeekCache(events = [], model = '') {
     else {
         if (cacheDrops > 0)
             hints.push(`检测到 ${cacheDrops} 次显著缓存断层（单轮命中率骤降 ≥30%），建议避免在会话中途切换模型或频繁改动工具集。`);
-        if (overallHitPct < 45 && responses.length >= 2)
+        if (overallHitPct < 45 && calls >= 2)
             hints.push('当前前缀缓存命中偏低：建议优先使用 DeepSeek Messages/OpenAI 官方接口并保持单会话主题连续，长会话优先执行 /prune 清理早期工具输出。');
         if (overallHitPct >= 75)
             hints.push(`前缀缓存状态极佳（${overallHitPct}% 命中），多轮续聊与子代理上下文复用正持续节省输入成本。`);
     }
     return {
-        calls: responses.length,
+        calls,
         overallHitPct,
         latestHitPct,
         cacheDrops,
@@ -782,13 +774,13 @@ export function diagnoseDeepSeekCache(events = [], model = '') {
 }
 
 /** 2.43.0：事件轨迹深度性能剖析（按工具聚合耗时/错误率、按执行体分布统计与前缀缓存命中趋势） */
-export function analyzeTrajectory(events = []) {
+export function analyzeTrajectory(events = [], model) {
     const list = Array.isArray(events) ? events : [];
     const toolMap = new Map();
     const actorMap = new Map();
     const cacheTrend = [];
     let totalToolMs = 0;
-    let prevHitPct = null;
+    const cache = cacheCounters();
 
     const getActor = (name) => {
         const key = String(name || 'captain');
@@ -804,7 +796,7 @@ export function analyzeTrajectory(events = []) {
         a.events++;
         if (ev.type === 'tool.end') {
             a.toolCalls++;
-            const isErr = ev.status === 'error' || Boolean(ev.data?.isError);
+            const isErr = toolFailed(ev);
             if (isErr)
                 a.toolErrors++;
             const toolName = String(ev.data?.toolName || String(ev.summary || '').split(/[\s(→]/)[0] || 'Tool');
@@ -822,17 +814,9 @@ export function analyzeTrajectory(events = []) {
         }
         else if (ev.type === 'llm.response') {
             a.llmCalls++;
-            const inp = Math.max(0, Number(ev.data?.inputTokens || 0));
-            const cr = Math.max(0, Number(ev.data?.cacheReadTokens || 0));
-            a.inputTokens += inp;
-            a.cacheReadTokens += cr;
-            const sum = inp + cr;
-            if (sum > 0) {
-                const hitPct = Math.round((cr / sum) * 100);
-                const drop = prevHitPct != null && prevHitPct >= 50 && hitPct <= prevHitPct - 30;
-                prevHitPct = hitPct;
-                cacheTrend.push({ seq: ev.seq || cacheTrend.length + 1, hitPct, model: String(ev.data?.model || ''), drop });
-            }
+            a.inputTokens += tokens(ev.data?.inputTokens);
+            a.cacheReadTokens += tokens(ev.data?.cacheReadTokens);
+            trackCache(cache, ev, model, cacheTrend);
         }
     }
 
@@ -862,6 +846,7 @@ export function analyzeTrajectory(events = []) {
         tools,
         actors,
         cacheTrend: cacheTrend.slice(-24),
+        ...(model !== undefined && { cacheDiag: cacheReport(cache) }),
         totalToolMs,
     };
 }

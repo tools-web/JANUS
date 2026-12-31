@@ -1,3 +1,4 @@
+import { githubCard, importPlugins } from './mcp-market.js';
 import { releaseHistory } from './release-history.js';
 import { applyAppearance } from './appearance.js';
 export { applyAppearance };
@@ -55,7 +56,7 @@ const GROUPS = [
             { id: 'daily', label: '效率工具箱', icon: 'spark', keywords: 'Chat 日常 写作 Pandoc Marp yt-dlp FFmpeg DuckDB jq MarkItDown Typst Whisper Tesseract Obsidian Notion 音视频 文档 表格 MCP Skills' },
         ]],
     ['扩展', [
-            { id: 'mcp', label: 'MCP 插件', icon: 'plug', keywords: 'mcp 服务器 工具 搜索 状态 time 时间 时区 context7 文档 记忆 sqlite 智谱 github deepwiki fetch filesystem' },
+            { id: 'mcp', label: 'MCP 插件', icon: 'plug', keywords: 'mcp 插件市场 导入 registry github 服务器 工具 搜索 状态 time 时间 时区 context7 文档 记忆 sqlite 智谱 github deepwiki fetch filesystem' },
             { id: 'agents', label: '子 Agent', icon: 'bot', keywords: '子 Agent 自定义 agents 审查员 探索者 执行者 测试员 规划师' },
             { id: 'skills', label: 'Skills', icon: 'book', keywords: '技能 命令 已移出 插件 共享 启用 停用 批量 恢复 github 安装 调试 测试 设计 取证 攻防 日常 写作' },
             { id: 'browser', label: '浏览器', icon: 'globe', keywords: 'browser 网页 截图 点击 localhost 测试' },
@@ -124,6 +125,7 @@ export function openSettings(page = 'general', banner) {
         currentTitle.textContent = GROUPS.flatMap(([, pages]) => pages).find(x => x.id === p)?.label || '设置';
         if (compact?.matches) sections(false, panel.classList.contains('sections-open'));
         navList.querySelectorAll('.ni').forEach(n => n.classList.toggle('on', n.dataset.p === p));
+        if (!compact?.matches) navList.querySelector('.ni.on')?.scrollIntoView({ block: 'nearest' });
         const inner = h('div', { class: 'page-inner' });
         pageEl.replaceChildren(inner);
         pageEl.scrollTop = 0;
@@ -1471,15 +1473,16 @@ async function connectionsPage(el) {
 }
 /** 推荐的 MCP 服务器：一键添加（带 Chat / Work 归属与官网链接） */
 const MCP_CATALOG = [
-    { name: 'fetch', label: 'Fetch 网页正文抓取', group: 'Chat 日常', mode: 'chat', desc: '官方 MCP：抓取任意网页并转成干净 Markdown，适合日常阅读、摘要与调研，免 Key。', cfg: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-fetch'] }, note: '需要 Node.js · 免 Key', url: 'https://github.com/modelcontextprotocol/servers/tree/main/src/fetch' },
-    { name: 'filesystem', label: 'Filesystem 本地文件整理', group: 'Chat 日常', mode: 'chat', desc: '官方 MCP：在授权目录内安全读写、归类桌面/文档/下载文件夹，免 Key。', cfg: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '.'] }, note: '需要 Node.js · 添加后可编辑授权目录', url: 'https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem' },
-    { name: 'zhipu-search', label: '智谱联网搜索', group: '智谱（GLM）', mode: 'both', desc: '智谱的联网搜索（web-search-prime），中文资料搜得好。GLM Coding Plan 套餐里带额度。', cfg: { type: 'http', url: 'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp' }, key: { label: '智谱 API Key', header: 'Authorization', prefix: 'Bearer ', glm: true, url: 'https://open.bigmodel.cn/usercenter/apikeys' }, url: 'https://open.bigmodel.cn/usercenter/apikeys' },
-    { name: 'zhipu-reader', label: '智谱网页读取', group: '智谱（GLM）', mode: 'chat', desc: '把网页转成干净的正文和结构化内容，适合读文档、文章。', cfg: { type: 'http', url: 'https://open.bigmodel.cn/api/mcp/web_reader/mcp' }, key: { label: '智谱 API Key', header: 'Authorization', prefix: 'Bearer ', glm: true }, url: 'https://open.bigmodel.cn/usercenter/apikeys' },
-    { name: 'zread', label: '智谱 Zread 仓库阅读', group: '智谱（GLM）', mode: 'work', desc: '查询 GitHub 开源仓库的文档、目录结构和代码，适合学习别人的项目。', cfg: { type: 'http', url: 'https://open.bigmodel.cn/api/mcp/zread/mcp' }, key: { label: '智谱 API Key', header: 'Authorization', prefix: 'Bearer ', glm: true }, url: 'https://open.bigmodel.cn/usercenter/apikeys' },
-    { name: 'zhipu-vision', label: '智谱视觉理解', group: '智谱（GLM）', mode: 'both', desc: '让不能看图的模型（GLM-5.3、DeepSeek V4 等）也能看懂截图、设计稿和报错图片。', cfg: { command: 'npx', args: ['-y', '@z_ai/mcp-server'], env: { Z_AI_MODE: 'ZHIPU' } }, key: { label: '智谱 API Key', env: 'Z_AI_API_KEY', glm: true }, note: '需要安装 Node.js', url: 'https://open.bigmodel.cn/usercenter/apikeys' },
-    { name: 'deepwiki', label: 'DeepWiki', group: 'Work 编码', mode: 'work', desc: '问任何 GitHub 公开仓库的问题（架构、用法、原理），免费，不需要 Key。', cfg: { type: 'http', url: 'https://mcp.deepwiki.com/mcp' }, url: 'https://deepwiki.com' },
-    { name: 'github', label: 'GitHub', group: 'Work 编码', mode: 'work', desc: 'GitHub 官方 MCP：查 issue / PR、读仓库代码、创建 issue 和评论。', cfg: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' }, key: { label: 'GitHub 个人访问令牌（PAT）', header: 'Authorization', prefix: 'Bearer ', url: 'https://github.com/settings/tokens' }, url: 'https://github.com/github/github-mcp-server' },
-    { name: 'playwright', label: 'Playwright 浏览器', group: 'Work 编码', mode: 'work', desc: '微软的浏览器自动化。JANUS 已经内置了浏览器，一般不需要，除非要用 Chrome 扩展或多标签页。', cfg: { command: 'npx', args: ['-y', '@playwright/mcp@latest'] }, note: '需要安装 Node.js', url: 'https://github.com/microsoft/playwright-mcp' },
+    { name: 'ms-learn', label: 'Microsoft Learn', mode: 'work', desc: '查询微软官方文档、教程与代码示例，适合 .NET、Azure 和 Windows 开发。', cfg: { type: 'http', url: 'https://learn.microsoft.com/api/mcp' }, note: '免 Key', url: 'https://learn.microsoft.com/training/support/mcp' },
+    { name: 'fetch', label: 'Fetch 网页正文抓取', mode: 'chat', desc: '官方 MCP：抓取任意网页并转成干净 Markdown，适合日常阅读、摘要与调研，免 Key。', cfg: { command: 'uvx', args: ['mcp-server-fetch'] }, note: '需要 uv · 免 Key', url: 'https://github.com/modelcontextprotocol/servers/tree/main/src/fetch' },
+    { name: 'filesystem', label: 'Filesystem 本地文件整理', mode: 'chat', desc: '官方 MCP：在授权目录内安全读写、归类桌面/文档/下载文件夹，免 Key。', cfg: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '.'] }, note: '需要 Node.js · 添加后可编辑授权目录', url: 'https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem' },
+    { name: 'zhipu-search', label: '智谱联网搜索', mode: 'both', desc: '智谱的联网搜索（web-search-prime），中文资料搜得好。GLM Coding Plan 套餐里带额度。', cfg: { type: 'http', url: 'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp' }, key: { label: '智谱 API Key', header: 'Authorization', prefix: 'Bearer ', glm: true, url: 'https://open.bigmodel.cn/usercenter/apikeys' }, url: 'https://open.bigmodel.cn/usercenter/apikeys' },
+    { name: 'zhipu-reader', label: '智谱网页读取', mode: 'chat', desc: '把网页转成干净的正文和结构化内容，适合读文档、文章。', cfg: { type: 'http', url: 'https://open.bigmodel.cn/api/mcp/web_reader/mcp' }, key: { label: '智谱 API Key', header: 'Authorization', prefix: 'Bearer ', glm: true }, url: 'https://open.bigmodel.cn/usercenter/apikeys' },
+    { name: 'zread', label: '智谱 Zread 仓库阅读', mode: 'work', desc: '查询 GitHub 开源仓库的文档、目录结构和代码，适合学习别人的项目。', cfg: { type: 'http', url: 'https://open.bigmodel.cn/api/mcp/zread/mcp' }, key: { label: '智谱 API Key', header: 'Authorization', prefix: 'Bearer ', glm: true }, url: 'https://open.bigmodel.cn/usercenter/apikeys' },
+    { name: 'zhipu-vision', label: '智谱视觉理解', mode: 'both', desc: '让不能看图的模型（GLM-5.3、DeepSeek V4 等）也能看懂截图、设计稿和报错图片。', cfg: { command: 'npx', args: ['-y', '@z_ai/mcp-server'], env: { Z_AI_MODE: 'ZHIPU' } }, key: { label: '智谱 API Key', env: 'Z_AI_API_KEY', glm: true }, note: '需要安装 Node.js', url: 'https://open.bigmodel.cn/usercenter/apikeys' },
+    { name: 'deepwiki', label: 'DeepWiki', mode: 'work', desc: '问任何 GitHub 公开仓库的问题（架构、用法、原理），免费，不需要 Key。', cfg: { type: 'http', url: 'https://mcp.deepwiki.com/mcp' }, url: 'https://deepwiki.com' },
+    { name: 'github', label: 'GitHub 官方 MCP', mode: 'work', desc: '读代码、查 PR，也可按令牌权限创建 Issue 和评论。只读单仓库可用上方的本机连接。', cfg: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' }, key: { label: 'GitHub 个人访问令牌（PAT）', header: 'Authorization', prefix: 'Bearer ', url: 'https://github.com/settings/tokens' }, url: 'https://github.com/github/github-mcp-server' },
+    { name: 'playwright', label: 'Playwright 浏览器', mode: 'work', desc: '微软的浏览器自动化。JANUS 已经内置了浏览器，一般不需要，除非要用 Chrome 扩展或多标签页。', cfg: { command: 'npx', args: ['-y', '@playwright/mcp@latest'] }, note: '需要安装 Node.js', url: 'https://github.com/microsoft/playwright-mcp' },
 ];
 async function mcpPage(el) {
     const cfg = await refreshConfig();
@@ -1491,7 +1494,7 @@ async function mcpPage(el) {
     const builtinList = h('div', { class: 'group' });
     const list = h('div', { class: 'group' });
     const formHolder = h('div');
-    const servers = { ...cfg.mcpServers };
+    let servers = { ...cfg.mcpServers };
     const expandedTools = new Set();
     const search = h('input', { class: 'input mcp-workbench-search', type: 'search', placeholder: '搜索服务、内置说明或工具名', 'aria-label': '搜索 MCP 服务和工具', 'data-testid': 'mcp-search' });
     const filter = h('select', { class: 'input mcp-workbench-filter', 'aria-label': 'MCP 状态筛选', 'data-testid': 'mcp-filter' }, MCP_FILTERS.map(([value, label]) => h('option', { value }, label)));
@@ -1551,9 +1554,9 @@ async function mcpPage(el) {
         let kind = s?.url && !s?.command ? 'http' : 'stdio';
         const n = h('input', { class: 'input', value: name ?? preset?.name ?? '', disabled: Boolean(name), placeholder: 'github' });
         const cmd = h('input', { class: 'input mono', value: s?.command ?? '', placeholder: 'npx' });
-        const args = h('textarea', { class: 'textarea', placeholder: '-y\n@modelcontextprotocol/server-github', style: 'min-height:70px' });
+        const args = h('textarea', { class: 'textarea', placeholder: '-y\n@modelcontextprotocol/server-filesystem\n.', style: 'min-height:70px' });
         args.value = (s?.args ?? []).join('\n');
-        const env = h('textarea', { class: 'textarea', placeholder: 'GITHUB_TOKEN=ghp_xxx', style: 'min-height:60px' });
+        const env = h('textarea', { class: 'textarea', placeholder: 'NAME=value', style: 'min-height:60px' });
         env.value = Object.entries(s?.env ?? {}).map(([k, v]) => `${k}=${v}`).join('\n');
         const url = h('input', { class: 'input mono', value: s?.url ?? '', placeholder: 'https://example.com/mcp' });
         const headers = h('textarea', { class: 'textarea', placeholder: 'Authorization: Bearer xxx', style: 'min-height:60px' });
@@ -1601,7 +1604,7 @@ async function mcpPage(el) {
         k.hidden = useGlm;
         const [tb, tr] = testBtn(() => ({ cfg: c.cfg, key: keyInput() }));
         const close = openDialog({
-            title: `添加 ${c.label}`, message: `${c.desc}${c.note ? `\n（${c.note}）` : ''}`, wide: true,
+            title: `添加 ${c.label}`, message: `${c.desc}\n${c.cfg.url ?? [c.cfg.command, ...c.cfg.args].join(' ')}\n测试或添加会${c.cfg.url ? '连接以上服务' : '运行以上命令'}，请先确认来源。`, wide: true,
             body: h('div', { class: 'form', style: 'border:0; padding:0; margin:0' }, keyRow, h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: async () => {
                     const key = keyInput();
                     if (c.key && !c.key.optional && key && !key.glm && !key.value)
@@ -1622,18 +1625,53 @@ async function mcpPage(el) {
         });
     };
     const catalogEl = h('div', { class: 'mcp-catalog' });
-    const drawCatalog = () => catalogEl.replaceChildren(...MCP_CATALOG.map(c => {
-        const added = Boolean(servers[c.name]);
-        const modeTag = c.mode === 'chat' ? h('span', { class: 'badge mode-chat' }, 'Chat 日常') : c.mode === 'work' ? h('span', { class: 'badge mode-work' }, 'Work') : h('span', { class: 'badge' }, 'Work + Chat');
-        return h('div', { class: 'mcard' },
-            h('div', { class: 'top' }, h('b', null, c.label), modeTag, h('span', { class: 'badge' }, c.cfg.url ? '远程' : '本机')),
-            h('div', { class: 'desc' }, c.desc),
-            h('div', { class: 'foot' },
-                c.note ? h('span', { class: 'hint' }, c.note) : h('span', { class: 'grow' }),
-                c.url ? h('button', { class: 'btn sm ghost', title: '打开官网 / 项目主页', onclick: () => void call('shell.external', c.url) }, icon('external'), '官网') : null,
-                added ? h('span', { class: 'badge accent' }, icon('check'), '已添加') : h('button', { class: 'btn sm', onclick: () => addFromCatalog(c) }, icon('plus'), '添加')));
-    }));
-    drawCatalog();
+    const query = h('input', { class: 'input mcp-workbench-search', type: 'search', placeholder: '搜索插件或用途', 'aria-label': '搜索插件市场' });
+    const kind = h('select', { class: 'input mcp-workbench-filter', 'aria-label': '插件接入方式' },
+        ['全部插件', '免 Key', '远程', '本机'].map(value => h('option', { value }, value)));
+    let online, requestId = 0;
+    const lookup = h('button', { class: 'btn', disabled: true, title: '只把当前关键词发送到 MCP 官方注册表', onclick: async () => {
+        const id = ++requestId;
+        lookup.disabled = true;
+        report.textContent = '正在查询 MCP 注册表…';
+        try {
+            const result = await call('mcp.registry', query.value.trim());
+            if (id !== requestId || !el.isConnected) return;
+            if (result.error) { report.textContent = result.error; return; }
+            online = result.entries;
+            report.textContent = `注册表 · ${online.length} 个可导入的远程服务。请核对发布者和地址。修改关键词可返回本地推荐。`;
+            kind.disabled = true;
+            kind.value = '远程';
+            drawCatalog();
+        } catch { if (id === requestId) report.textContent = '注册表连接失败，请稍后重试。'; }
+        finally { if (id === requestId) lookup.disabled = false; }
+    } }, icon('globe'), '联网查找');
+    const hint = '输入时仅在本地筛选。点击「联网查找」会将关键词发送至 MCP 官方注册表。';
+    const report = h('div', { class: 'mcp-market-info', role: 'status' }, hint);
+    const drawCatalog = () => {
+        const words = query.value.trim().toLowerCase().split(/\s+/);
+        const matches = online ?? MCP_CATALOG.filter(c => words.every(w => [c.name, c.label, c.desc].join(' ').toLowerCase().includes(w))
+            && (kind.value === '全部插件' || (kind.value === '免 Key' ? !c.key : Boolean(c.cfg.url) === (kind.value === '远程'))));
+        catalogEl.replaceChildren(...matches.map(c => {
+            const added = Boolean(servers[c.name]);
+            const modeTag = online ? null : c.mode === 'chat' ? h('span', { class: 'badge mode-chat' }, 'Chat 日常') : c.mode === 'work' ? h('span', { class: 'badge mode-work' }, 'Work') : h('span', { class: 'badge' }, 'Work + Chat');
+            return h('div', { class: 'mcard' },
+                h('div', { class: 'top' }, h('b', null, c.label), modeTag, h('span', { class: 'badge' }, c.cfg.url ? '远程' : '本机')),
+                h('div', { class: 'desc' }, c.desc),
+                h('div', { class: 'foot' },
+                    c.note ? h('span', { class: 'hint' }, c.note) : h('span', { class: 'grow' }),
+                    c.url ? h('button', { class: 'btn sm ghost', title: '打开官网 / 项目主页', onclick: () => void call('shell.external', c.url) }, icon('external'), '官网') : null,
+                    added ? h('span', { class: 'badge accent' }, icon('check'), '已添加') : h('button', { class: 'btn sm', onclick: () => online ? importConfig(c) : addFromCatalog(c) }, icon('plus'), online ? '预览导入' : '添加')));
+        }));
+        if (!matches.length) catalogEl.append(h('div', { class: 'mcp-workbench-empty' }, '没有匹配的插件，试试其他关键词。'));
+    };
+    query.addEventListener('input', () => {
+        ++requestId;
+        lookup.disabled = !query.value.trim();
+        if (online) { kind.disabled = false; kind.value = '全部插件'; online = undefined; }
+        report.textContent = hint;
+        drawCatalog();
+    });
+    kind.addEventListener('change', drawCatalog);
     const statusBadge = (m) => m.status === 'connected' ? h('span', { class: 'badge accent' }, Array.isArray(m.tools) ? `已连接 · ${m.tools.length} 个工具` : '已连接 · 工具清单未知')
         : m.status === 'idle' ? h('span', { class: 'badge', title: '服务当前未连接，历史工具清单并非当前确认结果' }, '待命')
         : m.status === 'connecting' ? h('span', { class: 'badge' }, '连接中')
@@ -1707,7 +1745,9 @@ async function mcpPage(el) {
                 i.addEventListener('change', () => void save({ builtinMcp: { [b.name]: { env: { [e.key]: i.value.trim() } } } }));
                 return h('div', { class: 'benv' }, h('small', null, e.label), i);
             });
-            return h('div', { class: 'item-row mcp-row mcp-server-row' }, h('span', { class: 'mcp-ic' }, icon('plug')), h('div', { class: 'body' }, h('b', null, b.label, h('code', { class: 'aname' }, b.name), statusBadge(m)), h('small', { style: 'white-space:normal' }, b.description), b.enabled ? toolList(m) : null, b.enabled ? errorHint(m) : null, b.enabled ? envInputs : null, h('div', { class: 'src' }, `来源：${b.source ?? 'JANUS'}`)), toggle(b.enabled, async (v) => {
+            return h('div', { class: 'item-row mcp-row mcp-server-row' }, h('span', { class: 'mcp-ic' }, icon('plug')), h('div', { class: 'body' }, h('b', null, b.label, h('code', { class: 'aname' }, b.name), statusBadge(m)), h('small', { style: 'white-space:normal' }, b.description), b.enabled ? toolList(m) : null, b.enabled ? errorHint(m) : null, b.enabled ? envInputs : null, h('div', { class: 'src' }, `来源：${b.source ?? 'JANUS'}`)), b.name === 'github-local'
+                ? h('button', { class: 'btn sm', onclick: () => github.querySelector('input').focus() }, '管理')
+                : toggle(b.enabled, async (v) => {
                 await save({ builtinMcp: { [b.name]: { enabled: v } } }, true);
                 toast(v ? `已启用 ${b.label}` : `已停用 ${b.label}`);
                 setTimeout(() => void mcpRedraw(), 1500);
@@ -1728,15 +1768,40 @@ async function mcpPage(el) {
             drawCatalog();
         }) : null, trustButton(m))));
         if (!own.length)
-            list.append(h('div', { class: 'mcp-workbench-empty' }, all.some(m => m.scope !== 'builtin') ? '没有符合筛选的自定义或项目服务。可清空筛选重新查看。' : '还没有添加 MCP 服务器。可以从下面的推荐里添加，或者手动添加标准 mcpServers JSON 配置。'));
+            list.append(h('div', { class: 'mcp-workbench-empty' }, all.some(m => m.scope !== 'builtin') ? '没有符合筛选的自定义或项目服务。可清空筛选重新查看。' : '还没有自定义服务。可以浏览插件市场，导入 JSON，或手动添加。'));
     };
     const mcpRedraw = async () => {
-        await refreshConfig();
-        void go();
+        servers = { ...(await refreshConfig()).mcpServers };
+        await go();
     };
+    const local = cfg.builtinMcp.find(b => b.name === 'github-local');
+    const github = local && githubCard(local, save, mcpRedraw);
+    const mine = h('div');
+    const market = h('div', { hidden: true, class: 'mcp-market' },
+        h('div', { class: 'mcp-workbench-controls' }, query, kind, lookup,
+            h('button', { class: 'btn ghost', onclick: () => void call('shell.external', 'https://github.com/mcp') }, 'GitHub 目录', icon('external'))),
+        report, catalogEl);
+    const tabs = seg([['mine', '我的插件', 'plug'], ['market', '插件市场', 'layers']], 'mine', value => {
+        mine.hidden = value === 'market';
+        market.hidden = !mine.hidden;
+        if (mine.hidden) drawCatalog();
+    }, 'mcp-switch');
+    const importConfig = entry => importPlugins(
+        [...cfg.builtinMcp.map(b => b.name), ...Object.keys(servers), ...status.map(s => s.name)], async () => {
+            search.value = '';
+            filter.value = 'all';
+            await mcpRedraw();
+            tabs.querySelector('[data-v=mine]').click();
+            list.scrollIntoView({ block: 'center' });
+        }, entry);
+    const importButton = h('button', { class: 'btn', onclick: () => importConfig() }, icon('import'), '导入 JSON');
     draw(status);
     append(el, [
-        ...title('MCP 插件', 'MCP 给模型接上更多工具。内置的几个随 JANUS 提供，不用安装任何东西；也可以添加本机命令或远程地址形式的服务器。项目根目录的 .mcp.json 需要你信任后才会启动。'),
+        ...title('MCP 插件', '管理可用工具，或从市场接入新服务。项目里的 .mcp.json 需要先确认信任。'),
+        h('div', { class: 'mcp-workbench-controls mcp-toolbar' }, tabs, importButton),
+        github, mine, market,
+    ]);
+    append(mine, [
         h('div', { class: 'mcp-workbench', role: 'search', 'aria-label': 'MCP 服务筛选' },
             h('div', { class: 'mcp-workbench-controls' }, search, filter, reset, refresh),
             h('div', { class: 'mcp-workbench-info' }, count, h('span', null, '搜索包括缓存的工具名；刷新只读取状态，不连接服务。'))),
@@ -1751,8 +1816,6 @@ async function mcpPage(el) {
                 setTimeout(() => void go(), 2500);
             } }, icon('refresh'), '重新连接')),
         formHolder,
-        ...section('推荐', '点「添加」后填上 Key 就能用。'),
-        catalogEl,
         ...section('上下文'),
         group(row('按需加载 MCP 工具', 'MCP 工具很多时（比如 GitHub MCP 有几十个），每一轮都带上全部定义会占掉上万 token，模型也更容易选错。按需加载时只给模型工具名单，用到哪个再用 ToolSearch 取回它的完整定义。「自动」在工具定义超过约 1 万 token（或上下文窗口的 5%）时开启', seg([['auto', '自动'], ['on', '总是'], ['off', '关闭']], cfg.mcpToolSearch, v => void save({ mcpToolSearch: v }, true)))),
     ]);
